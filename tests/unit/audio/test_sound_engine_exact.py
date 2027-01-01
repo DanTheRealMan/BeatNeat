@@ -155,6 +155,8 @@ def test_one_or_two_channels_from_elsewhere_become_ordinary_where_a_format_has_n
 ) -> None:
     """The encoder refused them, or FFmpeg mixed them by their places."""
 
+    if not target.lossless and not ChromaprintAdapter().availability().available:
+        pytest.skip("fpcalc is required to compare a lossy file with its song")
     sound = [tone(1, hz=hz, rate=48_000)[0] for hz in (440, 660)[:channels]]
     source = write_sound(tmp_path / "song.wav", sound, rate=48_000, bits=24, speakers=speakers)
     options = ConversionOptions(target)

@@ -46,6 +46,14 @@ RAMPS: Final = "afade=in:d=0.05,afade=out:st=1.95:d=0.05"
 LONG: Final = 6.0
 
 
+def needs_fingerprints(*steps: object) -> None:
+    """A lossy file is only taken when its fingerprint matches its song."""
+
+    lossy = any(isinstance(step, SaveStep) and not step.target.lossless for step in steps)
+    if lossy and not ChromaprintAdapter().availability().available:
+        pytest.skip("fpcalc is required to compare a lossy file with its song")
+
+
 class Songs(Shelf):
     """A small Library with real sound, checked and written by the real engine."""
 
@@ -144,6 +152,7 @@ def test_the_chosen_peak_limit_holds_at_the_new_sample_rate(songs: Songs) -> Non
 
 
 def test_the_chosen_peak_limit_counts_for_a_song_that_is_below_it(songs: Songs) -> None:
+    needs_fingerprints(SaveStep(target=ConversionTarget.MP3))
     calm = songs.made_of("calm.wav", "0.5*sin(2*PI*(400+90*t)*t)", seconds=LONG)
     steps = LimiterStep(ceiling_dbtp=-2), SaveStep(target=ConversionTarget.MP3)
     row = songs.check(*steps, placement=songs.replace)["calm.wav"]
@@ -158,6 +167,7 @@ def test_the_chosen_peak_limit_counts_for_a_song_that_is_below_it(songs: Songs) 
 
 
 def test_a_lossy_file_that_would_clip_is_made_once_more(songs: Songs) -> None:
+    needs_fingerprints(SaveStep(target=ConversionTarget.MP3))
     # MP3 V2 discards the 21 kHz harmonic that flattened the peaks of the 7 kHz tone.
     # Unlike random noise this reliably pushes the first encode over full scale.
     song = songs.made_of(
@@ -251,6 +261,7 @@ MUSIC: Final = (
 def test_the_row_says_what_the_file_will_be(
     songs: Songs, codec: str, rate: int, save: SaveStep, facts: tuple[str, int | None, int]
 ) -> None:
+    needs_fingerprints(save)
     song = songs.made_of("song.wav", MUSIC, rate=rate, codec=codec, seconds=LONG)
     row = songs.check(save, placement=songs.replace)["song.wav"]
     after = row["after"]
@@ -289,6 +300,7 @@ def test_the_row_says_what_the_file_will_be(
 def test_the_size_is_near_the_truth(
     songs: Songs, name: str, rate: int, codec: tuple[str, ...], steps: tuple[Any, ...]
 ) -> None:
+    needs_fingerprints(*steps)
     form = ["aformat=sample_fmts=s32"] if len(codec) > 1 else []
     song = songs.made_of(name, MUSIC, *form, rate=rate, codec=codec[0], seconds=LONG)
     row = songs.check(*steps, placement=songs.replace)[name]

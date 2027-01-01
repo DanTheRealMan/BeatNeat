@@ -29,6 +29,7 @@ from tests.unit.automation.sound_kill_child import STEPS, WAV_IS_JOINED, adds_so
 
 from beatneat.application.transaction_recovery import recover_media_transactions
 from beatneat.application.uat_seed import seed_synthetic_uat
+from beatneat.audio.fingerprint import ChromaprintAdapter
 from beatneat.audio.lossless_codec import FfmpegCodec
 from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths
@@ -129,6 +130,8 @@ class Shelf:
 def _shelf(folder: Path, tones: list[bytes], goal: Goal, *, plan: bool = True) -> Shelf:
     """A library for one goal. Without ``plan``, the songs are not checked yet."""
 
+    if goal.suffix == ".mp3" and not ChromaprintAdapter().availability().available:
+        pytest.skip("fpcalc is required to compare a lossy file with its song")
     folder.mkdir(exist_ok=True)
     seeded = seed_synthetic_uat(folder / "mp3-cleaner-uat-workshop")
     music, car = seeded.media_directory / "Goes on", folder / "Car"

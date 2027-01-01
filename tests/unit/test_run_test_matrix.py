@@ -276,6 +276,23 @@ def test_every_performance_module_carries_the_registered_marker() -> None:
         )
 
 
+def test_no_performance_test_stands_outside_its_folder() -> None:
+    """The plugin above ends a shard at the first one, and the files after it never run."""
+
+    tests = Path(__file__).resolve().parents[1]
+    mark = "@pytest.mark." + "performance"
+    astray = [
+        path.relative_to(tests).as_posix()
+        for path in tests.rglob("test_*.py")
+        if path.parent.name != "performance"
+        and (
+            mark in (text := path.read_text(encoding="utf-8"))
+            or "\npytestmark = pytest.mark.performance" in text
+        )
+    ]
+    assert not astray, f"Move these speed tests to tests/performance/: {astray}"
+
+
 def test_a_killed_shard_names_the_tests_it_was_running(tmp_path: Path) -> None:
     """0.7.56: a shard stopped at its process timeout reports what each process was running."""
 

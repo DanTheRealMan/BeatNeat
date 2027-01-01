@@ -20,6 +20,7 @@ from tests.sound_workshop import Workshop, open_workshop
 from tests.unit.audio.test_sound_engine import arrangement
 
 from beatneat.application.format_conversion_transactions import FormatConversionTransactions
+from beatneat.audio.fingerprint import ChromaprintAdapter
 from beatneat.audio.lossless_codec import FfmpegCodec
 from beatneat.audio.whole_tags import loudness_of
 from beatneat.automation import sound_operations, sound_writes
@@ -517,7 +518,10 @@ def test_the_real_ffmpeg_writes_another_format_with_its_playlist_and_takes_it_ba
     listed = b"#EXTM3U\r\n1.wav\r\n2.wav\r\n1.wav\r\n"
     playlist.write_bytes(listed)
     before = [song.read_bytes() for song in songs]
-    for save, suffix in (({"step": "save"}, ".flac"), ({"step": "save", "target": "mp3"}, ".mp3")):
+    saves: list[tuple[dict[str, str], str]] = [({"step": "save"}, ".flac")]
+    if ChromaprintAdapter().availability().available:  # it compares a lossy file with its song
+        saves.append(({"step": "save", "target": "mp3"}, ".mp3"))
+    for save, suffix in saves:
         check = workshop.check(LOUD, LIMIT, save, place="replace")
         run = workshop.write(check["run_id"])
         assert run["result"]["counts"] == {"written": 2, "failed": 0, "left": 0}

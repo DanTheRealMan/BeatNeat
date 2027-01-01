@@ -26,6 +26,7 @@ from beatneat.application.sound_copies import (
     update_copies,
     was_removed,
 )
+from beatneat.audio.fingerprint import ChromaprintAdapter
 from beatneat.audio.format_conversion_tags import read_conversion_tags
 from beatneat.audio.media import media_audio_payload_digest
 from beatneat.audio.sound_note import read_note_text, write_note_text
@@ -334,6 +335,8 @@ def shelf_mark() -> Any:
 
 
 def test_songs_sound_alike_by_their_fingerprints(tmp_path: Path) -> None:
+    if not ChromaprintAdapter().availability().available:
+        pytest.skip("fpcalc is required to compare how songs sound")
     first = write_flac(tmp_path / "One.flac", seconds=8.0)
     same = tmp_path / "Two.flac"
     shutil.copyfile(first, same)

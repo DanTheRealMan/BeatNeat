@@ -555,6 +555,7 @@ def test_an_album_to_measure_is_the_typed_one(qtbot: Any, host: Any) -> None:
     scope = MeasureScope()
     host.layout().addWidget(scope)
     scope.choose("album")
+    host._session_factory = None  # its library, read on focus, would replace these names
     begin(qtbot, scope.album)
     scope.install_index(index)
     type_text(scope.album, "lanterns")
@@ -676,24 +677,3 @@ def test_the_quick_search_finds_what_a_plain_one_does() -> None:
         for limit in (1, 5, len(rows)):
             assert best_rows(names, typed, limit, lambda row: row[1]) == plain[:limit]
     assert best_rows(Names([]), "", 5, str) == best_rows(Names([]), "a", 5, str) == []
-
-
-@pytest.mark.performance
-def test_a_key_press_among_300000_titles_does_not_hold_the_window_up() -> None:
-    from time import perf_counter
-
-    from beatneat.ui.local_lookups import LibraryIndex
-
-    index = LibraryIndex()
-    songs = 300_000
-    index.counts(
-        "title", {f"Song of the river {n * 7919 % songs:06}": 1 + n % 5 for n in range(songs)}
-    )
-    for typed in ("s", "song", "river", "0", "song of the river 299999", "nothing like it"):
-        waits = []
-        for _round in range(5):
-            began = perf_counter()
-            found = index.matches("title", typed)
-            waits.append(perf_counter() - began)
-        assert min(waits) < 0.05, (typed, waits)
-        assert len(found) == {"nothing like it": 0, "song of the river 299999": 1}.get(typed, 80)
