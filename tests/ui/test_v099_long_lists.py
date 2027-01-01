@@ -6,11 +6,12 @@ and counted stays as it was. Everything is synthetic.
 from __future__ import annotations
 
 import random
+from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QLocale, Qt
 from PySide6.QtWidgets import QLabel
 from tests.ui.test_v099a_tool_page import _LabelTool, _Service
 from tests.ui.test_v099a_tool_page_rows import _decide, _DecideTool, _listed, _row, _table
@@ -96,6 +97,17 @@ def small_steps(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return sorts
 
 
+@pytest.fixture(params=["of this computer", "plain"])
+def alphabet(request: pytest.FixtureRequest) -> Iterator[None]:
+    """The order of this computer's language, and the plain one of a system without a language."""
+
+    before = QLocale()
+    if request.param == "plain":
+        QLocale.setDefault(QLocale.c())
+    yield
+    QLocale.setDefault(before)
+
+
 def _open_long(qtbot: Any, count: int = 600) -> tuple[ToolRunPage, _Long, _Service]:
     tool, service = _Long(), _Service()
     tool.rows = _songs(count)
@@ -117,6 +129,7 @@ def _names(rows: Any) -> list[str]:
     return [row.key for row in rows]
 
 
+@pytest.mark.usefixtures("alphabet")
 def test_a_long_list_is_sorted_in_turns_and_apply_waits_for_it(
     qtbot: Any, small_steps: list[int]
 ) -> None:
@@ -136,7 +149,16 @@ def test_a_long_list_is_sorted_in_turns_and_apply_waits_for_it(
     _sorted(qtbot, page)
     wanted = tool_sort.sorted_at_once(tool.rows, 1, reverse=False)
     assert _names(page._view.listed) == _names(wanted)  # type: ignore[union-attr]
-    assert _listed(page) == [row.cells[0] for row in wanted[: page.table.rowCount()]]
+    # The page that holds the highlighted result is shown. Which one that is depends on the
+    # alphabet of the computer.
+    shown = page._selected_row()
+    first = page._result_page * page._result_page_size
+    assert _listed(page) == [row.cells[0] for row in wanted[first : first + page.table.rowCount()]]
+    assert page.table.rowCount() == min(page._result_page_size, len(wanted) - first)
+    if shown is None:
+        assert first == 0
+    else:
+        assert shown.key in _names(wanted[first : first + page.table.rowCount()])
     assert page._view.shell.bar.selection_label.text() == chosen  # type: ignore[union-attr]
     assert sorted(_names(page.checked_rows())) == ["song 1", "song 3", "song 5", "song 8"]
     assert page.apply_button.isEnabled()

@@ -135,6 +135,8 @@ FORWARD = [step for step in STEPS if not step.startswith("Undo")]
 BACKWARD = [step for step in STEPS if step.startswith("Undo")]
 
 
+# A program is stopped at each step and started again: 158 s on a public test machine.
+@pytest.mark.timeout(480)
 def test_a_killed_conversion_goes_on_and_undoes_whatever_step_it_was_at(tmp_path: Path) -> None:
     """Every step of one file, with Replace: end BeatNeat there, start it again, continue, undo."""
 

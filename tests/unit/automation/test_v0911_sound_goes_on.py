@@ -214,6 +214,9 @@ def marks(request: pytest.FixtureRequest) -> Iterator[None]:
     SongPlan.mark = real  # type: ignore[method-assign]
 
 
+# Each goal stops a write at up to ten steps, starts again and takes it back: many programs one
+# after the other. That took 166 to 184 s on a public test machine.
+@pytest.mark.timeout(480)
 @pytest.mark.allow_loopback
 @pytest.mark.usefixtures("marks")
 @pytest.mark.parametrize("name", GOALS)
