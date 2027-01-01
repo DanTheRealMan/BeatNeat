@@ -308,6 +308,8 @@ def exercise(writer, fault=None):
 )
 def test_listener_survives_each_request_and_undo(writer, monkeypatch):
     monkeypatch.setattr(m3u_playlists, "playlist_writer", lambda *_: nullcontext(LEASE))
+    # This in-memory model has no other outstanding changes or a database.
+    monkeypatch.setattr("beatneat.db.plex_arrange_journal.PlexArrangeJournal.waiting", lambda _: ())
     if writer.startswith("paged"):
         monkeypatch.setattr(recipes, "MAX_STATIC_PLAYLIST_ITEMS", 2)
         monkeypatch.setattr("beatneat.application.playlist_pages.PLAYLIST_APPEND_PAGE", 2)

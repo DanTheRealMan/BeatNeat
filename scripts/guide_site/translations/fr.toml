@@ -13,7 +13,7 @@ l’artiste de l’album. Voir les [règles de sélection de l’album](album-ch
 '''
 
 [sections."recovery.intro"]
-source_sha256 = "8cf4953605368e2c05c6e892b3c66a13a519186c4384648a05dfaf2c26e63282"
+source_sha256 = "021b630e1900a877ccd2f32f1df1fa16ecde4b7cade346fe534cdee30239b8ef"
 approved = false
 text = '''
 # Activité, annulation et récupération
@@ -22,7 +22,7 @@ text = '''
 
 Dans Activité, vous pouvez vérifier ou annuler une modification. L’option
 **Sauvegarde complète du fichier · Recommandé**, sélectionnée par défaut, conserve les originaux
-pour vous permettre d’annuler les modifications de fichiers. Avec **Historique de la base**, Appliquer enregistre les anciens tags et conserve les originaux impossibles à reconstituer.
+pour vous permettre d’annuler les modifications de fichiers. Avec **Historique de la base**, BeatNeat enregistre les anciens tags et pochettes. Il garde l’original entier si le son change ou si le fichier ne peut pas être reconstitué à l’identique.
 
 À chaque annulation, BeatNeat vérifie le fichier actuel avant toute
 restauration. L’entrée du journal ne suffit pas à autoriser une écriture. Les outils
@@ -48,23 +48,23 @@ Le schéma ci-dessous présente les modifications qui créent une sauvegarde.
 
 ```mermaid
 flowchart LR
-  W["A write<br/>Apply, Full Auto, a cover, a repair, a rename"]
-  B["Verified backup<br/>The original copied and checked first"]
-  J["Journal<br/>Every step recorded; Activity lists the change"]
-  S{"Keep the backup?<br/>Settings > Backups and recovery"}
-  F["Backup kept<br/>Full file backup (default) or required by the write"]
-  H["Backup released<br/>Database history only. Activity keeps the record, and an Apply its old tags for Undo."]
-  U["Undo in Activity<br/>Checks the file is still the one written"]
-  R["Restored<br/>A verified, journaled write; marked Undone"]
-  C["Interrupted by a crash<br/>Completed at the next start only if its bytes prove it; else Recovery attention"]
+  W["Écriture<br/>Appliquer, mode automatique, pochette, réparation ou renommage"]
+  B["Sauvegarde vérifiée<br/>Original d’abord copié et vérifié"]
+  J["Journal<br/>Chaque étape est enregistrée. Activité indique la modification."]
+  S{"Garder la sauvegarde ?<br/>Paramètres > Sauvegardes et récupération"}
+  F["Sauvegarde conservée<br/>Copie complète par défaut ou exigée par l’écriture"]
+  H["Sauvegarde libérée<br/>Seul l’historique en base de données subsiste. Activité conserve la trace de l’opération et, pour Appliquer, les anciens tags nécessaires à l’annulation."]
+  U["Annuler dans Activité<br/>Vérification que le fichier est toujours celui écrit"]
+  R["Fichier restauré<br/>Écriture vérifiée et enregistrée, modification marquée comme annulée"]
+  C["Interruption imprévue<br/>Au démarrage, fin du travail seulement si les données le prouvent. Sinon, vérifier la récupération."]
   W --> B
   B --> J
   J --> S
   S --> F
-  S -->|"history only"| H
-  F -->|"Undo"| U
-  U -->|"you confirm"| R
-  W -.->|"a crash"| C
+  S -->|"historique seul"| H
+  F -->|"Annuler"| U
+  U -->|"vous confirmez"| R
+  W -.->|"arrêt imprévu"| C
 ```
 
 <!-- diagram:undo-recovery:end -->
@@ -263,7 +263,7 @@ volumineuse, vous devez intervenir dans le dossier avant de réessayer.
 '''
 
 [sections."recovery.activity"]
-source_sha256 = "2b0896609a6bbfb00ef8aefd38568f073f9100153175ce48ac89360cc3dddd7c"
+source_sha256 = "7894cba6c23c34274cdfed37e130f6b7be6f066fa9d336783f0934dca2896806"
 approved = false
 parts = 2
 continued_list = false
@@ -334,7 +334,7 @@ Lancez une analyse du dossier dans Kodi pour afficher à nouveau une image inté
 '''
 
 [sections."recovery.changes-in-other-programs"]
-source_sha256 = "8d74aa7ed9e8e3ce4a02665828f5784af12e2b028de48fca523ba3add483dfca"
+source_sha256 = "beb85988efc67576b94d42bd561b8b8ddc1959fd7c6ca2fe3495ad8cb1e7b6d1"
 approved = false
 text = '''
 ### Modifications dans d’autres programmes
@@ -348,6 +348,7 @@ une ligne dans Activité, sous **Outils** ou **Plex**. Il en va de même chaque 
 | *Kodi · Nettoyer la médiathèque*, *Kodi · Images en cache* | Aucune. La ligne indique **Annulation impossible**. |
 | *JRiver · 3 listes de lecture réparées*, *Plex · 3 listes de lecture réparées* | Dans chaque liste de lecture, les morceaux retrouvent leurs anciennes positions. |
 | *Listes de lecture Plex · Road Songs*, *3 répétitions supprimées de Road Songs* | La liste de lecture redevient telle qu’elle était. Si la modification l’avait créée, elle est supprimée. |
+| *Listes de lecture · Road Songs.m3u8* | Le fichier redevient tel qu’il était. |
 | *12 approbations rétablies* | Elles sont de nouveau marquées comme utilisées. |
 
 - L’annulation est la même que dans l’outil, avec la même confirmation.
@@ -356,6 +357,10 @@ une ligne dans Activité, sous **Outils** ou **Plex**. Il en va de même chaque 
   **Annuler la modification…**.
 - Si vous avez supprimé deux fois des répétitions d’une même liste de lecture, elles reviennent une
   étape à la fois, en commençant par la plus récente.
+- **Version enregistrée par un autre programme, donc conservée** signifie qu’un lecteur a enregistré le
+  fichier de liste pendant que BeatNeat le modifiait ou modifiait ses morceaux. BeatNeat ne touche pas à
+  cette version et termine le reste. La ligne indique où se trouve la copie de l’ancienne version, si
+  BeatNeat en avait fait une. Cette ligne ne peut pas être annulée.
 - Une demande de relecture des dossiers, comme **Actualiser après écriture**, ne change rien et n’a pas
   de ligne.
 '''
@@ -406,7 +411,7 @@ est indiqué. Revenez à la première page pour actualiser la liste.
 '''
 
 [sections."recovery.recovery-attention"]
-source_sha256 = "4086f0de57f5f0447d0b2c247f374504a6ae0b6c1915a234c15560491fb6ee8d"
+source_sha256 = "2de6eb5a4ea176ad61114f7c81c1c40a2aae3bd345692e5c424ef1fa7a9cb9ac"
 approved = false
 text = '''
 ## Récupération
@@ -457,7 +462,10 @@ lignes pour voir les solutions possibles.
 
 - **Rapprocher l’inventaire** revérifie un fichier déjà enregistré sur le disque et termine
   uniquement la mise à jour de Bibliothèque et de Vérification. Aucun octet n’est écrit dans
-  les fichiers multimédias.
+  les fichiers multimédias. Une analyse fait de même pour les morceaux qu’elle lit, même si
+  vous avez retiré l’approbation entre-temps. Si un autre programme a modifié le fichier après
+  BeatNeat, l’analyse montre le fichier tel qu’il est maintenant. L’entrée est fermée et ne
+  propose pas **Annuler la modification**.
 - **Ouvrir dans Vérification** envoie tous les chemins concernés disponibles dans Vérification.
   Toute nouvelle modification d’un fichier multimédia exige toujours une nouvelle proposition
   et une nouvelle autorisation.
@@ -821,7 +829,7 @@ Démarrer. Vérifiez la bibliothèque dans cette fenêtre avant de réessayer de
 '''
 
 [sections."upgrade.going-back"]
-source_sha256 = "f0299c0bfe81a594c5f3f0f107b1781ad37d85c5de0ce4a8c41cd15109a677bd"
+source_sha256 = "c45f0a65145069a882a13a1b9934f11f0bde35023911bf781ef2099be7978614"
 approved = false
 text = '''
 ## Revenir à la version précédente
@@ -856,7 +864,9 @@ guidée, choisissez [Version précédente…](user-guide.md#update-modify-repair
 Cette commande rétablit la version précédente. Si la mise à jour a entraîné une mise à niveau
 de la base de données, elle restaure aussi la sauvegarde effectuée avant la mise à jour.
 
-Avec le **programme d’installation Windows**, au premier démarrage après la mise à jour, BeatNeat vous demande s’il doit effectuer cette sauvegarde. Il en indique l’emplacement. Le fichier `inventory-before-upgrade-….sqlite3` se trouve à côté de votre bibliothèque. La version précédente ne prend pas en charge la bibliothèque plus récente et ne peut donc pas restaurer cette sauvegarde depuis ses propres paramètres. Restaurez-la manuellement.
+Si une préférence enregistrée vient d’une version plus récente, BeatNeat vous signale qu’il l’a ignorée et la conserve pour plus tard. Les autres préférences restent en vigueur. Une valeur incorrecte pour un réglage connu empêche toujours le démarrage.
+
+Sous Windows, l’application propose une sauvegarde vérifiée avant la mise à jour, même si vous la lancez à partir du code source. Si la mise à jour échoue, le message au démarrage indique le nom de la sauvegarde. Il en indique l’emplacement. Le fichier `inventory-before-upgrade-….sqlite3` se trouve à côté de votre bibliothèque. La version précédente ne prend pas en charge la bibliothèque plus récente et ne peut donc pas restaurer cette sauvegarde depuis ses propres paramètres. Restaurez-la manuellement.
 
 1. Fermez l’application de bureau, l’icône d’état, le serveur et vos applications d’IA.
 2. **Désinstallez BeatNeat** dans Windows sous **Paramètres > Applications > Applications installées**. Votre bibliothèque et vos paramètres sont conservés. Le programme d’installation d’une version antérieure ne supprime pas tous les fichiers de la version plus récente. Sans cette étape, il pourrait ouvrir une bibliothèque qu’il ne reconnaît pas ou modifier votre sauvegarde.
@@ -1054,11 +1064,11 @@ text = '''
 
 ```mermaid
 flowchart LR
-  scan[Scan folders] --> prepare[Audit and fingerprint]
-  prepare --> identify[Identify and research]
-  identify --> review[Review and approve]
-  review --> apply[Verified Apply]
-  apply --> plex["Plex sync, optional"]
+  scan[Analyser les dossiers] --> prepare[Vérifier et calculer l’empreinte]
+  prepare --> identify[Identifier et rechercher]
+  identify --> review[Vérifier et approuver]
+  review --> apply[Appliquer avec vérification]
+  apply --> plex["Synchronisation Plex facultative"]
 ```
 
 La [configuration initiale](user-guide/the-desktop-app.md#first-run-setup) s’ouvre une fois
@@ -1120,21 +1130,21 @@ cette copie pour vous permettre d’annuler la modification.
 
 ```mermaid
 flowchart LR
-  P["Proposal<br/>Ready: waiting for your decision"]
-  A["Approved<br/>Values frozen; nothing written yet"]
-  C["Confirm by default<br/>Problems first, then changes"]
-  W["Verified write<br/>Backup, stage, verify, promote"]
-  D["Applied<br/>Listed in Activity"]
-  R["Restored<br/>Original file"]
-  U["Unresolved<br/>Current tags kept"]
-  P -->|"Approve (A)"| A
-  A -->|"Undo the decision (U)"| P
-  P -->|"Approve and apply now"| C
-  A -->|"Apply bar (Ctrl+Enter)"| C
+  P["Proposition<br/>En attente de votre décision"]
+  A["Approuvée<br/>Valeurs fixées, rien d’écrit"]
+  C["Confirmation par défaut<br/>Problèmes puis modifications"]
+  W["Écriture vérifiée<br/>Sauvegarder, préparer, vérifier et mettre en place"]
+  D["Appliquée<br/>Visible dans Activité"]
+  R["Restauration<br/>Fichier d’origine"]
+  U["Sans résolution<br/>Tags actuels conservés"]
+  P -->|"Approuver (A)"| A
+  A -->|"Annuler la décision (U)"| P
+  P -->|"Approuver et appliquer maintenant"| C
+  A -->|"Barre Appliquer (Ctrl+Enter)"| C
   C --> W
   W --> D
-  D -->|"Undo in Activity"| R
-  P -->|"Keep as is"| U
+  D -->|"Annuler dans Activité"| R
+  P -->|"Garder tel quel"| U
 ```
 
 <!-- diagram:review-states:end -->
@@ -1252,7 +1262,7 @@ le rôle de producteur de TIPL/IPLS et TPUB.
 '''
 
 [sections."review.the-review-queue"]
-source_sha256 = "7c161f21fe20072926f00bab0c15d1a1bdc8076ddf7e141e4f41afa684536c1b"
+source_sha256 = "b321c25641d372ad42e0fbb95aebef91d399f0732fe3167c790fe15aea2f9538"
 approved = false
 parts = 2
 continued_list = true
@@ -1458,7 +1468,7 @@ enregistrer la recherche dans le cache du fournisseur.
 '''
 
 [sections."review.deciding-and-applying"]
-source_sha256 = "41486d3f542db4ddfb5d20f755c0cef5577a21badbbc3df51ffd88dad7ecfb57"
+source_sha256 = "06ea45403bc14e218a57d760d32c062f986040c509ee8529b31b7f9d9a7bab5b"
 approved = false
 parts = 4
 continued_list = false
@@ -1674,7 +1684,7 @@ L’ouverture de l’application de bureau peut aussi établir une connexion au 
 '''
 
 [sections."review.fix-garbled-letters"]
-source_sha256 = "71306d3f7116281ce6b7144f0fd8bb5e7ba23213733f7c5c59d6596e5e328e2b"
+source_sha256 = "8e8862e28eaaffdd84579b28f4f0991c989d35af75d302a86eb201d4801f647f"
 approved = false
 text = '''
 ## Corriger les caractères illisibles
@@ -1700,7 +1710,7 @@ rester désactivé.
    propositions restent intacts. Si un morceau ou ses recherches ont changé, vérifiez la
    liste actualisée et confirmez de nouveau.
 4. Dans Activité, choisissez **Annuler la modification…** une seule fois pour restaurer tous les
-   originaux. BeatNeat garde une copie vérifiée de chaque morceau même avec **Historique de la base uniquement**.
+   originaux. Avec **Historique de la base uniquement**, BeatNeat conserve pour cela les anciens tags.
 
 BeatNeat vérifie le titre, l’artiste, l’album et l’artiste de l’album. L’erreur doit être
 exactement réversible et le résultat doit correspondre aux données MusicBrainz enregistrées pour ce
@@ -1721,7 +1731,7 @@ choisis à `review.letters.preview`. Pour `review.letters.execute`, fournissez l
 '''
 
 [sections."review.approve-values-your-own-values"]
-source_sha256 = "7a3ecd61abd0f06002b4725ddb7bcf6bc1418122923e851a6c3da755d1fbf462"
+source_sha256 = "4879b2ecc9b7eeecdfd72f1f52e8462b5dc4f306855a72031a7eeb8d96edab92"
 approved = false
 text = '''
 ## Approve Values (Approuver vos propres valeurs)
@@ -1741,8 +1751,7 @@ Vous pouvez utiliser les mêmes cases **Conserver** qu’avant la modification. 
 verrouillés par vos règles d’écriture le restent.
 
 Vos valeurs font l’objet d’une approbation manuelle. L’approbation n’écrit rien dans le fichier.
-La commande Appliquer utilise la sauvegarde vérifiée habituelle. Si celle-ci est conservée,
-vous pouvez annuler la modification dans Activité. Le Mode automatique peut utiliser cette
+La commande Appliquer utilise la sauvegarde vérifiée habituelle. Les deux stratégies permettent d’annuler la modification dans Activité. Le Mode automatique peut utiliser cette
 approbation sans relancer la recherche. Activité la présente sous la mention **Valeurs approuvées**,
 avec votre justification.
 
@@ -1862,13 +1871,13 @@ peut toujours recevoir sa pochette vérifiée comme indiqué plus haut.
 '''
 
 [sections."review.what-apply-writes"]
-source_sha256 = "74d908a0911fa826c4e77e50db3705ee45e3566d924dc0b9bc2a77f33f1feda6"
+source_sha256 = "dc21f914ccd71b436619b8ae4af0ab59d5a5aea71047e72140189abb9d6c673d"
 approved = false
 parts = 2
 continued_list = false
 
 [sections."review.separate-song-artists"]
-source_sha256 = "c202d83b45f2db6c405d9da031b0eb1a51e3f7621fcef103a81c718f2c0e383f"
+source_sha256 = "aaa0c82f8e5f765d14196cd5719eb361edf59e252a9d12b0946d3a2f6d2990c6"
 approved = false
 text = '''
 ## Enregistrer séparément chaque artiste du morceau
@@ -1913,7 +1922,7 @@ ne bloque jamais le mode automatique.
 
 Pour les morceaux déjà traités, la commande [Compléter](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
 nécessite une liste vide et les bons identifiants d’artistes dans le fichier. L’ajout d’une
-liste suit vos paramètres de sauvegarde. Choisissez les sauvegardes complètes pour pouvoir annuler.
+liste suit vos paramètres de sauvegarde. Les deux stratégies permettent l’annulation.
 
 Navidrome, Kodi, Music Assistant et Emby lisent cette liste. Jellyfin la lit si vous
 activez l’option *Prefer non-standard artists tag* de la bibliothèque. Plex l’ignore.
@@ -2066,7 +2075,7 @@ Rien ne change tant que vous n’appliquez pas ces propositions.
 '''
 
 [sections."review.fill-missing-conductor"]
-source_sha256 = "92f6b494c1faf84bf5bbf32e9f714902422a9ac27b05ea2d3bbb4d9c0cb2e3e6"
+source_sha256 = "4ac930a216bce8b471618f2090d1c048f3ddfe2cc8d6f04802c84b1a281087f2"
 approved = false
 text = '''
 ## Compléter le chef d’orchestre manquant
@@ -2092,8 +2101,7 @@ Cette option est désactivée au départ. Vous pouvez laisser l’option **Class
    celle que votre bibliothèque associe à cet identifiant d’artiste et enfin le nom principal
    de l’artiste. Si ce dernier utilise un autre alphabet, BeatNeat peut reprendre le nom
    en caractères latins qui figure dans les crédits.
-3. Vérifiez le type de sauvegarde avant de confirmer. Choisissez les sauvegardes complètes
-   pour pouvoir annuler la modification. Pour les morceaux déjà traités, utilisez
+3. Vérifiez le type de sauvegarde avant de confirmer. Les deux stratégies permettent l’annulation. Pour les morceaux déjà traités, utilisez
    [Compléter dans la bibliothèque](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists).
 
 BeatNeat remplit le champ Chef d’orchestre uniquement s’il est vide. Si un autre champ
@@ -2255,7 +2263,7 @@ uniquement consultables.
 '''
 
 [sections."review.embedding-artwork"]
-source_sha256 = "39577ec2cd249f1395a300c45f95d1cf1b97a077a5ec49136ad8c6081da63850"
+source_sha256 = "1ee8cbdad44b6c502fae2ecee748efd128520a0671d3ad7b0b50eedfe1133c99"
 approved = false
 text = '''
 ## Intégrer une pochette
@@ -2266,7 +2274,7 @@ La commande **Intégrer la pochette choisie** récupère et valide l’image ori
 Vous n’avez pas besoin d’afficher d’abord l’aperçu.
 
 - BeatNeat demande confirmation avant d’écrire si le réglage **Confirm before replacing embedded artwork (Confirmer avant de remplacer une pochette intégrée)** est activé. Il est désactivé par défaut. Si BeatNeat crée aussi des fichiers image distincts, il demande toujours confirmation.
-- BeatNeat vérifie une sauvegarde et une copie de travail avant de remplacer le fichier. Avec le réglage par défaut **Sauvegarde complète du fichier · Recommandé**, vous pouvez annuler la modification dans Activité même après un redémarrage. Avec **Historique de la base uniquement (les modifications du fichier ne peuvent plus être annulées après validation)**, BeatNeat ne conserve généralement pas la sauvegarde si vous changez uniquement la pochette. Vous ne pouvez alors pas annuler cette modification. Si l’écriture comprend des fichiers image distincts, BeatNeat conserve la sauvegarde. Modifier le réglage par la suite ne change pas le choix confirmé.
+- BeatNeat vérifie une sauvegarde et une copie de travail avant de remplacer le fichier. Avec le réglage par défaut **Sauvegarde complète du fichier · Recommandé**, vous pouvez annuler la modification dans Activité même après un redémarrage. Avec **Historique de la base uniquement**, BeatNeat conserve l’ancienne pochette avant de libérer la sauvegarde afin que vous puissiez annuler le changement. Si l’écriture comprend des fichiers image distincts, BeatNeat conserve la sauvegarde. Modifier le réglage par la suite ne change pas le choix confirmé.
 - L’examen de la source se déroule en arrière-plan. La fenêtre reste donc disponible même si
   la lecture de fichiers locaux ou sur un partage SMB est lente.
 - Quand aucune opération n’est en cours, le bouton reste disponible pour une vérification préalable sans risque. Si l’opération
@@ -2307,12 +2315,18 @@ Vous n’avez pas besoin d’afficher d’abord l’aperçu.
 '''
 
 [sections."review.write-a-cover"]
-source_sha256 = "31c2e359b832eb0d60de70baec56eff46dbd87bb34b18a3d5a74c6876c7b7f99"
+source_sha256 = "c3f300c0567889f88a4703c5e42d1be0905a3bd8026614a875d0fd2e0b0fee02"
 approved = false
 text = '''
 ## Écrire une pochette
 
 Sélectionnez des morceaux dans Bibliothèque, puis ouvrez **Écrire une pochette** avec **Ctrl+K**, depuis le menu ou par un clic droit. Les trois méthodes reprennent la même sélection. Vous pouvez aussi commencer dans Vérification ou Albums. Sans sélection, utilisez **Choisir dans Bibliothèque**, **Parcourir** ou déposez des morceaux dans la liste. **Contrôler** lit les pochettes avant actuelles et reprend celle que vous avez choisie dans Vérification. Pour un seul morceau, **Morceaux** au-dessus du contrôle propose **Ce morceau seulement** et **Tout l’album de ce morceau**.
+
+Dans **Paramètres > Pochettes et images > Écrire une pochette**, sous **Qui choisit la pochette**, **Premier choix du classement** conserve les suggestions habituelles. **Manuel** attend votre choix ou reprend l’image déjà enregistrée. Avec **Automatique si très fiable**, le mode automatique peut choisir le recto vérifié de l’édition originale. En cas de doute, choisissez l’image dans Vérification. Avec ces deux dernières options, vous choisissez aussi l’image pour les pochettes mixtes et dans Écrire une pochette.
+
+Dans **Avancé**, sous **Motif de remplacement**, **Correspondance plus fiable** remplace un choix automatique moins sûr du même enregistrement par la pochette originale vérifiée. **Meilleure qualité** exige la même image vérifiée dans une résolution supérieure. Une image plus grande d’un autre album ne suffit pas. Votre choix épinglé et la règle des pochettes restent en vigueur. Sous **Sauvegarde et récupération > Écritures**, un lien mène aux choix **Ne jamais modifier** et **Compléter uniquement si vide**. L’activité indique le motif et les détails de l’image.
+
+Dans **Paramètres > Pochettes et images > Écrire une pochette > Morceaux pour une pochette**, choisissez **Toujours demander** pour garder la question habituelle dans Vérification et commencer ici avec un morceau. **Morceaux sélectionnés** limite le changement dans Vérification à votre sélection. Si vous partez d’un seul morceau, **Album vérifié** propose de contrôler les autres morceaux de l’album. Cochez chaque morceau à ajouter. Vérification demande toujours votre accord avant de partager la pochette. Depuis Bibliothèque, l’outil reprend votre sélection exacte. Relancez le contrôle si vous modifiez la liste. Changer la portée enregistrée exige aussi un nouvel aperçu.
 
 Si un fichier a changé depuis la dernière analyse, analysez-le à nouveau avant de prévisualiser la pochette. BeatNeat conserve les mesures audio si seuls les tags ou les images ont changé et qu’il peut le vérifier. Si l’enregistrement a changé, vérifiez à nouveau la proposition. Votre approbation et votre choix de conserver le nom du fichier restent liés à l’ancien enregistrement.
 
@@ -2346,8 +2360,7 @@ restent telles quelles : choisissez **Synchroniser avec Plex** pour ces morceau
 et une annulation, seuls les morceaux modifiés sont relus.
 
 **Sauvegarde complète du fichier · Recommandé** conserve les originaux vérifiés.
-**Historique de la base uniquement (les modifications du fichier ne peuvent plus être annulées après validation)** ne permet pas d’annuler une écriture ordinaire de pochette. Les morceaux sont donc
-décochés au départ : cochez chacun de ceux que vous voulez écrire. Une écriture qui retire une dernière trame MP3 incomplète, ou
+**Historique de la base uniquement** conserve l’ancienne pochette pour l’annulation. Une écriture qui retire une dernière trame MP3 incomplète ou
 qui ajoute une image d’album liée, conserve toujours la sauvegarde nécessaire à l’annulation. Les mêmes règles s’appliquent dans
 **Images des dossiers**.
 
@@ -2476,7 +2489,7 @@ tels que ’ ou ⁄ comptent chacun pour trois octets.
 '''
 
 [sections."review.tag-history-and-writes-that-would-lose-data"]
-source_sha256 = "0bb09d889d1db63a87cab7678eb90213284a87e57591d096910567e5a8282c1d"
+source_sha256 = "e8fbad42614dd146688802c39507e8d9b247b745e6063290411fc895357af009"
 approved = false
 text = '''
 ## Historique des tags et écritures qui entraîneraient une perte de données
@@ -2496,7 +2509,7 @@ text = '''
   pour octet dans la bibliothèque ou tags enregistrés) révèle des crédits d’ingénieur du son ou
   de mixage omis, des producteurs regroupés, des labels perdus ou des valeurs réunies par « / ».
   Les commandes `library.credits.repair.preview` et `.execute` permettent de les rétablir à
-  l’identique, avec vérification et possibilité d’annulation si les sauvegardes sont conservées.
+  l’identique, avec vérification et possibilité d’annulation quelle que soit la stratégie de sauvegarde.
 - Outre les crédits, les outils **Crédits** et **Commentaires copiés** peuvent rétablir d’autres
   valeurs selon les réglages suivants.
   - **Restaurer les genres joints** et **Restaurer les commentaires ID3v1**
@@ -2507,7 +2520,7 @@ text = '''
 '''
 
 [sections."review.credits-and-comment-frames-that-earlier-writes-changed"]
-source_sha256 = "30943ebfe3865e81f962bb5593704ddc37f0e1f750c9faf11b1d0db1df100660"
+source_sha256 = "768cc6f04dc2cbf6e84d32fc792b30bb7ba0db7aca7cada06091acd4ca1e4048"
 approved = false
 text = '''
 ## Crédits et trames de commentaire modifiés par des écritures antérieures
@@ -2524,9 +2537,7 @@ Tous deux utilisent [la nouvelle page d’outil](tools.md#the-new-tool-page) et 
    contrôle se contente de lire. **Mettre en pause** garde la position et **Reprendre** continue au
    fichier suivant. Dans un autre dossier, ou si des fichiers ont été ajoutés ou retirés, le contrôle
    repart du début.
-3. **Examiner.** Les fichiers à réparer sont cochés, sauf si votre réglage de sauvegarde ne
-   permet aucune annulation. Dans ce cas, vous les cochez vous-même. Sélectionnez un fichier pour voir
-   chaque valeur avant et après, et pourquoi.
+3. **Examiner.** Vérifiez les fichiers cochés. Sélectionnez un fichier pour voir chaque valeur avant et après, ainsi que la raison du changement.
 4. **Réparer 9 fichiers…** contrôle tous les fichiers cochés par lots de 256 au maximum, montre toutes
    les modifications et demande une seule confirmation. Tous les autres tags, l’audio, le nom et le
    dossier restent tels quels. Un fichier impossible à écrire sans risque, ou qui changerait
@@ -2550,9 +2561,7 @@ Le titre n’indique que tout va bien que si tous les fichiers ont été lus et 
 Un fichier que vous avez supprimé ou déplacé vous-même n’entre dans aucun de ces cas. Après l’analyse
 suivante, une petite ligne indique **3 fichiers ne sont plus présents** et vous n’avez rien à faire.
 
-**L’annulation nécessite les sauvegardes.** Si **Stratégie de sauvegarde** est réglée sur *Historique de la base uniquement (les modifications du fichier ne peuvent plus être annulées après validation)*, il n’y en a pas.
-Le contrôle et la confirmation le signalent tous deux, et la confirmation comporte une case à cocher
-avant toute écriture.
+**Annuler la modification** restaure les anciens tags avec les deux stratégies de sauvegarde.
 '''
 
 [sections."review.credits"]
@@ -2614,7 +2623,7 @@ Le terminal, l’API HTTP et MCP proposent les mêmes opérations : `library.cr
 '''
 
 [sections."review.musicbrainz-release-ids-in-written-files"]
-source_sha256 = "7923e7158d2c76b7f7300fa989e749e86382512f201165c6f823744904830d82"
+source_sha256 = "2c29a9031abcbc96db8854b47213f2df8f6557a28f8dc87ee8b0884963d7e470"
 approved = false
 text = '''
 ## Identifiants de parution MusicBrainz dans les fichiers écrits
@@ -2669,14 +2678,13 @@ Depuis Bibliothèque, **Chercher dans** contient déjà le dossier du morceau s�
    à la fois. Un fichier en échec est exclu et les autres sont écrits.
 4. Le résultat compte les albums en double que Plex peut maintenant fusionner. **Ouvrir Albums en double** y mène
    (voir [Plex](plex.md)).
-5. **Annuler la modification…** restaure les fichiers réparés à partir de leurs sauvegardes (avec la stratégie
-   *Sauvegarde complète du fichier · Recommandé*).
+5. **Annuler la modification…** restaure les fichiers réparés avec les deux stratégies de sauvegarde.
 
 Voir aussi [Fonctionnement de BeatNeat](../business-logic.md) et [Automatisation](../automation.md).
 '''
 
 [sections."review.damaged-sources-manual-review"]
-source_sha256 = "2ea1e2ab7694ee77619c0064ac6d0218dc194599307bdc534f56f1e8d162b48f"
+source_sha256 = "7b30330101f798aa5d0b69f7da7a92cf7532c568081b39aaf1a8409a3478f661"
 approved = false
 text = '''
 ## Sources endommagées (examen manuel)
@@ -2685,8 +2693,7 @@ BeatNeat signale un fichier comme **Endommagé (examen manuel)** lorsque la vér
 audio détecte un dommage dans le fichier lui-même. Si seule la dernière trame MP3 est
 incomplète ou si seule la durée indiquée dans l’en-tête MP3 est erronée, le fichier est
 classé **Réparable sans perte**. Pour la dernière trame, choisissez **Réparer les trames tronquées…**.
-Vous pouvez annuler cette réparation quelle que soit la stratégie de sauvegarde, car
-BeatNeat conserve les quelques octets retirés.
+Vous pouvez annuler cette réparation quelle que soit la stratégie de sauvegarde, car BeatNeat conserve l’original entier.
 
 La vérification peut aussi s’arrêter si un lecteur est indisponible, si le fichier a changé
 ou si le chemin passe par un lien ou ne désigne pas un fichier ordinaire. Cela ne suffit
@@ -2894,110 +2901,96 @@ est activé.
 '''
 
 [sections."review.format-conversion"]
-source_sha256 = "1e29411e868dcfb5a78a69b44cca6639fe9d273b2ccf1ecd422c95bab336a120"
+source_sha256 = "cd5ee68933b5069c2e88a24688068ffbfd406dc5db0746e415aa870c0fc5e8b8"
 approved = false
 text = '''
 ## Conversion de format
 
-Ouvrez **Conversion de format** depuis Outils ou depuis la Bibliothèque.
+**Conversion de format** ouvre l’[Atelier du son](tools.md#sound-workshop) avec l’étape **Enregistrer en**
+déjà choisie, pour les morceaux sélectionnés dans la bibliothèque. Choisissez **Outils > Fichiers audio >
+Conversion de format**, ou **Conversion de format…** dans la Bibliothèque.
 
-La page résume l’opération en une phrase, par exemple « Convertir 12 fichiers WAV et SHN de toute la
-bibliothèque en FLAC, niveau 8, à côté des originaux. » Cette phrase suit chacun de vos choix. La liste précédente est masquée pendant la création du plan. Annuler la réaffiche. Après la conversion, les choix se replient. La liste reste ouverte et la comparaison des tailles ne porte que sur les morceaux terminés. **Modifier les choix** rouvre les réglages. **Planifier** se trouve dans la barre du bas.
-
-**Partir de** propose des recettes prêtes à l’emploi. Vous pouvez aussi tout choisir vous-même :
-
-| Recette | Effet |
-|---|---|
-| **WAV et SHN en FLAC** | Chaque fichier WAV ou SHN devient un fichier FLAC avec les mêmes échantillons. Les paramètres déterminent si les originaux restent en place. |
-| **Sans perte en ALAC pour Apple** | Les fichiers sans perte deviennent des fichiers ALAC (`.m4a`), lisibles sur les appareils Apple. |
-| **Copies MP3 V0 pour un baladeur** | Les fichiers sans perte deviennent de petites copies MP3 dans un dossier de votre choix. La bibliothèque reste telle quelle. |
-| **Ma propre recette** | Ce qu’indiquent les cartes. Un choix qui ne correspond plus à une recette prête à l’emploi mène ici. |
-
-1. **Quoi.** Choisissez toute la bibliothèque, les morceaux que vous y avez sélectionnés (10 000 au
-   maximum), un album ou un dossier. La page compte les fichiers de chaque type et vous activez ou
-   désactivez chaque type. Pour la bibliothèque, elle reprend les chiffres de la dernière analyse et
-   indique combien de fichiers cette analyse n’a pas pu atteindre.
-2. **Format.** Choisissez FLAC, ALAC, WAV, AIFF, MP3, AAC, Opus ou Ogg Vorbis, ainsi que la qualité. Sous **Plus d’options**, vous pouvez limiter la fréquence d’échantillonnage et la profondeur. Opus choisit la fréquence compatible immédiatement supérieure si nécessaire pour préserver les aigus, ou une fréquence compatible sous votre limite. Les lecteurs décodent Opus à 48 kHz. Une profondeur réduite utilise un léger bruit de quantification (dither). BeatNeat vérifie la position des enceintes et compare chaque nouveau fichier à son morceau, même pour une seconde ou un son constant. Les morceaux ayant déjà le format et la qualité choisis sont comptés puis écartés. **Convertir aussi ces morceaux** les inclut si vous créez des copies ailleurs ou remplacez les originaux. Reconvertir un morceau avec perte peut réduire sa qualité. Une copie à côté de l’original doit avoir un nom différent. La qualité par défaut conserve l’encodage existant. Un autre niveau de compression FLAC change la taille sans modifier le son. Pour recompresser, choisissez **Convertir aussi ces morceaux**. Certains fichiers n’indiquent pas le réglage de qualité initial. Vérifiez la liste avant de confirmer un débit précis ou un préréglage.
-3. **Où.** Choisissez ce que devient l’original :
-   - **À côté de l’original** : le nouveau fichier va dans le même dossier. L’original reste en place.
-   - **Mêmes dossiers sous un autre dossier** : BeatNeat y recrée les dossiers des originaux.
-   - **Remplacer l’original** : l’original va dans le dossier de récupération, à l’octet près, même si
-     le nouveau fichier porte la même extension.
-   - **Copies hors de la bibliothèque** : pour un baladeur ou une carte, par artiste et par album si
+1. **Quels morceaux.** Choisissez les morceaux sélectionnés dans la bibliothèque (10 000 au maximum), un
+   album, un dossier ou toute la bibliothèque. La page compte les morceaux de chaque type de fichier.
+   Cliquez sur un type, par exemple **WAV**, pour l’exclure ou le reprendre.
+2. **Enregistrer en.** Choisissez FLAC, ALAC, WAV, AIFF, MP3, AAC, Opus ou Ogg Vorbis, ainsi que la
+   qualité. Vous pouvez limiter la fréquence d’échantillonnage et la profondeur de bits.
+3. **Destination du résultat.** Choisissez ce que devient l’original :
+   - **À côté des originaux** : le nouveau fichier va dans le même dossier. L’original reste en place.
+   - **Dans un autre dossier** : BeatNeat y recrée les dossiers des originaux.
+   - **À la place des originaux** : l’original va dans le dossier de récupération, à l’octet près.
+   - **Exporté, hors de la bibliothèque** : pour un baladeur ou une carte, par artiste et par album si
      vous le souhaitez.
-4. **Planifier** lit les fichiers et énumère tous les nouveaux. Rien n’est converti. Sélectionnez un
-   fichier pour voir son contrôle, ses tags et ce qui est copié avec lui. Vous pouvez annuler une
-   planification. Si vous modifiez la recette, planifiez à nouveau.
-   - Le plan vérifie les autorisations du dossier et le son. Pour un morceau endommagé, ouvrez **Réparer les fichiers**. **Nouveau fichier** affiche le chemin dans le dossier choisi. Survolez-le pour voir le chemin complet.
-   - **Ce que vous obtenez** indique pour chaque fichier ce que devient le son. L’avertissement sur la reconversion de fichiers avec perte concerne uniquement les fichiers du plan. Voir le tableau ci-dessous.
-   - Le crédit du tag Artiste est copié. La liste signale les nouveaux fichiers qui omettront la liste
-     séparée des artistes (`ARTISTS`), qu’elle ait été enregistrée par BeatNeat ou par un autre éditeur
-     de tags.
-5. **Convertir N fichiers…** énumère ces fichiers, indique si les originaux restent en place ou vont dans
-   le dossier de récupération et demande confirmation. La page et la barre d’activité affichent la
-   progression et une estimation du temps restant.
-   - Le total final inclut toutes les conversions vérifiées, même si un fichier se termine entre deux mises à jour de la progression. Si vous gardez les originaux, le résultat indique l’espace supplémentaire occupé par les nouvelles copies.
-   - « Mettre en pause » et « Annuler… » attendent la fin des conversions en cours. « Reprendre »
-     continue avec les autres fichiers.
-   - La confirmation cite aussi les fichiers cue et de somme de contrôle qui continueront de désigner un
-     fichier que vous remplacez. BeatNeat ne les modifie pas.
-   - **Annuler N conversions…** les annule toutes, en commençant par la plus récente.
-     **Annuler celle-ci…**, à côté d’un fichier, ou **Annuler pour ce fichier…**, dans Activité, n’en
-     annule qu’une. L’annulation retire les dossiers vides créés par la conversion si BeatNeat peut encore les identifier. Activité regroupe les relectures réussies avec la modification.
+4. **Contrôler** lit les morceaux et énumère tous les nouveaux fichiers. Rien n’est écrit. Cochez les
+   morceaux voulus. Pour faire d’abord un essai, cochez-en quelques-uns, enregistrez-les et écoutez-les.
+   Les autres restent dans la liste.
+5. **Enregistrer N nouveaux fichiers…** ou **Remplacer N morceaux…** les énumère et demande confirmation.
+   « Mettre en pause » et « Annuler » attendent la fin des morceaux en cours d’écriture.
+   **Annuler la modification…** revient en arrière.
 
-Quand la conversion remplace un fichier sur place, l’annulation rétablit le son d’origine et ses contrôles. Votre dernier choix dans Vérification reste associé au morceau. Vous pouvez encore retirer une approbation non appliquée. Si BeatNeat ne peut pas lire une nouvelle empreinte, vous pouvez réessayer ce contrôle séparément.
-
-Si vous interrompez l’annulation, la page indique combien de fichiers ont déjà été restaurés et ce qui reste. Une conversion interrompue avant la fin apparaît comme **Non converti**.
-
-| Ce que vous obtenez | Cas |
+| Ce qui était habituel auparavant | Comment faire maintenant |
 |---|---|
-| **Mêmes échantillons** | D’un format sans perte vers un autre format sans perte. L’audio reste identique au bit près. |
-| **Même son, fichier plus gros** | D’un format avec perte vers un format sans perte, par exemple de MP3 en FLAC. Les crêtes d’un morceau fort peuvent dépasser la capacité du fichier sans perte. BeatNeat baisse alors le niveau du nouveau fichier du strict nécessaire, par exemple de 0,8 dB. Le plan le signale. Des tags de niveau permettent aux lecteurs de garder le volume initial. |
-| **Réduit définitivement à 16 bits, 44,1 kHz** | Vous avez limité la profondeur ou la fréquence au-dessous de celle de l’original. |
-| **Perte de qualité définitive** | D’un format sans perte vers un format avec perte, par exemple MP3. |
-| **Nouvelle perte de qualité définitive** | D’un format avec perte vers un autre format avec perte. |
+| WAV et SHN en FLAC | **Autre format**, ne laisser actifs que **WAV** et **SHN**, **FLAC**. |
+| Fichiers sans perte en ALAC pour Apple | **Autre format**, laisser actifs les types sans perte, **ALAC**. |
+| Petites copies MP3 pour un baladeur | **Copies pour le téléphone**, ou **Enregistrer en** MP3 et **Exporté, hors de la bibliothèque**. |
 
-Avec **Remplacer l’original**, la ligne et la confirmation précisent aussi que l’original, de meilleure
-qualité, quitte son dossier. Sa copie dans le dossier de récupération garde toute la qualité.
+Enregistrez les étapes que vous utilisez souvent sous forme de [recette](tools.md#save-your-steps-as-a-recipe).
+
+Pour Opus, BeatNeat choisit une fréquence prise en charge qui respecte votre limite. Les lecteurs décodent Opus à 48 kHz. Une réduction du nombre de bits s’accompagne d’un léger bruit appelé dithering. BeatNeat vérifie la position des enceintes et vous prévient si une empreinte nécessaire est illisible. L’aperçu indique aussi si la liste séparée des artistes ne peut pas être copiée.
+
+| Indication | Cas |
+|---|---|
+| **Son inchangé** | Un format sans perte, sans limite : la musique reste exactement la même. |
+| **Son modifié** | Un format avec perte comme le MP3, ou une limite de fréquence d’échantillonnage ou de profondeur de bits. |
+
+Si la copie sans perte d’un morceau compressé avec perte risque de saturer, BeatNeat s’arrête. Gardez l’original ou baissez d’abord le volume. Si vous remplacez le morceau, l’original conserve toute sa qualité dans le dossier de récupération.
 
 BeatNeat compare la synchronisation et le son de chaque enceinte à l’original, y compris les courtes interruptions. Un débit très faible peut masquer de petits changements. Un fichier sans perte issu d’un fichier avec perte ne peut pas rétablir les détails écartés au premier encodage. BeatNeat mémorise la source. [Doublons](duplicates.md#files-made-from-a-lossy-file) classe le nouveau fichier comme sa source et non comme une copie sans perte.
 
-**Si une conversion s’arrête en cours de route** après une erreur, un plantage ou une panne de courant, la
-page indique ce qu’est devenu chaque fichier. Vous pouvez annuler aussitôt les conversions effectuées.
+**Si l’opération s’arrête en cours de route** après une erreur, un plantage ou une panne de courant, rien
+n’est perdu :
 
-- Après une erreur, **Planifier les N autres fichiers** contrôle à nouveau le reste.
-- Si BeatNeat s’est arrêté, rouvrez Conversion de format. La page indique **Une conversion précédente
-  n’est pas terminée.** **L’afficher** énumère ses fichiers. **Reprendre** convertit ceux qui restent.
-  Aucun fichier n’est converti deux fois.
-- Si **Reprendre** n’est pas encore possible, la page en donne la raison : un lecteur manque toujours ou
-  un autre dossier de récupération est défini. Remédiez-y et choisissez à nouveau **Reprendre**. Vous
-  pouvez aussi choisir **Annuler…**, puis **Planifier les N autres fichiers**. BeatNeat planifie à nouveau
-  leur conversion avec le même format et le même dossier.
-- Le démarrage suivant termine la conversion du fichier en cours ou remet son original en place.
+- Le démarrage suivant de BeatNeat termine le morceau en cours d’écriture ou remet son original en place.
+- **Accueil** propose **Reprendre** pour ce qui reste, même pour une conversion commencée par une version
+  antérieure. Aucun morceau n’est écrit deux fois.
+- Si **Reprendre** n’est pas encore possible, la raison est indiquée : un lecteur manque toujours ou un
+  autre dossier de récupération est défini.
 
-**Essayez d’abord une grande conversion.** Si plus de 1 000 fichiers sont convertis à côté ou à la place
-des originaux, la page peut commencer par les 50 premiers. Écoutez-en quelques-uns, puis choisissez
-**Planifier les N autres fichiers**. Ceux-ci ont leur propre liste et leur propre confirmation, avec ceux
-des 50 premiers qui n’ont pas été convertis. Dans les paramètres, **Write a pilot first (Effectuer d’abord un essai)**
-en fait le choix habituel. Un album est toujours converti en entier.
+Les conversions nécessitent un dossier de récupération dans **Paramètres > Sauvegarde et récupération**.
+BeatNeat décode intégralement chaque fichier de sortie avant de le mettre en place. Pour une copie
+sans perte, il vérifie que les données PCM sont identiques à celles de la source ou de la référence
+à laquelle les limites ont été appliquées. Pour un format avec perte, il vérifie la durée de l’audio
+décodé, compare le son à celui du morceau du début à la fin et contrôle l’empreinte acoustique du morceau
+entier. BeatNeat [compare aussi son niveau à celui du morceau](../data-safety/audio-repairs-and-conversions.md#how-a-new-file-is-checked-against-its-song) pour chaque demi-seconde. Il signale les fichiers FLAC ou WavPack dont la somme de contrôle interne est incorrecte et ne les convertit pas. Lors d’une exportation par artiste et album,
+les tags disponibles du morceau déterminent les noms des dossiers. Une destination existante
+reste intacte. BeatNeat ignore les fichiers WavPack hybrides et les fichiers WavPack accompagnés
+d’un fichier de correction `.wvc`. La copie de récupération d’une conversion contient un seul
+fichier audio.
 
-Les conversions nécessitent un dossier de récupération dans **Paramètres > Sauvegarde et récupération**. BeatNeat décode intégralement chaque fichier de sortie avant de le mettre en place. Pour une copie sans perte, il vérifie que les données PCM sont identiques à celles de la source ou de la référence à laquelle les limites ont été appliquées. Pour un format avec perte, il vérifie la durée de l’audio décodé et l’empreinte acoustique du morceau entier. BeatNeat [compare aussi son niveau à celui du morceau](../data-safety/audio-repairs-and-conversions.md#how-a-new-file-is-checked-against-its-song) pour chaque demi-seconde. Il signale les fichiers FLAC ou WavPack dont la somme de contrôle interne est incorrecte et ne les convertit pas. Lors d’une exportation par artiste et album, les tags disponibles du morceau déterminent les noms des dossiers. Une destination existante reste intacte. BeatNeat ignore les fichiers WavPack hybrides et les fichiers WavPack accompagnés d’un fichier de correction `.wvc`. La copie de récupération d’une conversion contient un seul fichier audio.
+Les tags, les paroles, les chapitres et le recto de la pochette sont transférés vers chaque format qui
+peut les contenir. Cela comprend les noms de tri, le BPM, la tonalité, l’ambiance, l’ISRC, le parolier,
+l’auteur du remix, le regroupement, le copyright et la date d’origine. La liste nomme chaque tag absent
+du nouveau format. WAV et AIFF ne peuvent pas contenir de chapitres. Dans un fichier M4A, le nom d’un
+chapitre peut occuper 255 octets et les liens sont omis.
 
-Les tags qui ont un équivalent dans le format de sortie, les paroles et le recto de la pochette
-sont transférés. Une taille maximale pour la pochette, sous **Plus d’options**, ne modifie que l’image
-intégrée. Si la conversion change de dossier, la liste indique aussi les fichiers de paroles
-`.lrc` et les images communes à l’album qui seront copiés. L’annulation place le fichier converti
-et les copies qui l’accompagnent dans le dossier de récupération. Elle rétablit l’original si le
-remplacement l’avait retiré de son emplacement. Si des chemins ou des fichiers ont changé,
-planifiez à nouveau.
+La taille maximale de la pochette, dans **Paramètres**, ne modifie que l’image du nouveau fichier. Si les
+nouveaux fichiers vont dans un autre dossier, les paroles `.lrc` et les images communes à l’album sont
+copiées avec eux. L’annulation retire le nouveau fichier et ces copies. Elle rétablit l’original s’il
+avait été remplacé. Si des chemins ou des fichiers ont changé, recontrôlez.
 
-Si **Remplacer l’original** change le chemin d’un morceau, la fenêtre de confirmation affiche les entrées M3U et M3U8 exactes qui pointeront vers le fichier converti. Cette mise à jour suit le réglage **Update playlist files when BeatNeat moves or removes files (Mettre à jour les listes de lecture quand BeatNeat déplace ou retire des fichiers)**.
-
-Après l’annulation, toutes les entrées du fichier converti renvoient à l’original, même celles que vous avez ajoutées. Avant de mettre à jour une liste modifiée, BeatNeat en conserve une copie que vous pouvez restaurer depuis Activité. Si une liste de lecture ne peut pas être mise à jour, ouvrez **Compléments** pour en connaître le chemin et la raison, puis choisissez **Leave these playlists unchanged (Laisser ces listes de lecture inchangées)** pour confirmer le reste. Le mode automatique laisse en attente les fichiers WAV et SHN dont les listes de lecture demandent votre attention, jusqu’à ce que vous examiniez leurs entrées dans Conversion de format.
+Si **À la place des originaux** change le chemin d’un morceau, la fenêtre de confirmation affiche les
+entrées M3U et M3U8 exactes qui pointeront vers le fichier converti. Cette mise à jour suit le
+réglage **Update playlist files when BeatNeat moves or removes files (Mettre à jour les listes de lecture quand BeatNeat déplace ou retire des fichiers)**
+dans Paramètres. L’annulation rétablit les listes de lecture à l’octet près. Si la conversion de plusieurs
+morceaux a modifié la même liste de lecture, annulez les conversions dans l’ordre inverse. Une liste
+enregistrée depuis par autre chose reste telle quelle et BeatNeat indique son nom. Une liste de lecture
+qui ne peut pas être mise à jour est nommée avec la raison et reste telle quelle.
+Le mode automatique laisse en attente les fichiers WAV et SHN dont les listes de lecture demandent votre
+attention, jusqu’à ce que vous examiniez leurs entrées dans Conversion de format.
 '''
 
 [sections."review.make-flac-copies-of-two-wav-tracks"]
-source_sha256 = "8fdd90e6baac8a139a8686fe1fb39db6df31690359f961eb0ce518d98e4f0010"
+source_sha256 = "998f047c9d857f0ee9992f906a3efec8d735fa3082977213ae7eb906189ed4d4"
 approved = false
 text = '''
 ### Créer des copies FLAC de deux morceaux WAV
@@ -3005,29 +2998,24 @@ text = '''
 Avant de commencer, définissez un dossier de récupération dans **Paramètres > Sauvegarde et récupération**.
 
 1. Dans la **Bibliothèque**, sélectionnez les deux fichiers WAV et choisissez **Conversion de format…**.
-   La phrase doit indiquer « Convertir 2 fichiers de votre sélection dans Bibliothèque en FLAC ».
-2. Gardez **FLAC**, choisissez **À côté de l’original**, puis **Planifier**.
-3. Vérifiez que le nom de chaque nouveau fichier se termine par `.flac`. **Ce que vous
-   obtenez** doit indiquer **Mêmes échantillons**, et **Contrôle final** que chaque échantillon est
-   comparé.
-4. Choisissez **Convertir 2 fichiers…** et confirmez. Les nouveaux fichiers FLAC se trouvent à côté des
-   fichiers WAV. Pour revenir sur l’une des conversions, sélectionnez le fichier et choisissez
-   **Annuler celle-ci…**.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/format-conversion-preview-midnight.png">
-  <img src="../images/format-conversion-preview-daylight.png" alt="Conversion de format : la recette WAV et SHN en FLAC sous forme de phrase, ses trois cartes et la liste des deux nouveaux fichiers FLAC." width="900">
-</picture>
+   La page doit indiquer « 2 morceaux choisis ».
+2. Gardez **FLAC** et **À côté des originaux**, puis **Contrôler**.
+3. Regardez la liste : le nom de chaque nouveau fichier se termine par `.flac` et son indication est
+   **Son inchangé**.
+4. Choisissez **Enregistrer 2 nouveaux fichiers…** et confirmez. Les nouveaux fichiers FLAC se trouvent à
+   côté des fichiers WAV. Pour revenir en arrière, choisissez **Annuler la modification…**.
 '''
 
 [sections."review.convert-wav-and-shn-files-to-flac"]
-source_sha256 = "a418d923ef912454039f02ace3c44549026ea371e7e5d506c284b4dd1919c674"
+source_sha256 = "e51d11a3021af29c8fb93fb1133f9d5bca916a2572a211b4c7adf06c2a0c87ae"
 approved = false
 text = '''
 ### Convertir des fichiers WAV et SHN en FLAC
 
-À côté de **Partir de**, choisissez **WAV et SHN en FLAC**. Les paramètres déterminent si cette recette
-est proposée, si les originaux vont dans le dossier de récupération et le niveau de compression FLAC.
+Ouvrez **Conversion de format**, choisissez toute la bibliothèque et ne laissez actifs que **WAV** et
+**SHN**. Pour ces deux types, BeatNeat parcourt aussi les dossiers de la bibliothèque, car une analyse
+ancienne ne les répertorie peut-être pas. Choisissez **FLAC**, puis **À la place des originaux** si les
+originaux doivent aller dans le dossier de récupération.
 
 Si vous conservez le réglage par défaut de **WAV files in Full Auto and processing (Fichiers WAV en mode automatique et lors du traitement)**,
 **Convert to FLAC first (Convertir d’abord en FLAC)**, le mode automatique convertit
@@ -3036,7 +3024,7 @@ attente de conversion. Avec **Tag in place (Écrire les tags sur place)**, les d
 peuvent traiter directement les fichiers WAV. La Bibliothèque sait lire les fichiers WAV en PCM entier et leurs tags intégrés.
 Pour créer un nouveau fichier WAV, utilisez Conversion de format.
 
-Avant de convertir, examinez chaque fichier de la liste. Elle indique les tags et le recto de la pochette
+Avant d’enregistrer, examinez chaque morceau de la liste. Elle indique les tags et le recto de la pochette
 que BeatNeat peut copier, ainsi que les données qui restent dans l’original. Par exemple, si un WAV
 contient deux titres, le titre ID3 est prioritaire et la liste affiche les deux valeurs. Un
 commentaire INFO remplit un champ de commentaire vide. Une date telle que « 70s » reste dans
@@ -3047,17 +3035,17 @@ figure dans la liste des autres fichiers associés. Il reste en place et BeatNea
 deviner à quel morceau il appartient. Après un remplacement, laissez Navidrome lire le nouveau
 chemin avant de modifier les tags.
 
-**Mettre en pause et reprendre.** Cette recette fonctionne comme toute conversion de format.
+**Mettre en pause et reprendre** fonctionne comme pour tout autre format :
 
-- **Mettre en pause** interrompt le traitement dès que les conversions en cours sont terminées.
-  BeatNeat conserve la conversion en pause même si vous fermez l’application. La page Accueil et la
+- **Mettre en pause** interrompt le traitement dès que les morceaux en cours d’écriture sont terminés.
+  BeatNeat conserve la tâche en pause même si vous fermez l’application. La page Accueil et la
   barre d’activité proposent alors **Reprendre**.
-- **Reprendre** ne convertit que les fichiers restants. Un fichier dont vous avez annulé la conversion
+- **Reprendre** n’écrit que les fichiers restants. Un fichier que vous avez annulé
   entre-temps reste tel quel. Les listes de lecture rétablies par cette annulation ne gênent pas la
   suite. Une liste que vous avez modifiée vous-même est laissée intacte, avec les morceaux qu’elle
   désigne.
-- **Annuler…** demande d’abord confirmation. Les fichiers déjà convertis le restent et vous
-  pouvez annuler chaque conversion séparément.
+- **Annuler…** demande d’abord confirmation. Les fichiers déjà écrits restent et vous
+  pouvez annuler chacun d’eux séparément.
 
 Quand BeatNeat ne modifie que des tags ou une pochette, il conserve l’empreinte et les mesures audio même après annulation. Si vous ajoutez un crédit qui manquait à la proposition, votre approbation reste valable. Si vous modifiez une valeur approuvée, la page Vérification vous invite à la vérifier à nouveau. Après une modification externe, une ancienne mesure peut attendre une vérification. Doublons indique combien de morceaux ont besoin d’empreintes et propose de les calculer. Recherche et Doublons estiment la durée d’après les opérations précédentes dès qu’ils ont assez d’informations.
 '''
@@ -3501,7 +3489,7 @@ Sera ajouté à la fin de la configuration.
 '''
 
 [sections."app.first-run.identification"]
-source_sha256 = "e1c3e04cf0ac1fa9a79bc8e65977edd793b2731e77665881c11cfe298424f016"
+source_sha256 = "5d3a5a5d5b0346747ef78992438c7514b705e7f9331a55edf0e296970f2d73ba"
 approved = false
 text = '''
 # Identifiez votre musique
@@ -3572,6 +3560,8 @@ Vérifiez vos paramètres avant de vous connecter.
 
 La clé de l’application n’a pas été enregistrée. Vérifiez le Gestionnaire d’informations d’identification Windows.
 
+La clé API de l’application AcoustID n’a pas été enregistrée. Vérifiez le gestionnaire d’identifiants et réessayez.
+
 Choisissez fpcalc
 
 Le téléchargement de programmes est désactivé en mode sans échec.
@@ -3581,6 +3571,14 @@ Obtenez le programme quand cette fenêtre pourra enregistrer les paramètres.
 Introuvable. Obtenez Chromaprint ou choisissez fpcalc pour créer des empreintes audio sur ce PC.
 
 Connexion à AcoustID établie.
+
+Compte AcoustID enregistré. Recherches AcoustID désactivées.
+
+La clé API de l’application AcoustID sera enregistrée dans le Gestionnaire d’informations d’identification.
+
+Pour identifier les morceaux, AcoustID a besoin de la clé API de l’application AcoustID.
+
+Connectez votre compte gratuit pour rechercher des empreintes.
 '''
 
 [sections."app.first-run.plex"]
@@ -4495,7 +4493,7 @@ ce qu’il ne fait qu’après votre clic. Vous choisissez qui répond et ce que
 '''
 
 [sections."start.intro"]
-source_sha256 = "06f8da64d6bd7538a10e72929678feab161c6c9367d498aced5ea881f9befa9b"
+source_sha256 = "51770b109a81e597cb076111559f4303ae57b51e8be8bc2bcbee655635b7b7ac"
 approved = false
 text = '''
 # Guide d’utilisation
@@ -4506,6 +4504,10 @@ Vous passez à une version plus récente ? Lisez d’abord la page
 Commencez par [un seul album](#quick-start). Analysez le dossier, comparez les propositions
 dans Vérification et choisissez les modifications à écrire. Chaque chapitre ci-dessous
 présente une partie de l’application de bureau.
+
+Dans **Outils**, recherchez un outil par son nom ou filtrez la liste selon ce qu’il peut modifier. Ouvrez **Réglages de cet outil** pour voir les choix enregistrés. **Cette exécution** indique les choix en cours. **Modifier la valeur par défaut** définit le choix initial des prochaines vérifications. Après un changement, consultez le nouvel aperçu. Si la vérification nécessite un service ou si vous l’avez mise en pause, relancez-la quand vous le souhaitez.
+
+Pour mettre à jour les images dans **Synchroniser avec Plex**, choisissez **Pochettes uniquement**. Avant de confirmer, vérifiez quels albums partagent une image. Si Plex a aussi modifié un champ que vous aviez exclu, BeatNeat le signale dès qu’il peut vérifier les deux valeurs.
 
 Consultez [Fonctionnement](business-logic.md) pour les règles de recherche et du Mode
 automatique, [Sécurité des données](data-safety.md) pour les contrôles des fichiers et
@@ -4756,7 +4758,7 @@ Consultez les [limites connues](project-status/known-limitations.md) pour en sav
 '''
 
 [sections."app.first-run.summary"]
-source_sha256 = "101002b09caa7fda47e79810bc68c93ed45c46f274fc93f037fb6106ea7bb4a5"
+source_sha256 = "d6356f2ec40f0a1e99b56c8ec712e8319e527ab5dd526386875b10155b385028"
 approved = false
 text = '''
 # Prêt à terminer
@@ -4825,8 +4827,6 @@ Votre choix de confidentialité vaut uniquement pour cette session. Réessayez d
 
 Choisissez un dossier de récupération en dehors de la bibliothèque.
 
-La clé API de l’application AcoustID n’a pas été enregistrée. Vérifiez le gestionnaire d’identifiants et réessayez.
-
 Paramètres non enregistrés : {detail}
 
 Paramètres non enregistrés : cette fenêtre ne peut pas écrire dans la base de données pour le moment.
@@ -4855,8 +4855,6 @@ Passer cette étape
 
 Fermeture de BeatNeat en cours.
 
-Compte AcoustID enregistré. Recherches AcoustID désactivées.
-
 Dossiers de musique : {count} à ajouter ({names}).
 
 Dossiers de musique déjà ajoutés : {count}.
@@ -4871,12 +4869,6 @@ Recherches en ligne : activées ({services}).
 
 aucun service sélectionné
 
-La clé API de l’application AcoustID sera enregistrée dans le Gestionnaire d’informations d’identification.
-
-Pour identifier les morceaux, AcoustID a besoin de la clé API de l’application AcoustID.
-
-Connectez votre compte gratuit pour rechercher des empreintes.
-
 Recherches en ligne : désactivées. Tout reste sur ce PC.
 
 Les fichiers retirés en local vont dans la Corbeille Windows (impossible d’annuler cette action dans BeatNeat).
@@ -4889,7 +4881,7 @@ Ajoutez d’abord un dossier de musique.
 '''
 
 [sections."start.contents"]
-source_sha256 = "cb5c55367fb440d2cdc7bb2ca876edb2236b1ec730ab56e473b4041ed88aa92c"
+source_sha256 = "c34f792dd7748cd16912c84264c3414880b1743cee58b1ba64765243e9ed3f19"
 approved = false
 parts = 2
 continued_list = true
@@ -5211,7 +5203,7 @@ rejoignent le dossier de l’album.
 '''
 
 [sections."review.long-names-and-taken-names"]
-source_sha256 = "7b9f97bd14ac19da2bc77cf11871315008467a33ff23d9d79c186c63309737a1"
+source_sha256 = "985ac71fe5cb67afece00442c13585d50de528b5a6dac56234ebee0ad6f23c19"
 approved = false
 parts = 4
 continued_list = false

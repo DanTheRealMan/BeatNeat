@@ -4,6 +4,7 @@
 
 | Capability | Current behavior |
 |---|---|
+| Cover choice | Best ranked keeps existing behavior. Manual and automatic with high confidence require a picture choice for mixed albums. Full Auto checks an exact original front before using either automatic replacement reason. |
 | Discovery | `artwork.discover` and `artwork.discover_many` search Cover Art Archive, Apple, Deezer, Discogs, local folder and sibling art, optional Plex posters and optional keyed providers, ranked best first |
 | Local Kodi album covers | A saved Review JPEG can be shared as a folder picture with an exact replacement preview, verified recovery and individual Undo. New pictures saved together can be undone as one matching subset in Activity. A cache refresh shows replacements. New pictures need a folder scan, offered separately for the verified saves. |
 | Artist images | Exact MusicBrainz album artist portraits from Fanart.tv, TheAudioDB and opt-in Wikimedia Commons, with visible licence, verified artist-folder or Plex poster writes, and Undo |

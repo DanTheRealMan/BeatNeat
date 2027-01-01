@@ -55,6 +55,10 @@ docker compose -p beatneat-headless -f packaging/docker/compose.yaml \
   exec -T cleaner beatneat automation runs list
 ```
 
+You can stop the container in the middle of a change (`docker stop`, or `up` with a new image). The
+server ends the change after the song it is at, for up to 8 seconds, and a new container can write
+at once. If the song takes longer, the new container waits up to two minutes and then repairs it.
+
 On Linux Docker Engine, explicitly choose the host-loopback override if you need an HTTP client
 on the same host. This shares the host network namespace. The application's existing address
 guard and the fixed local bind limit access to `127.0.0.1:18765` on the host. Compose's bridge

@@ -66,7 +66,9 @@ from beatneat.ui.setting_details import (
     review_evidence,
     safety,
     settings_workspace,
+    sound,
     throughput_0794a,
+    tool_defaults,
     tranche_jobs,
     v0795,
     v0796a,
@@ -97,6 +99,7 @@ def _merge(*groups: Mapping[str, SettingDetails]) -> dict[str, SettingDetails]:
 
 SETTING_DETAILS: dict[str, SettingDetails] = _merge(
     # Settings > Library: locations, Full Auto, reviewer decisions, re-review, duplicates.
+    tool_defaults.DETAILS,
     library_general.DETAILS,
     mood.DETAILS,
     # 0.8.4 part C: the library statistics history.
@@ -167,6 +170,7 @@ SETTING_DETAILS: dict[str, SettingDetails] = _merge(
     field_policies.DETAILS,
     decode_verify.DETAILS,
     loudness.DETAILS,
+    sound.DETAILS,
     audio_trim.DETAILS,
     integrations_plex.DETAILS,
     media_servers.DETAILS,

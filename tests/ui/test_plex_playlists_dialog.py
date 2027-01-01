@@ -143,6 +143,22 @@ def test_a_playlist_file_is_compared_by_path_as_the_system_tells_files_apart(
 # -- opening -----------------------------------------------------------------------------------
 
 
+def test_destination_help_is_visible_and_selection_can_be_replaced(qtbot: QtBot) -> None:
+    service = PlaylistService(listing={"file_destination_available": False}, targets=[])
+    page, _ = playlist_page(qtbot, service)
+    assert page.use_current.isVisible()
+    assert page.destination.file_help.isVisible()
+    assert "Navidrome" in page.destination.file_help.text()
+    assert page.destination.plex_setup.isVisible()
+    page.destination.name.setText("Sunset")
+    service.listing["file_destination_available"] = True
+    page.hide()
+    page.show()
+    settle(qtbot, page)
+    assert not page.destination.file_help.isVisible()
+    assert page.destination.name.text() == "Sunset"
+
+
 def test_the_page_opens_on_a_new_recipe_and_previews_nothing(qtbot: QtBot) -> None:
     service = PlaylistService()
     page, _ = playlist_page(qtbot, service)
@@ -213,6 +229,21 @@ class _InterruptedCarry(PlaylistService):
         return {"status": "settled"}
 
 
+def test_interrupted_add_leads_to_the_choices_instead_of_offering_undo_again(qtbot):
+    service = _InterruptedCarry()
+    broken = change(5, state="EDIT_STEP", recipe=None)
+    broken["unconfirmed_add"] = True
+    service.listing["changes"] = [broken]
+    row = service.listing["recoveries"][0]
+    service.listing["recoveries"].append({**row, "carry_id": broken["id"], "name": "Second"})
+    page, asked = playlist_page(qtbot, service)
+    (button,) = page.outcome.buttons
+    button.click()
+    assert page.recovery_row.currentData()["carry_id"] == broken["id"]
+    assert not asked and not service.named(".undo")
+    assert not service.named("carry.execute")
+
+
 @pytest.mark.parametrize("choice", ["restore", "leave"])
 def test_losing_writing_in_the_question_leaves_an_interrupted_carry_open(
     qtbot: QtBot, choice: str
@@ -254,7 +285,8 @@ def test_interrupted_carry_has_both_choices_and_confirms_the_selected_one(qtbot:
 
 def test_without_plex_the_page_explains_the_setup_and_can_open_it(qtbot: QtBot) -> None:
     refusal = "Enable Plex integration in Settings before synchronizing."
-    page, _ = playlist_page(qtbot, PlaylistService(errors={"list": refusal}))
+    service = PlaylistService(errors={"list": refusal})
+    page, _ = playlist_page(qtbot, service)
     opened: list[str] = []
     page.settings_requested.connect(opened.append)
     assert page.setup_panel.isVisible()
@@ -263,6 +295,11 @@ def test_without_plex_the_page_explains_the_setup_and_can_open_it(qtbot: QtBot) 
     page.setup_button.click()
     page.setup_file_button.click()
     assert opened == ["plex_enabled", "media_server_navidrome"]
+    page.hide()
+    service.errors.clear()
+    page.show()
+    settle(qtbot, page)
+    assert page.builder.isVisible() and not page.setup_panel.isVisible()
 
 
 def test_catalog_progress_counts_songs_not_folders(qtbot: QtBot) -> None:
@@ -408,10 +445,10 @@ def test_the_page_shows_counts_rows_and_why_a_song_leaves(qtbot: QtBot) -> None:
     page, _ = _open_late(qtbot, PlaylistService())
     assert page.summary.headline_label.text() == "8 tracks match · 6 changes"
     assert _rows(page)[:4] == [
-        ("1", "1", "Lantern Song", "Kept"),
+        ("1", "1", "Lantern Song", "Same relative order"),
         ("8", "2", "River Dock", "Moved"),
         ("2", "—", "Slow Harbor", "Removed"),
-        ("3", "3", "Tidewater", "Kept"),
+        ("3", "3", "Tidewater", "Same relative order"),
     ]
     chips = page.comparison.chips
     chips.buttons["removed"].click()
@@ -580,6 +617,10 @@ def test_an_order_by_key_and_energy_shows_its_measurements(qtbot: QtBot) -> None
     page, _ = _open_late(qtbot, service)
     order = page.order.order
     order.setCurrentIndex(order.findData("key_and_energy"))
+    assert order.currentText() == "Smooth transitions"
+    assert (
+        page.order.note.text() == "Match compatible keys and keep tempo and energy changes gradual."
+    )
     settle(qtbot, page)
     sent = service.named(".preview")[-1]["recipe"]
     assert sent["rule"]["order"] == "key_and_energy" and "sort" not in sent
@@ -906,8 +947,8 @@ def test_a_fixed_selection_keeps_its_order(qtbot: QtBot, tmp_path: Path) -> None
     page, _ = playlist_page(qtbot, service, paths=paths, from_selection=True)
     assert page.source.value() == "selected"
     assert page.rules_heading.isHidden()
-    assert page.order_heading.text().startswith("2 · ")
-    assert page.save_heading.text().startswith("3 · ")
+    assert page.order_heading.text().startswith("3 · ")
+    assert page.save_heading.text().startswith("1 · ")
     assert page.source.buttons["selected"].text() == "Selected in Library (2)"
     assert service.named(".preview")[-1]["recipe"]["track_ids"] == list(reversed(ids))
     order = page.order.order
@@ -917,11 +958,17 @@ def test_a_fixed_selection_keeps_its_order(qtbot: QtBot, tmp_path: Path) -> None
     page.save_button.click()
     settle(qtbot, page)
     assert service.named(".save")[0]["recipe"]["track_ids"] == list(reversed(ids))
+    page.destination.name.setText("Another name")
+    page.current_selection = lambda: paths[:1]
+    page.use_current.click()
+    settle(qtbot, page)
+    assert service.named(".preview")[-1]["recipe"]["track_ids"] == [ids[1]]
+    assert page.destination.name.text() == "Another name"
     page.source.buttons["rules"].click()
     settle(qtbot, page)
     assert not page.rules_heading.isHidden()
-    assert page.order_heading.text().startswith("3 · ")
-    assert page.save_heading.text().startswith("4 · ")
+    assert page.order_heading.text().startswith("4 · ")
+    assert page.save_heading.text().startswith("1 · ")
 
 
 # -- reading tags --------------------------------------------------------------------------------
@@ -1048,6 +1095,32 @@ def test_a_step_that_runs_is_named_and_a_second_one_waits(qtbot: QtBot) -> None:
         release.set()
     settle(qtbot, page)
     assert page._recipe_id is None and page.recipe.currentIndex() < 0
+
+
+@pytest.mark.parametrize("size", [501, 10_000, 100_000])
+def test_long_prepared_playlist_preview_only_draws_one_page(qtbot: QtBot, size: int) -> None:
+    from time import perf_counter
+
+    from beatneat.ui.playlist_comparison import compare_orders
+
+    page, _ = playlist_page(qtbot, PlaylistService())
+    before = [song(number) for number in range(size)]
+    after = [*before[1:], before[0]]
+    # The live preview worker prepares the comparison before the UI thread receives it.
+    import tracemalloc
+
+    tracemalloc.start()
+    try:
+        prepared = compare_orders(before, after)
+        # Keep one comparison, not a copy of the order per displaced entry.
+        assert tracemalloc.get_traced_memory()[1] < 8_000_000 + 512 * size
+    finally:
+        tracemalloc.stop()
+    start = perf_counter()
+    page.comparison.show_orders(before, after, heading="Order", empty="", prepared=prepared)
+    assert perf_counter() - start < 0.25
+    assert page.comparison.table.model().rowCount() == 250
+    assert len(page.comparison.model.filtered) == size
 
 
 def test_ten_thousand_rows_are_compared_and_shown_quickly(qtbot: QtBot) -> None:
@@ -1196,3 +1269,21 @@ def test_activity_and_playlist_history_explain_why_a_new_list_stays() -> None:
     for imported in (False, True):
         assert playlist_answer(result, new=True, m3u=imported).text == expected
     assert "songs" in words.M3U_UNDO()
+
+
+def test_defaults_destination_and_filtering(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    page, _ = playlist_page(qtbot, service)
+    page.default_order = lambda: "random"
+    page._load_recipe(None)
+    assert page.order.value() == ("random", False)
+    assert page._recipe_column.indexOf(page.destination) < page._recipe_column.indexOf(page.source)
+    assert page.recipe.isEditable()
+    page._load_recipe(LATE)
+    assert page.order.value()[0] != "random"
+    page.rules.set_counts({"composer": {"Mélodie, One": 2}})
+    page.rules.add_field_rule("composer")
+    edit = page.rules.field_rows[-1][0].value
+    assert edit.completer() is not None
+    assert "Mélodie, One" in edit.completer().model().index(0, 0).data()
+    assert not service.writes

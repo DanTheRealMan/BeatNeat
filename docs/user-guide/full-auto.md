@@ -79,9 +79,37 @@ later and songs that cannot be rebuilt exactly can need more copies. BeatNeat ch
 space before writing. You can raise the folder limits for this run if the drive has room.
 Your saved limits stay the same.
 
+In **Settings > Backups and recovery > Recovery space**, open **When recovery space runs out**.
+The usual checks keep the offer above. Three other choices keep the limits
+you set.
+
+- **Pause until there is room** keeps the unwritten songs in the desktop queue and shows how
+  much space you need and how much is free. Choose **Continue** after making room. BeatNeat
+  checks the remaining songs again.
+- **Open cleanup preview** also opens a list of older backups you can review on this computer.
+  Nothing is removed automatically. You can close the preview without making changes.
+- **Use the checked second folder** needs an existing **Second recovery folder** under
+  **Advanced**. Choose one separate from your library and your usual recovery folder. Full Auto
+  shows the second location before you confirm. Keep it available for Undo. If neither folder
+  can hold the copies, the songs wait.
+
+Other tools also stop when the copies would exceed your saved limits. Make room and preview
+again. If you chose cleanup, review the copies in **Free recovery space**. Only Full Auto
+keeps a queue of songs to continue.
+
+Look for the second folder's name in the preview. Rename and Repair files, for example,
+can check it and show you a new destination before you confirm. If the preview does not
+name it, the tool needs room in the usual folder. This includes the desktop's separate
+cover and local Apply previews. A write already in progress never switches folders.
+Check Activity for a song that had already changed when the run stopped.
+
 A new desktop run asks once after checking the selection. **Full Auto confirmation**
 (`confirm_full_auto_processing`) controls the reminder when continuing a paused batch.
 CLI, API and MCP calls always need the preview's confirmation ID.
+Use `settings.update` to set `full_auto_recovery_response` to `current`, `pause`, `cleanup` or
+`secondary`. Set `secondary_recovery_directory` on the computer doing the work. If
+`library.full_auto.preview` reports too little space, you can use `maintenance.backups.preview`
+to review older copies. Run the preview again for the unwritten songs after making room.
 
 If a change could lose play history, the question gives the number of songs that will wait
 for Review. For a local run without a conversion you can choose **Change anyway for this run**.
@@ -366,7 +394,11 @@ Completed rows end in one of these states; only unexpected exceptions count as f
   - *Write confident fields; keep uncertain ones* (default) writes, for example, a proven album
     while keeping a disputed date (an album change writes the year a catalog corroborates, or waits
     for Review), or a confirmed title and artist while keeping the whole release.
-  - *Hold the whole track for Review* leaves such tracks untouched.
+  - *Hold the whole track for Review* leaves uncertain releases for Review. Full Auto can
+    still correct a verified title or artist on the current album.
+  - *Skip the song and say why* leaves the song and cover untouched when just some fields
+    are certain. The result explains the skip. Missing or conflicting matches still have
+    their own reasons. A decision you made in Review comes first.
 - **Kept album after an identity-only write** (`kept_release_follow_up`). When
   Full Auto writes only a confirmed title and artist and keeps the whole release, the approval is
   recorded as keeping the file's album, and research's album stays a proposal.
@@ -398,6 +430,21 @@ Completed rows end in one of these states; only unexpected exceptions count as f
   (`full_auto_single_only_automatic_last_year`, 1966); later ones wait in Review.
 
 ## Tracks Full Auto leaves for Review
+
+Under **Settings > Automation > Full Auto > Previously reviewed tags**, choose what happens
+when new research differs from tags you approved in Review and wrote to a song.
+
+- **Protect** keeps your approved tags. This is the default.
+- **Suggest only** shows the differences in Full Auto and leaves the proposal in Review.
+- **Allow automatic updates** lets a fresh proposal go through the usual checks in your
+  next confirmed batch. You can undo the write in Activity.
+
+Keep current, a value you entered, a saved date choice or a standing decision protects
+the whole song from this option. An approval waiting to be written still stands. An undone
+write needs a new decision. With **Protect** or **Suggest only**, undoing an automatic
+update, a tag edit, a cover change or a rename leaves the song for Review. New research
+cannot put the change back. The option does not start research or turn on Full Auto.
+You can also open it from **Backups and recovery > Writes > Saved choices**.
 
 Each of these is a setting (search Settings for its name), on by default unless noted:
 
@@ -656,7 +703,25 @@ flowchart LR
 | **Restore: Plex re-sync** | `recovery_restore_plex_sync` | On |
 | **Skip standing refusals** | `batch_skip_standing_refusals` | On |
 | **Refusal memory** | `batch_refusal_memory_days` | 30 days |
-| **Failed batch** | `batch_failure_policy` | Pause the run (the remaining batches can be continued); or record it and run the next batch |
+| **Failed batch** | `batch_failure_policy` | Pause the run after a failed batch |
+| **Failed files before a pause** | `batch_failure_limit` | 3, only when you choose a file limit |
+
+In **Settings → Automation → Batches and runs → Advanced**, keep the current batch
+choice or select **Stop at the first failed file**, **Skip isolated failures** or
+**Pause at the failure limit**. You can also open these settings from **Writes**.
+They apply to planned Full Auto, duplicate removal, restore, Plex re-sync and
+Various Artists repair. With a file choice, Plex handles one song at a time.
+
+Each file that fails counts once, even across batches. A successful file does
+not reset the count. Skipped files failed a check before writing. Files that
+BeatNeat never reached are counted separately. Losing permission to write,
+running out of space or being unable to verify a backup always stops the work.
+
+Choose **Continue** on a paused run to start a new count. Full Auto leaves finished
+songs alone and retries busy songs along with those it had yet to check. It names
+files that changed or could not be read. Preview those songs again. If a shared
+folder plan or your settings changed, preview the remaining songs again too.
+Restore needs a new preview.
 
 ## More files than one batch holds
 
@@ -738,7 +803,7 @@ Each job keeps the setting values it started with. The tranche settings are on *
 | **Tranche retry round** | `tranche_retry_round` | Retry them once | The finish step plans once more the rows that failed or were refused for a transient reason. |
 | **Tranche source checks** | `tranche_source_checks` | Check them during the freeze | Files never integrity-audited or fingerprinted are checked during the job's freeze; or refused at the write. |
 | **Damaged sources in the receipt** | `tranche_damaged_source_report` | With replacement copies | The receipt lists each damaged source with its ranked replacement copies and a duplicates preview; or the damaged files only. |
-| **Taken file names** | `tranche_filename_collisions` | Duplicates lane or a numbered name | A taken standardized name: the same audio stays a duplicate (a follow-up duplicates preview), other audio takes a numbered name; or attention only. |
+| **Taken file names** | `tranche_filename_collisions` | Keep each tool's usual choice | You can also skip a rename, number the new name, compare duplicates or ask before numbering. With Ask, Full Auto leaves the rename for [Review or Rename](review-and-apply.md#long-names-and-taken-names). |
 | **Two approvals seconds apart** | `approval_conflict_seconds` | 5 s | A second approval of one file with other values within this many seconds is flagged as a conflicting approval. |
 | **Tranche Plex re-checks** | `tranche_plex_rechecks` | In the job's Plex step | When the delayed Plex re-checks run (see [Plex](plex.md)). |
 

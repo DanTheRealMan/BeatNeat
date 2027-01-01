@@ -135,6 +135,15 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
         "Checking the leveling changes", "files", "check", False, title="Leveling changes checked"
     ),
     "library.leveling.execute": RunKind("Leveling audio", "files", "apply", True),
+    "library.sound.check": RunKind(
+        "Checking songs for the Sound workshop", "songs", "chart", False, title="Songs checked"
+    ),
+    "library.sound.preview": RunKind(
+        "Checking the chosen songs", "songs", "check", False, title="Chosen songs checked"
+    ),
+    "library.sound.execute": RunKind("Changing the sound of songs", "songs", "apply", True),
+    "library.sound.copies.update": RunKind("Updating copies", "copies", "apply", True),
+    "library.sound.undo": RunKind("Putting songs back", "songs", "undo", True),
     "library.convert_formats.execute": RunKind("Converting formats", "files", "export", True),
     "library.convert_formats.preview": RunKind(
         "Planning a conversion", "files", "check", False, title="Plan a conversion"
@@ -332,6 +341,28 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     ),
     "library.playlists.catch_up.undo": RunKind(
         "Putting playlists back", "playlists", "undo", True, title="Playlists put back"
+    ),
+    # 0.9.11: the Playlists page.
+    "library.playlists.read": RunKind(
+        "Reading a playlist", "songs", "check", False, title="Playlist read"
+    ),
+    "library.playlists.arrange.preview": RunKind(
+        "Preparing a new playlist order", "playlists", "check", False, title="New order ready"
+    ),
+    "library.playlists.arrange.execute": RunKind(
+        "Arranging playlists", "playlists", "sync", True, title="Playlists arranged"
+    ),
+    "library.playlists.arrange.undo": RunKind(
+        "Putting a playlist's old order back", "songs", "undo", True, title="Old order put back"
+    ),
+    "library.playlists.arrange.resolve": RunKind(
+        "Finishing a playlist change", "songs", "undo", True, title="Playlist change finished"
+    ),
+    "library.playlists.export.preview": RunKind(
+        "Preparing a playlist file", "songs", "check", False, title="Playlist file ready"
+    ),
+    "library.playlists.export.execute": RunKind(
+        "Writing a playlist file", "songs", "sync", True, title="Playlist file written"
     ),
     "media_servers.kodi.covers.refresh": RunKind(
         "Refreshing Kodi's covers", "covers", "sync", False, title="Kodi covers refreshed"

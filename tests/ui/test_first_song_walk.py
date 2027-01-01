@@ -99,10 +99,12 @@ def test_first_song(qtbot, tmp_path, monkeypatch):
         click(tour.popover.next_button)
     qtbot.waitUntil(lambda: window.scan_controller.job.thread is None, timeout=30000)
     home = window.home_workspace
-    qtbot.waitUntil(lambda: home.next_step.action == "process", timeout=10000)
+    qtbot.waitUntil(
+        lambda: home.first_step is not None and home.first_step.action == "process", timeout=10000
+    )
     assert home.isVisible()
     assert home._pipeline_counts.indexed == 161
-    click(home.next_step_button)
+    click(home.running_panel.step_button)
     qtbot.wait(400)
     assert (
         window.library_processing_controller.job.thread is not None
@@ -132,10 +134,13 @@ def test_first_song(qtbot, tmp_path, monkeypatch):
     timer = QTimer(window)
     timer.setInterval(150)
     questions = []
+    applied = []
 
     def confirm():
         modal = QApplication.activeModalWidget()
         if modal is None:
+            return
+        if applied and home._pipeline_counts.applied != 1:
             return
         button = modal.findChild(QAbstractButton, "confirmWriteButton")
         questions.append(modal.windowTitle())
@@ -147,47 +152,29 @@ def test_first_song(qtbot, tmp_path, monkeypatch):
 
     timer.timeout.connect(confirm)
     timer.start()
-    # The message with Undo leaves after eight seconds. The walk may be slower than that.
-    window.findChild(ToastHost)._lifetime_ms = 120000
+
+    # Click as soon as Undo appears, while Apply still owns the task.
+    def undo_at_once(toast):
+        if applied or toast.undo_button is None:
+            return
+        assert toast.undo_button.isEnabled()
+        assert window._file_mutation_thread is not None
+        assert len(questions) == 1 and len(clicks) == 17
+        applied.append(songs())
+        questions.clear()
+        toast.undo_button.click()
+
+    window.findChild(ToastHost).message_shown.connect(undo_at_once)
     click(window.review_page.approve_button)
     qtbot.wait(600)
     bar = window.review_workspace.apply_bar
     assert bar.apply_button.isEnabled(), (questions, bar.apply_button.toolTip())
     click(bar.apply_button)
-    # Known limit of 0.9.10, named in its release notes: Apply during the cover search may say that
-    # it waits and then not go on. The person chooses Apply again. 0.9.11 lets it go on by itself.
-    again = 0
-    while True:
-        try:
-            qtbot.waitUntil(lambda: bool(questions), timeout=10000)
-            break
-        except qtbot.TimeoutError:
-            again += 1
-            assert again <= 2 and songs() == before, window.status_label.text()
-            qtbot.waitUntil(bar.apply_button.isEnabled, timeout=30000)
-            click(bar.apply_button)
-    qtbot.wait(1500)
-    assert len(questions) == 1, questions
-    qtbot.waitUntil(lambda: home._pipeline_counts.applied == 1, timeout=10000)
-    timer.stop()
-    after = songs()
+    qtbot.waitUntil(lambda: bool(applied), timeout=30000)
+    (after,) = applied
     assert len(after) == 161 and len(before.items() - after.items()) == 1
-    assert len(clicks) == 17 + again
-
-    def undo_buttons():
-        return [
-            button
-            for button in window.findChildren(QAbstractButton, "toastUndoButton")
-            if button.isVisible() and button.isEnabled()
-        ]
-
-    qtbot.waitUntil(lambda: bool(undo_buttons()), timeout=10000)
-    undo = undo_buttons()[0]
-    questions.clear()
-    timer.start()
-    click(undo)
-    qtbot.waitUntil(lambda: bool(questions), timeout=5000)
-    qtbot.waitUntil(lambda: home._pipeline_counts.applied == 0, timeout=10000)
+    qtbot.waitUntil(lambda: bool(questions), timeout=30000)
+    qtbot.waitUntil(lambda: home._pipeline_counts.applied == 0 and songs() == before, timeout=60000)
     timer.stop()
     assert len(questions) == 1
     assert songs() == before

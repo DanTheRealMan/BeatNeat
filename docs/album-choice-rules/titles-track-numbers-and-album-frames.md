@@ -75,7 +75,9 @@ are under [Approved copies](approved-copies-twins-and-contradictions.md).
   written numbered with its title row; `library.title_repeats.audit` lists the Library's repeats. A
   reviewer's title is numbered too. Without the rule, two files of one show titled alike take the
   same standardized name and the second rename is skipped. A copy of the same audio that holds a
-  standardized name is a duplicate and is never numbered (`tranche_filename_collisions`).
+  standardized name keeps its name by default. An explicit choice under
+  [Taken file names](../user-guide/review-and-apply.md#long-names-and-taken-names)
+  (`tranche_filename_collisions`) decides whether to offer a number.
 - **Track positions** (`album_choice_track_position_edition`,
   `album_choice_track_position_ambiguous`). A proposal dated as the original but proposed on an
   edition of a later year takes the earliest dated edition of the original year that lists the song

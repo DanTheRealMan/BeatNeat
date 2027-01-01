@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from mutagen.id3 import ID3
 from tests.ui.test_v099i_artist_names import _checked, _panel, _saved_names
-from tests.ui.tool_pages import apply, idle, row_of, run_menu_action
+from tests.ui.tool_pages import apply, idle, log, row_of, run_menu_action
 from tests.unit.automation.test_v0910_other_name import LISTED, OTHER, PAIR_ID, _open
 
 from beatneat.automation.artist_name_operations import invalidate_artist_name_model_cache
@@ -48,7 +48,7 @@ def test_the_other_name_is_picked_written_undone_and_taken_back(qtbot: Any, tmp_
         assert page.select_key(PAIR_ID)
         assert page.table.item(row_of(page, PAIR_ID), 3).text() == says
         run_menu_action(qtbot, page, "remove_choice")
-        idle(qtbot, page, lambda: "Removed your choice" in page.message_label.text())
+        idle(qtbot, page, lambda: "Removed your choice" in log(page))
         assert OTHER not in _saved_names(service)
         idle(qtbot, page)
         assert page.table.item(row_of(page, PAIR_ID), 1).text() == LISTED

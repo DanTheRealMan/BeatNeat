@@ -202,6 +202,10 @@ def test_the_window_runs_pauses_continues_and_offers_the_backup(
     service = _Service()
     window = _window(qtbot, tmp_path)
     monkeypatch.setattr(window, "_create_ui_automation_service", lambda: service)
+    # The synthetic FLAC has no repair that can replace the missing sound.
+    monkeypatch.setattr(
+        window.integrity_recheck(), "fitting_repairs", lambda paths: {str(p): () for p in paths}
+    )
     dialog = DecodeVerifyPage(window)
     qtbot.addWidget(dialog)
     dialog.show()

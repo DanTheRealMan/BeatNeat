@@ -61,6 +61,7 @@ from beatneat.domain.loudness import (
 )
 from beatneat.domain.placeholder_tags import album_folder
 from beatneat.filesystem.discovery import scanned_entries
+from beatneat.media_reads import read_slot
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -425,6 +426,7 @@ class LoudnessOperations:
             "media_changed": False,
         }
 
+    @read_slot()
     def _measure(
         self,
         record: InventoryRecordModel,
@@ -710,6 +712,7 @@ class LoudnessOperations:
                         sorted(unit[0].album_directory or ()) for unit in planned
                     ],
                     "backup": str(backup),
+                    "backup_strategy": settings.backup_strategy,
                     "reference_lufs": settings.loudness_tags_reference_lufs,
                     "album": settings.loudness_tags_album,
                     "true_peak": settings.loudness_tags_true_peak,
@@ -809,7 +812,7 @@ class LoudnessOperations:
                 result = writer.write(
                     unit,
                     backup,
-                    settings.model_copy(update={"backup_strategy": "full_file"}),
+                    settings,
                     None,
                     baseline=identities,
                     require_complete=True,
@@ -838,6 +841,6 @@ class LoudnessOperations:
             "items": items,
             "units": receipts,
             "written_files": written_files,
-            "backup_retained": bool(written_files),
+            "backup_retained": bool(written_files) and settings.backup_strategy == "full_file",
             "media_changed": bool(written_files),
         }

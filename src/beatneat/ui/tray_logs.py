@@ -37,6 +37,7 @@ from beatneat.application.tray_logs import LogLine, LogTail, check_folder, read_
 from beatneat.messages import display_date, viewing_draft
 from beatneat.platform_paths import AppPaths
 from beatneat.ui import review_messages as words
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.theme import THEME_TOKENS, resolve_theme
 
@@ -202,7 +203,7 @@ class LogPage(QWidget):
         self.search = QLineEdit()
         self.search.setAccessibleName("Search log summaries")
         self.search.setPlaceholderText("Search logs")
-        self.search.setClearButtonEnabled(True)
+        enable_search_clear(self.search)
         self.search.setMaxLength(100)
         self.search.setMinimumHeight(30)
         self.search.textChanged.connect(self._render)

@@ -234,7 +234,11 @@ def test_controls_are_named_and_opening_a_paused_run_only_follows_it(
 
     with closing(AutomationService.open(AppPaths.from_base(tmp_path))) as service:
         service.paths.data_dir.joinpath("Music").mkdir()
-        song(service)
+        selected = song(service)
+        scope = {}
+        if language in {"en", "de"}:
+            song(service, "other.mp3")
+            scope = {"paths": [str(selected)]}
         # Expire only the initial session. Continue gets its full hour even on a busy PC.
         ticks = iter([0.0])
         clock = SimpleNamespace(
@@ -243,7 +247,7 @@ def test_controls_are_named_and_opening_a_paused_run_only_follows_it(
         with monkeypatch.context() as patch:
             patch.setattr(changed_files, "time", clock)
             run = service.submit_operation_run(
-                "library.changed_files.run", {"hours": 1, "remember": True}
+                "library.changed_files.run", {"hours": 1, "remember": True, **scope}
             )
             service.operation_runs.wait(run["run_id"], 10)
             paused = service.get_operation_run(run["run_id"])
@@ -260,6 +264,8 @@ def test_controls_are_named_and_opening_a_paused_run_only_follows_it(
             form = ChangedFilesPage(lambda: service)
             qtbot.addWidget(form)
             form.resize(575, 600)
+            if language == "de":
+                form.open_selection((selected,))
             form.show()
             try:
                 line = form.run_line
@@ -274,6 +280,7 @@ def test_controls_are_named_and_opening_a_paused_run_only_follows_it(
                 assert form.hours.accessibleName() and form.table.accessibleName()
                 if language == "en":
                     assert line.title_label.text() == "Paused after 0 of 1 file"
+                    assert form.folder.currentText() == "Selected in Library (1)"
                 line.continue_button.click()
                 qtbot.waitUntil(lambda: form.model.rowCount() == 1, timeout=10000)
                 assert seen.is_set()

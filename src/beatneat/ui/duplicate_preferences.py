@@ -10,7 +10,7 @@ from PySide6.QtCore import QSettings
 from beatneat.ui.duplicate_why import copy_key
 
 
-def _key(path: str) -> str:
+def keeper_key(path: str) -> str:
     return sha256(copy_key(path).encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
@@ -36,15 +36,15 @@ class KeeperPreferences:
 
     def replace(self, previous: str, chosen: str) -> bool:
         if self._file is None:
-            self._memory.discard(_key(previous))
+            self._memory.discard(keeper_key(previous))
             if chosen:
-                self._memory.add(_key(chosen))
+                self._memory.add(keeper_key(chosen))
             return True
         store = self._settings()
         if previous:
-            store.remove(_key(previous))
+            store.remove(keeper_key(previous))
         if chosen:
-            store.setValue(_key(chosen), True)
+            store.setValue(keeper_key(chosen), True)
         store.sync()
         return store.status() == QSettings.Status.NoError
 
@@ -56,7 +56,7 @@ class KeeperPreferences:
             str(item["group_id"]): path
             for item in items
             for member in item.get("members", ())
-            if (path := member.get("path")) and _key(path) in keys
+            if (path := member.get("path")) and keeper_key(path) in keys
         }
 
     def conflicts(self, preview: Mapping[str, Any]) -> bool:
@@ -65,7 +65,7 @@ class KeeperPreferences:
         except OSError:
             return True
         return bool(keys) and any(
-            _key(str(path)) in keys
+            keeper_key(str(path)) in keys
             for group in preview.get("groups", ())
             for path in group.get("remove_paths", ())
         )

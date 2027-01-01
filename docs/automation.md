@@ -288,6 +288,18 @@ uv run beatneat automation call system.activity
 `system.activity` (HTTP `GET /v1/status/busy`) answers at once even during a write batch: what runs,
 whether writes are accepted (`ready.writes`), the writer lease and the lanes.
 
+### Preview only a profile's write safeguards
+
+Run `beatneat automation call settings.presets`, request `GET /v1/settings/presets`, or
+use the `settings_presets` MCP tool. Each profile includes a read-only `write_safety`
+list. Each row gives the `setting`, its saved `value` and the proposed `profile_value`.
+An empty list means the profile has no extra safeguards to offer.
+
+Review the rows against the current settings. To keep selected changes, pass only those
+setting names and proposed values in `changes` to `settings.update`, `PATCH /v1/settings`
+or `settings_update`. For example, `{"changes":{"backup_retention_days":90}}` changes the
+cleanup waiting period alone. Leave out `settings_starting_profile` to keep the main profile.
+
 ### Scan, process and review a few files
 
 1. Add a root and scan it: `library.roots.add`, then `library.scan`.
@@ -479,15 +491,100 @@ Measurement and Apply use the usual pause, continue, cancel and progress calls. 
 the existing run and its checkpoints. See [Operation runs](automation/servers-clients-and-runs.md#operation-runs)
 and [Audio leveling in Tools](user-guide/tools.md#audio-leveling).
 
+### Change the sound of songs, or their format, in one go
+
+1. Call `library.sound.plan` with a `request`: a `scope` as for a format conversion, and a `chain`
+   with the `steps`. BeatNeat always does the steps in the same order, whatever order they come in.
+   No song is read. `blocked` says why the chain can't start yet.
+   - `pass_on` names the operation of another tool when that tool does the chain, with its
+     arguments. This is so for loudness alone and for a cut alone, when the songs are replaced.
+   - `out_of_reach_count` and `gone_count` songs are in no other number. Say so, and never report
+     the scope as done while there are any.
+2. Submit `library.sound.check` with the same `request`. It reads the songs and changes none.
+   `readings_from` names an earlier check: only songs that changed since then are read again. An
+   unknown recipe or check is refused. For loudness alone the answer's `operation` is
+   `library.leveling.measure`: go on with `library.leveling.preview` instead of the steps below.
+3. List the songs with `library.sound.rows`, also while the check runs. A row says what is done to
+   the song, which steps are left out and why, and what can't go along. Sizes and bitrates of the
+   new file are estimates. For the next page, pass `next_after` of the answer as `after`: a song
+   that is written in between leaves its status, and with `offset` the next page would skip one.
+4. Call `library.sound.preview` with the `check_run_id`. `chosen` maps the wanted paths to the
+   `change` listed for each; without it, every song that is ready or copied is taken. The songs of
+   an album that keeps its own differences in loudness only go together. A new file with added
+   sound takes the place of its original only when `chosen` names that song and the setting
+   `sound_enhanced_may_replace` is on.
+5. Present the preview to the user, with its `undo` (`all`, `some` or `none`) and the songs in
+   `left_out`. It is refused, with the reason, when the originals don't fit in managed recovery or
+   the new files on their drive. Copies need no room in managed recovery: their originals stay
+   where they are, so BeatNeat keeps no second copy of them.
+6. After the user's yes, submit `library.sound.execute` with the `confirmation_id`. Only an item
+   with the state `COMMITTED` is done. Every other item has a `message` that says why its song
+   stayed as it was. A song that is written is no longer `ready` in the rows of its check.
+   `stayed_behind` names the cue sheets that could not go along, each with the reason.
+7. `library.sound.undo` puts songs back. With the `run_id` of the write it takes everything the
+   write did, as an operation run. With `operation_ids` it takes only those songs. Undo of a copy
+   moves the copy into managed recovery and leaves the original alone.
+
+This request makes FLAC files with the same loudness for one album, beside the songs.
+
+```json
+{
+  "request": {
+    "scope": {"album": "Example Album", "album_artist": "Example Artist"},
+    "chain": {
+      "steps": [{"step": "loudness", "target_lufs": -18}, {"step": "save", "target": "flac"}],
+      "place": "beside"
+    }
+  }
+}
+```
+
+`library.sound.copies.update` gives the copies that the Sound workshop made the tags and the cover
+that their `originals` have now; without `originals` it takes every copy. A copy that somebody
+changed stays as it is, and the result says so. A copy that isn't there any more is only counted
+(`counts.missing`). BeatNeat runs this by itself when a job that changed files has ended.
+`library.sound.undo` with the `run_id` takes the update back, and it isn't made again until the
+original changes once more.
+
+`library.sound.recipes.save` keeps a chain under a name. A `request` with the `recipe_id` says
+which recipe it came from.
+
+`library.sound.recipes` also answers `new_songs`: the `choice` of the setting "Recipe on new songs",
+`since` when it takes new songs, and the `problem` that is in its way, if any. While the setting is
+on, the program that writes looks every two minutes for songs that came since then and whose tags
+are finished. It checks and writes them by itself, each of them once.
+
+## Unknown arguments
+
+Every operation refuses what it doesn't know, on every way in. Nothing runs and nothing is
+previewed.
+
+- **Names.** A misspelled argument, or a field that an object doesn't have, is an error that names
+  it and the nearest known name: `There is no argument "limitt". Did you mean "limit"?`
+- **Kinds.** `true` and `false` are the only switches: `"yes"` and `1` are refused. `true` is no
+  number, `{}` and `false` are no list, and a path can't be empty.
+- **Null** is accepted only where an argument may be null.
+
+The same request gets the same answer everywhere:
+
+| Way in | Answer |
+|---|---|
+| HTTP | 422. Each entry of `detail` has `error`, `argument`, `nearest`, `loc` and `msg` |
+| MCP | A tool error with `status` 422, `error`, `argument`, `nearest`, `message` and `errors` |
+| Terminal | The message on stderr, and exit code 2 |
+
+`error` is `unknown_argument` or `wrong_argument_type`. A few arguments hold an object that BeatNeat
+gave you, such as a chosen cover, or a plugin's own options. Their fields are not checked here.
+
 ## Error handling
 
 | HTTP status | Meaning | What to do |
 |---|---|---|
-| 400 | A refusal: an invalid argument, a stale confirmation identifier, a rule the operation enforces | Read `detail`; preview again for a stale identifier |
+| 400 | A refusal: a value out of its limits, a stale confirmation identifier, a rule the operation enforces | Read `detail`; preview again for a stale identifier |
 | 401 | No or wrong bearer token | Send `Authorization: Bearer <token>` |
 | 403 | `token_scope_refused`: the playback-only token called another operation | Use the full-access token |
 | 409 | A media write the transaction refused or rolled back: `metadata_mutation_failed`, `bulk_metadata_mutation_failed`, `write_refused` (with `detail.write_refusal`), `filename_rename_refused`, `filename_rename_rolled_back`, `filename_rename_recovery_required`, `detail.preservation`; a cover write, duplicate removal, lossless conversion or folder-art move: `artwork_write_failed`, `duplicate_removal_refused`, `lossless_conversion_refused`, `folder_art_refused`; or `lane_conflict` (a research call and a media write name the same file, `Retry-After` 30) | Read `detail`; the files are as they were unless `recovery_required` says otherwise |
-| 422 | A malformed body, or a field the route does not accept | Fix the request; typed routes refuse fields they would ignore |
+| 422 | A malformed body, an argument the operation doesn't know, or a value of the wrong kind | Read `argument` and `nearest`; see [unknown arguments](#unknown-arguments) |
 | 502, 503 | An update check failed with its cause (`update_check_<kind>`; `update_check_unavailable` when GitHub cannot be reached or answers an error) | Fix the token, wait for the rate limit, or let the next scheduled check try again |
 | 503 | The server cannot write now: `writer_lease_unavailable` (another process holds the lease, `Retry-After` 20), `writer_recovering` (startup recovery runs, 10), `writer_draining` (a drain, 30) | Retry after `Retry-After`; reads keep working |
 | 500 | An unexpected server fault | Report it; the transaction guards keep files consistent |
@@ -530,16 +627,16 @@ This reference is generated from the code by `scripts/operation_reference.py` (a
 | [Library and inventory operations](automation/reference/library-and-inventory-operations.md) | 61 |
 | [Processing and research operations](automation/reference/processing-and-research-operations.md) | 82 |
 | [Full Auto and tranche operations](automation/reference/full-auto-and-tranche-operations.md) | 15 |
-| [Review and Apply operations](automation/reference/review-and-apply-operations.md) | 78 |
+| [Review and Apply operations](automation/reference/review-and-apply-operations.md) | 88 |
 | [History operations](automation/reference/history-operations.md) | 15 |
 | [Artwork operations](automation/reference/artwork-operations.md) | 32 |
 | [Duplicate operations](automation/reference/duplicate-operations.md) | 33 |
 | [Tag and name operations](automation/reference/tag-and-name-operations.md) | 62 |
-| [Audio repair and conversion operations](automation/reference/audio-repair-and-conversion-operations.md) | 46 |
+| [Audio repair and conversion operations](automation/reference/audio-repair-and-conversion-operations.md) | 56 |
 | [Playback operations](automation/reference/playback-operations.md) | 6 |
-| [Plex operations](automation/reference/plex-operations.md) | 97 |
+| [Plex operations](automation/reference/plex-operations.md) | 98 |
 | [Media server operations](automation/reference/media-server-operations.md) | 33 |
-| [Settings operations](automation/reference/settings-operations.md) | 17 |
+| [Settings operations](automation/reference/settings-operations.md) | 19 |
 | [Maintenance operations](automation/reference/maintenance-operations.md) | 20 |
 
 ### Desktop-only interactions
@@ -606,6 +703,7 @@ These operations have no typed MCP tool or no dedicated HTTP route, for the reas
 | [`maintenance.interrupted_stage.preview`](automation/reference/maintenance-operations.md#op-maintenance-interrupted_stage-preview) | HTTP route | host maintenance an operator runs on the server's own folders (the cache, transaction backups and interrupted-stage copies, database backup, restore, retention, compression and compaction, an SMB probe); each call names its operation explicitly and keeps its preview and confirmation |
 | [`maintenance.smb_check`](automation/reference/maintenance-operations.md#op-maintenance-smb_check) | HTTP route, MCP tool | host maintenance an operator runs on the server's own folders (the cache, transaction backups and interrupted-stage copies, database backup, restore, retention, compression and compaction, an SMB probe); each call names its operation explicitly and keeps its preview and confirmation |
 | [`settings.ai_apps.update`](automation/reference/settings-operations.md#op-settings-ai_apps-update) | HTTP route, MCP tool | BeatNeat's own Settings window stores the owner's choice through the server; a connected AI app can't change what it may do itself |
+| [`settings.log_preview`](automation/reference/settings-operations.md#op-settings-log_preview) | HTTP route, MCP tool | reads only fixed summaries from the host log folder through the generic call |
 | [`settings.profile.apply_import`](automation/reference/settings-operations.md#op-settings-profile-apply_import) | HTTP route, MCP tool | portable profiles are files on the server host; settings_get / settings_update (GET and PATCH /v1/settings) change settings directly |
 | [`settings.profile.export`](automation/reference/settings-operations.md#op-settings-profile-export) | HTTP route, MCP tool | portable profiles are files on the server host; settings_get (GET /v1/settings) reads every setting |
 | [`settings.profile.preview_import`](automation/reference/settings-operations.md#op-settings-profile-preview_import) | HTTP route, MCP tool | portable profiles are files on the server host; the preview and its confirmation stay explicit operation calls |
@@ -700,10 +798,11 @@ quotation marks. Input is limited to 1 MiB, parsed as data, and never evaluated 
   (readiness), `/v1/capabilities`, the generic `POST /v1/operations/{operation}` with
   `{"arguments": {...}}` for every operation, and typed routes for most operations (listed per
   operation in the [operation reference](#operation-reference)). A typed route takes exactly its
-  operation's arguments, path parameters included, and refuses fields it would ignore (422).
-- **Generic route statuses.** 400 for a refusal (an invalid argument, a stale confirmation
+  operation's arguments, path parameters included.
+- **Generic route statuses.** 400 for a refusal (a value out of its limits, a stale confirmation
   identifier), 401 without the token, 409 with a structured `detail` when the metadata transaction
-  refused or rolled back a media write (on every route), 422 for a malformed body; a 500 is an
+  refused or rolled back a media write (on every route), 422 for a malformed body or an
+  [unknown argument](#unknown-arguments); a 500 is an
   unexpected server fault. See [error handling](#error-handling).
 - **Liveness and readiness** answer on the server's event loop without a database read or a lock a
   write holds, so a client can always tell a busy server from a stopped one.

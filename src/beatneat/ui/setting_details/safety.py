@@ -7,15 +7,106 @@ limits, backup cleanup and the desktop's write confirmations.
 
 from __future__ import annotations
 
+from beatneat.ui import messages_write_safety as words
 from beatneat.ui.setting_details.model import SettingDetails, choice, level, off, on
 
+
+def question_details(*, display: bool = False) -> SettingDetails:
+    from beatneat.messages import Message
+
+    def text(message: Message) -> str:
+        return message() if display else message.text
+
+    return SettingDetails(
+        title=words.QUESTIONS() if display else "",
+        decides=text(words.QUESTIONS_SCOPE),
+        options=tuple(
+            choice(key, text(label), text(explanation))
+            for (key, label), explanation in zip(
+                words.QUESTION_CHOICES.items(),
+                (
+                    words.INDIVIDUAL_INFO,
+                    words.ALWAYS_INFO,
+                    words.SIGNIFICANT_INFO,
+                    words.APPROVED_INFO,
+                ),
+                strict=True,
+            )
+        ),
+        default=text(words.INDIVIDUAL_INFO),
+        example=text(words.QUESTIONS_EXAMPLE),
+        interactions="",
+        when_to_change=text(words.QUESTIONS_WHEN),
+        safety=text(words.QUESTIONS_RULE),
+    )
+
+
+def recovery_details(field: str, *, display: bool = False) -> SettingDetails:
+    from beatneat.messages import Message
+
+    def text(message: Message) -> str:
+        return message() if display else message.text
+
+    if field == "secondary_recovery_directory":
+        return SettingDetails(
+            decides=text(words.FOLDER_RULE),
+            options=(
+                level(text(words.WRITES_EMPTY), text(words.EMPTY_INFO)),
+                level(text(words.SECOND_FOLDER), text(words.FOLDER_HELP)),
+            ),
+            default=text(words.EMPTY_INFO),
+            example=text(words.EXAMPLE_FOLDER),
+            interactions=text(words.SECOND_INFO),
+            when_to_change=text(words.PICK_INFO),
+            safety=text(words.SAFETY_INFO),
+        )
+    return SettingDetails(
+        decides=text(words.SPACE_HELP),
+        options=(
+            choice("current", text(words.WRITES_CURRENT), text(words.DEFAULT_INFO)),
+            choice("pause", text(words.PAUSE_SPACE), text(words.PAUSE_INFO)),
+            choice("cleanup", text(words.OPEN_CLEANUP), text(words.CLEANUP_INFO)),
+            choice("secondary", text(words.USE_SECOND), text(words.SECOND_INFO)),
+        ),
+        default=text(words.DEFAULT_INFO),
+        example=text(words.EXAMPLE_INFO),
+        interactions=text(words.PICK_INFO),
+        when_to_change=text(words.WHEN_INFO),
+        safety=text(words.SAFETY_INFO),
+    )
+
+
+def external_edit_details(*, translated: bool) -> SettingDetails:
+    from beatneat.messages import Message
+
+    def label(message: Message) -> str:
+        return message() if translated else message.text
+
+    return SettingDetails(
+        decides=label(words.EDIT_DECIDES),
+        example=label(words.EDIT_EXAMPLE),
+        options=tuple(
+            choice(key, label(name), label(words.EDIT_EFFECTS[key]))
+            for key, name in words.EDIT_CHOICES.items()
+        ),
+        default=label(words.EDIT_DEFAULT),
+        interactions=label(words.EDIT_GROUP),
+        when_to_change=label(words.EDIT_WHEN),
+        safety=label(words.EDIT_SAFE),
+    )
+
+
 DETAILS: dict[str, SettingDetails] = {
+    "write_confirmation_policy": question_details(),
+    "full_auto_recovery_response": recovery_details("full_auto_recovery_response"),
+    "secondary_recovery_directory": recovery_details("secondary_recovery_directory"),
+    "external_edit_response": external_edit_details(translated=False),
     "backup_strategy": SettingDetails(
         decides=(
             "Whether BeatNeat normally keeps a verified backup after the write and the library "
             "update succeed. Full file backup keeps the original for Undo. Database history only "
-            "can save space by rebuilding songs from saved tags during Undo in Full Auto "
-            "and Review runs. Some individual changes still need full copies for Undo."
+            "can save space by rebuilding songs from the old tags and covers during Undo. "
+            "Some changes still need full copies for Undo."
         ),
         options=(
             choice(
@@ -35,10 +126,9 @@ DETAILS: dict[str, SettingDetails] = {
                 "BeatNeat still makes and verifies the backup for crash recovery. It normally "
                 "releases the copy after the write and the library update succeed. The copy stays "
                 "if another program has saved over the song by then. Activity "
-                "keeps the record. Full Auto keeps the original when a cover changes or saved "
-                "tags cannot restore the exact file. An explicit field removal "
-                "always keeps one. A truncated final frame repair keeps the bytes it removed, so "
-                "you can undo it with either setting.",
+                "can undo changes using the saved tags and covers. BeatNeat keeps the whole "
+                "original if it cannot rebuild the exact file, if you clear a field or if the "
+                "sound changes, including repairs to the last frame.",
             ),
         ),
         default=(
@@ -556,9 +646,8 @@ DETAILS: dict[str, SettingDetails] = {
             "Read only while Full Auto Process is on. The value is bound into the Full Auto "
             "preview, so changing it invalidates a pending confirmation ID. Repair needs "
             "Recovery folder and is checked against Recovery capacity limit before the trim, "
-            "so a track stopped there is unchanged. Whether a trim can be undone (audio "
-            "repair undo) follows Backup strategy: with Database history only its backup is "
-            "released and it cannot."
+            "so a track stopped there is unchanged. A trim keeps the whole original for Undo "
+            "with either backup setting."
         ),
         when_to_change=(
             "Choose Write tags without repairing if Full Auto should never change audio bytes, "

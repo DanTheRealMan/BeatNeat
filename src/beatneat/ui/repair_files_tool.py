@@ -5,7 +5,7 @@ names, links and older operations still work, and their old changes can still be
 
 * **Scope**: the Library's selection, the files that the integrity check flagged, or a folder, and
   which of the four repairs to look for.
-* **Check** looks at each file with ``audio.repair_files.preview``. It only reads, so it also runs
+* **Check** reads the preview evidence in batches without making a plan. It also runs
   while another program writes. It walks one fixed list, so Continue goes on where it stopped.
   "Nothing to repair here" is said only when every file of the scope was really looked at. What
   could not be read, or what no chosen repair fits, is counted and named.
@@ -33,7 +33,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final
 
-from beatneat.application.batch_reads import ordered_reads
 from beatneat.application.repair_candidates import (
     count_by_fit,
     count_out_of_reach,
@@ -455,6 +454,7 @@ class RepairFilesTool:
         # A track that is listed twice is one file.
         self._paths = tuple({os.path.normcase(path): path for path in paths}.values())
         self._count = count - len(paths) + len(self._paths)
+        self.targeted = False
         self.write_service_factory = service_factory
         self._blocker = blocker
         # A plan is made with one writer, and only that one may carry it out.
@@ -587,17 +587,13 @@ class RepairFilesTool:
     # Check -------------------------------------------------------------------------------------
 
     @staticmethod
-    def _look(service: Any, path: Path, kinds: Sequence[str]) -> Look:
-        """One file, on its own: a file that goes away meanwhile stops no other."""
+    def _looks(
+        service: Any, paths: Sequence[Path], kinds: Sequence[str], is_cancelled: Cancelled
+    ) -> Iterable[Look]:
+        from beatneat.automation.repair_files import RepairFiles
 
-        try:
-            (item,) = service.preview_repair_files([path], repairs=list(kinds))["items"]
-        except (OSError, ValueError) as error:
-            known = path in still_in_library(service.session_factory, [path])
-            reason = "unreadable" if known else "not_in_library"
-            step = {"kind": "", "status": "refused", "reason": reason, "error": str(error)}
-            item = {"path": str(path), "status": "refused", "reason": reason, "repairs": [step]}
-        return seen(item)
+        items = RepairFiles(service).check(paths, kinds, workers=_LANES, is_cancelled=is_cancelled)
+        return map(seen, items)
 
     def audit(
         self,
@@ -626,13 +622,7 @@ class RepairFilesTool:
         progress(done, total, "")
         for path, look in zip(
             rest,
-            ordered_reads(
-                lambda path: self._look(service, path, kinds),
-                rest,
-                workers=_LANES,
-                thread_name_prefix="repair-files",
-                stop=is_cancelled,
-            ),
+            self._looks(service, rest, kinds, is_cancelled),
             strict=False,
         ):
             done += 1
@@ -713,9 +703,7 @@ class RepairFilesTool:
         listed = still_in_library(service.session_factory, [Path(key) for key in keys])
         paths = [Path(key) for key in keys if Path(key) in listed]
         rows = []
-        for look in ordered_reads(
-            lambda path: self._look(service, path, kinds), paths, workers=_LANES, stop=is_cancelled
-        ):
+        for look in self._looks(service, paths, kinds, is_cancelled):
             rows.append(_row(look, self._labels))
             progress(len(rows), len(paths), _name(look.item["path"]))
         return tuple(rows)

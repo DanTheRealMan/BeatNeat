@@ -11,12 +11,14 @@ computer and answers (``find_waiting_server``, a background task: the server's p
 connection and token files are checked as for the server-backed tools,
 ``automation/desktop_server.py``). The window (``ui/writer_lease_controller.py``):
 
-1. checks that nothing writes here now: a running job, a write, an Undo. When something does, it
+1. checks that nothing writes here now: a running job, a write, an Undo, and (0.9.11) any other
+   change of a file or run of this window that writes. When something does, it
    offers to wait for it (with its progress) or to cancel; nothing changes either way;
 2. drains what is queued here: queued Review Applies and a queued Plex update start and finish,
    and the interface positions waiting for their save delay are saved;
 3. stops starting changes (``DesktopWriter.begin_handover``) and, on a background thread
-   (``hand_writing_to_server``), lets go of writing (``release_for_handover``);
+   (``hand_writing_to_server``), lets go of writing (``release_for_handover``); 0.9.11: when a
+   change turns out to run still and does not end in time, the window keeps writing and says so;
 4. asks the server to take writing at once (``system.take_writing``; without it the server
    would take it by itself at its next heartbeat, within about 20 s);
 5. checks, reading the database without writing, that the server's own process writes now;
@@ -90,7 +92,7 @@ class HandoverWriter(Protocol):
     @property
     def lease_holder_id(self) -> str | None: ...
 
-    def release_for_handover(self) -> None: ...
+    def release_for_handover(self) -> bool | None: ...
 
     def observe_holder(self) -> LeaseHolder | None: ...
 
@@ -204,7 +206,14 @@ def hand_writing_to_server(
         return HandoverOutcome("not_started", "This window keeps writing", str(error))
     own = writer.lease_holder_id
     progress("releasing", "letting go of writing here")
-    writer.release_for_handover()
+    if writer.release_for_handover() is False:
+        writer.end_handover()
+        return HandoverOutcome(
+            "not_started",
+            "This window keeps writing",
+            "A change here has not ended yet, so writing was not handed over. Try again once it "
+            "has finished.",
+        )
     deadline = clock() + max(0.0, timeout_seconds)
     progress("asking", "asking the background server to take writing")
     problem: str | None = None

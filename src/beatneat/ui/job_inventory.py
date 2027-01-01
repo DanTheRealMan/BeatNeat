@@ -264,8 +264,10 @@ TOOL_AUDITS: Final[tuple[ToolAudit, ...]] = (
 # ``MainWindow.register_tool_job``: (key, window).
 TOOL_JOBS: Final[tuple[tuple[str, str], ...]] = (
     ("genre_repair", "ui/genres_page.py"),
-    ("format_conversion", "ui/format_conversion_page.py"),
-    ("audio_leveling", "ui/leveling_workbench.py"),
+    # 0.9.11: the three pages of the Sound workshop, also for Format conversion, Audio leveling and
+    # Trim song starts and ends, which were pages of their own before.
+    ("sound_workshop", "ui/sound_steps.py"),
+    ("sound_leveling", "ui/sound_workshop.py"),
     ("audio_trim", "ui/audio_trim_page.py"),
     ("tempo_key", "ui/tempo_key_workbench.py"),
     ("mood", "ui/mood_page.py"),

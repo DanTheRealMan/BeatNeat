@@ -148,6 +148,7 @@ from beatneat.application.write_readiness import write_refusal
 from beatneat.audio.duplicate_waveform import PREVIEW_SECONDS, read_waveform
 from beatneat.audio.id3_writer import ManagedID3Values
 from beatneat.audio.media import inspect_media
+from beatneat.automation import batch_failures
 from beatneat.automation.chunked_runs import chunk_fields, chunked_write
 from beatneat.automation.duplicate_audit_memory import (
     AUDIT_MEMORY,
@@ -309,10 +310,7 @@ ALBUM_RULE_LABELS: Final[Mapping[str, str]] = {
 JRIVER_REMOVAL_NOTE: Final = "JRiver history will be carried to the kept copy."
 UNDO_NOTE: Final = (
     "Undo duplicate removal restores every copy one run moved to verified managed "
-    "recovery or the Windows Recycle Bin. It also restores verified backups of metadata "
-    "transfers. With Database history only, those backups are released after the write, "
-    "so the journal retains a record of each change and the metadata transfer cannot be "
-    "undone."
+    "recovery or the Windows Recycle Bin. It also restores the previous tags."
 )
 
 
@@ -506,6 +504,8 @@ def retained_copies(group: PlannedGroup) -> list[RetainedCopy]:
             rank=None if member.ranked is None else member.ranked.rank,
         )
         for member in group.item.kept_members
+        # 0.9.11: a person's own copy is left alone, so nothing is handed to it.
+        if member.own_copy_of is None or member is group.kept
     ]
 
 
@@ -1138,7 +1138,9 @@ class DuplicateCopyOperations:
         pilot: bool,
         comparison_id: str | None,
         max_paths: int | None = None,
-    ) -> tuple[tuple[Path, ...], frozenset[str]]:
+        exclude_group: Callable[[Mapping[str, Any]], bool] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+    ) -> tuple[tuple[Path, ...], frozenset[str], int]:
         if pattern not in PATTERN_IDS:
             raise ValueError(f"Unknown duplicate pattern: {pattern!r}.")
         if active_rehearsal() is not None:
@@ -1148,12 +1150,19 @@ class DuplicateCopyOperations:
         group_limit = self._settings().duplicate_copies_pattern_pilot_groups if pilot else None
         paths: dict[str, Path] = {}
         group_ids: set[str] = set()
+        # An edited group can be on a later page or under another pattern. Resolve whole
+        # albums before counting a pilot, retaining only the candidate paths, not the audit.
+        candidates: list[tuple[str, str | None, tuple[str, ...]]] = []
+        excluded: set[str] = set()
+        clusters: set[str] = set()
         offset: int | None = 0
         while offset is not None:
+            if is_cancelled is not None and is_cancelled():
+                return (), frozenset(), 0
             page = pattern_page(
                 path,
                 generation=generation,
-                pattern=pattern,
+                pattern=pattern if exclude_group is None else None,
                 limit=MAX_AUDIT_LIMIT,
                 offset=offset,
                 cache_index=False,
@@ -1165,18 +1174,34 @@ class DuplicateCopyOperations:
             if comparison_id != page["comparison_id"]:
                 raise ValueError("The saved comparison changed. Choose a pattern again.")
             for item in page["items"]:
-                if not item["removable"]:
+                group = str(item["group_id"])
+                cluster = item.get("album_cluster_id")
+                if exclude_group is not None and exclude_group(item):
+                    excluded.add(group)
+                    if cluster:
+                        clusters.add(cluster)
+                if not item["removable"] or item["pattern"] != pattern:
                     continue
-                group_ids.add(str(item["group_id"]))
-                for member in item["members"]:
-                    member_path = Path(member["path"])
-                    paths[normalize_path(member_path)] = member_path
-                if max_paths is not None and len(paths) > max_paths:
-                    raise ValueError(f"This preview can name at most {max_paths:,} files.")
-                if group_limit is not None and len(group_ids) == group_limit:
-                    return tuple(paths.values()), frozenset(group_ids)
+                candidates.append((group, cluster, tuple(m["path"] for m in item["members"])))
+                if exclude_group is None and len(candidates) == group_limit:
+                    break
+            if exclude_group is None and len(candidates) == group_limit:
+                break
             offset = page["next_offset"]
-        return tuple(paths.values()), frozenset(group_ids)
+        skipped = 0
+        for group, cluster, members in candidates:
+            if group in excluded or cluster in clusters:
+                skipped += 1
+                continue
+            if len(group_ids) == group_limit:
+                continue
+            group_ids.add(group)
+            for member in members:
+                member_path = Path(member)
+                paths[normalize_path(member_path)] = member_path
+            if max_paths is not None and len(paths) > max_paths:
+                raise ValueError(f"This preview can name at most {max_paths:,} files.")
+        return tuple(paths.values()), frozenset(group_ids), skipped
 
     def audit(
         self,
@@ -1503,11 +1528,19 @@ class DuplicateCopyOperations:
         playlist_removal_choice: PlaylistRemovalChoice | None = None,
         allow_playlist_files: bool = True,
         chosen_groups: Sequence[ChosenGroup] | None = None,
+        remove_own_copies: Sequence[Path] = (),
     ) -> dict[str, Any]:
         if chosen_groups is not None:
             # 0.9.10: a person decided these groups in Fingerprint look-alikes. No rule forms,
             # ranks or extends them, and the copies that stay keep their tags.
-            if paths or group_ids is not None or keep or held_paths or allow_other_albums:
+            if (
+                paths
+                or group_ids is not None
+                or keep
+                or held_paths
+                or allow_other_albums
+                or remove_own_copies
+            ):
                 raise ValueError("Chosen groups name their files themselves.")
             if len(chosen_groups) > MAX_REMOVE_GROUPS:
                 raise ValueError(f"A removal takes at most {MAX_REMOVE_GROUPS} chosen groups.")
@@ -1524,6 +1557,12 @@ class DuplicateCopyOperations:
         held = {normalize_path(_absolute(path)) for path in held_paths}
         if not held <= set(requested):
             raise ValueError("held_paths names only files of paths.")
+        # 0.9.11: the person's own copies they chose to remove.
+        own_copies = {
+            normalize_path(_absolute(path)): _absolute(path) for path in remove_own_copies
+        }
+        if not set(own_copies) <= set(requested) - held:
+            raise ValueError("remove_own_copies names only files of paths.")
         # 0.8.10: the kept copy the user chose, per group id.
         chosen_keep = _keep_choices(keep, requested=set(requested), held=held)
         user_settings = self._settings()
@@ -1582,6 +1621,7 @@ class DuplicateCopyOperations:
             history=TagHistory(factory, narrow=True),
             exclusions=DuplicateExclusionStore(factory).snapshot(),
             videos=videos,
+            remove_own=[albums.path_key(str(path)) for path in own_copies.values()],
         )
         items = run_audit(auditor, clusters).items
         copies = [item for item in items if item.status == "copies"]
@@ -1683,6 +1723,18 @@ class DuplicateCopyOperations:
                 if refused is not None:
                     chosen_group.refused.append(refused)
                     chosen_group.detail["keep"] = member.row.path
+        if own_copies:
+            going = {
+                normalize_path(Path(member.row.path))
+                for group in groups
+                for member in group.item.removed
+                if member.own_copy_of is not None
+            }
+            if left := [str(path) for key, path in own_copies.items() if key not in going]:
+                raise ValueError(
+                    "remove_own_copies names a file that is no copy of yours beside its song in "
+                    f"these groups, or the last file of its group: {left[0]}"
+                )
         roots = None
         backup_root = settings_backup_root(user_settings)
         for group in groups:
@@ -1785,7 +1837,7 @@ class DuplicateCopyOperations:
             "operation": "library.duplicates.remove",
             "settings": settings.document(),
             "backup_root": None if backup_root is None else str(backup_root),
-            "synchronize_plex": synchronize_plex,
+            "synchronize_plex": synchronize_plex and user_settings.plex_sync_mode != "prepare",
             "groups": [group.authority() for group in removable],
             "removal_destinations": dict(local_playlists.destinations),
             # 0.7.89: which retained copy the removed copies' playlist entries go to.
@@ -1804,6 +1856,9 @@ class DuplicateCopyOperations:
             # 0.8.10: bound only when present, so every other confirmation is
             # unchanged; each group's authority binds the chosen kept copy and its carries too.
             authority["keep"] = dict(sorted(chosen_keep.items()))
+        if own_copies:
+            # 0.9.11: bound only when present, so every other confirmation is unchanged.
+            authority["remove_own_copies"] = sorted(own_copies)
         if chosen_groups is not None:
             # 0.9.10: bound only when present, so every other confirmation is unchanged.
             authority["chosen"] = [chosen.document() for chosen in chosen_groups]
@@ -2107,6 +2162,7 @@ class DuplicateCopyOperations:
         playlist_removal_choice: PlaylistRemovalChoice | None = None,
         allow_playlist_files: bool = True,
         chosen: Sequence[ChosenGroup] | None = None,
+        remove_own_copies: Sequence[Path] = (),
     ) -> dict[str, Any]:
         """Plan the named files' groups and bind the plan into a confirmation id (read-only).
 
@@ -2132,9 +2188,13 @@ class DuplicateCopyOperations:
         ranked again, a damaged copy may stay, and the reviewed tags are not carried; the rest
         (playlists, ratings, plays, recovery, Undo) is planned as for any other group. A group
         that is not the one the person saw is listed in ``chosen_refused``.
+
+        ``remove_own_copies`` (0.9.11): the copies the person made in the Sound workshop and
+        chose to remove. Every other one stays (``duplicate_copies_sound_workshop``).
         """
 
         planned = self._plan(
+            remove_own_copies=remove_own_copies,
             paths=paths,
             group_ids=group_ids,
             synchronize_plex=synchronize_plex,
@@ -2339,6 +2399,7 @@ class DuplicateCopyOperations:
         expected_local_playlists: Mapping[str, object] | None = None,
         expected_retirement_paths: set[str] | None = None,
         chosen: Sequence[ChosenGroup] | None = None,
+        remove_own_copies: Sequence[Path] = (),
         _room: BatchReservation | None = None,
     ) -> dict[str, Any]:
         """Re-plan, refuse on change, carry metadata, remove copies, synchronize Plex.
@@ -2381,6 +2442,7 @@ class DuplicateCopyOperations:
             playlist_removal_choice=playlist_removal_choice,
             allow_playlist_files=batch_run_id is None or expected_local_playlists is not None,
             chosen_groups=chosen,
+            remove_own_copies=remove_own_copies,
         )
         local_playlists = cast(PlaylistRemovalPlan, planned["local_playlists"])
         if expected_local_playlists is not None and (
@@ -2414,6 +2476,7 @@ class DuplicateCopyOperations:
             if batch_run_id is None or not actual.issubset(expected_retirement_paths):
                 raise ValueError("The duplicate plan would retire a copy outside the swap preview.")
         user_settings = cast(UserSettings, planned["user_settings"])
+        synchronize_plex = planned["authority"]["synchronize_plex"]
         backup_root = cast(Path | None, planned["backup_root"])
         companions = cast(CompanionRemovalPlan, planned["companions"])
         if companions.refusal is not None:
@@ -2460,13 +2523,19 @@ class DuplicateCopyOperations:
         )
         carry_result, outcomes = moved.carry_result, moved.outcomes
         user_data_results, removal = moved.user_data, moved.removal
-        companion_completed, companion_failed = recover_confirmed_companions(
-            companions,
-            removed={Path(entry["path"]) for entry in removal["completed"]},
-            journal=DuplicateRecoveryEventStore(self._service.session_factory),
-            run_id=run_id,
-            duplicate_run_id=run_id,
-            duplicate_batch_run_id=batch_run_id,
+        reporter = batch_failures.active()
+        stopped_early = bool(reporter and reporter.reason)
+        companion_completed, companion_failed = (
+            ([], [])
+            if stopped_early
+            else recover_confirmed_companions(
+                companions,
+                removed={Path(entry["path"]) for entry in removal["completed"]},
+                journal=DuplicateRecoveryEventStore(self._service.session_factory),
+                run_id=run_id,
+                duplicate_run_id=run_id,
+                duplicate_batch_run_id=batch_run_id,
+            )
         )
         recovered_paths = {item["path"] for item in companion_completed}
         companion_paths_by_owner = companions.paths_by_owner()
@@ -2545,12 +2614,14 @@ class DuplicateCopyOperations:
         for target in by_group.values():
             if target["failed"]:
                 target["status"] = "partial" if target["removed"] else "failed"
+            elif stopped_early and not target["removed"]:
+                target["status"] = "not_started"
             outcomes.append(target)
         outcomes.sort(key=lambda item: str(item["group_id"]))
         # 2b. 0.8.36 part DQ: a copy kept with a repairable finding (it was clearly better than
         # the copies without one) is repaired with the removal, before Plex reads it.
         kept_repairs: list[dict[str, Any]] = []
-        if user_settings.duplicate_copies_repair_kept_copies == "repair":
+        if not stopped_early and user_settings.duplicate_copies_repair_kept_copies == "repair":
             done_groups = {str(item["group_id"]) for item in outcomes if item.get("removed")}
             wanted = [
                 member.row.path
@@ -2578,7 +2649,7 @@ class DuplicateCopyOperations:
             },
             key=lambda path: str(path).casefold(),
         )
-        if synchronize_plex and user_settings.plex_enabled and kept_paths:
+        if not stopped_early and synchronize_plex and user_settings.plex_enabled and kept_paths:
             if progress and chosen is None:
                 progress(
                     len(removal["completed"]),
@@ -2618,6 +2689,13 @@ class DuplicateCopyOperations:
             if removed_count
             else "failed"
         )
+        unstarted = len(removal["not_started"]) + sum(
+            1 for item in outcomes if item.get("status") == "not_started"
+        )
+        if stopped_early:
+            unstarted = (
+                sum(len(group.item.removed) for group in removable) - removed_count - failed_count
+            )
         return {
             "run_id": run_id,
             "operation_id": run_id,
@@ -2637,11 +2715,9 @@ class DuplicateCopyOperations:
             **(
                 {
                     "cancelled": True,
-                    "not_started_count": len(removal["not_started"])
-                    + sum(1 for item in outcomes if item.get("status") == "not_started"),
+                    "not_started_count": unstarted,
                 }
-                if removal.get("not_started")
-                or any(item.get("status") == "not_started" for item in outcomes)
+                if unstarted
                 else {}
             ),
             "bytes_freed": sum(int(entry.get("size_bytes") or 0) for entry in removal["completed"]),
@@ -2756,7 +2832,20 @@ class DuplicateCopyOperations:
         outcomes: list[dict[str, Any]] = []
         to_remove: list[tuple[PlannedGroup, Member]] = []
         user_data_results: list[dict[str, Any]] = []
+        listener = batch_failures.active()
         for group in groups:
+            if listener and listener.reason:
+                outcomes.append(
+                    {
+                        "group_id": group.group_id,
+                        "status": "not_started",
+                        "message": NOT_STARTED_MESSAGE,
+                        "kept_path": group.kept.row.path,
+                        "removed": [],
+                        "failed": [],
+                    }
+                )
+                continue
             carry_entry = (
                 None
                 if group.carry is None
@@ -2791,6 +2880,8 @@ class DuplicateCopyOperations:
                 batch_run_id=batch_run_id,
             )
             if not carried_user_data:
+                if listener:
+                    listener.record(user_data_results[-1] if user_data_results else {})
                 outcomes.append(
                     {
                         "group_id": group.group_id,
@@ -2923,7 +3014,20 @@ class DuplicateCopyOperations:
         group_of: dict[str, PlannedGroup] = {}
         member_of: dict[str, Member] = {}
         not_started: list[str] = []
+        reporter = batch_failures.active()
+        if reporter and reporter.failed_removals:
+            pending = []
+            for group, member in pairs:
+                prior = reporter.failed_removals.get(str(member.row.path))
+                if prior is not None:
+                    failed.append(prior)
+                else:
+                    pending.append((group, member))
+            pairs = pending
         for start in range(0, len(pairs), _DELETE_CHUNK):
+            if reporter and reporter.reason:
+                not_started.extend(str(member.row.path) for _group, member in pairs[start:])
+                break
             if (
                 is_cancelled is not None
                 and (start == 0 or pairs[start - 1][0] is not pairs[start][0])
@@ -2945,6 +3049,14 @@ class DuplicateCopyOperations:
                             "message": REFUSAL_MESSAGES[SAME_FILE_CODE],
                         }
                     )
+                    if reporter and reporter.record(failed[-1]) == "stop":
+                        not_started.extend(str(other.row.path) for _, other in chunk)
+                        not_started.extend(
+                            str(other.row.path) for _, other in pairs[start + _DELETE_CHUNK :]
+                        )
+                        break
+            if reporter and reporter.reason:
+                break
             if not chunk:
                 continue
             files = [Path(member.row.path) for _group, member in chunk]
@@ -3055,7 +3167,10 @@ class DuplicateCopyOperations:
                     failed.append(
                         {"path": member.row.path, "group_id": group.group_id, "message": message}
                     )
+                if reporter:
+                    reporter.record(exc, count=len(chunk))
                 continue
+            not_started.extend(result.get("remaining") or [])
             for entry in cast(list[dict[str, Any]], result.get("completed", [])):
                 receipt = cast(dict[str, Any], entry.get("receipt") or {})
                 path = str(receipt.get("path"))
@@ -3275,7 +3390,7 @@ class DuplicateCopyOperations:
             **outcome.failure_details(),
             "backup_retained": settings.backup_strategy == "full_file",
             "undo": {
-                "available": bool(written["files"]) and settings.backup_strategy == "full_file",
+                "available": bool(written["files"]),
                 "operation_id": undo_id,
                 "kind": "bulk" if bulk_id else "single" if file_ids else None,
             },

@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import Mock
 
 from PySide6.QtCore import Qt
+from tests.ui.legacy_duplicate_tool import DuplicateCopiesTool
 
 from beatneat.ui.jriver_playlists_tool import JRiverPlaylistsTool
 from beatneat.ui.kodi_album_cover_tool import KodiAlbumCoverTool
@@ -15,7 +16,6 @@ from beatneat.ui.kodi_library_tool import KodiCachedPicturesTool, KodiLibraryToo
 from beatneat.ui.kodi_playlist_tool import KodiPlaylistTool
 from beatneat.ui.media_servers_tool import MediaServersTool
 from beatneat.ui.repair_files_tool import RepairFilesTool
-from beatneat.ui.tool_adapters_duplicates import DuplicateCopiesTool
 from beatneat.ui.tool_catalog import ADAPTERS, TOOL_ALIASES, TOOLS_BY_KEY
 from beatneat.ui.tool_header import OUTSIDE
 from beatneat.ui.tool_page_view import on_new_page
@@ -25,7 +25,7 @@ from beatneat.ui.write_cover_page import WriteCoverTool
 # The remaining catalog entries have dedicated pages, dialogs or embedded forms.
 _SEPARATE = {
     "plex_sync",
-    "plex_playlists",
+    "playlists",
     "plex_sidecars",
     "genres",
     "research",
@@ -35,6 +35,7 @@ _SEPARATE = {
     "integrity",
     "changed_files",
     "decode_verify",
+    "sound_workshop",
     "audio_leveling",
     "audio_trim",
     "tempo_key",
@@ -70,7 +71,7 @@ FILES = {
     "kodi_album_covers",
     "kodi_playlists",
 }
-LIBRARIES = {"rolled_back_approvals", "plex_artists", "album_duplicates", "plex_playlist_repeats"}
+LIBRARIES = {"rolled_back_approvals", "plex_artists", "album_duplicates"}
 
 
 def test_every_apply_and_more_action_has_the_right_file_warning() -> None:
@@ -100,10 +101,9 @@ def test_every_apply_and_more_action_has_the_right_file_warning() -> None:
         ("folder_art", "plex_posters"): "change",
         ("folder_art", "plex_posters_listed"): "change",
         ("duplicate_copies", "repair_playlists"): "change",
-        ("plex_playlist_repeats", "verify"): "change",
-        ("plex_playlist_repeats", "restore"): "change",  # Puts removed entries back.
         # 0.9.8: looking up names in your alphabet saves MusicBrainz answers, no file changes.
         ("artist_names", "alphabet_lookup"): "change",
+        ("artist_names", "remove_choice"): "change",
     }
 
 
@@ -111,7 +111,8 @@ def test_switching_tools_resets_apply_undo_step_and_more_warnings(qtbot: Any) ->
     page = ToolRunPage(object)
     qtbot.addWidget(page)
     for key in ["artist_names", *sorted(LIBRARIES), "folder_art", "jriver_playlists", "credits"]:
-        adapter = JRiverPlaylistsTool() if key == "jriver_playlists" else ADAPTERS[key]
+        # These two are no row of Tools any more: another tool took them in.
+        adapter = ADAPTERS.get(key) or ADAPTER_TYPES[key]()
         page.open_tool(adapter, last_audit=None)
         for button in (page.apply_button, page.undo_button):
             # 0.9.9: a redesigned tool that changes Plex or another media server has amber buttons
@@ -119,9 +120,7 @@ def test_switching_tools_resets_apply_undo_step_and_more_warnings(qtbot: Any) ->
             amber = key in FILES or (
                 on_new_page(adapter) and not OUTSIDE.isdisjoint(adapter.touches)
             )
-            # Removing entries from a playlist is red on its new page, like its question.
-            red = key == "plex_playlist_repeats" and button is page.apply_button
-            style = "remove" if red else "write" if amber else "primary"
+            style = "write" if amber else "primary"
             assert button.property("kind") == style, key
             assert bool(button.property("writeAction")) == (style == "write"), key
         assert ("Changes files" in page.steps.labels[STEP_APPLY].accessibleName()) == (key in FILES)
@@ -141,7 +140,11 @@ ROUTES: dict[str, dict[str, Any]] = {
         "apply": ("library.artist_names.unify.execute",),
         "more": {
             # Reversible BeatNeat spelling preference. No media or outside library changes.
-            "remove_choice": ("library.artist_names.overrides.remove",),
+            "remove_choice": (
+                "library.artist_names.overrides.list",
+                "library.artist_names.overrides.list",
+                "library.artist_names.overrides.remove",
+            ),
             "choices": ("library.artist_names.overrides.list",),
             "journal": ("library.artist_names.journal",),
             # 0.9.8: saves MusicBrainz answers for names in your alphabet. No media changes.
@@ -203,19 +206,6 @@ ROUTES: dict[str, dict[str, Any]] = {
         "apply": ("plex.artists.repair.execute", "plex.artists.merge.execute"),
         "more": {},
         "undo": ("plex.artists.repair.undo",),  # No automatic Undo for merge.
-    },
-    "plex_playlist_repeats": {
-        "apply": ("plex.playlists.repeats.prepare", "plex.playlists.repeats.execute"),
-        "more": {
-            "ordered_audit": ("plex.playlists.repeats.audit",),
-            "verify": (
-                "plex.playlists.repeats.verify.preview",
-                "plex.playlists.repeats.verify.execute",
-            ),
-            # The Restore of an earlier playlist; the bar has the newest one.
-            "restore": ("plex.playlists.repeats.history", "plex.playlists.repeats.undo"),
-        },
-        "undo": ("plex.playlists.repeats.undo",),
     },
     "album_duplicates": {
         # Merges, or the Various Artists splits: the chosen chip says which.
@@ -345,6 +335,8 @@ class _RecordingService:
     def invoke(self, operation: str, arguments: Any, **kwargs: Any) -> Any:
         self.calls.append(operation)
         # Apply rechecks the intended scope before these two final calls.
+        if operation == "library.artist_names.overrides.list":
+            return {"items": [{"identity_id": "id", "canonical": "Artist"}]}
         if operation == "media_servers.refresh.preview":
             return {
                 "operation_ids": ["receipt"],
@@ -353,8 +345,6 @@ class _RecordingService:
                 "mapped_change_count": 0,
                 "folder_count": 0,
             }
-        if operation == "plex.playlists.repeats.prepare":
-            return {"confirmation_id": "confirmation"}
         raise _Dispatched
 
     submit_operation_run = invoke
@@ -401,6 +391,17 @@ def _observed_routes(key: str) -> dict[str, Any]:
     action_contexts: dict[str, Any] = {}
     row = ToolRow("id", ("Artist",), "", payload={"mergeable": True, "class": "duplicate_items"})
 
+    if key == "artist_names":
+        from beatneat.ui.artist_names_tool import Artist
+
+        row = ToolRow(
+            "id",
+            ("Artist",),
+            "",
+            payload=Artist({"canonical": "Artist"}, "", saved={"id": "Artist"}),
+        )
+        action_contexts["remove_choice"] = ("id", {"identity_id": "id", "canonical": "Artist"})
+
     if adapter is RepairFilesTool:
         tool = adapter(paths, 1, service_factory=lambda: service, blocker=lambda _fresh: None)
         contexts = [_RepairPlan({path: {}}, (), ("final_frame",), token, {})]
@@ -432,9 +433,6 @@ def _observed_routes(key: str) -> dict[str, Any]:
     elif key in {"plex_artists", "album_duplicates"}:
         contexts = [{**common, "what": what} for what in ("", "merge", "splits")]
         contexts.pop(-1 if key == "plex_artists" else 1)
-    elif key == "plex_playlist_repeats":
-        contexts = [("playlist", "plan", "Title", None, {})]  # Plex passed its test before.
-        action_contexts["verify"] = ("playlist", token)
     elif key == "folder_art":
         contexts = [_CoverBatch(service, (_CoverPlan(path, token, 1, False, paths, True),), False)]
         tool._cover_undo = {"receipt": paths}
@@ -531,11 +529,16 @@ def test_desktop_confirmation_and_file_warnings_follow_the_catalog(qtbot: Any) -
             # A change has a preview and a confirmed operation. 0.9.8: Look up names in your
             # alphabet counts and runs with one operation (the run needs the count's confirmation).
             single_change = (key, action) == ("artist_names", "alphabet_lookup")
-            change = len(operations) == 2 or single_change
+            removal = (key, action) == ("artist_names", "remove_choice")
+            change = len(operations) == 2 or single_change or removal
             assert bool(actions[action].writes) == change, (key, action)
             if change:
                 op = operations[-1]
-                assert catalog[op].confirmation != "none", op
+                if removal:
+                    # The desktop confirms the exact saved choice before the database-only call.
+                    assert catalog[op].mutates_database and not catalog[op].mutates_media
+                else:
+                    assert catalog[op].confirmation != "none", op
                 assert catalog[op].mutates_media == (actions[action].writes in {"write", "remove"})
             elif operations:
                 op = operations[0]
@@ -583,7 +586,6 @@ def test_only_a_tool_that_activity_can_undo_says_so() -> None:
         "kodi_album_covers",
         "kodi_playlists",
         "jriver_playlists",
-        "plex_playlist_repeats",
         "rolled_back_approvals",
         "content_mismatch",
         "cover_only",
@@ -602,8 +604,8 @@ def test_a_cover_question_says_where_its_undo_is() -> None:
     assert cover_backup_note(3, 3) == here
     preview = {"cohort_paths": [r"C:\Music\a.mp3", r"C:\Music\b.mp3"], "backup_retained": True}
     assert cover_write_spec(preview).reversibility == here
-    gone = cover_write_spec({**preview, "backup_retained": False}).reversibility
-    assert gone == "The old pictures are not kept. These cover writes cannot be undone."
+    history = cover_write_spec({**preview, "backup_retained": False}).reversibility
+    assert "Undo" in history and "covers from the database" in history
 
 
 def test_sorted_kodi_clean_confirms_all_songs_and_submits_only_the_audited_run(qtbot: Any) -> None:

@@ -121,6 +121,31 @@ def _another(converted: Converted) -> Path:
     return song
 
 
+@pytest.mark.parametrize("converted", ["lossless"], indirect=True)
+@pytest.mark.parametrize("moved", [False, True])
+def test_missing_flac_does_not_strand_the_original_or_playlist(
+    converted: Converted, moved: bool
+) -> None:
+    flac = converted.folder / "Three.flac"
+    other = converted.folder / "Elsewhere.flac"
+    audio = flac.read_bytes()
+    if moved:
+        flac.rename(other)
+    else:
+        flac.unlink()
+    result = converted.service.invoke(
+        "library.convert_lossless.undo", {"operation_id": converted.ids[2]}
+    )
+    assert result["outcome"] == "undone" and result["new_file_missed"]
+    assert "another name" in result["new_file_note"]
+    assert converted.songs[2].read_bytes() == converted.audio[2]
+    assert converted.playlist.read_bytes() == BEFORE.replace(b".wav", b".flac").replace(
+        b"Three.flac", b"Three.wav"
+    )
+    if moved:
+        assert other.read_bytes() == audio
+
+
 @pytest.mark.parametrize("newer", ["conversion", "removal"])
 def test_a_newer_change_of_the_song_itself_is_undone_first(
     converted: Converted, newer: str

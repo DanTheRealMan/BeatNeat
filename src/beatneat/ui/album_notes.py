@@ -137,6 +137,17 @@ def rename_failure(detail: str) -> str:
 
     if not viewing_draft():
         return detail
+    for message in (
+        words.RENAME_UNDO_OCCUPIED,
+        words.RENAME_UNDO_CHANGED,
+        words.RENAME_UNDO_BACKUP,
+    ):
+        before, after = message.text.split("{file}")
+        if detail.startswith(before) and detail.endswith(after):
+            return message(file=detail[len(before) : -len(after)])
+    recovery = words.RENAME_RECOVERY
+    if detail == recovery.text or detail.startswith(recovery.text + " "):
+        return recovery() + detail[len(recovery.text) :]
     for message in (words.JOINALBUM_CHANGED, words.JOINALBUM_RESTORED):
         if detail == message.text:
             return message()

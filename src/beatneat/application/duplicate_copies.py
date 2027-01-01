@@ -71,7 +71,7 @@ import threading
 import time
 import weakref
 from collections import OrderedDict, defaultdict, namedtuple
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -83,6 +83,7 @@ from mutagen import MutagenError
 from sqlalchemy import String, bindparam, func, select, text, type_coerce
 from sqlalchemy.orm import Session, sessionmaker
 
+from beatneat.application import sound_marks
 from beatneat.application.audio_origins import AudioOrigins
 from beatneat.application.audio_quality import (
     AnalysisSettings,
@@ -150,8 +151,10 @@ from beatneat.domain.identification import (
     TRANSACTION_ONLY_PROVIDERS,
 )
 from beatneat.domain.naming_parts import without_leading_year
+from beatneat.domain.sound_note import WorkshopSound
 from beatneat.domain.source_damage import classify_source_integrity, repair_codes
 from beatneat.filesystem.path_identity import mapped_drive_roots
+from beatneat.media_reads import read_slot
 
 STATUSES: Final = ("copies", "kept_by_album_scope", "keep_separate", "unproven")
 DEFAULT_ITEM_STATUSES: Final = ("copies", "kept_by_album_scope", "keep_separate")
@@ -162,6 +165,9 @@ KEPT_BY_RANKING: Final = "ranking"
 KEPT_BY_YOU: Final = "you"
 KEEP_CHOICE_SENTENCE: Final = "You chose this copy."
 KEEP_CHOICE_REMOVED_SENTENCE: Final = "Removed for the copy you chose."
+# 0.9.11: a group in which nothing goes but, if they say so, a copy the person made.
+OWN_COPIES_SENTENCE: Final = "The other files here are copies you made in the Sound workshop."
+OWN_COPY_REMOVED_SENTENCE: Final = "You chose to remove this copy of yours."
 # A group the whole-album rule decided keeps its albums together: a chosen copy is refused.
 KEEP_CHOICE_ALBUM_CODE: Final = "keep_choice_whole_album"
 STATUS_MESSAGES: Final[Mapping[str, str]] = {
@@ -229,6 +235,16 @@ REASON_MESSAGES: Final[Mapping[str, str]] = {
     "kept_copy_unmeasured": (
         "The sound of one or more copies has not been measured. Choose Analyse the audio "
         "before removing any copies."
+    ),
+    # 0.9.11: one of the copies was changed or enhanced by the Sound workshop.
+    "sound_changed_copy": (
+        "The Sound workshop changed the sound of one of these copies, so nothing shows which one "
+        "is better. Nothing is removed until you choose the copy to keep."
+    ),
+    # 0.9.11 (duplicate_copies_sound_workshop = leave_alone): nothing else is in the group.
+    "own_copies": (
+        "Copies you made in the Sound workshop are left alone, as your setting says. Tick one to "
+        "remove it."
     ),
     # 0.7.85: look-alikes whose Chromaprint fingerprints clearly differ.
     "fingerprint_differs": (
@@ -376,6 +392,9 @@ class AuditSettings:
     # 0.8.61 (``duplicate_copies_video_tracks``): a file with
     # a video track is left out of every group (leave_out), or compared as before (include).
     video_tracks: str = "leave_out"
+    # 0.9.11 (``duplicate_copies_sound_workshop``): a copy a person made of a song in the Sound
+    # workshop is shown and left alone (leave_alone), or ranked as before (like_any_other).
+    sound_workshop: str = "leave_alone"
 
     @classmethod
     def from_user_settings(cls, settings: UserSettings) -> AuditSettings:
@@ -408,6 +427,7 @@ class AuditSettings:
             recording_proof=settings.duplicate_copies_recording_proof,
             other_mix=settings.duplicate_copies_other_mix,
             video_tracks=settings.duplicate_copies_video_tracks,
+            sound_workshop=settings.duplicate_copies_sound_workshop,
         )
 
     def document(self) -> dict[str, Any]:
@@ -442,6 +462,8 @@ class AuditSettings:
             "other_mix": self.other_mix,
             # 0.8.61: files with a video track are left out of every group (or included).
             "video_tracks": self.video_tracks,
+            # 0.9.11: copies made in the Sound workshop are left alone (or compared).
+            "sound_workshop": self.sound_workshop,
         }
 
 
@@ -1363,6 +1385,7 @@ class FileReader:
             )
         return digest, part_digest
 
+    @read_slot()
     def _hash_file(self, path: str, span: tuple[int, int] | None) -> tuple[str, str | None]:
         whole = hashlib.sha256()
         part = hashlib.sha256() if span is not None else None
@@ -1378,6 +1401,7 @@ class FileReader:
                 position += len(chunk)
         return whole.hexdigest(), None if part is None else part.hexdigest()
 
+    @read_slot()
     def payload_digest(self, path: str) -> str:
         from beatneat.audio.media import media_audio_payload_digest
 
@@ -2087,6 +2111,12 @@ class Member:
     # another copy without a person's decision).
     origin: aq.LossyOrigin | None = None
     possible_origin: aq.LossyOrigin | None = None
+    # 0.9.11: what the Sound workshop did to it, and the file's own format.
+    sound: WorkshopSound | None = None
+    stores_lossless: bool = False
+    # 0.9.11: the song this is a person's own copy of, which the setting leaves alone. It takes no
+    # part in the ranking and goes only when the person names it.
+    own_copy_of: str | None = None
 
     @property
     def successor_path(self) -> str | None:
@@ -2130,6 +2160,7 @@ class Member:
             fingerprint_ber=self.fingerprint_ber,
             remaster=self.remaster,
             origin=self.origin,
+            sound=self.sound,
         )
 
     def quality_document(self) -> dict[str, Any] | None:
@@ -2187,6 +2218,9 @@ class Member:
             "format_class": rules.format_class(self.lossless),
             # 0.9.9: the lossy file it was made from; such a copy counts as that file.
             "made_from": None if self.origin is None else self.origin.document(),
+            # 0.9.11: what the Sound workshop did to it; ``original``: the song it is a copy of.
+            "sound": None if self.sound is None else self.sound.document(),
+            "own_copy_of": self.own_copy_of,
             "bitrate_kbps": None if not row.bitrate else round(row.bitrate / 1000),
             "duration_seconds": row.duration,
             "sample_rate": row.sample_rate,
@@ -2376,7 +2410,11 @@ class GroupItem:
                 if album_of(member) != album_of(successor) or not album_of(member):
                     return "different_albums"
             return "same_album"
-        titles = {album_of(member) for member in self.members}
+        titles = {
+            album_of(member)
+            for member in self.members
+            if member.own_copy_of is None or not (member.ranked and member.ranked.kept)
+        }
         return "same_album" if len(titles) == 1 and "" not in titles else "different_albums"
 
     def pattern(self) -> str | None:
@@ -2395,6 +2433,8 @@ class GroupItem:
             if len(digests) == 1 and None not in digests:
                 return "identical_files"
         removed = [entry for member in self.removed if (entry := member.ranked) is not None]
+        if not removed and any(member.own_copy_of is not None for member in self.members):
+            return "own_copies"
         if not removed and len({member.lossless for member in self.kept_members}) > 1:
             return "format_classes"
         closest = min(removed, key=lambda entry: entry.rank, default=None)
@@ -2404,7 +2444,8 @@ class GroupItem:
         entries = [
             entry
             for member in self.members
-            if (entry := member.per_track or member.ranked) is not None
+            if member.own_copy_of is None
+            and (entry := member.per_track or member.ranked) is not None
         ]
         rounds = rules.ranking_evidence(
             entries,
@@ -2421,6 +2462,8 @@ class GroupItem:
             policy.append(message)
         if settings.keep_per_format_class:
             policy.append("Keep the best lossless copy and the best lossy copy.")
+        if any(member.own_copy_of is not None for member in self.members):
+            policy.append("Copies made in the Sound workshop are left alone.")
         return {"rules": policy, "rounds": [asdict(round_data) for round_data in rounds]}
 
     def albums(self) -> list[dict[str, Any]]:
@@ -2633,9 +2676,12 @@ class DuplicateCopiesAuditor:
         exclusions: Sequence[ExcludedPair] = (),
         videos: VideoTrackIndex | None = None,
         origins: AudioOrigins | None = None,
+        remove_own: Collection[str] = (),
     ) -> None:
         self._session_factory = session_factory
         self.settings = settings
+        # 0.9.11: the person's own copies they chose to remove (``albums.path_key``).
+        self.remove_own = frozenset(remove_own)
         # 0.9.9: the lossless files made from a lossy one (BeatNeat's own journals).
         self.origins = origins or AudioOrigins(session_factory)
         # 0.8.61: the files with a video track every cluster leaves out (the comparison's shared
@@ -3631,22 +3677,30 @@ class DuplicateCopiesAuditor:
             member.profile = self._measured_profiles.profile(
                 row.path, row.size_bytes, row.modified_time_ns
             )
-        member.lossless, member.origin, member.possible_origin = lossless, None, None
-        if lossless:
-            self._read_origin(member)
+        member.stores_lossless = lossless
+        self._read_origin(member)
         return member.facts()
 
-    def _read_origin(self, member: Member) -> None:
+    def _read_origin(self, member: Member, note: str | None = None) -> None:
         """0.9.9: whether a lossless file was made from a lossy one, by BeatNeat's own journals
-        (it then counts as lossy); what the audio measures never says so."""
+        (it then counts as lossy); what the audio measures never says so. 0.9.11: also a lossy
+        file from the Sound workshop, what was done to its sound, and the ``note`` in its tags
+        (from its profile, else the caller read it)."""
 
-        found = self.origins.of(member.row)
-        if found is None:
-            return
-        if found.certain:
-            member.origin, member.lossless = found.origin, False
-        else:
-            member.possible_origin = found.origin
+        lossless = member.stores_lossless
+        if note is None and member.profile is not None:
+            note = member.profile.header.sound_note
+        found = sound_marks.counted_file(self.origins, member.row, note, lossless=lossless)
+        member.origin, member.possible_origin = found.origin, found.possible
+        member.sound = found.sound
+        member.lossless = lossless and found.origin is None
+
+    def _read_note(self, kept: Member) -> None:
+        """0.9.11: the note in a kept copy's tags, before anything goes for it. The detailed model
+        has it from the file's header; the basic one reads no header, so it asks the file once."""
+
+        if self.profiles is None and (note := sound_marks.note_in(kept.row)) is not None:
+            self._read_origin(kept, note)
 
     def _rank(self, item: GroupItem) -> None:
         settings = self.settings
@@ -3655,10 +3709,17 @@ class DuplicateCopiesAuditor:
         if settings.quality.detailed:
             _fingerprint_agreement(item)
         item.quality_model = settings.quality.model
+        own = self._own_copies(item)
+        compared = [member for member in item.members if member.own_copy_of is None]
+        if len(compared) < 2:
+            if own:
+                self._keep_own(item, compared, own)
+                return
+            compared = item.members
         checked: set[int] = set()
         while True:
             ranked = rules.rank_copies(
-                [member.facts() for member in item.members],
+                [member.facts() for member in compared],
                 order=settings.quality_order,
                 priority=settings.location_priority,
                 prefer_fitting_folders=settings.prefer_fitting_folders,
@@ -3672,7 +3733,7 @@ class DuplicateCopiesAuditor:
             favoured = {entry.successor for entry in ranked}
             unchecked = [
                 member
-                for member in item.members
+                for member in compared
                 if member.row.path in favoured
                 and member.integrity in UNKNOWN_INTEGRITY
                 and id(member) not in checked
@@ -3682,10 +3743,69 @@ class DuplicateCopiesAuditor:
             for member in unchecked:
                 checked.add(id(member))
                 self._measure(member)
-        for member in item.members:
+        for member in compared:
             member.ranked = by_path[member.row.path]
-        item.members.sort(key=lambda member: cast(rules.RankedCopy, member.ranked).rank)
         item.kept_because = rules.kept_because(ranked)
+        self._keep_own(item, compared, own)
+
+    def _own_copies(self, item: GroupItem) -> list[Member]:
+        """0.9.11: the group's copies that a person made and the setting leaves alone."""
+
+        if self.settings.sound_workshop != "leave_alone":
+            return []
+        own = sound_marks.own_copies([member.sound for member in item.members])
+        song = next(
+            (member.row.path for member, mine in zip(item.members, own, strict=True) if not mine),
+            None,
+        )
+        found = [member for member, mine in zip(item.members, own, strict=True) if mine]
+        for member in found:
+            original = None if member.sound is None else member.sound.original
+            member.own_copy_of = original or song
+        return found
+
+    def _keep_own(self, item: GroupItem, compared: list[Member], own: list[Member]) -> None:
+        """Place the person's own copies after the compared ones, kept unless they named one to
+        remove, and conclude the group. A group keeps one copy whatever was named."""
+
+        going = [member for member in own if albums.path_key(member.row.path) in self.remove_own]
+        if not compared and len(going) == len(own):
+            going = going[1:]
+        staying = [*compared, *(member for member in own if member not in going)]
+        for place, member in enumerate([*staying, *going], start=1):
+            if member.own_copy_of is None and member.ranked is not None:
+                continue
+            facts = member.facts()
+            priority = self.settings.location_priority
+            location, entry = rules.location_rank(facts.path, priority)
+            successor = None
+            if member in going:
+                successor = next(
+                    (
+                        kept
+                        for kept in staying
+                        if kept.lossless == member.lossless and kept.ranked and kept.ranked.kept
+                    ),
+                    staying[0],
+                )
+                if successor.integrity in UNKNOWN_INTEGRITY:
+                    self._measure(successor)
+            stage = "own_copy" if successor is None else "chosen"
+            member.ranked = rules.RankedCopy(
+                facts=facts,
+                rank=place,
+                kept=successor is None,
+                location=entry,
+                location_rank=location,
+                reasons=rules.describe(facts, priority),
+                decided_by=stage,
+                deciding_stage=stage,
+                successor=None if successor is None else successor.row.path,
+            )
+            member.because = None if successor is None else OWN_COPY_REMOVED_SENTENCE
+        if own and not any(member.ranked and not member.ranked.kept for member in compared):
+            item.kept_because = OWN_COPIES_SENTENCE
+        item.members.sort(key=lambda member: cast(rules.RankedCopy, member.ranked).rank)
         self.conclude(item)
 
     def conclude(self, item: GroupItem) -> None:
@@ -3730,6 +3850,8 @@ class DuplicateCopiesAuditor:
             item.not_removable.append(_kept_whole_code(item, self.incomplete_code))
         if any(unit.get("decision") == "split_selection" for unit in item.album_units):
             item.not_removable.append(self.incomplete_code)
+        if not item.removed and any(member.own_copy_of is not None for member in item.members):
+            item.not_removable.append("own_copies")
         item.not_removable = list(dict.fromkeys(item.not_removable))
 
     def _unproven(self, item: GroupItem) -> Iterator[str]:
@@ -3743,7 +3865,11 @@ class DuplicateCopiesAuditor:
         }
         for member in item.removed:
             kept = item.successor_of(member)
-            if kept is None or (kept.ranked is not None and kept.ranked.deciding_stage == "chosen"):
+            if (
+                kept is None
+                or (kept.ranked is not None and kept.ranked.deciding_stage == "chosen")
+                or member.own_copy_of is not None
+            ):
                 continue
             pair = frozenset((albums.path_key(kept.row.path), albums.path_key(member.row.path)))
             if pair in same_audio:
@@ -3753,6 +3879,7 @@ class DuplicateCopiesAuditor:
                 if hold is not None:
                     yield hold
                 continue
+            self._read_note(kept)
             ranked = member.ranked
             same = ranked is not None and ranked.successor == kept.row.path
             code = unproven_replacement(
@@ -3790,7 +3917,13 @@ class DuplicateCopiesAuditor:
             return KEEP_CHOICE_ALBUM_CODE
         if chosen.integrity in UNKNOWN_INTEGRITY:
             self._measure(chosen)
-        ranked_keepers = item.kept_members
+        # 0.9.11: the person's own copies stand apart from the choice, unless it is one of them.
+        apart = {
+            id(member)
+            for member in item.members
+            if member is not chosen and member.own_copy_of is not None
+        }
+        ranked_keepers = [member for member in item.kept_members if id(member) not in apart]
         keepers: dict[str, Member] = {}
         if self.settings.keep_per_format_class:
             for member in ranked_keepers:
@@ -3803,7 +3936,7 @@ class DuplicateCopiesAuditor:
         kept_ids = {id(member) for member in keepers.values()}
         for member in item.members:
             ranked = member.ranked
-            if ranked is None:
+            if ranked is None or id(member) in apart:
                 continue
             kept = id(member) in kept_ids
             successor = None if kept else keepers.get(rules.format_class(member.lossless), fallback)
@@ -3998,7 +4131,11 @@ class DuplicateCopiesAuditor:
     def _plan_carry(self, item: GroupItem, keeper: Member) -> None:
         if keeper.tags.status != "none":
             return
-        sources = [member for member in item.removed if member.tags.status != "none"]
+        sources = [
+            member
+            for member in item.removed
+            if member.tags.status != "none" and member.own_copy_of is None
+        ]
         if not sources:
             return
         sources.sort(
@@ -4620,7 +4757,11 @@ class Summary:
                         code = member.album_decision.code
                         self.album_copy_decisions[code] = self.album_copy_decisions.get(code, 0) + 1
             kind = cast(str, item.proof_kind)
-            kept_classes = {rules.format_class(member.lossless) for member in item.kept_members}
+            kept_classes = {
+                rules.format_class(member.lossless)
+                for member in item.kept_members
+                if member.own_copy_of is None
+            }
             for member in item.kept_members:
                 self.kept_by_format_class[rules.format_class(member.lossless)] += 1
             if len(kept_classes) > 1:

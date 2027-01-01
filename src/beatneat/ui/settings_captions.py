@@ -4,12 +4,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from beatneat.ui import messages_folder_trust
+from beatneat.ui import messages_full_auto as auto
+from beatneat.ui import messages_pages as pages
+from beatneat.ui import messages_settings as places
+from beatneat.ui import messages_write_safety as safety
 from beatneat.ui import review_messages as words
 
 if TYPE_CHECKING:
-    from beatneat.ui.settings_layout import SettingsGroup, SettingsSection
+    from beatneat.ui.settings_layout import SettingsGroup, SettingsSection, SettingsSubgroup
 
 _GROUPS = {
+    "covers": places.GROUP_COVERS,
+    "plex": places.GROUP_PLEX,
     "identification": words.SETTINGS_GROUP_IDENTIFICATION,
     "automation": words.SETTINGS_GROUP_AUTOMATION,
     "audio": words.SETTINGS_GROUP_AUDIO,
@@ -21,7 +28,13 @@ _GROUPS = {
 }
 
 _SECTIONS = {
+    ("plex", "playlist_defaults"): places.TOOL_PLAYLIST_DEFAULTS,
+    ("safety", "compare_music"): places.TOOL_COMPARE_MUSIC,
     ("appearance", "notifications"): words.SOUNDS_SECTION,
+    ("library", "analytics"): words.NAV_ANALYTICS,
+    ("audio", "analysis"): places.ANALYSIS,
+    ("covers", "cover_checks"): places.COVER_CHECKS,
+    ("names", "tag_editor"): words.ACTIVITY_TOOL_TAG_EDITOR,
     ("identification", "sources"): words.SETTINGS_SECTION_SOURCES,
     ("names", "policies"): words.SETTINGS_SECTION_POLICIES,
     ("audio", "damaged"): words.SETTINGS_SECTION_DAMAGED,
@@ -39,7 +52,44 @@ _SECTIONS = {
 }
 
 _FIELDS = {
+    "audio_leveling_target_lufs": places.TOOL_AUDIO_TARGET,
+    "loudness_tags_reference_lufs": places.TOOL_PLAYBACK,
+    "backup_directory": auto.RECOVERY,
+    "recovery_limit_sizing": safety.SIZING,
+    "full_auto_album_move_undo": safety.WRITES_ALBUM,
+    "recovery_restore_whole_albums": safety.WRITES_RESTORE,
+    "path_update_mode": safety.WRITES_PATH,
+    "naming_template": safety.PATTERN,
+    "tranche_filename_collisions": safety.COLLISIONS,
+    "external_edit_response": safety.EDIT_LABEL,
+    "batch_failure_policy": safety.WRITES_BATCH,
+    "tranche_gate_max_failures": safety.PILOT,
+    "isolate_failure_class": safety.ISOLATE,
+    "rehearse_tag_writes": safety.REHEARSE,
+    "apply_changes_immediately": safety.IMMEDIATE,
+    "confirm_full_auto_processing": safety.WRITES_RESUME,
+    "confirm_artwork_replacement": safety.WRITES_COVER,
+    "reviewer_decisions_in_full_auto": words.CONTENT_REVIEW,
+    "full_auto_moderate_evidence": words.CONTENT_MODERATE,
+    "plex_sync_mode": words.CONTENT_PLEX,
+    "reviewed_cover_replace_on": words.CONTENT_REPLACE,
+    "cover_write_skip_identical": words.CONTENT_IDENTICAL,
+    "cover_write_keep_larger_existing": words.CONTENT_LARGER,
+    "reviewer_decision_covers_in_full_auto": words.CONTENT_PIN,
+    "research_confidence_threshold_percent": words.CONTENT_THRESHOLD,
     "notification_sounds": words.SOUNDS_FIELD,
+    "tools_write_pilot_first": places.PLACES_PREVIEW,
+    "trusted_tag_folders": messages_folder_trust.FOLDER_TRUST_LABEL,
+    "ai_evidence_monthly_ceiling_usd": words.PAID_CEILING,
+    "diagnostics_file_kib": words.LOG_SIZE,
+    "full_auto_reviewed_metadata": auto.REVIEWED_METADATA,
+    "artwork_selection": pages.COVER_SELECTION,
+    "artwork_replacement": pages.COVER_REPLACEMENT,
+    "artwork_scope": pages.COVER_SCOPE,
+    "batch_failure_limit": safety.FILE_LIMIT,
+    "write_confirmation_policy": safety.QUESTIONS,
+    "full_auto_recovery_response": safety.RESPONSE,
+    "secondary_recovery_directory": safety.SECOND_FOLDER,
     "fill_missing_conductor": words.FILL_CONDUCTOR_FIELD,
     "fill_missing_orchestra": words.FILL_ORCHESTRA_FIELD,
     "fill_missing_soloists": words.FILL_SOLOISTS_FIELD,
@@ -87,9 +137,38 @@ _FIELDS = {
 }
 
 _CHOICES = {
+    ("plex_sync_mode", "prepare"): words.CONTENT_PREPARE,
+    **{("tranche_filename_collisions", key): msg for key, msg in safety.NAME_CHOICES.items()},
+    ("external_edit_response", "accessible"): safety.EDIT_LABEL,
+    **{("external_edit_response", key): msg for key, msg in safety.EDIT_CHOICES.items()},
     ("notification_sounds", "attention"): words.SOUNDS_ATTENTION,
     ("notification_sounds", "never"): words.SOUNDS_NEVER,
     ("notification_sounds", "accessible"): words.SOUNDS_FIELD,
+    ("tools_write_pilot_first", "accessible"): places.PLACES_PREVIEW,
+    ("full_auto_reviewed_metadata", "accessible"): auto.REVIEWED_METADATA,
+    ("full_auto_reviewed_metadata", "protect"): auto.REVIEW_PROTECT,
+    ("full_auto_reviewed_metadata", "suggest"): auto.REVIEW_SUGGEST,
+    ("full_auto_reviewed_metadata", "automatic"): auto.REVIEW_AUTOMATIC,
+    ("artwork_selection", "ranked"): pages.COVER_RANKED,
+    ("artwork_selection", "manual"): pages.COVER_MANUAL,
+    ("artwork_selection", "high_confidence"): pages.COVER_CONFIDENT,
+    ("artwork_replacement", "higher_confidence"): pages.COVER_MATCH,
+    ("artwork_replacement", "better_quality"): pages.COVER_QUALITY,
+    ("artwork_scope", "ask"): pages.COVER_ASK,
+    ("artwork_scope", "selected"): pages.COVER_SELECTED,
+    ("artwork_scope", "album"): pages.COVER_ALBUM,
+    ("full_auto_moderate_evidence", "skip"): auto.SKIP_SONG,
+    ("batch_failure_limit", "accessible"): safety.FILE_LIMIT,
+    ("batch_failure_limit", "tooltip"): safety.FILE_RULE,
+    ("batch_failure_policy", "tooltip"): safety.FILE_SAFETY,
+    ("batch_failure_policy", "accessible"): safety.WRITES_BATCH,
+    **{("batch_failure_policy", key): msg for key, msg in safety.BATCH_CHOICES.items()},
+    ("write_confirmation_policy", "accessible"): safety.QUESTIONS,
+    **{("write_confirmation_policy", key): msg for key, msg in safety.QUESTION_CHOICES.items()},
+    **{
+        ("full_auto_recovery_response", key): message
+        for key, message in safety.RECOVERY_RESPONSES.items()
+    },
     ("apply_changes_immediately", "switch"): words.SETTINGS_SWITCH_APPLY_AT_ONCE,
     (
         "duplicate_copies_carry_user_data",
@@ -174,6 +253,32 @@ def section_caption(group: str, section: SettingsSection) -> str:
     return message() if message is not None else section.label
 
 
+_PANEL_LINES = {
+    ("playlist_defaults", "order"): places.TOOL_PREF_ORDER,
+    ("compare_music", "backups"): places.TOOL_COPIES,
+    ("scanning", "view"): places.VIEW_NOTE,
+    ("analytics", "charts"): places.CHART_NOTE,
+    ("batches", "preview"): places.PREVIEW_NOTE,
+    ("writes", "editing"): places.EDITS_NOTE,
+    ("appearance", "menus"): places.MENU_NOTE,
+    ("cover_checks", "facts"): places.COVER_OPTIONS,
+}
+_PANEL_NAMES = {
+    ("playlist_defaults", "order"): places.TOOL_PLAYLIST_DEFAULTS,
+    ("compare_music", "backups"): places.TOOL_COMPARE_MUSIC,
+    ("analytics", "charts"): places.CHARTS,
+    ("batches", "preview"): places.LARGE,
+    ("tag_editor", "editor"): words.ACTIVITY_TOOL_TAG_EDITOR,
+}
+
+
+def panel_captions(panel: SettingsSubgroup) -> tuple[str, str]:
+    key = (panel.section, panel.key)
+    name = _PANEL_NAMES.get(key)
+    line = _PANEL_LINES.get(key)
+    return name() if name else panel.title, line() if line else panel.line
+
+
 def advanced_caption(group: SettingsGroup, count: int = 0) -> str:
     """The Advanced fold's label: "Advanced · 34 rules", or only its name."""
 
@@ -184,6 +289,8 @@ def advanced_caption(group: SettingsGroup, count: int = 0) -> str:
 
 
 def field_caption(field: str, english: str) -> str:
+    if field.startswith("tool_"):
+        return str(getattr(places, field.upper())())
     message = _FIELDS.get(field)
     return message() if message is not None else english
 

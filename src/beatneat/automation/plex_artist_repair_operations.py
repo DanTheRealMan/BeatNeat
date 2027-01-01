@@ -29,6 +29,7 @@ import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +37,7 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any, ClassVar, Final, cast
 from uuid import uuid4
 
+from beatneat.application.artist_name_slice import AliasLookups, SliceTooLarge
 from beatneat.application.artist_names import (
     ArtistNameModel,
     IdentityAnalysis,
@@ -48,15 +50,21 @@ from beatneat.application.library_artist_tracks import artist_tracks
 from beatneat.application.plex_artist_audit import (
     ArtistCatalog,
     AuditResult,
+    CatalogReading,
     IdentityResolver,
     ItemAnalysis,
     audit_catalog,
     item_facts,
     merge_settings,
-    read_artist_catalog,
     read_inventory_index,
     repair_settings,
 )
+from beatneat.application.plex_artist_scope import (
+    MEMBERSHIP_WORKERS,
+    ArtistItemsCheck,
+    SliceResolver,
+)
+from beatneat.application.plex_fields import recording, undo_fields
 from beatneat.application.plex_integration import (
     PlexArtistDetails,
     PlexClient,
@@ -104,8 +112,6 @@ if TYPE_CHECKING:
 
 MAX_AUDIT_LIMIT: Final = 500
 REPORT_CHUNK: Final = 256
-# 0.9.9: the tracks of a few artist items are read this many items at a time.
-MEMBERSHIP_WORKERS: Final = 8
 _CACHE_SECONDS: Final = 600.0
 _PREVIEW_ACTION: Final = "plex.artists.repair.preview"
 _RATING_KEY: Final = re.compile(r"\A[0-9A-Za-z_-]{1,128}\Z")
@@ -143,7 +149,16 @@ CHECK_STEPS: Final = (
     *MODEL_STEPS,
     CheckStep("tracks", 40, "Reading which tracks Plex lists under each artist"),
     CheckStep("tags", 5, "Reading the tags of these files"),
-    CheckStep("compare", 14, "Comparing Plex's artists with the tags"),
+    CheckStep("compare", 17, "Comparing Plex's artists with the tags"),
+)
+# 0.9.11: the reads of a check of a few names or items.
+FEW_STEPS: Final = (
+    CheckStep("artists", 3, "Reading Plex's artists"),
+    CheckStep("items", 3, "Reading the tracks of these artists"),
+    CheckStep("names", 4, "Reading what the library knows of them"),
+    # Only for a name with files in very many folders.
+    CheckStep("tracks", 6, "Reading which tracks Plex lists under each artist"),
+    CheckStep("folders", 6, "Asking Plex which artists hold these files", "folders"),
 )
 CLASSES_EXPLAINED: Final[dict[str, str]] = dict(CLASS_MESSAGES)
 
@@ -152,12 +167,15 @@ _CATALOG_CACHE: dict[tuple[str, str, str], tuple[float, ArtistCatalog]] = {}
 # (database, server, library, settings digest) -> (expiry, model built_at, snapshot)
 _SNAPSHOT_CACHE: dict[tuple[str, ...], tuple[float, float, _Snapshot]] = {}
 _CACHE_LOCK = Lock()
+# 0.9.11: the checks of a few names or items: the same key -> what they read so far.
+_FEW_CACHE: dict[tuple[str, ...], tuple[float, _FewItems]] = {}
 
 
 def invalidate_plex_artist_cache() -> None:
     with _CACHE_LOCK:
         _CATALOG_CACHE.clear()
         _SNAPSHOT_CACHE.clear()
+        _FEW_CACHE.clear()
 
 
 @dataclass(slots=True)
@@ -200,6 +218,15 @@ class _Snapshot:
         return identities.get(self.known.get(loose_spelling_key(name), ""))
 
 
+@dataclass(slots=True)
+class _FewItems:
+    """One reading of a few items, and the answers it gave (a page asks for each class apart)."""
+
+    check: ArtistItemsCheck
+    answers: dict[tuple[str | None, tuple[str, ...]], _Snapshot] = field(default_factory=dict)
+    lock: Lock = field(default_factory=Lock)
+
+
 class _StepNotConfirmed(RuntimeError):
     """Plex accepted a step but a fresh read does not show it; later steps are not sent."""
 
@@ -221,6 +248,122 @@ class PlexArtistRepairOperations:
     def _context(self) -> tuple[UserSettings, PlexClient, PlexPathMapper]:
         return self._service._configured_plex()
 
+    def _catalog_key(self, settings: UserSettings) -> tuple[str, str, str]:
+        database = os.path.normcase(str(self._service.paths.database_path))
+        return database, str(settings.plex_server_url), str(settings.plex_library_key)
+
+    def _snapshot_key(self, settings: UserSettings) -> tuple[str, ...]:
+        return (
+            *self._catalog_key(settings),
+            _digest(
+                {
+                    **repair_settings(settings).document(),
+                    **merge_settings(settings).document(),
+                    # 0.7.89: who owns a Various Artists album decides the tracks' homes.
+                    "plex_various_artists_tag_authority": (
+                        settings.plex_various_artists_tag_authority
+                    ),
+                }
+            ),
+        )
+
+    def _snapshot_about(
+        self,
+        settings: UserSettings,
+        client: PlexClient,
+        mapper: PlexPathMapper,
+        *,
+        needle: str | None = None,
+        rating_keys: Sequence[str] = (),
+        refresh: bool = False,
+        progress: Callable[[int, int | None, str], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+    ) -> tuple[_Snapshot, bool]:
+        """0.9.11: the analyses that a question about a name or a few items needs, equal to the
+        whole check's. Only these items, their files and their artists are read
+        (``plex_artist_scope``), unless a check of everything is as new as the last of these or
+        the question reaches too far; then it is the whole check's answer."""
+
+        key = self._snapshot_key(settings)
+        now = time.monotonic()
+        whole = self._whole_snapshot(key)
+        with _CACHE_LOCK:
+            kept = None if refresh else _FEW_CACHE.get(key)
+        few = kept[1] if kept is not None and kept[0] > now else None
+        if (
+            whole is not None
+            and not refresh
+            and (few is None or whole.listed_at >= few.check.names.built_at)
+        ):
+            return whole, True
+        steps = CheckSteps(
+            FEW_STEPS,
+            report=progress,
+            is_cancelled=is_cancelled,
+            songs=0 if progress is None else count_library_songs(self._service.session_factory),
+        )
+        started = time.time()
+        try:
+            steps.begin("artists")
+            names = self._service._artist_names().model_slice(
+                refresh=refresh, is_cancelled=is_cancelled
+            )
+            if few is None or few.check.names is not names:
+                few = _FewItems(
+                    ArtistItemsCheck(
+                        names,
+                        client=client,
+                        library_key=str(settings.plex_library_key),
+                        mapper=mapper,
+                        settings=repair_settings(settings),
+                        merging=merge_settings(settings),
+                        va_authority=settings.plex_various_artists_tag_authority,
+                        stale_sorts=self._sort_followups,
+                    )
+                )
+                with _CACHE_LOCK:
+                    _FEW_CACHE.clear()
+                    _FEW_CACHE[key] = (now + _CACHE_SECONDS, few)
+            asked = (needle, tuple(sorted(set(rating_keys))))
+            with few.lock:
+                answered = few.answers.get(asked)
+                if answered is not None:
+                    return answered, True
+                result, resolver = few.check.read(
+                    needle=needle, rating_keys=rating_keys, steps=steps
+                )
+                snapshot = few.answers[asked] = _few_snapshot(few.check, result, resolver)
+                return snapshot, False
+        except SliceTooLarge:
+            catalog = None if few is None else few.check.catalog
+            # What was read apart has grown too large to add to; the whole check replaces it.
+            with _CACHE_LOCK:
+                _FEW_CACHE.clear()
+            self._service._artist_names().forget_slice()
+            since = started if few is None else few.check.names.built_at
+            return self._snapshot(
+                settings,
+                client,
+                mapper,
+                refresh=refresh or whole is None or whole.listed_at < since,
+                progress=progress,
+                is_cancelled=is_cancelled,
+                reached=steps.position,
+                catalog=catalog,
+            )
+        except PlexIntegrationError as exc:
+            raise ValueError(str(exc) or type(exc).__name__) from exc
+
+    def _whole_snapshot(self, key: tuple[str, ...]) -> _Snapshot | None:
+        """The whole check of the last ten minutes, if the artist names are still its own."""
+
+        model = self._service._artist_names().cached_model()
+        with _CACHE_LOCK:
+            cached = _SNAPSHOT_CACHE.get(key)
+        if model is None or cached is None or cached[0] <= time.monotonic():
+            return None
+        return cached[2] if cached[1] == model[0].built_at else None
+
     def _snapshot(
         self,
         settings: UserSettings,
@@ -230,64 +373,53 @@ class PlexArtistRepairOperations:
         refresh: bool,
         progress: Callable[[int, int | None, str], None] | None = None,
         is_cancelled: Callable[[], bool] | None = None,
+        reached: int = 0,
+        catalog: ArtistCatalog | None = None,
     ) -> tuple[_Snapshot, bool]:
         """Every item's analysis (cached ten minutes with the artist-name model it used).
 
         0.9.10: ``progress`` gets the position of the whole check in the library's songs, and
         what it reads; a cancelled check raises ``CheckStopped`` within a moment and keeps
-        nothing."""
+        nothing. ``catalog`` (0.9.11): every track of Plex, read just now."""
 
         steps = CheckSteps(
             CHECK_STEPS,
             report=progress,
             is_cancelled=is_cancelled,
             songs=0 if progress is None else count_library_songs(self._service.session_factory),
+            reached=reached,
         )
-        model, model_sources, _model_cached = self._service._artist_names().model(
-            refresh=refresh, require_plex=True, steps=steps
-        )
-        database = os.path.normcase(str(self._service.paths.database_path))
-        catalog_key = (database, str(settings.plex_server_url), str(settings.plex_library_key))
-        planned = repair_settings(settings)
-        merging = merge_settings(settings)
-        snapshot_key = (
-            *catalog_key,
-            _digest(
-                {
-                    **planned.document(),
-                    **merging.document(),
-                    # 0.7.89: who owns a Various Artists album decides the tracks' homes.
-                    "plex_various_artists_tag_authority": (
-                        settings.plex_various_artists_tag_authority
-                    ),
-                }
-            ),
-        )
-        now = time.monotonic()
+        catalog_key = self._catalog_key(settings)
         with _CACHE_LOCK:
-            cached = None if refresh else _SNAPSHOT_CACHE.get(snapshot_key)
-        if cached is not None and cached[0] > now and cached[1] == model.built_at:
-            return cached[2], True
-        with _CACHE_LOCK:
-            cached_catalog = None if refresh else _CATALOG_CACHE.get(catalog_key)
-        if cached_catalog is not None and cached_catalog[0] > now:
-            catalog = cached_catalog[1]
-            catalog_cached = True
-        else:
-            steps.begin("tracks")
-            # Plex doesn't say beforehand how many tracks it has: about the library's songs.
-            expected = max(steps.songs, len(model.library.rows))
-            try:
-                catalog = read_artist_catalog(
-                    client,
-                    str(settings.plex_library_key),
-                    model.plex_items,
-                    is_cancelled=is_cancelled,
-                    progress=lambda done, _total, _phase: steps.at(done, expected),
-                )
-            except PlexIntegrationError as exc:
-                raise ValueError(str(exc) or type(exc).__name__) from exc
-            catalog_cached = False
+            kept = None if refresh else _CATALOG_CACHE.get(catalog_key)
+        if catalog is None and kept is not None and kept[0] > time.monotonic():
+            catalog = kept[1]
+        catalog_cached = catalog is not None
+        # 0.9.11: Plex lists the tracks while the artist names are read.
+        tracks = catalog or CatalogReading(
+            client, str(settings.plex_library_key), is_cancelled=is_cancelled
+        )
+        with tracks if isinstance(tracks, CatalogReading) else nullcontext():
+            model, model_sources, _model_cached = self._service._artist_names().model(
+                refresh=refresh, require_plex=True, steps=steps
+            )
+            planned = repair_settings(settings)
+            merging = merge_settings(settings)
+            snapshot_key = self._snapshot_key(settings)
+            with _CACHE_LOCK:
+                cached = None if refresh else _SNAPSHOT_CACHE.get(snapshot_key)
+            if cached is not None and cached[0] > time.monotonic() and cached[1] == model.built_at:
+                return cached[2], True
+            if isinstance(tracks, ArtistCatalog):
+                catalog = tracks
+            else:
+                steps.begin("tracks")
+                # Plex doesn't say beforehand how many tracks it has: about the library's songs.
+                expected = max(steps.songs, len(model.library.rows))
+                try:
+                    catalog = tracks.result(model.plex_items, steps, expected)
+                except PlexIntegrationError as exc:
+                    raise ValueError(str(exc) or type(exc).__name__) from exc
         snapshot = self._analyse(
             model,
             catalog,
@@ -343,6 +475,7 @@ class PlexArtistRepairOperations:
             steps=steps,
         )
         sources = {
+            "whole_library": True,
             "plex": {
                 "artists": len(catalog.artists),
                 "agent_matched": sum(item.agent_guid is not None for item in catalog.artists),
@@ -401,9 +534,27 @@ class PlexArtistRepairOperations:
             raise ValueError("query holds at most 200 characters.")
         started = time.monotonic()
         settings, client, mapper = self._context()
-        snapshot, cached = self._snapshot(
-            settings, client, mapper, refresh=refresh, progress=progress, is_cancelled=is_cancelled
-        )
+        # 0.9.11: a name or a few items are read apart; everything only when it is asked for.
+        if needle is not None or keys is not None:
+            snapshot, cached = self._snapshot_about(
+                settings,
+                client,
+                mapper,
+                needle=None if keys is not None else needle,
+                rating_keys=keys or (),
+                refresh=refresh,
+                progress=progress,
+                is_cancelled=is_cancelled,
+            )
+        else:
+            snapshot, cached = self._snapshot(
+                settings,
+                client,
+                mapper,
+                refresh=refresh,
+                progress=progress,
+                is_cancelled=is_cancelled,
+            )
         wanted = set(keys) if keys is not None else None
         selected = [
             analysis
@@ -462,13 +613,17 @@ class PlexArtistRepairOperations:
         For the check that was just made: it reads Plex no second time."""
 
         settings, client, mapper = self._context()
-        snapshot, _cached = self._snapshot(
-            settings, client, mapper, refresh=False, is_cancelled=is_cancelled
-        )
         found = []
         for name in names:
             if is_cancelled is not None and is_cancelled():
                 break
+            snapshot, _cached = self._snapshot_about(
+                settings,
+                client,
+                mapper,
+                needle=" ".join(name.split()).casefold(),
+                is_cancelled=is_cancelled,
+            )
             artist = snapshot.in_library(name)
             own, elsewhere = (
                 ([], 0)
@@ -490,12 +645,17 @@ class PlexArtistRepairOperations:
 
         keys = _rating_keys(rating_keys, maximum=1_000)
         settings, client, mapper = self._context()
-        model, _sources, _cached = self._service._artist_names().model(
-            require_plex=True, is_cancelled=is_cancelled
-        )
-        artists = {artist.rating_key: artist for artist in model.plex_items}
+        artist_names = self._service._artist_names()
+        whole = artist_names.cached_model()
+        if whole is not None:
+            plex_items: Sequence[PlexArtistItem] = whole[0].plex_items
+            resolver = IdentityResolver(whole[0], AliasLookups(self._service.session_factory))
+        else:
+            # 0.9.11: only the artists of these items, not every file of the library.
+            names = artist_names.model_slice(is_cancelled=is_cancelled)
+            plex_items, resolver = names.plex_items, SliceResolver(names)
+        artists = {artist.rating_key: artist for artist in plex_items}
         membership: dict[str, list[PlexTrackMembership]] = {}
-        resolver = IdentityResolver(model, read_alias_graph(self._service.session_factory))
         authority = self._service._settings().plex_various_artists_tag_authority
         result: AuditResult | None = None
         waiting = list(keys)
@@ -600,7 +760,7 @@ class PlexArtistRepairOperations:
 
         keys = _rating_keys(rating_keys, maximum=MAX_REPAIR_ITEMS)
         settings, client, mapper = self._context()
-        snapshot, _cached = self._snapshot(settings, client, mapper, refresh=False)
+        snapshot, _cached = self._snapshot_about(settings, client, mapper, rating_keys=keys)
         planned = repair_settings(settings)
         try:
             details = {item.rating_key: item for item in client.read_artist_details(keys)}
@@ -918,6 +1078,7 @@ class PlexArtistRepairOperations:
         before = cast(dict[str, Any], entry["before"])
         steps = [_step_from(document) for document in entry["plan"]["steps"]]
         operation_id = uuid4().hex
+        client = recording(client, self._service.session_factory, operation_id)
         label = str(entry["title"])
         outcome: dict[str, Any] = {
             "rating_key": key,
@@ -1371,20 +1532,19 @@ class PlexArtistRepairOperations:
         actions: list[str] = []
         try:
             if retitle is not None and not title_restored:
-                title_before = str(before.get("title") or "")
-                sort_changed = retitle.get("title_sort_after") is not None
-                self._service._run_plex_mutation(
-                    client.edit_artist_title,
+                fields = self._service._run_plex_mutation(
+                    undo_fields,
+                    self._service.session_factory,
+                    client,
                     library_key,
-                    key,
-                    title=title_before,
-                    lock=bool(before.get("title_locked")),
-                    # None omits the field. An explicit empty value clears a sort we set.
-                    title_sort=str(before.get("title_sort") or "") if sort_changed else None,
-                    title_sort_lock=(
-                        bool(before.get("title_sort_locked")) if sort_changed else None
-                    ),
+                    operation.operation_id,
+                    only_item=key,
+                    only_fields={"title", "titleSort"},
                 )
+                if not fields["sent"]:
+                    from beatneat.ui.plex_undo import field_result
+
+                    raise _StepNotConfirmed(field_result(fields))
                 actions.append("title_restored")
             if unmatch is not None and unmatch.get("guid_before"):
                 if actions:
@@ -1408,6 +1568,17 @@ class PlexArtistRepairOperations:
                 retry: dict[str, Any] = {"can_retry": True}
             else:
                 retry = _artist_retry(check, repaired, halfway if retitle else None, before)
+            if retitle and not title_restored and not actions and retry.get("can_retry"):
+                from beatneat.db.plex_fields import edits
+
+                # An unanswered PUT spends the field receipt too. Only a
+                # failure before durable intent can retry the same edit.
+                if any(
+                    row["attempted"]
+                    for row in edits(self._service.session_factory, operation.operation_id)
+                    if row["item"] == key and row["field"] in {"title", "titleSort"}
+                ):
+                    retry.pop("can_retry")
             store.append(
                 operation_id=operation.operation_id,
                 event_type="UNDO_FAILED",
@@ -1714,6 +1885,39 @@ def _names_of(analysis: ItemAnalysis) -> list[str]:
             for group in analysis.classification.groups
         ),
     ]
+
+
+def _few_snapshot(
+    check: ArtistItemsCheck, result: AuditResult, resolver: IdentityResolver
+) -> _Snapshot:
+    """The snapshot of a few items. Its counts are theirs alone, and its sources say so."""
+
+    names = check.names
+    tracks = sum(len(analysis.facts.tracks) for analysis in result.analyses.values())
+    return _Snapshot(
+        result=result,
+        catalog=ArtistCatalog(
+            artists=names.plex_items,
+            membership=check.membership,
+            track_count=tracks,
+            tracks_without_artist=0,
+            read_seconds=0.0,
+        ),
+        resolver=resolver,
+        sources={
+            "whole_library": False,
+            "plex": {
+                "artists": len(names.plex_items),
+                "agent_matched": sum(item.agent_guid is not None for item in names.plex_items),
+                "artists_read": len(result.analyses),
+                "tracks": tracks,
+            },
+            "inventory_files": len(check.inventory.by_path),
+            "identities": len(names.model().identities),
+        },
+        listed_at=names.built_at,
+        model=names.model(),
+    )
 
 
 def _digest(value: object) -> str:

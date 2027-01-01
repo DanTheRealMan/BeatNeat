@@ -40,7 +40,7 @@ _SETTINGS: Final = Template(
         font-weight: 600;
         letter-spacing: 1px;
     }
-    QLabel#settingsProfileChangeCount {
+    QPushButton#settingsProfileChangeCount {
         color: $muted;
         font-size: $font_caption;
     }

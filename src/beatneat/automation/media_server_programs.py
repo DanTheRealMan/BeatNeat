@@ -153,6 +153,7 @@ class MediaServerPrograms:
         owners = self._owners(confirmation_id)
         journal_started = False
         prior = 0
+        prior_partial = False
         prior_undo_ids: list[str] = []
         program = self.jriver or self.kodi
         if continuing and program is not None:
@@ -164,13 +165,16 @@ class MediaServerPrograms:
                     for event in events
                 )
                 if entry.state == "COMPLETED" and not entry.outcome.get("cancelled"):
-                    prior += sum(state in FINISHED_STEPS for state in line_states(events).values())
+                    for state in line_states(events).values():
+                        if state in FINISHED_STEPS:
+                            prior += 1
+                            prior_partial |= state != "ENTRY_APPLIED"
                     if line_backups(events):
                         prior_undo_ids.append(entry.entry_id)
         if not owners:
             if prior:
                 return {
-                    "status": "completed",
+                    "status": "partial" if prior_partial else "completed",
                     "follow_ups": [],
                     "done_count": prior,
                     "line_count": prior,
@@ -206,6 +210,8 @@ class MediaServerPrograms:
             ((name, result),) = results.items()
             return {**result, "server": name}
         statuses = [str(result.get("status")) for result in results.values()]
+        if prior_partial:
+            statuses.append("partial")
         if len(results) < len(owners) and not {"paused", "stopped"} & set(statuses):
             statuses.append("waiting")
         status = next((item for item in _STATUS_ORDER if item in statuses), "completed")

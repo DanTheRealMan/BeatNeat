@@ -21,7 +21,6 @@ from beatneat.application.playlist_recipe_query import (
     playlist_ordered_ids,
 )
 from beatneat.application.playlist_review_scope import playlist_review_track_ids
-from beatneat.application.static_plex_playlist import MAX_STATIC_PLAYLIST_ITEMS
 from beatneat.audio.mood_profile import MOOD_PROFILE
 from beatneat.db.genre_history_expressions import measured_facts, musical_key, tempo_bpm
 from beatneat.db.inventory_scope import library_files, normalize_path
@@ -74,6 +73,13 @@ class PlaylistSelection:
     missing_order_tags: int = 0
     # 0.8.64: ordered tracks whose BPM or key is measured from the audio (no such tag).
     measured_order_facts: int = 0
+    tempos: tuple[float | None, ...] = ()
+
+    def show_tempos(self, rows: list[dict[str, Any]], ordering: dict[str, Any]) -> None:
+        if self.tempos:
+            for item, tempo in zip(rows, self.tempos, strict=True):
+                item["bpm"] = tempo
+            ordering["missing_bpm"] = self.tempos.count(None)
 
 
 def rule_counts(session: Session, root: Path | None) -> dict[str, dict[str, int]]:
@@ -167,8 +173,7 @@ def select_playlist_tracks(
         recipe,
         root,
         include_low_confidence=include_low_confidence,
-        ordered_limit=ordered_limit
-        or (MAX_STATIC_PLAYLIST_ITEMS if recipe.file_path else RECIPE_LIMIT),
+        ordered_limit=ordered_limit or RECIPE_LIMIT,
         plex_source=plex_source,
     )
     if recipe.sort is None or selected.unindexed or selected.too_many or not selected.tracks:
@@ -181,6 +186,15 @@ def select_playlist_tracks(
         include_low_confidence=include_low_confidence,
         fixed_days=recipe.rule.fixed_days if recipe.rule is not None else 30,
     )
+    if recipe.sort.field == "bpm":
+        bpm = playlist_metadata_expression("bpm", include_low_confidence=include_low_confidence)
+        values = {
+            number: value
+            for number, value in session.execute(
+                select(InventoryRecordModel.id, bpm).where(InventoryRecordModel.id.in_(sorted_ids))
+            )
+        }
+        selected = replace(selected, tempos=tuple(values.get(i) for i in sorted_ids))
     return replace(selected, tracks=tuple(tracks[track_id] for track_id in sorted_ids))
 
 
@@ -342,7 +356,7 @@ def _select_playlist_tracks(
         if rule.recently_fixed
         else None
     )
-    if recent is not None and len(recent) <= MAX_STATIC_PLAYLIST_ITEMS:
+    if recent is not None and len(recent) <= 500:
         if not recent:
             if by_key_and_energy:
                 return PlaylistSelection((), order_summary=order_playlist(()).summary)
@@ -590,10 +604,17 @@ def _known_audio_match(rule: PlaylistRule) -> ColumnElement[bool]:
     model = InventoryRecordModel
     tests = [model.playlist_audio_ready == true()]
     bpm = tempo_bpm(model)
-    if rule.bpm_min is not None:
-        tests.append(bpm >= rule.bpm_min)
-    if rule.bpm_max is not None:
-        tests.append(bpm <= rule.bpm_max)
+    if rule.bpm_min is not None or rule.bpm_max is not None:
+        # Both bounds must hold for the same tempo. Leave the tag and sort order alone.
+        alternatives = []
+        for factor in (1, 2, 0.5) if rule.bpm_variants else (1,):
+            bounds = []
+            if rule.bpm_min is not None:
+                bounds.append(bpm >= rule.bpm_min / factor)
+            if rule.bpm_max is not None:
+                bounds.append(bpm <= rule.bpm_max / factor)
+            alternatives.append(and_(*bounds))
+        tests.append(or_(*alternatives))
     if rule.musical_key is not None:
         tests.append(musical_key(model) == tag_key(rule.musical_key))
     if rule.mood is not None:

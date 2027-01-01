@@ -210,7 +210,7 @@ def test_artwork_discover_passes_the_option_and_reports_it(
                 "include_linked_discogs": True,
             },
         )
-        with pytest.raises(ValueError, match="include_linked_discogs must be true or false"):
+        with pytest.raises(ValueError, match='"include_linked_discogs" must be true or false'):
             service.invoke(
                 "artwork.discover",
                 {

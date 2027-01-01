@@ -289,7 +289,7 @@ def send_parts(
                 with remember_listings(first, prior, seen) as dispatched:
                     answer = service.send(paths, ready["confirmation"], ready["leave_out"], inside)
                 seen.update(_by_file((answer.get("verification") or {}).get("items")))
-                result = _slim(_without(answer, ready["along"]))
+                result = _slim(_without(answer, ready["along"]), ready["leave_out"])
             except Exception as failure:
                 lost = {"part_sent_paths": sorted(dispatched)} if dispatched else {}
                 interrupted = _continued(sending.stopped, lost, matches)
@@ -541,18 +541,39 @@ def merged(one: Mapping[str, Any], more: Mapping[str, Any]) -> dict[str, Any]:
     return found
 
 
-def _slim(result: Mapping[str, Any]) -> dict[str, Any]:
+def _slim(
+    result: Mapping[str, Any], excluded: Mapping[str, Sequence[str]] | None = None
+) -> dict[str, Any]:
     """A result without what the comparison after it said in full of each track."""
 
     found = {key: value for key, value in result.items() if key != "preview"}
     read = found.get("verification")
     if isinstance(read, Mapping) and isinstance(items := read.get("items"), list):
         albums = {row["path"] for row in found.get("album_locations", ())}
+
+        def evidence(item: Mapping[str, Any]) -> dict[str, Any]:
+            # A scoped success can hide changes to excluded fields. Retain only
+            # their two values and the keys needed for read_back's skipped count.
+            full = item.get("full_comparison_differences")
+            scoped = item.get("differences") or ()
+            fields = (excluded or {}).get(str(item.get("source_path")), ())
+            if not isinstance(full, Mapping):
+                return {"full_comparison_differences": tuple(full or ())}
+            return {
+                "full_comparison_status": item.get("full_comparison_status", item.get("status")),
+                "full_comparison_differences": {
+                    key: pair if key not in scoped else None for key, pair in full.items()
+                },
+                "excluded_expected": {
+                    key: value for key, value in expected_tags(item).items() if key in fields
+                },
+            }
+
         kept = [
             {key: item.get(key) for key in _READ_BACK}
+            | evidence(item)
             | {
                 "differences": tuple(item.get("differences") or ()),
-                "full_comparison_differences": tuple(item.get("full_comparison_differences") or ()),
             }
             | (
                 {

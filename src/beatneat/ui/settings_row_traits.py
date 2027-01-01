@@ -89,6 +89,7 @@ DEPENDENT_SETTINGS = frozenset(
         "featured_artist_join_style",
         "confirm_full_auto_processing",
         "full_auto_moderate_evidence",
+        "full_auto_reviewed_metadata",
         "full_auto_reviewed_cover_on_held_tracks",
         "lossless_conversion_replace_originals",
         "flac_compression_level",
@@ -258,6 +259,7 @@ GATED_BY: Final[Mapping[str, Gate]] = {
     # Automation
     "confirm_full_auto_processing": Gate("full_auto_processing_enabled"),
     "full_auto_moderate_evidence": Gate("full_auto_processing_enabled"),
+    "full_auto_reviewed_metadata": Gate("full_auto_processing_enabled"),
     "kept_release_follow_up": Gate(
         "full_auto_moderate_evidence",
         "Write confident fields; keep uncertain ones",

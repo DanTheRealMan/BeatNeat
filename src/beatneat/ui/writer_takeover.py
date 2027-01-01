@@ -79,6 +79,7 @@ from beatneat.automation.drain_client import (
 from beatneat.automation.server_restart import RestartCommand
 from beatneat.config import UserSettings
 from beatneat.db.writer_lease import LeaseHolder
+from beatneat.ui import messages_tools_shared as words
 from beatneat.ui.desktop_writer import DESKTOP_WRITER_KIND
 
 # The kinds ``cli._start_writer_lease`` gives the servers' leases.
@@ -553,22 +554,13 @@ def confirmation_text(
     """What the confirmation says: the holder, the drain, the server staying stopped (and,
     0.8.20, started again when this window closes, ``restart_drained_server_on_close``)."""
 
-    stopped = (
-        "It stays stopped while this window writes, and this window starts it again when it "
-        "closes (Settings: After a take-over, on close)."
-        if restart_on_close
-        else "It stays stopped until it is started again (beatneat automation api)."
-    )
-    return (
-        f"{holder.describe()} holds the database writer lease, so this window is read-only.\n\n"
-        "Taking over asks that server to drain and exit:\n"
-        "• it refuses new writes at once: the clients that write through it (scheduled "
-        "drivers, other sessions) are refused from now on;\n"
-        "• a batch it is already running finishes first, which can take many minutes;\n"
-        f"• then the server exits and releases the lease. {stopped}\n\n"
-        "This window then takes the lease and runs startup recovery first (changes are refused "
-        "until it has finished), then accepts changes. If the server has not exited within "
-        f"{_minutes(wait_seconds)}, this window stays read-only and says so."
+    stopped = words.TAKEOVER_RESTART() if restart_on_close else words.TAKEOVER_MANUAL()
+    return "\n\n".join(
+        (
+            words.TAKEOVER_HOLDER(holder=holder.describe()),
+            f"{words.TAKEOVER_STOP()} {stopped}",
+            words.TAKEOVER_WAIT(n=max(1, round(wait_seconds / 60))),
+        )
     )
 
 

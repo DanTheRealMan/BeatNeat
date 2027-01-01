@@ -190,6 +190,14 @@ _GUARD_TRIGGERS: Final[Mapping[str, frozenset[str]]] = {
             "cover_companion_copy_authorizations_delete_guard",
         }
     ),
+    # 0.9.11 (migration 0204): the playlists that stay as another program saved them.
+    "playlist_versions_kept": frozenset(
+        {
+            "playlist_versions_kept_delete_guard",
+            "playlist_versions_kept_insert_guard",
+            "playlist_versions_kept_update_guard",
+        }
+    ),
     # 0.9.10 (migration 0202): "Use this file from now on" and its Undo.
     "file_comparison_decisions": frozenset(
         {
@@ -403,6 +411,10 @@ _GUARD_TRIGGERS: Final[Mapping[str, frozenset[str]]] = {
             "operation_runs_update_guard",
         }
     ),
+    **{
+        table: frozenset(f"{table}_{action}_guard" for action in ("insert", "update", "delete"))
+        for table in ("plex_field_locks", "plex_field_lock_checks")
+    },
     "plex_agent_match_events": frozenset(
         {
             "plex_agent_match_events_delete_guard",

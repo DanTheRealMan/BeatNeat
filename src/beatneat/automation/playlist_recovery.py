@@ -117,7 +117,7 @@ def undo_created(
         message = PLAYLIST_KEPT_OTHER_ENTRIES.text
         result.update(kept_other_entries=True, message=message)
     else:
-        _remove_verified_playlist(client, key, entry.scope, server)
+        remove_verified_playlist(client, key, entry.scope, server)
     journal.append(NewJournalEvent(change, "UNDONE", entry.run_id, entry.scope, message, outcome))
     return result
 
@@ -242,7 +242,7 @@ def close_missing(
     return _close(journal, entry, "gone")
 
 
-def _remove_verified_playlist(
+def remove_verified_playlist(
     client: PlexClient,
     key: str,
     scope: str,

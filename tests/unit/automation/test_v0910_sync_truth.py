@@ -13,7 +13,7 @@ P = Path("C:/fake/1.mp3")
 def fake():
     obj = object.__new__(s.AutomationService)
     obj._cached_plex_preview = lambda *a, **kw: None
-    obj._settings = lambda: N(plex_various_artists_after_sync=False)
+    obj._settings = lambda: N(plex_sync_mode="manual", plex_various_artists_after_sync=False)
     return obj
 
 
@@ -29,6 +29,7 @@ def execute(monkeypatch, stop, with_cache=True):
     calls = []
     obj = fake()
     settings = N(
+        plex_sync_mode="manual",
         plex_various_artists_after_sync=False,
         plex_library_key="1",
         plex_refresh_metadata=True,
@@ -49,6 +50,7 @@ def execute(monkeypatch, stop, with_cache=True):
     obj._plex_scan_plan = lambda *a, **kw: N(directories=[])
     obj._plex_activity_memory = {}
     obj.session_factory = None
+    monkeypatch.setattr("beatneat.db.plex_fields.file_change", lambda *_: None)
     monkeypatch.setattr(s, "WorkflowActivityEventStore", lambda _: N(append=lambda **k: None))
     monkeypatch.setattr(s, "album_watermark", lambda *_: None)
     obj._run_plex_mutation = lambda f, *a, **kw: f(*a, **kw)

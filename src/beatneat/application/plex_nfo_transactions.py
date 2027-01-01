@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal, Protocol
@@ -17,19 +17,26 @@ from beatneat.application.filename_rename import (
     _publish_without_replace,
     _remove_verified_source,
 )
+from beatneat.application.filesystem_safety import (
+    discard_created_file,
+    restore_windows_picture_attributes,
+)
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
     _assert_no_reparse_components,
 )
 from beatneat.application.path_readiness import PlannedPath, write_path_violations
 from beatneat.application.plex_nfo_planning import (
+    MAX_EXISTING_NFO_BYTES,
     NfoFileSnapshot,
     PlexNfoPlan,
     SidecarReadLimitError,
     plan_plex_nfo,
     read_sidecar_file,
+    stream_sidecar,
 )
 from beatneat.application.sidecar_streams import require_safe_streams
+from beatneat.application.streamed_payload import StreamedPayload, payload_identity
 from beatneat.db.engine import SessionFactory
 from beatneat.db.plex_nfo_repository import PlexNfoEvent, PlexNfoEventStore, PlexNfoPhase
 from beatneat.domain.path_limits import bounded_operation_name
@@ -152,7 +159,7 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
         plan: Plan,
         confirmation_id: str,
         *,
-        data: bytes,
+        data: bytes | StreamedPayload,
         max_path: int | None = None,
     ) -> PlexNfoEvent:
         events = self.store.transaction(confirmation_id)
@@ -163,7 +170,7 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
         ):
             raise CompanionFileError(self._preview_again)
         document = plan.document()
-        if (len(data), hashlib.sha256(data).hexdigest()) != (
+        if payload_identity(data) != (
             document["size_bytes"],
             document["sha256"],
         ):
@@ -207,6 +214,8 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
             raise CompanionFileError(refused or self._preview_again) from exc
 
         receipt = self._settle(event, plan, events)
+        if receipt.phase == "ABORTED":  # another program saved a playlist file over this one
+            raise CompanionFileError(self._preview_again)
         if receipt.phase != "COMMITTED":
             raise CompanionFileError(
                 f"The {self._label} publication needs recovery. Review its receipt."
@@ -277,6 +286,8 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
             raise CompanionFileError(f"{stopped} {refused}" if refused else stopped) from exc
 
         receipt = self._settle(event, plan, events)
+        if receipt.phase == "UNDO_ABORTED":  # another program saved a playlist file over this one
+            raise CompanionFileError(f"The published {self._label} changed before Undo.")
         if receipt.phase != "UNDONE":
             raise CompanionFileError(f"{self._label} Undo needs recovery. Review its receipt.")
         return receipt
@@ -395,7 +406,24 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
             if occupied is None and availability.unavailable(error):
                 return self._wait(event, plan)
             phase = "RECOVERY_REQUIRED"
+        if phase == "RECOVERY_REQUIRED":
+            try:
+                phase = self._other_version(event, plan, past, details) or phase
+            except availability.RecoveryUnavailable:
+                return self._wait(event, plan)
         return self._advance(event, phase, details)
+
+    def _other_version(
+        self,
+        event: PlexNfoEvent,
+        plan: Plan,
+        past: tuple[PlexNfoEvent, ...],
+        details: dict[str, object],
+    ) -> PlexNfoPhase | None:
+        """The end of a change that another program's version of the file made pointless. None: it
+        needs a person (all sidecars but playlist files)."""
+
+        return None
 
 
 class PlexNfoTransactions(ReviewedSidecarTransactions[PlexNfoPlan]):
@@ -416,7 +444,7 @@ class PlexNfoTransactions(ReviewedSidecarTransactions[PlexNfoPlan]):
         plan: PlexNfoPlan,
         confirmation_id: str,
         *,
-        data: bytes | None = None,
+        data: bytes | StreamedPayload | None = None,
         max_path: int | None = None,
     ) -> PlexNfoEvent:
         return super().execute(
@@ -451,20 +479,7 @@ def _settle_write(
         # the staging name alone, even when the old sidecar is still intact.
         if plan.current_target() != plan.existing:
             return "RECOVERY_REQUIRED"
-        if "kept_stage" not in details and path_present(stage_path):
-            expected = plan.document()
-            size = expected["size_bytes"]
-            if type(size) is not int or size < 1:
-                raise CompanionFileError("Invalid planned sidecar length.")
-            try:
-                stage, _ = read_sidecar_file(stage_path, maximum_bytes=size)
-            except SidecarReadLimitError:
-                details["kept_stage"] = str(stage_path)
-            else:
-                if _content(stage) == (size, expected["sha256"]):
-                    _discard_exact_stage(stage, operation_id)
-                else:
-                    details["kept_stage"] = str(stage_path)
+        _release_unrecorded_stage(plan, operation_id, details)
         return "ABORTED" if plan.current_target() == plan.existing else "RECOVERY_REQUIRED"
 
     current = plan.current_target()
@@ -498,6 +513,30 @@ def _settle_write(
         return "RECOVERY_REQUIRED"
     _discard_exact_stage(staged, operation_id)
     return "ABORTED"
+
+
+def _release_unrecorded_stage(
+    plan: ReviewedSidecarPlan, operation_id: str, details: dict[str, object]
+) -> None:
+    """Remove a complete copy that the change had made before it recorded it. Any other file at
+    that name stays, and the entry names it."""
+
+    stage_path = _stage_path(plan, operation_id, "stage")
+    if "kept_stage" in details or not path_present(stage_path):
+        return
+    expected = plan.document()
+    size = expected["size_bytes"]
+    if type(size) is not int or size < 1:
+        raise CompanionFileError("Invalid planned sidecar length.")
+    try:
+        stage = stream_sidecar(stage_path, maximum_bytes=size)
+    except SidecarReadLimitError:
+        details["kept_stage"] = str(stage_path)
+    else:
+        if _content(stage) == (size, expected["sha256"]):
+            _discard_exact_stage(stage, operation_id)
+        else:
+            details["kept_stage"] = str(stage_path)
 
 
 def _settle_undo(
@@ -548,14 +587,14 @@ def _proof(event: PlexNfoEvent, key: str, expected_path: Path) -> NfoFileSnapsho
 def _publish(plan: ReviewedSidecarPlan, staged: NfoFileSnapshot) -> None:
     if plan.current_target() is not None:
         raise CompanionFileError("A sidecar already exists at the destination.")
-    if _read_exact(staged)[0] != staged:
+    if _snapshot(staged) != staged:
         raise CompanionFileError("The staged sidecar changed before publication.")
     _publish_without_replace(staged.identity.path, plan.target)
 
 
 def _retire(expected: NfoFileSnapshot, operation_id: str) -> None:
     identity = expected.identity
-    if _read_exact(expected)[0] != expected:
+    if _snapshot(expected) != expected:
         raise CompanionFileError("The exact sidecar changed before it could be retired.")
     observed = identity.path.lstat()
     if (observed.st_dev, observed.st_ino) != (expected.device, expected.inode):
@@ -584,7 +623,13 @@ def _restore_copy(
 def _copy_exact(
     source: NfoFileSnapshot, destination: Path, *, attributes: int = 0
 ) -> NfoFileSnapshot:
-    current, data = _read_exact(source)
+    # Keep the verified bytes for small sidecars and avoid opening them twice.
+    # Larger files are verified again while streaming into the exclusive copy.
+    data: bytes | NfoFileSnapshot
+    if source.identity.size_bytes <= MAX_EXISTING_NFO_BYTES:
+        current, data = _read_exact(source)
+    else:
+        current, data = _snapshot(source), source
     if current != source:
         raise CompanionFileError("The exact sidecar changed before it could be saved.")
     _assert_no_reparse_components(destination.parent)
@@ -594,24 +639,53 @@ def _copy_exact(
     return _write_new(destination, data)
 
 
+def _snapshot(expected: NfoFileSnapshot) -> NfoFileSnapshot:
+    return stream_sidecar(expected.identity.path, maximum_bytes=expected.identity.size_bytes)
+
+
 def _read_exact(expected: NfoFileSnapshot) -> tuple[NfoFileSnapshot, bytes]:
     return read_sidecar_file(expected.identity.path, maximum_bytes=expected.identity.size_bytes)
 
 
-def _write_new(path: Path, data: bytes, *, attributes: int = 0) -> NfoFileSnapshot:
+def _write_new(
+    path: Path, data: bytes | StreamedPayload | NfoFileSnapshot, *, attributes: int = 0
+) -> NfoFileSnapshot:
     _assert_no_reparse_components(path)
-    with path.open("xb") as stream:
-        stream.write(data)
-        stream.flush()
-        if attributes:
-            from beatneat.application.filesystem_safety import restore_windows_picture_attributes
-
-            restore_windows_picture_attributes(stream.fileno(), attributes)
-        os.fsync(stream.fileno())
-        written = os.fstat(stream.fileno())
-    checked, check_data = read_sidecar_file(path, maximum_bytes=len(data))
-    if check_data != data or (checked.device, checked.inode) != (written.st_dev, written.st_ino):
-        raise CompanionFileError("The saved NFO bytes could not be verified.")
+    created: os.stat_result | None = None
+    try:
+        with path.open("xb") as stream:
+            created = os.fstat(stream.fileno())
+            if isinstance(data, NfoFileSnapshot):
+                expected = _content(data)
+                current = stream_sidecar(
+                    data.identity.path, maximum_bytes=expected[0], consume=stream.write
+                )
+                if current != data:
+                    raise CompanionFileError("The exact sidecar changed before it could be saved.")
+            else:
+                expected = payload_identity(data)
+                if isinstance(data, StreamedPayload):
+                    stream.writelines(data.chunks())
+                else:
+                    stream.write(data)
+            stream.flush()
+            if attributes:
+                restore_windows_picture_attributes(stream.fileno(), attributes)
+            os.fsync(stream.fileno())
+            written = os.fstat(stream.fileno())
+    except BaseException:
+        if created is not None:
+            # 0.9.11: a full drive. Nothing else knows this unfinished file, so nothing would ever
+            # remove it. Only our own file goes, and the write's own error is what is reported.
+            with suppress(Exception):
+                discard_created_file(path, created)
+        raise
+    checked = stream_sidecar(path, maximum_bytes=expected[0])
+    if _content(checked) != expected or (checked.device, checked.inode) != (
+        written.st_dev,
+        written.st_ino,
+    ):
+        raise CompanionFileError("The saved copy could not be verified.")
     return checked
 
 
@@ -621,15 +695,17 @@ def _require_original_backup(
     if plan.existing is None:
         return None
     try:
-        backup = read_sidecar_file(
+        backup = stream_sidecar(
             active_backup_path(plan, _original_backup(plan, operation_id)),
             maximum_bytes=plan.existing.identity.size_bytes,
-        )[0]
+        )
         if _content(backup) == _content(plan.existing):
             return backup
     except _FILE_ERRORS as exc:
-        raise CompanionFileError("The original NFO recovery copy could not be verified.") from exc
-    raise CompanionFileError("The original NFO recovery copy could not be verified.")
+        raise CompanionFileError(
+            "The recovery copy of the old file could not be verified."
+        ) from exc
+    raise CompanionFileError("The recovery copy of the old file could not be verified.")
 
 
 def _require_undo_safety(
@@ -637,8 +713,8 @@ def _require_undo_safety(
 ) -> None:
     recorded = _undo_safety_path(plan, event)
     expected = _at(_proof(event, "safety", recorded), active_backup_path(plan, recorded))
-    if _read_exact(expected)[0] != expected or _content(expected) != _content(published):
-        raise CompanionFileError("The NFO Undo recovery copy could not be verified.")
+    if _snapshot(expected) != expected or _content(expected) != _content(published):
+        raise CompanionFileError("The recovery copy for Undo could not be verified.")
     _require_original_backup(plan, event.operation_id)
 
 

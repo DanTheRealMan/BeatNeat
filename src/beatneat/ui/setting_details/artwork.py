@@ -12,6 +12,7 @@ from beatneat.providers.lastfm_top_tags import (
     LASTFM_ARTWORK_WARNING,
     LASTFM_PERSONAL_USE,
 )
+from beatneat.ui import messages_pages as pages
 from beatneat.ui.setting_details.model import SettingDetails, choice, level, off, on
 
 DETAILS: dict[str, SettingDetails] = {
@@ -1715,6 +1716,44 @@ DETAILS: dict[str, SettingDetails] = {
             "the approved tags while the selected cover stays unembedded."
         ),
     ),
+    "artwork_selection": SettingDetails(
+        decides=pages.COVER_SELECTION_HELP(),
+        options=(
+            choice("ranked", pages.COVER_RANKED(), pages.COVER_RANKED_HELP()),
+            choice("manual", pages.COVER_MANUAL(), pages.COVER_MANUAL_HELP()),
+            choice("high_confidence", pages.COVER_CONFIDENT(), pages.COVER_CONFIDENT_HELP()),
+        ),
+        default=pages.COVER_RANKED_HELP(),
+        interactions=pages.COVER_REPLACEMENT_HELP(),
+        when_to_change=pages.COVER_MANUAL_HELP(),
+        safety=pages.COVER_PROTECTED(),
+        example=pages.COVER_EXAMPLE_MATCH(),
+    ),
+    "artwork_replacement": SettingDetails(
+        decides=pages.COVER_REPLACEMENT_HELP(),
+        options=(
+            choice("higher_confidence", pages.COVER_MATCH(), pages.COVER_MATCH_HELP()),
+            choice("better_quality", pages.COVER_QUALITY(), pages.COVER_QUALITY_HELP()),
+        ),
+        default=pages.COVER_MATCH_HELP(),
+        interactions=pages.COVER_CONFIDENT_HELP(),
+        when_to_change=pages.COVER_QUALITY_HELP(),
+        safety=pages.COVER_PROTECTED(),
+        example=pages.COVER_EXAMPLE_MATCH(),
+    ),
+    "artwork_scope": SettingDetails(
+        decides=pages.COVER_DECIDES(),
+        options=(
+            choice("ask", pages.COVER_ASK(), pages.COVER_QUESTION()),
+            choice("selected", pages.COVER_SELECTED(), pages.COVER_ONLY()),
+            choice("album", pages.COVER_ALBUM(), pages.COVER_OFFER()),
+        ),
+        default=pages.COVER_QUESTION(),
+        interactions=pages.COVER_LIBRARY(),
+        when_to_change=pages.COVER_OFFER(),
+        safety=pages.COVER_SAFETY(),
+        example=pages.COVER_EXAMPLE(),
+    ),
     "confirm_artwork_replacement": SettingDetails(
         decides=(
             "When on, Embed selected artwork in Review first opens a dialog naming the file, its "
@@ -1751,7 +1790,7 @@ DETAILS: dict[str, SettingDetails] = {
             "With or without the dialog, Embed revalidates each exact source, creates and "
             "verifies a backup for every file and writes through a staged copy. Full file "
             "backup keeps the original for Undo, even after a restart. Database history only "
-            "normally releases the temporary backup after the write and library update."
+            "saves the old cover for Undo before releasing the temporary backup."
         ),
         example=(
             "With this on, Embed selected artwork shows how many matching tracks already have a "

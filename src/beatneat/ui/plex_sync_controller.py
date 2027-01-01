@@ -259,6 +259,7 @@ class _AutomaticExtras:
     check_catalog: bool = False
     retry_window: date | None = None
     projections: tuple[PlexAwaitingProjection, ...] = ()
+    apply_ids: Mapping[Path, str] | None = None
 
     def new_items_after(self) -> str | None:
         return None if self.watermark is None else self.watermark.value()
@@ -862,6 +863,9 @@ class PlexSyncController(JobController):
         self._plex_sync_error: str | None = None
         self._plex_sync_automatic = False
         self._pending_automatic_plex_paths: tuple[Path, ...] = ()
+        self._pending_apply_ids: dict[Path, str] = {}
+        self._field_undos: list[tuple[tuple[Path, Path], ...]] = []
+        self._field_result: object = None
         self._pending_automatic_plex_scan_required = False
         # 0.8.37 (part LA): the watermark read as the pending writes started, the pending files'
         # former paths, and what the running sync carries from its preview to its execute.
@@ -937,6 +941,9 @@ class PlexSyncController(JobController):
         self._nightly_timer.setInterval(60_000)
         self._nightly_timer.timeout.connect(self._check_plex_at_night)
         self._nightly_timer.start()
+        from beatneat.ui.plex_preparation import PreparePlex
+
+        self.preparation = PreparePlex(self, window)
 
     def _check_plex_at_night(self) -> None:
         self._load_automatic_checkpoint()
@@ -1292,6 +1299,7 @@ class PlexSyncController(JobController):
                 () if extras is None else extras.former_paths,
                 () if extras is None else extras.pending_discovery,
                 () if extras is None else extras.projections,
+                None if extras is None else extras.apply_ids,
             )
             if extras is not None and self._pending_watermark is None:
                 self._pending_watermark = extras.watermark
@@ -1326,6 +1334,7 @@ class PlexSyncController(JobController):
         if self._checkpoint_closed:
             return
         self._checkpoint_closed = True
+        self.preparation.close()
         self._automatic_timer.stop()
         self._checkpoint_timer.stop()
         self._nightly_timer.stop()
@@ -1652,7 +1661,11 @@ class PlexSyncController(JobController):
             and not preview.review.merges
             and len(preview.review.sent) <= PART
         )
-        if as_shown or (preview.parted and not grouped and len(plan.chosen) > PART):
+        # A prepared comparison may have waited through other writes or a restart.
+        # Even with merges off it gets a fresh read before the single question.
+        if not form.prepared and (
+            as_shown or (preview.parted and not grouped and len(plan.chosen) > PART)
+        ):
             self._confirm_and_sync(
                 plan, replace(preview, review=preview.review.excluding(plan.omitted))
             )
@@ -1806,6 +1819,8 @@ class PlexSyncController(JobController):
         compared, or ``sending`` is sent, part by part.
         """
 
+        if automatic and self._window._user_settings.plex_sync_mode == "prepare":
+            return
         if self.sync_job.thread is not None:
             self._window.status_label.setText(msg.SYNC_DIALOG_BUSY())
             if automatic:
@@ -1816,6 +1831,7 @@ class PlexSyncController(JobController):
                     () if extras is None else extras.former_paths,
                     () if extras is None else extras.pending_discovery,
                     () if extras is None else extras.projections,
+                    None if extras is None else extras.apply_ids,
                 )
                 if extras is not None and self._pending_watermark is None:
                     self._pending_watermark = extras.watermark
@@ -2017,6 +2033,7 @@ class PlexSyncController(JobController):
                 generation = holder.history_generation
                 result = service.execute_plex_sync(
                     list(selected),
+                    _apply_ids=extras.apply_ids if automatic and extras else None,
                     can_carry_history=None
                     if generation is None
                     else lambda: fence.can_carry(generation),
@@ -2472,6 +2489,7 @@ class PlexSyncController(JobController):
                     () if extras is None else extras.former_paths,
                     () if selected is None else selected.pending_discovery,
                     () if extras is None else extras.projections,
+                    None if extras is None else extras.apply_ids,
                 )
             if self._pending_watermark is None and extras is not None:
                 self._pending_watermark = extras.watermark
@@ -2914,7 +2932,7 @@ class PlexSyncController(JobController):
             QTimer.singleShot(
                 0, self._window.review_apply_controller.start_next_queued_review_apply
             )
-        elif self._pending_automatic_plex_paths:
+        elif self._pending_automatic_plex_paths or self._field_undos:
             self._automatic_timer.start(0)
 
     def _finish_tool_plan(
@@ -3050,6 +3068,63 @@ class PlexSyncController(JobController):
     def pending_automatic_count(self) -> int:
         return len(self._pending_automatic_plex_paths)
 
+    def queue_field_undo(self, pairs: tuple[tuple[Path, Path], ...]) -> None:
+        """Never turn a failed or interrupted Undo into an ordinary automatic sync."""
+        self._field_undos.append(pairs)
+        self._automatic_timer.start(0)
+
+    def _start_field_undo(self) -> None:
+        pairs = self._field_undos.pop(0)
+        factory = self._window._create_ui_automation_service
+        job = self.sync_job
+        job.begin(None)
+        self._field_result = None
+
+        def restore(_progress: Any) -> object:
+            service = factory()
+            try:
+                if (
+                    not service.derived_writes_allowed()
+                    or service._settings().plex_sync_mode != "automatic"
+                ):
+                    return {"unknown": True}
+                return service.undo_plex_file_fields(pairs)
+            finally:
+                service.close()
+
+        thread = QThread(self._window)
+        worker = MaintenanceWorker(restore, accepts_progress=True)
+        worker.moveToThread(thread)
+        worker.finished.connect(self._fields_back)
+        worker.finished.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        worker.failed.connect(worker.deleteLater)
+        thread.finished.connect(self._fields_finished)
+        thread.finished.connect(thread.deleteLater)
+        job.thread, job.worker = thread, worker
+        thread_lifetime.start_worker(thread, worker)
+
+    @Slot(object)
+    def _fields_back(self, result: object) -> None:
+        self._field_result = result
+
+    @Slot()
+    def _fields_finished(self) -> None:
+        from beatneat.ui.plex_undo import field_result
+
+        self.sync_job.release()
+        if self._checkpoint_closed:
+            return
+        result = self._field_result
+        note = (
+            field_result(result) if isinstance(result, dict) else msg.PLEX_TOOLS_AGAIN_UNFINISHED()
+        )
+        self._window.status_label.setText(note)
+        if not isinstance(result, dict) or result.get("status") != "undone":
+            self._window.shell.announce(msg.ACTIVITY_SYNC_NAME(), note)
+        self._automatic_timer.start(0)
+
     def queue_automatic_plex_sync(
         self,
         paths: tuple[Path, ...],
@@ -3058,6 +3133,7 @@ class PlexSyncController(JobController):
         former_paths: tuple[Path, ...] = (),
         pending_discovery: tuple[Path, ...] = (),
         projections: tuple[PlexAwaitingProjection, ...] = (),
+        apply_ids: Mapping[Path, str] | None = None,
     ) -> None:
         """Queue the automatic sync of files a desktop write changed (``plex_sync_mode``
         automatic) and start it once no media write runs.
@@ -3084,7 +3160,9 @@ class PlexSyncController(JobController):
                 ),
             )
             return
-        self._requeue_automatic(paths, scan_required, former_paths, pending_discovery, projections)
+        self._requeue_automatic(
+            paths, scan_required, former_paths, pending_discovery, projections, apply_ids
+        )
         self._save_automatic_checkpoint()
         diagnostic_event(
             "plex_automatic_sync",
@@ -3101,10 +3179,18 @@ class PlexSyncController(JobController):
         former_paths: tuple[Path, ...] = (),
         pending_discovery: tuple[Path, ...] = (),
         projections: tuple[PlexAwaitingProjection, ...] = (),
+        apply_ids: Mapping[Path, str] | None = None,
     ) -> None:
         self._pending_automatic_plex_paths = tuple(
             dict.fromkeys((*self._pending_automatic_plex_paths, *paths))
         )[:MAX_PENDING_PATHS]
+        # A new write replaces the queued request for that path, including its owner.
+        pending = set(self._pending_automatic_plex_paths)
+        for path in paths:
+            if path in pending and apply_ids and path in apply_ids:
+                self._pending_apply_ids[path] = apply_ids[path]
+            else:
+                self._pending_apply_ids.pop(path, None)
         self._pending_former_paths = tuple(
             dict.fromkeys((*self._pending_former_paths, *former_paths))
         )[:MAX_PENDING_PATHS]
@@ -3141,12 +3227,16 @@ class PlexSyncController(JobController):
         """Start the pending automatic sync now, or look again shortly while a media write runs
         (a running sync's end starts it)."""
 
+        if self._window._close_committed:
+            return
         paths = self._pending_automatic_plex_paths
+        if self._window._user_settings.plex_sync_mode == "prepare":
+            return
         if (
             self._checkpoint_closed
             or self._window.database_writer_state != "ready"
             or self._window._safe_mode
-            or not paths
+            or not (paths or self._field_undos)
             or self.sync_job.thread is not None
             or self._stopped_sync is not None
         ):
@@ -3158,13 +3248,18 @@ class PlexSyncController(JobController):
         ):
             self._automatic_timer.start(AUTOMATIC_RETRY_MS)
             return
+        if self._field_undos:
+            self._start_field_undo()
+            return
         scan_required = self._pending_automatic_plex_scan_required
         extras = _AutomaticExtras(
             watermark=self._pending_watermark,
             former_paths=self._pending_former_paths,
             pending_discovery=self._pending_discovery_paths,
             projections=self._pending_plex_projections,
+            apply_ids=self._pending_apply_ids,
         )
+        self._pending_apply_ids = {}
         self._pending_automatic_plex_paths = ()
         self._pending_automatic_plex_scan_required = False
         self._pending_watermark = None

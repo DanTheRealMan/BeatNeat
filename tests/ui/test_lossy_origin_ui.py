@@ -18,7 +18,9 @@ class _AuditService:
     def derived_writes_allowed(self) -> bool:
         return True
 
-    def submit_operation_run(self, operation: str, *, transport: str) -> dict[str, object]:
+    def submit_operation_run(
+        self, operation: str, arguments: dict[str, object], *, transport: str
+    ) -> dict[str, object]:
         assert operation == "library.lossy_origin.audit"
         assert transport == "desktop"
         self.audits += 1

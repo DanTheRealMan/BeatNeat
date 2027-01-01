@@ -1,5 +1,4 @@
-"""Settings > Audio and formats > Formats and conversion: measure mood, tempo and key overnight
-(0.8.64).
+"""Settings > Audio and formats > Analysis. Measure mood, tempo and key overnight.
 
 * Measure mood, tempo and key overnight (``overnight_measure``): Off (a new installation's
   default) or every night;

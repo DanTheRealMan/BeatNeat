@@ -197,6 +197,43 @@ def test_plugin_apply_before_any_research(tmp_path: Path, outside_edit: bool) ->
         assert not row.applied and count == written_songs(service.session_factory, 7) == 0
 
 
+@pytest.mark.parametrize("outside", [False, True])
+def test_scan_after_the_file_commit_before_inventory_is_saved(written, monkeypatch, outside):
+    from beatneat.application.file_projection import FileProjectionService
+
+    service, _, path, _ = written
+    service.update_settings({"tag_editor_enabled": True})
+    editor = TagEditorOperations(service)
+    track = TagEditTrack.model_validate(
+        {
+            "inventory_id": _library(service)[0].id,
+            "path": str(path),
+            "actions": [{"action": "set", "field": "composer", "value": "Morning"}],
+        }
+    )
+    plan = editor.preview_tracks([track], source="editor")
+
+    class PowerCut(BaseException):
+        pass
+
+    def stop(self, event):
+        raise PowerCut
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FileProjectionService, "_project_atomically", stop)
+        with pytest.raises(PowerCut):
+            editor.execute(plan["confirmation_id"], source="editor")
+    assert str(ID3(path)["TCOM"]) == "Morning"
+    if outside:
+        tags = ID3(path)
+        tags.add(TIT2(encoding=3, text=["Another name"]))
+        tags.save(path)
+    service.scan(selected_files=[path])
+    assert _library(service)[1] == int(not outside)
+    with service.session_factory() as session:
+        assert IdentificationReviewRepository(session).count_applied() == int(not outside)
+
+
 @pytest.mark.parametrize("restore", [True, False], ids=["original", "other-title"])
 def test_scan_moves_an_outside_change_out_of_applied(written, restore) -> None:
     service, _, path, before = written

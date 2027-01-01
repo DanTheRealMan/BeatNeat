@@ -70,7 +70,7 @@ class _Update:
             nonlocal edits
             self.requests += 1
             edits += method == "PUT"
-            if edits == at_edit:
+            if method == "PUT" and edits == at_edit:
                 raise error
             return answer(method, path, query, headers)
 
@@ -122,21 +122,36 @@ def test_an_unexpected_error_leaves_a_row_that_says_what_plex_has(update: _Updat
         f"{UPDATE_STOPPED} Before that Plex accepted 1 direct metadata update. Plex may have "
         "received more of the changes. Compare again to see what is left."
     )
-    # What Plex took over before the stop has no Undo either.
-    assert newest.detail == f"No Undo · {said}"
+    # Verified fields can be restored even when a later request failed.
+    assert newest.detail == said
+    assert newest.undo_operation == "plex.sync.undo"
     assert (update.tools().state, update.tools().tooltip) == ("failed", said)
 
 
 def test_edits_that_were_under_way_are_not_told_as_missing(update: _Update) -> None:
     """The other edit still reaches Plex after the first one failed, and nobody counts it."""
 
+    # Hold the first send until both workers have finished checking their own field locks.
+    from threading import Barrier
+
+    from beatneat.application import plex_fields
+
+    ready = Barrier(2, timeout=10)
+    send = plex_fields._put
+
+    def together(*args: Any) -> None:
+        ready.wait()
+        send(*args)
+
+    update.monkeypatch.setattr(plex_fields, "_put", together)
     update.ends_with(RuntimeError("Something else broke."), at_edit=1)
     with pytest.raises(RuntimeError):
         update.run()
     assert update.titles() == 1
     newest = update.rows()[0]
     assert newest.outcome == "failed" and "Plex may have received " in newest.detail
-    assert newest.detail == f"No Undo · {update.tools().tooltip}"
+    assert newest.detail == update.tools().tooltip
+    assert newest.undo_operation == "plex.sync.undo"
 
 
 def test_an_error_after_the_last_request_is_no_finished_update(
@@ -152,7 +167,8 @@ def test_an_error_after_the_last_request_is_no_finished_update(
     newest = update.rows()[0]
     assert newest.outcome == "failed"
     assert "Before that Plex accepted 2 direct metadata updates." in newest.detail
-    assert newest.detail == f"No Undo · {update.tools().tooltip}"
+    assert newest.detail == update.tools().tooltip
+    assert newest.undo_operation == "plex.sync.undo"
 
 
 def test_a_crash_keeps_sent_and_unsent_tracks_under_their_own_update(update: _Update) -> None:
@@ -195,7 +211,7 @@ def test_the_next_start_closes_the_row_of_a_killed_update_once(update: _Update) 
     sent, sessions = update.requests, update.service.session_factory
     assert recover_interrupted_jobs(sessions) == 0, "a closed row is no job that goes on"
     after = [(row.outcome, row.detail) for row in update.rows()]
-    assert after[0] == ("failed", f"No Undo · {UPDATE_UNFINISHED}") and after[1][0] == "done"
+    assert after[0] == ("failed", UPDATE_UNFINISHED) and after[1][0] == "done"
     assert (update.tools().state, update.tools().tooltip) == ("failed", UPDATE_UNFINISHED)
     checked = _last_plex_sync(sessions)
     assert checked is not None and checked.found == 1
@@ -240,7 +256,10 @@ def test_the_list_and_activity_say_it_in_the_readers_language(
     with using_catalog(_Marked("de")):
         shown = f"<{name}>" if name else said
         undo = "<tools.page.no_undo> · " if gone else ""
-        assert (entry_words(row)[1], badge_words(state)[1]) == (undo + shown, shown)
+        assert (entry_words(row)[1], badge_words(state)[1]) == (
+            undo + shown + (" <tools.plex.lock_unknown>" if gone else ""),
+            shown,
+        )
 
 
 @pytest.mark.parametrize(

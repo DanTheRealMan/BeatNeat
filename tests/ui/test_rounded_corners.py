@@ -236,10 +236,10 @@ def test_workspace_corners_show_the_enclosing_surface(
 
         for workspace, names in (
             (Workspace.DUPLICATES, ("duplicatesMoreButton",)),
-            (Workspace.TOOLS, ("toolsCheckupHeader", "toolsGroup_plex")),
+            (Workspace.TOOLS, ("toolsCheckupHeader", "toolsGroup_covers")),
             (Workspace.SETTINGS, ("settingsSearchEdit", "settingsProfileCard")),
             (Workspace.ANALYTICS, ("analyticsExportButton",)),
-            (Workspace.HOME, ("homeNextStepCard",)),
+            (Workspace.HOME, ("homeRunningJobs",)),
             (Workspace.ACTIVITY, ("activitySearch",)),
         ):
             window.navigation_controller.go_to_workspace(workspace)

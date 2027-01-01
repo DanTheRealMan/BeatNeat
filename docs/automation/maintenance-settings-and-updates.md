@@ -33,6 +33,21 @@ hold its track. Business rules, the audit of every rule and its setting or reaso
 `settings.get` / `settings.update` (HTTP `GET`/`PATCH /v1/settings`, MCP `settings_get` /
 `settings_update`, `automation call settings.get|settings.update`).
 
+The portable setting `external_edit_response` takes `skip` (default), `rescan` or `ask`.
+For example, send `{"changes":{"external_edit_response":"rescan"}}` to `settings.update`.
+When a tool reports an external edit, the refused item keeps its reason. With `rescan` its
+`external_edit` includes `requires_preview` and the observed `differences`, or `unread`
+if the comparison failed. With `ask`, callers get the request without a second read.
+Leave that file out until the person requests another preview. No response approves a file.
+
+Use the same setting from the CLI, HTTP API and MCP. Inspect each item even when the run
+finished. Full Auto includes skipped songs in its items. Rename, artwork and independent
+tag-only Bulk Apply can return `refused` rows with `reason` set to `source_changed`.
+Conversion, Sound and Library removal keep their per-file failures. Undo can report a
+comparison against the file BeatNeat wrote. Keep any recovery message alongside it.
+Use the original service session for preview and execution. If the service cannot prove
+the remaining choices or the files share an operation, preview the group again.
+
 | Setting | Values (default first) | Where it shows |
 |---|---|---|
 | `full_auto_store_graphic_cover` | `keep_current`, `never_embed`, `embed`, `hold` | `library.full_auto.execute` items `artwork_store_graphic` (`kept_current`, `not_embedded`, `embedded`, `held`), `artwork_store_graphic_provider`; event `artwork_store_graphic`; result `store_graphic_cover_counts`; `held` also sets `requires_attention` and `artwork_retry_required`. The preview binds a value other than `keep_current` in `preview.settings` |
@@ -53,6 +68,25 @@ hold its track. Business rules, the audit of every rule and its setting or reaso
 default `ordinary` and the next save drops the field; `settings.update` with it is refused (HTTP 400
 or a tool error naming `reviewer_decision_stale_route`); in an older settings profile `false`
 imports as `ordinary` and `true` keeps the current value.
+
+## Try rules
+
+Use `beatneat automation call settings.try_rules --input-file trial.json`,
+`POST /v1/settings/try-rules` or MCP `settings_try_rules` with the same arguments.
+For example, put the following in `trial.json`, using two Library record IDs.
+
+```json
+{"record_ids": [12, 17], "changes": {"original_album_policy": "earliest_release"}}
+```
+
+Pass 1 to 24 distinct positive IDs and an optional object of draft settings. The response lists
+`tracks` in request order. Each side (`saved` and `draft`) gives the album, artist, cover size
+check, file name and local Plex group with the deciding rules. For a single proven group,
+`keepers` lists the winning IDs and factors under both sets of rules. A missing track stays in
+the list and prevents ranking a partial group. Null means unknown.
+
+[Try rules](../user-guide/settings.md#try-rules) uses saved evidence only. It never starts an
+audio check, contacts a provider, saves the draft or prepares a file operation.
 
 ## Rule conflicts
 
@@ -296,9 +330,6 @@ process holds the writer lease. `system.status`, `system.capabilities` and `syst
 add `sqlite`. The API server runs the SQLite monitor beside the update scheduler
 (`update_check_schedule`; a draining server checks nothing; staging waits while a write runs).
 
-**[Automation](../automation.md)** · Previous: [Playback and track links](playback-and-track-links.md) · Next: [Operation reference](../automation.md#operation-reference)
-
-
 Named profile operations use the same non-secret preferences as portable export.
 `settings.profile.named.save` takes a snapshot of the current saved preferences under a unique
 name. `settings.profile.named.list` lists profiles, the active baseline and settings that differ.
@@ -306,3 +337,5 @@ Supply a name to compare a different profile. Machine-local settings compare wit
 `settings.profile.named.preview_load` shows the preferences a load would change. Pass its
 confirmation ID to `settings.profile.named.load` to save the exact change and use the named profile
 as the baseline. The preview is refused if preferences or the active baseline change before Apply.
+
+**[Automation](../automation.md)** · Previous: [Playback and track links](playback-and-track-links.md) · Next: [Operation reference](../automation.md#operation-reference)

@@ -42,6 +42,7 @@ from typing import Any, ClassVar, Final, cast
 from uuid import uuid4
 
 from beatneat.application.home_overview import plural
+from beatneat.application.plex_fields import recording
 from beatneat.application.plex_integration import (
     PlexArtist,
     PlexArtistDetails,
@@ -325,6 +326,7 @@ class PlexVariousArtistsOperations(PlexArtistMergeOperations):
         merging = bool(duplicate_keys)
         batch_id = uuid4().hex
         operation_id = uuid4().hex
+        client = recording(client, self._service.session_factory, batch_id)
         scope = (
             f"Various Artists: {plural(len(duplicate_keys), 'item')} into {key}"
             if merging

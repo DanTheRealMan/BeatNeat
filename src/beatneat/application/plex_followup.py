@@ -26,6 +26,7 @@ from beatneat.application.plex_attention import (
     sentence_cut,
 )
 from beatneat.application.plex_integration import PlexIntegrationError, PlexPathMapper
+from beatneat.application.plex_sync_reply import sync_reply
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.plex_followup_repository import (
     MAX_PENDING_PATHS,
@@ -261,7 +262,7 @@ def followup_notes(
     # The result names the paths it was given: match their text first, then by path identity.
     by_text = {str(path): path for path in paths}
     expected: set[Path] | None = None
-    named = False
+    named: set[Path] = set()
     index = kept_index(kept)
     for key in ("attention_items", "failed_items"):
         items = result.get(key)
@@ -277,7 +278,7 @@ def followup_notes(
                     if candidate not in expected:
                         continue
                     path = candidate
-                named = True
+                named.add(path)
                 note = note_from_item(item, path)
                 if is_kept(note, index):
                     remainder = kept_remainder(note)
@@ -285,20 +286,21 @@ def followup_notes(
                         notes[path] = remainder
                     continue
                 notes[path] = after_same_retry(note, None if earlier is None else earlier.get(path))
-    if not named and (
-        result.get("status") == "failed"
-        or result.get("failed_count")
-        or result.get("attention_count")
-    ):
-        return {
-            path: AttentionNote(
-                path=path,
-                kind=REQUEST_FAILED,
-                message="Plex could not complete the update.",
-                steps=RETRY_STEPS,
-            )
-            for path in paths
-        }
+    from beatneat.ui.messages_tools_plex import PLEX_SYNC_UNCONFIRMED
+
+    reply = sync_reply(paths, result)
+    unnamed = reply.pending - named
+    for path in paths:
+        if path not in unnamed:
+            continue
+        notes[path] = AttentionNote(
+            path=path,
+            kind=REQUEST_FAILED,
+            message="Plex could not complete the update."
+            if path in reply.failed
+            else PLEX_SYNC_UNCONFIRMED.text,
+            steps=RETRY_STEPS,
+        )
     return notes
 
 

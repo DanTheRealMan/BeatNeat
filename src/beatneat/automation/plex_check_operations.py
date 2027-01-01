@@ -105,9 +105,11 @@ from beatneat.application.plex_integration import (
     plex_path_match_key,
     plex_paths_equivalent,
 )
+from beatneat.application.plex_sync_reply import sync_reply
 from beatneat.application.various_artists_decisions import convention_albums
 from beatneat.audio.media import is_library_media_path, read_media_compilation_flag
 from beatneat.audio.release_identity import read_musicbrainz_identifiers
+from beatneat.automation.batch_failures import BatchFailures, policy_settings
 from beatneat.db.inventory_path_history import resolve_inventory_path
 from beatneat.db.repositories import normalize_path
 from beatneat.domain.audit_currency import effective_integrity_state
@@ -1378,7 +1380,7 @@ class PlexCheckOperations:
             "plex_check_resync_pause_seconds": settings.plex_check_resync_pause_seconds,
             "plex_check_resync_max_paths": settings.plex_check_resync_max_paths,
             "plex_check_resync_verify": settings.plex_check_resync_verify,
-            "batch_failure_policy": settings.batch_failure_policy,
+            **policy_settings(settings),
         }
 
     @staticmethod
@@ -1443,7 +1445,9 @@ class PlexCheckOperations:
         )
         limit = settings.plex_check_resync_max_paths
         resync = selected[:limit]
-        batches = self.folder_batches(resync, settings.plex_check_resync_batch_size)
+        batches, pauses = BatchFailures(settings, len(resync), "resync").plex_steps(
+            self.folder_batches(resync, settings.plex_check_resync_batch_size)
+        )
         authority = self._resync_authority(resync, fields)
         confirmation = plan_digest(authority) if resync else None
         by_status: dict[str, int] = {}
@@ -1470,7 +1474,7 @@ class PlexCheckOperations:
             ],
             "batch_count": len(batches),
             "pause_seconds": pause,
-            "estimated_pause_seconds": pause * max(0, len(batches) - 1),
+            "estimated_pause_seconds": pause * len(pauses),
             "settings": authority["settings"],
             "check": {key: check[key] for key in ("counts", "rekeyed_count", "album_splits")},
             "items": [item for item in items if item.get("path") in set(resync)][:1_000],
@@ -1525,6 +1529,12 @@ class PlexCheckOperations:
             progress=progress,
         )
         result["confirmation_id"] = confirmation_id
+        if result["status"] == "cancelled" and settings.batch_failure_policy == "pause":
+            # The run manager also uses cancellation to pause between songs.
+            result.update(
+                file_run="resync",
+                file_position=len(set(names)) - result["file_counts"]["not_started"],
+            )
         return result
 
     def resync_paths(
@@ -1539,18 +1549,22 @@ class PlexCheckOperations:
         progress: Callable[[int, int, str], None] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         field_scopes: Mapping[str, Sequence[str] | None] | None = None,
+        _report: BatchFailures | None = None,
     ) -> dict[str, Any]:
         """The paced re-sync engine: ``plex.sync`` per batch of whole folders (also used by the
-        bulk restore). Stops at a failed batch unless ``batch_failure_policy`` is continue.
+        bulk restore). File policies serialize the edits and keep the folder pauses.
 
         0.7.93 (F5): ``field_scopes`` maps a path to the only fields its re-sync may publish (a
         release-preserved row: title, artist and perhaps the date; a held row's cover-only
         write: the artwork; ``None``: ``fields``); paths are grouped by identical field sets and
         each group is re-synchronized with its own limit."""
 
+        paths = list(dict.fromkeys(paths))
+        report = _report or BatchFailures(self._service._settings(), len(paths), "resync")
         if field_scopes:
             return self._resync_scoped(
                 paths,
+                report=report,
                 fields=fields,
                 field_scopes=field_scopes,
                 batch_size=batch_size,
@@ -1561,18 +1575,31 @@ class PlexCheckOperations:
                 sleep=sleep,
             )
         started = time.monotonic()
-        settings = self._service._settings()
-        stop_on_failure = settings.batch_failure_policy == "stop"
-        batches = self.folder_batches(paths, batch_size)
+        batches, pauses = report.plex_steps(self.folder_batches(paths, batch_size))
         allowed = None if fields is None else set(fields)
-        done = 0
+        first = report.start if _report is None else 0
+        done = first
+        synced: list[str] = []
         outcomes: list[dict[str, Any]] = []
+        if first:
+            # A threshold pause runs one song per batch. Keep the original indices and
+            # retry list, but never send the already attempted prefix again on Continue.
+            previous = report.previous
+            if previous.get("confirmation_id") != plan_digest(
+                self._resync_authority(paths, fields)
+            ):
+                from beatneat.ui.messages_write_safety import FILE_AGAIN
+
+                raise ValueError(FILE_AGAIN())
+            waiting = {p for group in previous["remaining_batches"] for p in group["paths"]}
+            synced = [p for batch in batches[:first] for p in batch if p not in waiting]
+            outcomes = previous["batches"][:first]
         stopped: str | None = None
-        for position, batch in enumerate(batches):
+        for position, batch in enumerate(batches[first:], start=first):
             if _cancelled(is_cancelled):
                 stopped = "cancelled"
                 break
-            if position and pause_seconds > 0:
+            if position > first and position in pauses and pause_seconds > 0:
                 deadline = time.monotonic() + pause_seconds
                 while time.monotonic() < deadline:
                     if _cancelled(is_cancelled):
@@ -1599,10 +1626,26 @@ class PlexCheckOperations:
             except Exception as exc:  # recorded per batch; the policy decides whether to go on
                 outcome.update(status="failed", message=str(exc) or type(exc).__name__)
                 outcomes.append(outcome)
-                if stop_on_failure:
-                    stopped = "batch_failed"
+                if report.record(exc, count=len(batch), batch=True) == "stop":
+                    stopped = report.reason
                     break
                 continue
+            if executed.get("cancelled") or executed.get("status") == "cancelled":
+                stopped = "cancelled"
+                outcome["status"] = "cancelled"
+                outcomes.append(outcome)
+                break
+            reply = sync_reply(batch_paths, executed)
+            pending = reply.pending
+            synced.extend(path for path in batch if Path(path) not in pending)
+            failures = reply.failure_count
+            if failures:
+                report.record(
+                    executed.get("failed_items") or executed,
+                    count=failures,
+                    batch=failures == len(batch),
+                )
+            report.record(count=len(batch) - failures)
             result_fields: dict[str, Any] = {
                 key: executed.get(key)
                 for key in (
@@ -1620,23 +1663,31 @@ class PlexCheckOperations:
                 if key in executed
             }
             outcome.update(status=str(executed.get("status") or "completed"), **result_fields)
+            if reply.unconfirmed:
+                from beatneat.ui.messages_tools_plex import PLEX_SYNC_UNCONFIRMED
+
+                outcome.update(
+                    status="partial",
+                    unverified_count=len(reply.unconfirmed),
+                    message=PLEX_SYNC_UNCONFIRMED.text,
+                )
+            if failures == len(batch):
+                outcome["status"] = "failed"
             outcomes.append(outcome)
             done += len(batch)
+            if report.reason:
+                stopped = report.reason
+                break
             if progress is not None:
                 progress(done, len(paths), f"Plex re-sync batch {position + 1}/{len(batches)}")
-        synced = [
-            path
-            for outcome, batch in zip(outcomes, batches, strict=False)
-            if outcome.get("status") not in {"failed", "cancelled"}
-            for path in batch
-        ]
+        sent = set(synced)
         remaining_batches = [
-            {"index": position, "paths": batch}
+            {"index": position, "paths": left}
             for position, batch in enumerate(batches)
-            if position >= len(outcomes) or outcomes[position].get("status") in {"failed"}
+            if (left := [path for path in batch if path not in sent])
         ]
         verification: dict[str, Any] | None = None
-        if verify and synced and not _cancelled(is_cancelled):
+        if verify and synced and not report.reason and not _cancelled(is_cancelled):
             try:
                 after = self.check([Path(path) for path in synced], is_cancelled=is_cancelled)
             except Exception as exc:  # the re-sync stands; only its check did not run
@@ -1663,17 +1714,24 @@ class PlexCheckOperations:
                 if regroup is not None:
                     verification["regroup"] = regroup
         failed = sum(outcome.get("status") == "failed" for outcome in outcomes)
+        if first:
+            # Only new failures count towards the next pause, all count in the result.
+            report.failed += report.previous["file_counts"]["failed"]
+        status = (
+            "cancelled"
+            if stopped == "cancelled"
+            else "failed"
+            if failed and not synced
+            else "partial"
+            if remaining_batches or stopped
+            else "completed"
+        )
         return {
-            "status": (
-                "cancelled"
-                if stopped == "cancelled"
-                else "failed"
-                if failed and not synced
-                else "partial"
-                if failed or stopped
-                else "completed"
+            **(
+                report.document(status, stopped)
+                if _report is None
+                else {"status": status, "stop_reason": stopped}
             ),
-            "stop_reason": stopped,
             "batches": outcomes,
             "batch_count": len(batches),
             "batches_run": len(outcomes),
@@ -1690,6 +1748,7 @@ class PlexCheckOperations:
         self,
         paths: Sequence[str],
         *,
+        report: BatchFailures,
         fields: Sequence[str] | None,
         field_scopes: Mapping[str, Sequence[str] | None],
         batch_size: int,
@@ -1712,13 +1771,14 @@ class PlexCheckOperations:
             groups.setdefault(key, []).append(str(path))
         documents: list[tuple[tuple[str, ...] | None, dict[str, Any]]] = []
         for key, group in groups.items():
-            if _cancelled(is_cancelled):
+            if report.reason or _cancelled(is_cancelled):
                 break
             documents.append(
                 (
                     key,
                     self.resync_paths(
                         group,
+                        _report=report,
                         fields=None if key is None else list(key),
                         batch_size=batch_size,
                         pause_seconds=pause_seconds,
@@ -1735,12 +1795,17 @@ class PlexCheckOperations:
         counts: dict[str, int] = {}
         errors: list[str] = []
         verified = False
+        batch_count = 0
         for key, document in documents:
             for batch in document.get("batches") or []:
                 batches.append(
                     {**batch, "index": len(batches), "fields": None if key is None else list(key)}
                 )
-            remaining_batches.extend(document.get("remaining_batches") or [])
+            remaining_batches.extend(
+                {**item, "index": batch_count + item["index"]}
+                for item in document["remaining_batches"]
+            )
+            batch_count += document["batch_count"]
             verification = document.get("verification") or None
             if isinstance(verification, Mapping):
                 verified = True
@@ -1755,6 +1820,10 @@ class PlexCheckOperations:
         stopped = next((reason for reason in reasons if reason), None)
         if len(documents) < len(groups):
             stopped = stopped or "cancelled"
+            for group in list(groups.values())[len(documents) :]:
+                for batch in report.plex_steps(self.folder_batches(group, batch_size))[0]:
+                    remaining_batches.append({"index": batch_count, "paths": batch})
+                    batch_count += 1
         verification_document: dict[str, Any] | None = None
         if verified:
             verification_document = {
@@ -1763,19 +1832,19 @@ class PlexCheckOperations:
                 "remaining_count": len(remaining),
                 **({"error": "; ".join(errors)} if errors else {}),
             }
+        status = (
+            "cancelled"
+            if stopped == "cancelled" and "cancelled" in statuses
+            else "failed"
+            if statuses and all(status == "failed" for status in statuses)
+            else "partial"
+            if failed or stopped or any(status != "completed" for status in statuses)
+            else "completed"
+        )
         return {
-            "status": (
-                "cancelled"
-                if stopped == "cancelled" and "cancelled" in statuses
-                else "failed"
-                if statuses and all(status == "failed" for status in statuses)
-                else "partial"
-                if failed or stopped or any(status != "completed" for status in statuses)
-                else "completed"
-            ),
-            "stop_reason": stopped,
+            **report.document(status, stopped),
             "batches": batches,
-            "batch_count": sum(int(document.get("batch_count") or 0) for _k, document in documents),
+            "batch_count": batch_count,
             "batches_run": sum(int(document.get("batches_run") or 0) for _k, document in documents),
             "batches_failed": failed,
             "synchronized_paths_count": sum(

@@ -42,6 +42,39 @@ def test_a_refused_undo_keeps_the_known_reason_in_the_notice() -> None:
     activity.workspace.show_notice.assert_called_once_with(reason)
 
 
+@pytest.mark.parametrize("lang", ["en", "de", "fr", "es"])
+def test_interrupted_plex_undo_offers_the_choice_page_without_repeating_undo(lang):
+    from beatneat.ui import messages_tools_plex as words
+
+    activity = _activity()
+    with using_catalog(load_catalog(lang)):
+        ActivityController._on_tool_undo_failed(
+            activity, "plex.playlists.recipes.undo", words.PLAYLIST_ADD_UNCONFIRMED.text
+        )
+        window = activity._window
+        window._show_operation_failure.assert_called_once()
+        call = window._show_operation_failure.call_args
+        assert call.args[1] == words.PLAYLIST_ADD_UNCONFIRMED()
+        if lang == "en":
+            assert "Playlists" in call.args[1]
+        else:
+            assert call.args[1] != words.PLAYLIST_ADD_UNCONFIRMED.text
+        activity.workspace.show_notice.assert_called_once_with(call.args[1])
+        (action,) = call.kwargs["actions"]
+        assert action.label == words.PLAYLIST_OPEN_CHOICES()
+        window.tools_wiring.open_plex_playlists.assert_not_called()
+        action.callback()
+        window.tools_wiring.open_plex_playlists.assert_called_once_with()
+        activity._undo_runner.start.assert_not_called()
+
+
+def test_an_unrelated_undo_failure_has_no_playlist_shortcut():
+    activity = _activity()
+    ActivityController._on_tool_undo_failed(activity, "plex.playlists.recipes.undo", "Offline")
+    activity._window._show_operation_failure.assert_not_called()
+    assert activity._window._show_operation_warning.call_args.args[1] == "Offline"
+
+
 @pytest.mark.parametrize("operation", ["review.undo", "review.bulk_undo"])
 @pytest.mark.parametrize("paused", [False, True])
 def test_cancelled_repair_undo_never_announces_a_restore(operation: str, paused: bool) -> None:

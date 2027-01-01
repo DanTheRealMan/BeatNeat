@@ -16,8 +16,8 @@ anything changes. BeatNeat verifies a backup before changing file contents. When
 your whole library, you choose whether to keep a copy of every song that moves. Use the
 desktop app, or just ask your AI agent.
 
-[New in 0.9.10](CHANGELOG.md#0910-2026-12-31) · Select songs across Library pages, compare them
-with Plex and undo a whole Apply in Activity, including the covers you approved.
+[New in 0.9.11](CHANGELOG.md#0911-2027-01-01) · Put playlists in order on one page and change how
+songs sound in the Sound workshop. Songs on a NAS stay visible, and Review's filters are clearer.
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
@@ -52,7 +52,7 @@ five spellings of one artist, missing covers, file names that disagree with thei
 same song in three folders. BeatNeat cleans that up, carefully, and it is built from the ground
 up to work with AI.
 
-- 🤖 **It's AI-forward.** All 630 of its operations are open to AI agents through an MCP server,
+- 🤖 **It's AI-forward.** All 653 of its operations are open to AI agents through an MCP server,
   the command line and a local HTTP API, with the same previews, confirmations and Undo as the
   app. Connect Claude, Codex or ChatGPT in one step and look after your library from a chat,
   without opening the window. [See how](#run-it-from-your-ai-agent).
@@ -82,7 +82,7 @@ up to work with AI.
 - 📊 **It shows you your collection.** Thirteen views of analytics and a Genre explorer, and
   every chart opens exactly the tracks it counts, ready for a playlist or a fix.
 - ⚖️ **Your rules, explained.** Which album a song belongs on, who the album artist is and how
-  compilations are filed are settings. All 848 settings come with a plain explanation, and the
+  compilations are filed are settings. All 875 settings come with a plain explanation, and the
   rules come with a real example.
 
 [See every feature](#features) or [how BeatNeat compares](#how-it-compares).
@@ -516,7 +516,7 @@ and the [settings in detail](docs/business-logic.md#settings-in-detail).
 - **Full Auto Process** (off by default) writes by evidence tier and leaves everything it cannot
   prove in Review.
 - [Fill missing conductor](docs/user-guide/review-and-apply.md#fill-missing-conductor)
-  (unreleased) lets you preview the conductor of the exact recording you approved.
+  lets you preview the conductor of the exact recording you approved.
   Manual Apply and Fill can add the name to an empty field. Full Auto leaves it alone.
 - Large runs are planned in batches that never split an album, and a reviewed plan can run on the
   automation server as one resumable job.
@@ -575,8 +575,9 @@ and the [settings in detail](docs/business-logic.md#settings-in-detail).
 <summary>More about safe writes, backups and Undo</summary>
 
 - Choose a **Backup strategy** in **Settings > Backups and recovery**. **Full file backup**
-  (the default) keeps the originals for Undo. **Database history** saves the old tags for
-  Apply and keeps copies for approved covers and any file it cannot rebuild exactly.
+  (the default) keeps the originals for Undo. **Database history** saves the old tags and
+  covers. BeatNeat keeps the whole original for audio changes and whenever it cannot
+  rebuild the file exactly.
   Activity checks the current file and its saved copy or tags before restoring it.
 - **Recovery limits.** The recovery folder's limits (3,000 files and 5 GiB by default) and a
   low-disk warning are checked before every write, and backups are never pruned automatically:

@@ -14,6 +14,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from PySide6.QtWidgets import QComboBox, QLineEdit, QPushButton
+from tests.ui.legacy_duplicate_tool import DuplicateCopiesTool
 from tests.ui.tool_pages import audit, cell, headers, idle, log, open_page, preview
 
 from beatneat.db.engine import create_database, create_session_factory
@@ -22,7 +23,6 @@ from beatneat.ui.duplicate_details import group_details_text, why_text
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.path_words import path_end
-from beatneat.ui.tool_adapters_duplicates import DuplicateCopiesTool
 
 RUN_ID = "f" * 32
 KEPT = "C:/Music/Main Library/B-52s/Love Shack.mp3"

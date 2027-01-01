@@ -63,6 +63,7 @@ from beatneat.application.plex_playlist_writer import (
     identities,
 )
 from beatneat.automation.playlist_settlements import PlaylistSettlements, paused_repair
+from beatneat.automation.plex_playlist_hold import playlist_hold, require_free
 from beatneat.automation.plex_playlist_operations import _APPLY_LOCK
 from beatneat.db.models import DuplicateRecoveryEventModel
 from beatneat.db.plex_repair_journal import (
@@ -685,14 +686,17 @@ class DuplicatePlaylistRepair:
                     stopped = "cancelled"
                     break
                 try:
+                    require_free(self._service.session_factory, client, key)
                     current = client.list_playlist_items(key)
-                except PlexIntegrationError as exc:
+                except (PlexIntegrationError, ValueError) as exc:
                     for item in items:
                         tally["failed"] += 1
                         results.append(
                             {
                                 **item.document(),
-                                "result": "playlist_unreadable",
+                                "result": "playlist_unreadable"
+                                if isinstance(exc, PlexIntegrationError)
+                                else "held",
                                 "message": str(exc),
                             }
                         )
@@ -955,6 +959,15 @@ class DuplicatePlaylistRepair:
         new_entry = entry.outcome.get("new_playlist_item_id")
         stale_key = started.get("stale_rating_key")
         run = self._service._run_plex_mutation
+        held = playlist_hold(self._service.session_factory, client, [key])
+        if held is not None:
+            # Nothing is noted, so this Undo can be made again later.
+            return {
+                "edit_id": entry.entry_id,
+                "playlist_key": key,
+                "result": "undo_failed",
+                "message": f"{held.reason} {held.help}",
+            }
         problem = PLAYLIST_ADD_UNCONFIRMED.text
 
         def failure(reason: str) -> dict[str, Any]:

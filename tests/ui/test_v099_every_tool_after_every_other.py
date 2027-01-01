@@ -30,7 +30,12 @@ _PANELS = ("artist_names", "folder_art", "cover_only")
 # The tasks of Media servers have keys of their own.
 _TASKS = tuple(key for key, alias in TOOL_ALIASES.items() if alias.key == "media_servers")
 # Its refresh was a tool once. The task it is now has the key of Media servers itself.
-_SHARED_KEYS = {"media_servers_refresh": "media_servers"}
+_SHARED_KEYS = {
+    "media_servers_refresh": "media_servers",
+    "lossless": "sound_workshop",
+    "audio_leveling": "sound_workshop",
+    "audio_trim": "sound_workshop",
+}
 # A tool that still has the older look, which hides the redesigned page but keeps it.
 _OLDER = "backup_compare"
 

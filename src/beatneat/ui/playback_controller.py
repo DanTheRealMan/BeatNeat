@@ -20,7 +20,13 @@ from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal, Slot
 
-from beatneat.audio.playback import MAX_PREVIEW_SECONDS, PlaybackUnavailable
+from beatneat.audio.playback import (
+    MAX_PREVIEW_SECONDS,
+    PlaybackError,
+    PlaybackRequest,
+    PlaybackUnavailable,
+)
+from beatneat.ui import review_messages as words
 
 if TYPE_CHECKING:
     from beatneat.automation.playback_operations import PlaybackOperations
@@ -37,6 +43,15 @@ class _SwapSample:
     key: str
     preferred: bool
     play: SwapSamplePlayer
+
+
+@dataclass(frozen=True, slots=True)
+class SamplePlay:
+    """0.9.11: how a sample of the Sound workshop plays, with the place in its own file."""
+
+    state: str
+    position_seconds: float = 0.0
+    message: str = ""
 
 
 def _clock(seconds: object) -> str:
@@ -95,6 +110,9 @@ class DesktopPlaybackController(QObject):
         self._samples: deque[Path | _SwapSample] = deque()
         self._swap_cancelled = threading.Event()
         self._swap_label = ""
+        self._sample: Path | None = None
+        # The one that played last, whose file name says nothing to a person.
+        self._sample_name = ("", "")
         self._outcome: tuple[str, Path | None, str] | None = None
         self._last: tuple[str, bool] | None = None
         self._hooked = False
@@ -133,6 +151,7 @@ class DesktopPlaybackController(QObject):
     def _clear_samples(self) -> None:
         self._swap_cancelled.set()
         self._swap_label = ""
+        self._sample = None
         self._samples.clear()
 
     def _next_sample(self) -> None:
@@ -165,6 +184,81 @@ class DesktopPlaybackController(QObject):
         self._emit(f"{self._swap_label} · Checking sample…", True)
         threading.Thread(target=play, name="mp3-cleaner-swap-sample", daemon=True).start()
         self._timer.start()
+
+    # -- the samples of the Sound workshop (0.9.11): files of BeatNeat's own, not of the library
+
+    def play_sample(self, path: Path, title: str, start_seconds: float, seconds: float) -> None:
+        """Play a stretch of a sample. It answers at once, so the last one asked for is the one
+        that plays; :meth:`sample_state` follows it."""
+
+        self._clear_samples()
+        engine = self._ensure_operations().engine()
+        with self._lock:
+            self._outcome = None
+        request = PlaybackRequest(
+            path=path,
+            start_seconds=max(0.0, start_seconds),
+            preview_seconds=min(MAX_PREVIEW_SECONDS, max(1.0, seconds)),
+            comparison=True,
+            title=title,
+        )
+        try:
+            engine.play(request, wait_seconds=0)
+        except PlaybackError as error:
+            self._emit(str(error), False)
+            return
+        self._sample, self._sample_name = path, (str(path), title)
+        self._emit(words.LISTEN_STATUS(title=title), True)
+        self._timer.start()
+
+    def move_sample(
+        self, path: Path, *, by_seconds: float = 0.0, to_seconds: float | None = None
+    ) -> bool:
+        """Go on in another stretch of the sample at the same moment, or at a place in it."""
+
+        if self._sample != path or self._operations is None:
+            return False
+        return self._operations.engine().move(path, by_seconds=by_seconds, to_seconds=to_seconds)
+
+    def pause_sample(self, path: Path, *, pause: bool = True) -> bool:
+        """Pause the sample, or let it go on; False when it doesn't play any more."""
+
+        if self._sample != path or self._operations is None:
+            return False
+        engine = self._operations.engine()
+        try:
+            (engine.pause if pause else engine.resume)()
+        except PlaybackError:
+            return False
+        self._timer.start()
+        self._poll()
+        return True
+
+    def sample_state(self, path: Path) -> SamplePlay | None:
+        """How the sample plays; None when something else was played, or it was stopped."""
+
+        if self._sample != path or self._operations is None:
+            return None
+        engine = self._operations.engine()
+        if engine.is_starting:
+            return SamplePlay("loading")
+        status = engine.status()
+        if status.get("path") != str(path):
+            return None
+        return SamplePlay(
+            str(status["state"]), float(status["position_seconds"] or 0), str(status["message"])
+        )
+
+    def _describe(self, status: dict[str, Any]) -> str:
+        path, title = self._sample_name
+        state = status.get("state")
+        if not path or status.get("path") != path or state == "error":
+            return describe_status(status)
+        if state in {"loading", "playing"}:
+            return words.LISTEN_STATUS(title=title)
+        if state == "paused":
+            return words.LISTEN_STATUS_PAUSED(title=title)
+        return words.LISTEN_STATUS_DONE(title=title)
 
     def switch_copy(self, path: Path, members: Sequence[Path]) -> None:
         self._clear_samples()
@@ -212,7 +306,7 @@ class DesktopPlaybackController(QObject):
         if self._operations is None:
             self._emit("Nothing is playing.", False)
             return
-        self._emit(describe_status(self._operations.stop()), False)
+        self._emit(self._describe(self._operations.stop()), False)
         self._poll()
 
     def _ensure_operations(self) -> PlaybackOperations:
@@ -284,7 +378,9 @@ class DesktopPlaybackController(QObject):
         active = pending or str(status.get("state")) in _ACTIVE
         if pending and str(status.get("state")) not in _ACTIVE:
             return  # still validating or decoding; keep the "Loading" message
-        message = describe_status(status)
+        if self._sample is not None and self._operations.engine().is_starting:
+            return  # the sample that was asked for isn't in the status yet
+        message = self._describe(status)
         self._emit(f"{self._swap_label} · {message}" if self._swap_label else message, active)
         if not active:
             if status.get("state") == "finished" and self._samples:

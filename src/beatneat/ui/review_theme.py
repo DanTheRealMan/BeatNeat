@@ -223,30 +223,56 @@ _RULES: Final = Template(
         background: $accent;
         border-radius: 3px;
     }
-    /* The filters rail: flat entries, the chosen ones indigo-soft; counts muted. */
+    /* The filters rail: a quiet heading and one box for each group. The chosen entries have an
+       indigo outline and a check mark; an entry with nothing to show steps back. */
     QScrollArea#reviewFiltersRail, QWidget#reviewFiltersRailContent {
         background: transparent;
         border: 0;
     }
-    QLabel[reviewRailHeading="true"] {
-        color: $muted;
+    QPushButton[reviewRailHeading="true"] {
         background: transparent;
-        padding: 10px 10px 2px 10px;
+        border: 0;
+        border-radius: 6px;
+        padding: 0;
+        min-height: 24px;
+        text-align: left;
+    }
+    QPushButton[reviewRailHeading="true"]:hover {
+        background: $raised2;
+    }
+    QPushButton[reviewRailHeading="true"]:focus {
+        border: 2px solid $focus;
+    }
+    QLabel#reviewRailTitle {
+        color: $text2;
+        background: transparent;
         font-family: $family_text;
         font-size: $font_label;
         font-weight: 600;
-        letter-spacing: 1px;
+        letter-spacing: 0.5px;
+        text-transform: uppercase;
     }
-    QLabel[reviewRailHeading="true"][firstHeading="true"] {
-        padding-top: 2px;
+    QLabel#reviewRailArrow {
+        color: $muted;
+        background: transparent;
+    }
+    QLabel#reviewRailMark {
+        color: $accent;
+        background: transparent;
+    }
+    /* Its text colour is the colour of the hairlines it draws. */
+    QFrame#reviewRailMembers {
+        color: $line;
+        background: $raised;
+        border: 1px solid $line;
+        border-radius: $control_radius;
     }
     QPushButton[reviewRailEntry="true"] {
         background: transparent;
         border: 0;
-        border-radius: $control_radius;
+        border-radius: 6px;
         padding: 0;
-        min-height: 28px;
-        max-height: 28px;
+        min-height: 26px;
         text-align: left;
     }
     QPushButton[reviewRailEntry="true"]:hover {
@@ -254,32 +280,39 @@ _RULES: Final = Template(
     }
     QPushButton[reviewRailEntry="true"]:checked {
         background: $accent_bg;
+        border: 1px solid $accent;
     }
     QPushButton[reviewRailEntry="true"]:focus {
         border: 2px solid $focus;
     }
-    QLabel#reviewRailEntryName {
+    QLabel#reviewRailEntryName, QLabel#reviewRailEntryCount {
+        font-family: $family_text;
+        font-size: $font_body;
+        color: $text;
+        background: transparent;
+    }
+    QLabel#reviewRailEntryName[railQuiet="true"], QLabel#reviewRailEntryCount[railQuiet="true"],
+    QLabel#reviewRailEntryName:disabled, QLabel#reviewRailEntryCount:disabled {
+        color: $muted;
+    }
+    /* Under the groups, for them all: quiet as a heading, in line with the entries' marks. */
+    QCheckBox#reviewAllFiltersCheckBox, QLabel#reviewRailNothing {
         color: $text2;
         background: transparent;
+        font-family: $family_text;
+        font-size: $font_body;
     }
-    QLabel#reviewRailEntryCount {
-        color: $muted;
-        background: transparent;
-        font-size: $font_caption;
+    QCheckBox#reviewAllFiltersCheckBox {
+        spacing: 4px;
+        padding-left: 1px;
     }
-    QLabel#reviewRailEntryName[railActive="true"], QLabel#reviewRailEntryCount[railActive="true"] {
-        color: $accent;
-        font-weight: 600;
+    QCheckBox#reviewAllFiltersCheckBox::indicator {
+        width: 13px;
+        height: 13px;
+        border-radius: 3px;
     }
-    QPushButton#reviewSaveFiltersButton {
-        color: $accent;
-        background: transparent;
-        border: 0;
-        text-align: left;
-        padding: 6px 10px;
-    }
-    QPushButton#reviewSaveFiltersButton:disabled {
-        color: $muted;
+    QLabel#reviewRailNothing {
+        padding: 4px 5px;
     }
     /* The chips of the chosen filters above the list. */
     QWidget#reviewFilterChipRow, QWidget#reviewListHeader, QLabel#reviewListTitle {

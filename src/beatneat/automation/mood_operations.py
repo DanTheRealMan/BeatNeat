@@ -47,6 +47,7 @@ from beatneat.db.repositories import InventoryRecord
 from beatneat.db.tempo_key_batch_repository import measurement_failure_reason
 from beatneat.domain.mood_measurements import MoodReading
 from beatneat.domain.musical_tag_values import MOODS, MusicalTagValues
+from beatneat.media_reads import read_slot
 
 
 def _metrics(total: int, accepted: int, correct: int) -> dict[str, int | float]:
@@ -147,6 +148,7 @@ class MeasuredMood:
     revision: Revision | None = None
 
 
+@read_slot()
 def measure_mood(
     source: SourceIdentity | SourceRead,
     *,

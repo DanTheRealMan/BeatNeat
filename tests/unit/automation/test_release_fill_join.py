@@ -90,7 +90,7 @@ def test_combined_full_auto_preview_keeps_one_backup_note_for_eligible_songs(
             note = document["backup_note"]
             # Either setting has an Undo since 0.9.10, and the note says which.
             assert (
-                "Undo is possible" if strategy == "full_file" else "uses history for the other"
+                "Undo is possible" if strategy == "full_file" else "old tags and covers"
             ) in note
             assert document["warning"].count(note) == 1
             assert bool(document.get("disc_titles_note")) == disc
@@ -205,7 +205,7 @@ def test_selection_can_add_only_missing_credit_from_newer_research(tmp_path, mon
         assert old["written"] == 0 and path.read_bytes() == original
         retained = strategy == "full_file"
         assert current["backup_retained"] is retained
-        assert ("Undo is possible" if retained else "cannot be undone") in current["backup_note"]
+        assert ("Undo is possible" if retained else "old tags") in current["backup_note"]
         result = apply(service, current)
         assert result["written"] == 1
         backup = Path(current["items"][0]["backup_path"])
@@ -215,10 +215,9 @@ def test_selection_can_add_only_missing_credit_from_newer_research(tmp_path, mon
         assert read_disc_title(tags, kind="id3") == DISC
         if retained:
             assert backup.read_bytes() == original
-            service.invoke("library.tags.undo", {"operation_id": result["operation_id"]})
-            assert path.read_bytes() == original
-        else:
-            assert result["undo_operation"] is None
+        assert result["undo_operation"] == "library.tags.undo"
+        service.invoke("library.tags.undo", {"operation_id": result["operation_id"]})
+        assert path.read_bytes() == original
 
 
 @pytest.mark.parametrize(

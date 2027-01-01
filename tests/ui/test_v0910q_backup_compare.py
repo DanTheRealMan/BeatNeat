@@ -955,7 +955,39 @@ def test_the_question_names_everything_a_restore_changes(qtbot: Any) -> None:
     idle(qtbot, page, lambda: bool(specs))
     rows = [(row.track, row.field, row.before, row.after) for row in specs[0].rows]
     assert "00 Song.mp3" in specs[0].scope and specs[0].can_undo
+    for path in (rf"{HARBOR}\00 Song.mp3", r"D:\Music\Evening.m3u8", r"D:\Music\Main\Song.mp3"):
+        assert path in specs[0].extra_details
     assert ("Evening.m3u8", "Playlist line 4", "Main/Song.mp3", "Glass/00.mp3") in rows
     kept = [row[3] for row in rows if row[0] == "Song.mp3"]
     assert kept == ["Gives back the rating, plays and Plex tags", "Gives back the tags"]
     assert "Tags" not in specs[0].unchanged
+
+
+def test_selected_comparison_clears_its_answer_on_switching_scope(qtbot, monkeypatch):
+    from beatneat.ui.selection_tools import for_tracks
+
+    service = Service(listed=1)
+    original = service.backup_compare_audit
+
+    def audit(**options):
+        return {**original(**options), "selected_count": 1}
+
+    monkeypatch.setattr(service, "backup_compare_audit", audit)
+    paths = (Path("Album/Song.mp3"),)
+    adapter = for_tracks(BackupCompareTool(), paths)
+    page, _ = open_page(qtbot, service, adapter)
+    page.set_filter_values({"target": "selected"})
+    page.audit_button.click()
+    idle(qtbot, page, lambda: page._audited_at is not None)
+    assert not page.checked_whole and service.asked[0]["paths"] == paths
+    assert "No differences found for the selected files." in shown_texts(page)
+    page.set_filter_values({"target": "all"})
+    assert page._audit_summary is None
+    assert "No differences found for the selected files." not in shown_texts(page)
+
+
+def test_missing_selected_copy_names_the_unchecked_file():
+    from beatneat.ui.backup_compare_answer import unread_words
+
+    finding = {"problem": "no_copy", "unread_path": "song.flac"}
+    assert unread_words(finding) == "No backup copy found for song.flac."

@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Library and scanning](library.md) · Next: [Albums and releases](albums.md)
 
-How songs are recognised and which online services can help. This page explains the 118 settings of **Settings > Identification and research**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+How songs are recognised and which online services can help. This page explains the 119 settings of **Settings > Identification and research**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 118 Identification and research settings at a glance</summary>
+<summary>The 119 Identification and research settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -18,10 +18,11 @@ How songs are recognised and which online services can help. This page explains 
 | `wikidata_release_corroboration_enabled` | [Identification and research → Online sources → Wikidata release evidence](#setting-wikidata-release-corroboration-enabled) | On | On · Off | Offer a linked Wikidata release check for the selected proposal in Review. | yes |
 | `discogs_search_enabled` | [Identification and research → Online sources → Discogs catalog](#setting-discogs-search-enabled) | Off | On · Off | Allow Discogs to supply album, tracklist and cover evidence. | yes |
 | `discogs_credential_ref` | [Identification and research → Online sources → Discogs catalog (Discogs catalog credential reference)](#setting-discogs-credential-ref) | None | Empty · A keyring reference · Anything else | Choose the stored Discogs credential used for catalog and artwork requests. | machine-local |
+| `deezer_enabled` | [Identification and research → Online sources → Ask Deezer](#setting-deezer-enabled) | On | On · Off | Look for covers, artist pictures and original albums on Deezer. | yes |
 | `fingerprint_executable` | [Identification and research → Fingerprints → fpcalc executable](#setting-fingerprint-executable) | fpcalc | fpcalc (a program name) · An absolute path to fpcalc.exe · A name or path that cannot be found | Chromaprint executable used for local fingerprints. | machine-local |
 | `automatic_fingerprinting` | [Identification and research → Fingerprints → Automatic fingerprinting](#setting-automatic-fingerprinting) | Off | On · Off | Fingerprint newly inspected files after each scan in cancellable 500-file batches. | yes |
+| `tool_deep_after` | [Identification and research → Research → Try Deep research for unresolved tracks](#setting-tool-deep-after) | Off | On · Off | Off by default. | yes |
 | `review_album_mode` | [Identification and research → Review → Album mode in Review](#setting-review-album-mode) | Off | `off` · `on` | Review and apply one folder's album proposals with one Undo. | yes |
-| `deezer_enabled` | [Identification and research → Request rates and outages → Ask Deezer](#setting-deezer-enabled) | On | On · Off | Look for covers, artist pictures and original albums on Deezer. | yes |
 | `acoustid_contributions_enabled` | [Identification and research → Online sources → Advanced → AcoustID contributions](#setting-acoustid-contributions-enabled) | Off | On · Off | Offer one separately confirmed fingerprint contribution for a manually approved match. | yes |
 | `fingerprint_skip_folders` | [Identification and research → Fingerprints → Advanced → Missing fingerprints: skip folders](#setting-fingerprint-skip-folders) | Empty | Empty · Names or paths, one per line | Skip these folders when finding files that still need fingerprints. | yes |
 | `fingerprint_run_chunk_size` | [Identification and research → Fingerprints → Advanced → Missing fingerprints: files per chunk](#setting-fingerprint-run-chunk-size) | 256 files | 16-1,000 files · 256 files (default) | Choose how many files each part of a fingerprinting run handles. | yes |
@@ -319,6 +320,31 @@ Turning off MusicBrainz also skips that Wikidata image. When requesting a Conten
 
 </details>
 
+<a id="setting-deezer-enabled"></a>
+<details>
+<summary><b>Ask Deezer</b> · <code>deezer_enabled</code> · default: On</summary>
+
+**What it decides.** Whether BeatNeat sends anything to Deezer when it searches for a cover or researches a song. Every interface reads it, and the settings update saves it. If Deezer refuses 20 requests in a row on at least 3 of the last 7 days, BeatNeat tries it once a day. Searches can finish without it until it answers again.
+
+**Choices and their effect**
+
+- **On**: Deezer is one of the sources of covers, artist pictures and original albums.
+- **Off**: Nothing is sent to Deezer. Searches use the other sources and are complete without it.
+
+**Default.** On: Deezer is asked for covers, artist pictures and original albums.
+
+**Example.** With this off, a cover search asks the Cover Art Archive, Apple and your other sources.
+
+**Works with other settings.** Needs Network privacy. Deezer requests per second sets how fast it is asked. Songs are never identified with Deezer.
+
+**When to change it.** Turn it off if you don't want to use Deezer, or if the line below the switch says that it hasn't answered for a long time.
+
+**What never changes.** Covers and evidence that came from Deezer stay as they are. A Deezer cover that you chose but that isn't in the file yet can't be downloaded while this is off.
+
+*Settings → Identification and research → Online sources → Ask Deezer · exported and imported with settings profiles.*
+
+</details>
+
 <a id="setting-fingerprint-executable"></a>
 <details>
 <summary><b>fpcalc executable</b> · <code>fingerprint_executable</code> · default: fpcalc</summary>
@@ -372,6 +398,31 @@ System status checks its version once per session and recommends an upgrade belo
 
 </details>
 
+<a id="setting-tool-deep-after"></a>
+<details>
+<summary><b>Try Deep research for unresolved tracks</b> · <code>tool_deep_after</code> · default: Off</summary>
+
+**What it decides.** Choose whether to offer a second search for songs the first search could not identify.
+
+**Choices and their effect**
+
+- **On**: Start with this box checked. You can clear it for one run.
+- **Off**: Start with this box clear. You can select it for one run.
+
+**Default.** Leave this off to finish after the normal search and avoid extra requests.
+
+**Example.** If eight of ten songs have matches, only the other two go to Deep research.
+
+**Works with other settings.** After normal research, try only unresolved tracks in this run. Provider permissions and spending limits still apply.
+
+**When to change it.** Change this if you often make the same choice when opening the tool. For example, try a different choice for one preview. The next time you open the tool, your saved choice still applies.
+
+**What never changes.** A starting choice never gives permission to change files or update a server. Check the preview before you decide.
+
+*Settings → Identification and research → Research → Try Deep research for unresolved tracks · exported and imported with settings profiles.*
+
+</details>
+
 <a id="setting-review-album-mode"></a>
 <details>
 <summary><b>Album mode in Review</b> · <code>review_album_mode</code> · default: Off</summary>
@@ -394,31 +445,6 @@ System status checks its version once per session and recommends an upgrade belo
 **What never changes.** Approval records decisions only. Apply requires a separate exact preview and confirmation. Every included file gets a verified backup for one Undo, subject to normal backup retention.
 
 *Settings → Identification and research → Review → Album mode in Review · exported and imported with settings profiles.*
-
-</details>
-
-<a id="setting-deezer-enabled"></a>
-<details>
-<summary><b>Ask Deezer</b> · <code>deezer_enabled</code> · default: On</summary>
-
-**What it decides.** Whether BeatNeat sends anything to Deezer when it searches for a cover or researches a song. Every interface reads it, and the settings update saves it. If Deezer refuses 20 requests in a row on at least 3 of the last 7 days, BeatNeat tries it once a day. Searches can finish without it until it answers again.
-
-**Choices and their effect**
-
-- **On**: Deezer is one of the sources of covers, artist pictures and original albums.
-- **Off**: Nothing is sent to Deezer. Searches use the other sources and are complete without it.
-
-**Default.** On: Deezer is asked for covers, artist pictures and original albums.
-
-**Example.** With this off, a cover search asks the Cover Art Archive, Apple and your other sources.
-
-**Works with other settings.** Needs Network privacy. Deezer requests per second sets how fast it is asked. Songs are never identified with Deezer.
-
-**When to change it.** Turn it off if you don't want to use Deezer, or if the line below the switch says that it hasn't answered for a long time.
-
-**What never changes.** Covers and evidence that came from Deezer stay as they are. A Deezer cover that you chose but that isn't in the file yet can't be downloaded while this is off.
-
-*Settings → Identification and research → Request rates and outages → Ask Deezer · exported and imported with settings profiles.*
 
 </details>
 

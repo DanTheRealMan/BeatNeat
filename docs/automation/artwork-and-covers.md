@@ -114,6 +114,32 @@ and all earlier committed receipts; Full Auto adds those paths to `artwork_retry
 `recovery_paths` lists the failed files that may have changed and could not be put back.
 `partial_failure` then names such a file first. Its record is in Activity.
 
+Profile v118 includes `artwork_selection` and `artwork_replacement`. Use
+`automation call settings.update` with an input file, HTTP `PATCH /v1/settings` or MCP
+`settings_update`. The same changes object works on each interface.
+
+```json
+{"changes":{"artwork_selection":"high_confidence","artwork_replacement":"higher_confidence"}}
+```
+
+The default `ranked` retains the existing selection rules. `manual` leaves the choice to
+the reviewer. With `high_confidence`, Full Auto binds the exact candidate, release, image,
+embedded SHA-256 and reason in `preview.automatic_covers` before confirmation. An entry
+with `action` set to `review` reserves no artwork write. Only an approved primary front
+listed by the exact original Cover Art Archive release qualifies. `higher_confidence`
+requires evidence for a weaker prior automatic choice. `better_quality` checks the same
+picture and an increase in both dimensions. A reviewed selection uses its own rules.
+`field_policy_cover`, permissions and saved cover decisions remain in effect.
+For a local choice with no catalog release, the release reference is the reviewed context.
+Use `settings.get` to read the saved values.
+
+The manual preview preference `artwork_scope` travels in settings profile v118.
+Use `settings.get` and `settings.update` from the CLI, API or MCP to choose `ask`
+(the existing Review prompt), `selected` or `album`. A change invalidates pending
+cover previews. The preference cannot authorize more files in an automation request.
+Continue to supply the operation's own `scope` and review the returned paths.
+Cover-only requests still default to `exact`.
+
 <a id="artwork-embed-scope"></a>
 **Exact artwork scope.** `artwork.embed.preview` and `artwork.embed.execute` take an optional
 `scope`: `cohort` (the default, the behaviour above) or `exact`, which binds only the given `path`

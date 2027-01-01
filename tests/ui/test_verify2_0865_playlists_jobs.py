@@ -57,9 +57,33 @@ def test_a_refused_preview_says_why(
     qtbot: Any, verified_menu_window: Any, playlist_models: Any, monkeypatch: Any
 ) -> None:
     plex, dialog = _ready(qtbot, verified_menu_window, monkeypatch, playlist_models)
-    plex.lists["9"] = ("Synthetic evening", [])
+    # Check again reads the targets first. The conflict must arise after that
+    # read to exercise an actual refusal while checking the recipe.
+    select = plex_playlist_recipes.select_playlist_tracks
+
+    def taken(*args: Any, **kwargs: Any) -> Any:
+        plex.lists["9"] = ("Synthetic evening", [])
+        return select(*args, **kwargs)
+
+    monkeypatch.setattr(plex_playlist_recipes, "select_playlist_tracks", taken)
     _preview(qtbot, dialog)
     assert "already has that name" in dialog.summary.note_label.text()
+    assert not dialog.apply_button.isEnabled()
+    assert plex.lists == {"9": ("Synthetic evening", [])}
+
+
+def test_a_known_name_conflict_keeps_the_order_but_blocks_apply(
+    qtbot: Any, verified_menu_window: Any, playlist_models: Any, monkeypatch: Any
+) -> None:
+    plex, dialog = _ready(qtbot, verified_menu_window, monkeypatch, playlist_models)
+    plex.lists["9"] = ("Synthetic evening", [])
+    _preview(qtbot, dialog)
+    assert dialog.comparison.table.model().rowCount() >= 2
+    assert dialog.destination.name_note.isVisibleTo(dialog)
+    assert "“Synthetic evening” is in Plex already" in dialog.destination.name_note.text()
+    assert dialog.bar.why_label.text() == "Choose a name that is free."
+    assert not dialog.apply_button.isEnabled()
+    assert plex.lists == {"9": ("Synthetic evening", [])}
 
 
 def test_a_stale_execute_says_why(
@@ -234,13 +258,21 @@ def test_closing_the_window_while_the_server_works(
     entered, release = _held(monkeypatch, after=int(phase == "execute"))
     dialog._confirm = lambda _parent, _spec: True
     (dialog.summary.check_button if phase == "preview" else dialog.apply_button).click()
-    assert entered.wait(15)
-    started = time.monotonic()
-    closed = window.close()
-    took = time.monotonic() - started
-    print(f"\nclose during {phase}: accepted {closed} in {took:.2f} s;", window.status_label.text())
-    release.set()
+    try:
+        # The list response must reach the GUI before it can start the preview.
+        qtbot.waitUntil(entered.is_set, timeout=15_000)
+        started = time.monotonic()
+        closed = window.close()
+        took = time.monotonic() - started
+        print(
+            f"\nclose during {phase}: accepted {closed} in {took:.2f} s;",
+            window.status_label.text(),
+        )
+    finally:
+        release.set()
     qtbot.wait(3_000)
+    if phase == "preview":
+        assert not plex.lists
     print("playlists afterwards:", {k: len(v[1]) for k, v in plex.lists.items()})
 
 

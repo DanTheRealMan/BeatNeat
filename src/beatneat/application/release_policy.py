@@ -1909,6 +1909,24 @@ def release_group_display_title(release: MusicBrainzRelease) -> str:
     return group_title
 
 
+def proposal_release_contexts(
+    releases: tuple[MusicBrainzRelease, ...],
+    *,
+    policy: OriginalAlbumPolicy,
+    current_album: str | None,
+    recording_artist: str | None,
+) -> tuple[RankedReleaseContext, ...]:
+    """The three eligible album contexts considered for one fingerprint recording."""
+    ranked = rank_release_contexts(
+        releases, policy=policy, current_album=current_album, recording_artist=recording_artist
+    )
+    return tuple(
+        item
+        for item in ranked
+        if original_album_rank_bonus(item.release, recording_artist=recording_artist) >= 0.10
+    )[:3]
+
+
 def rank_release_contexts(
     releases: tuple[MusicBrainzRelease, ...],
     *,

@@ -8,11 +8,11 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from tests.ui.legacy_duplicate_tool import DuplicateCopiesTool
 from tests.ui.test_v0761_duplicate_copies_dialog import COPY, KEPT, FakeDuplicatesService
 from tests.ui.tool_pages import audit, idle, log, open_page, preview
 
 from beatneat.ui.duplicate_details import group_details_text
-from beatneat.ui.tool_adapters_duplicates import DuplicateCopiesTool
 
 HELD = {
     "group_id": "dup-aaaaaaaaaaaaaaaaaaaa",

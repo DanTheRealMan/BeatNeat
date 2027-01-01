@@ -44,6 +44,14 @@ from beatneat.domain.naming_parts import (
     pattern_note,
 )
 from beatneat.ui import review_messages as words
+from beatneat.ui.local_choices import (
+    Choice,
+    Suggestions,
+    cursor,
+    folded,
+    rank,
+    replace_text,
+)
 from beatneat.ui.naming_errors import naming_error_text
 from beatneat.ui.review_items import KEEP_CURRENT_PATH_MODE
 from beatneat.ui.settings_captions import field_caption
@@ -128,6 +136,45 @@ PLAYLIST_CHECK_MODES: tuple[tuple[str, str], ...] = (
     ("app_open", "Once when BeatNeat opens"),
     ("manual", "Only after scans and when asked"),
 )
+
+
+def naming_suggestions(edit: QLineEdit) -> Suggestions:
+    def fragment() -> str:
+        before = edit.text()[: cursor(edit)]
+        start = before.rfind("{")
+        if start < 0 or not all(c.isalnum() or c == "_" for c in before[start + 1 :]):
+            return ""
+        return before[start:]
+
+    def matches(query: str) -> list[Choice]:
+        if not query:
+            return []
+        needle = folded(query[1:])
+        found = [
+            Choice(f"{label} · {part.field}", part.field, names=("{" + part.name, "{" + label))
+            for part in NAMING_PARTS
+            for label in (_part_text(part)[0],)
+            if part.name.startswith(needle) or folded(label).startswith(needle)
+        ]
+        return sorted(found, key=lambda choice: rank(query, choice.names))
+
+    def bounds() -> tuple[int, int]:
+        """The part at the cursor, up to its closing brace."""
+        pos = end = cursor(edit)
+        text = edit.text()
+        while end < len(text) and (text[end].isalnum() or text[end] == "_"):
+            end += 1
+        return pos - len(fragment()), end + (text[end : end + 1] == "}")
+
+    def unfinished() -> bool:
+        """Nobody means to leave ``{alb`` in a pattern, so Enter finishes it with the marked
+        row. ``{album}`` is whole, and Enter leaves it alone."""
+        return edit.text()[slice(*bounds())] not in {part.field for part in NAMING_PARTS}
+
+    def choose(option: Choice) -> None:
+        replace_text(edit, option.value, *bounds())
+
+    return Suggestions(edit, matches, choose, query=fragment, existing=unfinished)
 
 
 class NamingPartsPicker(QWidget):
@@ -287,7 +334,7 @@ class PathNamingSettingsGroup(QObject):
         self.playlist_check_now_row.setObjectName("playlistCheckNowRow")
         check_row = QHBoxLayout(self.playlist_check_now_row)
         check_row.setContentsMargins(0, 0, 0, 0)
-        self.playlist_check_now_button = QPushButton("Check for new playlists now")
+        self.playlist_check_now_button = QPushButton(words.LISTS_CHECK_NOW())
         self.playlist_check_now_button.setObjectName("playlistCheckNowButton")
         self.playlist_check_now_button.setToolTip(
             "Check every library folder for new and changed playlists now. The check has Pause "
@@ -327,6 +374,7 @@ class PathNamingSettingsGroup(QObject):
 
         self.naming_preset_setting.currentIndexChanged.connect(self._naming_preset_changed)
         self.naming_preset_list.currentItemChanged.connect(self._naming_preset_row_changed)
+        naming_suggestions(self.naming_template_setting)
         self.naming_template_setting.textEdited.connect(self._naming_custom_template_edited)
         self.naming_template_setting.textChanged.connect(self._refresh_naming_pattern_preview)
         self.include_disc_when_single_setting.stateChanged.connect(self._naming_disc_policy_changed)
@@ -348,7 +396,7 @@ class PathNamingSettingsGroup(QObject):
         form.addRow("Use the playlist index", self.playlist_index_enabled_setting)
         form.addRow("List every folder again after", self.playlist_index_full_listing_days_setting)
         form.addRow("Check for new playlists", self.playlist_index_check_mode_setting)
-        form.addRow("Check for new playlists now", self.playlist_check_now_row)
+        form.addRow(words.LISTS_CHECK_NOW(), self.playlist_check_now_row)
         form.addRow("Single-disc numbering", self.include_disc_when_single_setting)
         form.addRow(words.NAMING_EXAMPLE(), self.naming_pattern_preview)
         form.addRow(words.NAMING_PARTS(), self.parts_picker)

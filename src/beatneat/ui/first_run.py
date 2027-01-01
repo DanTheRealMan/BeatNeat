@@ -1018,7 +1018,7 @@ class FirstRunDialog(QDialog):
 
     def _show_fpcalc_status(self) -> None:
         if self._fpcalc_available:
-            self.fpcalc_status.setText(setup.READY())
+            self.fpcalc_status.setText(setup.SETUP_READY())
             self.fpcalc_status.setToolTip(self._environment.fpcalc_detail)
             self.fpcalc_status.setAccessibleDescription(self._environment.fpcalc_detail)
             _set_tone(self.fpcalc_status, "ok")

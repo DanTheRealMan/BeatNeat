@@ -23,7 +23,7 @@ from typing import Any, Final
 from beatneat.domain.duplicate_copies import compilation_reasons
 from beatneat.messages import Message, display_number, load_catalog, using_catalog, viewing_draft
 from beatneat.ui import review_messages as msg
-from beatneat.ui.duplicate_ranking_text import origin_text
+from beatneat.ui.duplicate_ranking_text import origin_text, sound_text
 from beatneat.ui.duplicate_why import WhyView, ahead_sentence, copy_key, decided_words, why_view
 
 KEEP_RANKED: Final = "Keep · best copy"
@@ -106,6 +106,8 @@ def quality_text(member: Mapping[str, Any]) -> str:
     rate = member.get("sample_rate")
     if isinstance(rate, int | float) and rate:
         parts.append(f"{_metric(rate / 1000)} kHz")
+    if sound := sound_text(_mapping(member.get("sound"))):
+        parts.append(sound)
     return " · ".join(parts)
 
 
@@ -153,6 +155,8 @@ def _format_line(member: Mapping[str, Any], header: Mapping[str, Any]) -> str:
     sample = member.get("sample_rate") or header.get("sample_rate")
     if isinstance(sample, int | float) and isfinite(sample) and sample > 0:
         parts.append(f"{_metric(sample / 1000)} kHz")
+    if sound := sound_text(_mapping(member.get("sound"))):
+        parts.append(sound)
     return " · ".join(parts)
 
 
@@ -480,12 +484,14 @@ def group_view(
     plex_status: str | None = None,
     refusal_messages: Mapping[str, str] | None = None,
     unchecked: frozenset[str] = frozenset(),
+    ticked: frozenset[str] = frozenset(),
 ) -> GroupView:
     """The comparison of one audited group (``item``), with the preview's facts when known.
 
     ``preview_group`` is the group of ``library.duplicates.remove.preview`` for the copies now
     named (it says what the removal carries and who chose the kept copy); ``covers`` maps a
-    path to its cover's size in words; ``unchecked`` are the copies the user keeps too.
+    path to its cover's size in words; ``unchecked`` are the copies the user keeps too, and
+    ``ticked`` those they made themselves and want to remove.
     """
 
     source = preview_group or item
@@ -495,6 +501,15 @@ def group_view(
     playlist_membership = _mapping(source.get("playlists"))
     ranked_members = _entries(source.get("members")) or _entries(item.get("members"))
     members = list(ranked_members)
+    if preview_group is None:
+        # 0.9.11: until the plan is there, a copy that the person made goes when they ticked it.
+        going = {copy_key(path) for path in ticked}
+        members = [
+            {**member, "kept": copy_key(str(member.get("path") or "")) not in going}
+            if member.get("own_copy_of")
+            else member
+            for member in members
+        ]
     known = {copy_key(str(member.get("path") or "")) for member in members}
     # Copies left out of the preview (the user keeps them) still show, from the audit.
     for member in _entries(item.get("members")):
@@ -525,25 +540,35 @@ def group_view(
             runners_up.setdefault(successor, member)
     removable = bool(source.get("removable"))
     note = not_removable_text(source, refusal_messages or {}) if not removable else ""
+    if ticked and preview_group is None:
+        note = ""  # the plan for the ticked copy is on its way
     why = why_view(
         item, preview_group=preview_group, members=members, unchecked=unchecked, held=note
     )
     carried_plays = _carried_plays(user_data)
     carried_ratings = _carried_ratings(user_data)
     unchecked_keys = {copy_key(path) for path in unchecked}
+    can_choose_own = item.get("not_removable") == ["own_copies"]
     mixed_formats = len({_lossless(member) for member in members}) > 1
     copies: list[CopyView] = []
     for member in members:
         path = str(member.get("path") or "")
         key = copy_key(path)
-        kept = not item.get("removable", True) or bool(member.get("kept")) or key in unchecked_keys
-        if key == copy_key(best):
+        kept = (
+            (not item.get("removable", True) and not can_choose_own)
+            or bool(member.get("kept"))
+            or key in unchecked_keys
+        )
+        song = str(member.get("own_copy_of") or "")
+        if song and kept:
+            tag = msg.DUP_PROOF_OWN_COPY(name=file_name(song))
+        elif key == copy_key(best):
             tag = msg.DUP_PROOF_CHOSEN() if kept_by == "you" else msg.DUP_PROOF_BEST()
         elif kept:
             tag = msg.DUP_PROOF_ALSO()
         else:
             tag = msg.DUP_CARD_REMOVE_CHECK()
-        if ranking and kept and key in ranked and kept_by != "you":
+        if ranking and kept and key in ranked and kept_by != "you" and not song:
             if member.get("decided_by") == "album":
                 tag = msg.DUP_PROOF_WHOLE()
             else:
@@ -554,6 +579,7 @@ def group_view(
                 )
         if (
             mixed_formats
+            and not song
             and kept
             and key in ranked
             and kept_by != "you"
@@ -571,7 +597,7 @@ def group_view(
         reference = keeper or format_keepers.get(lossless, best_member)
         deciding_field, deciding_fact = (
             _deciding_fact(ranked[key], runners_up.get(key, {}), format_duration)
-            if kept and key in ranked and kept_by != "you"
+            if kept and key in ranked and kept_by != "you" and not song
             else ("", "")
         )
         added_plays = carried_plays.get(key, 0) if not kept else 0
@@ -598,7 +624,11 @@ def group_view(
                 needs_analysis=bool(ranking and not _mapping(profile.get("decoded"))),
                 chosen_by_user=kept_by == "you" and key == copy_key(best),
                 ranked_keep=key in ranked,
-                removable=bool(item.get("removable", True)) and (not kept or key in unchecked_keys),
+                removable=(can_choose_own and bool(song))
+                or (
+                    bool(item.get("removable", True))
+                    and (not kept or key in unchecked_keys or bool(song))
+                ),
                 format_line=_format_line(member, header),
                 bitrate=_bitrate(member),
                 lossless=lossless,

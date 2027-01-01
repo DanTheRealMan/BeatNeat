@@ -973,6 +973,7 @@ def test_the_question_names_lost_quality_and_the_file_that_a_song_becomes(tmp_pa
     assert facts["Destination"] == target.name
     assert facts["Writes"] == "The audio, encoded again as M4A"
     question = _question([row.data], {})
+    assert question.unchanged
     assert question.problems == (
         "1 lossy file is encoded again, which loses audio quality.",
         "1 file becomes another file. Its original is kept for Undo.",

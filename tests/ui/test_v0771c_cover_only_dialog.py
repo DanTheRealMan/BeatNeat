@@ -241,8 +241,7 @@ def test_cover_confirmation_and_undo_follow_the_previews_backup_strategy(
     picker.use.click()
     _wait(qtbot, page)
     qtbot.waitUntil(lambda: not picker._runner.busy, timeout=20_000)
-    # 0.9.9: a change that can't be undone waits for the person's own tick.
-    assert bool(page.checked_rows()) is keep
+    assert page.checked_rows()
     page.set_checked([row.key for row in page.rows])
     seen: list[str] = []
 
@@ -255,14 +254,11 @@ def test_cover_confirmation_and_undo_follow_the_previews_backup_strategy(
     page.apply_button.click()
     _wait(qtbot, page)
     assert track.read_bytes() != original
-    assert page.undo_button.isEnabled() is keep
-    if keep:
-        assert "Undo" in seen[0]
-        page.undo()
-        _wait(qtbot, page)
-        assert track.read_bytes() == original
-    else:
-        assert "cannot be undone" in seen[0] and "Undo restores" not in seen[0]
+    assert page.undo_button.isEnabled()
+    assert "Undo" in seen[0]
+    page.undo()
+    _wait(qtbot, page)
+    assert track.read_bytes() == original
 
 
 def test_a_single_cover_undo_restores_the_trimmed_frame(qtbot: Any, tmp_path: Path) -> None:
@@ -393,6 +389,32 @@ def test_images_discovered_by_album_values_can_be_reviewed_and_written(
     assert preview["image_id"] == 8
     picture = read_media_embedded_front_cover(track)
     assert picture is not None and picture.data == _SERVED
+
+
+def test_suggested_album_lists_the_other_track_but_leaves_it_unticked(
+    qtbot: Any, seeded: Any, service: AutomationService, tmp_path: Path
+) -> None:
+    seed, track = seeded
+    sibling = _add_track(
+        seed, "Second.mp3", album="Values Album", album_artist="Values Artist", title="Second"
+    )
+    before = sibling.read_bytes()
+    service.update_settings({"artwork_scope": "album"})
+    page = _open_page(qtbot, service, track)
+    assert len(page.rows) == 2
+    image = tmp_path / "front.png"
+    image.write_bytes(_png("navy"))
+    picker = _picker(page)
+    picker.picker.set_file(str(image))
+    _review(qtbot, page, picker)
+    panel = page.picture_panel
+    assert isinstance(panel, CoverCards)
+    (card,) = panel.cards.values()
+    assert "1 not ticked" in card.counts.text()
+    assert "no Undo" not in card.counts.text()
+    document = _apply(qtbot, page)
+    assert document["cohort_paths"] == [str(track)]
+    assert sibling.read_bytes() == before
 
 
 def test_include_album_audits_siblings_and_only_writes_after_confirmation(

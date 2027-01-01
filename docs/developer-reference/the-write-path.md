@@ -17,8 +17,10 @@ song through creation of the new link. A changed destination blocks source remov
 For in-place writes, `replace` checks both files through open handles, then checks each
 name and performs one atomic `os.replace`. There is no intermediate name to recover on
 restart. Windows blocks writers and closes the handles immediately before replacement.
-The creation date is copied to the stage by handle when Windows allows it. No permission
-change or extra stream copy is required. POSIX keeps the handles open.
+No permission change or extra stream copy is required. POSIX keeps the handles open.
+
+`finish_file` gives the song its creation date and its Hidden and System marks. It does so at the
+final name, never on the stage: a Samba share stores Hidden while a name has a leading dot.
 
 The last look at a name comes after the last long read. `remove_verified_file_by_handle` asks
 again after its verifier, before it takes off a read-only mark and before it deletes. On a WSL
@@ -203,6 +205,18 @@ database already makes that checkpoint immutable and binds Undo to it. Recovery 
 playlist before settling the parent audio outcome. An unexpected occupant or a changed backup must
 be resolved before the operation can continue.
 
+No playlist is replaced by bytes that name other files. An M3U file doesn't say which letters it
+uses, so a change can make its other names read differently. BeatNeat therefore reads the new bytes
+as it reads any playlist and compares every song line with the one it meant:
+
+- **Preview:** `rewrite_playlist` refuses such a file, and the reason offers M3U8.
+- **Write:** `prepare_playlist_swap` checks again before it stages anything
+  (`require_changed_playlist`). Rename, tags, conversion, removal and the catch-up all pass there.
+- **Other writers:** `reorder_playlist`, `relocate_playlist`, `PlaylistFiles.plan` and the saved
+  rules use the same check (`require_playlist_songs`).
+- **Proofs:** recovery and Undo compute an earlier change's bytes without this check, because they
+  need exactly what was written then. A restored backup is not checked either.
+
 Bulk Apply assigns a shared playlist to the last affected member and proves the earlier moves before
 publication. That playlist changes once. Its participating members use the batch receipt for Undo.
 Filename Rename keeps the same playlist evidence in `filename_playlist_checkpoints`. A `READY`
@@ -268,15 +282,16 @@ The Undo of an Apply, a Rename and both conversions decides for each playlist
 - `PlaylistChanged` marks a playlist without any such line, or that is gone. The Undo
   prepares no copy for it, and its plan and journal keep it in `playlists_left`
   (`application/playlists_left.py`). The song and the other playlists go back.
-- Before that, `db/newer_playlist_changes.py` compares the playlist with what later changes of BeatNeat
-  recorded. If one that still stands wrote it, it can have changed these very lines, and the Undo asks
-  for that change first.
+- First `db/newer_playlist_changes.py` compares the playlist with what later changes of BeatNeat
+  recorded, also a new order from the Playlists page. If one of them wrote it, the Undo asks for
+  that change first. In the right order no line is lost.
 - `leave_changed_playlists` looks again just before publication and when startup finishes an Undo.
   Another program may have saved a playlist meanwhile. `discard_left_copies` removes the copies
   prepared for it.
 - These still refuse the whole Undo before anything changes: a playlist that can't be opened, a
   library folder that is away, and a saved copy that is missing or damaged.
-- The automatic recovery of a stopped group never leaves a playlist by itself. A person decides.
+- When startup puts back the songs of a stopped group whose playlists were never written, it never
+  leaves a playlist by itself. A person decides.
 - Results, Activity and the window take their words from `playlists_left` and
   `ui/playlists_left_words.py`.
 
@@ -343,6 +358,21 @@ finds one that is neither side of the change:
   one, the change stays open and the next start removes it.
 - A later restore follows the rule above: that playlist stays as it is, and the others get their
   lines back.
+
+Tag changes, Renames and conversions use `application/kept_playlists.py` for it, in the running
+program and at startup:
+
+- `settle_or_keep` settles the playlists that are still the change's own. It proves the backup of
+  each one that another program saved, leaves the file, and records it in `playlist_versions_kept`.
+  The change's own journal closes as usual.
+- A playlist that is gone, one that can't be read and a backup that isn't proven keep the change
+  open, as before.
+- An Undo that startup finishes names such a playlist in its own entry (`playlists_left`), as every
+  Undo does. `take_undo_back` settles the playlists of an Undo that failed and records the others in
+  `playlist_versions_kept`. A playlist that is gone stays gone, as in every Undo.
+- A Rename that an earlier version stopped for good ends in `close_renames_with_saved_playlists`,
+  with the resolution `playlist_saved_elsewhere`. A stopped tag change is judged again by
+  `_recheck_saved_playlist`.
 
 Review Apply, Bulk Apply and Rename hold any playlist still owned by an interrupted removal.
 Tool-planned duplicate batches refuse affected selections until their top-level confirmation can
@@ -1962,11 +1992,16 @@ retention](database.md).
 <details>
 <summary><strong>Filename collisions and repeated titles</strong></summary>
 
-- `_numbered_on_collision`, `_collision_same_audio`, `_repeated_title_track` and
+- For the two original settings, `_numbered_on_collision`, `_collision_same_audio`, `_repeated_title_track` and
   `_report_numbered_name` (`build_collision_safe_mutation_manifest(numbered_name=)`): a taken
   name is either a duplicate or gets a numbered name (setting `tranche_filename_collisions`); a
   repeated title is numbered under `title_repeat_suffix`. `audit_title_repeats` backs
   `library.title_repeats.audit`.
+- For an explicit choice, `TakenNames` checks the proposed destination, the current batch
+  and the inventory. A missing comparison leaves the rename out under `compare`.
+  Review builds the companion moves against the proposed name. Full Auto binds the
+  source, occupied name and alternative in `numbered_names` before research. A repair
+  that must shorten a path checks the resulting path again before recording intent.
 
 </details>
 

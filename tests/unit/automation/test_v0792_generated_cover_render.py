@@ -164,7 +164,7 @@ def test_it_saves_the_png_where_the_caller_names(
         ({"url": _URL[:-2]}, "not a valid generated"),
         ({"url": _URL, "spec": {"album": "Rawhide"}}, "not both"),
         ({}, "not both"),
-        ({"spec": {"album": "Rawhide", "label": "Columbia"}}, "album, artist and year"),
+        ({"spec": {"album": "Rawhide", "label": "Columbia"}}, "spec.label.*album, artist, year"),
         ({"spec": {"album": "Rawhide", "year": "61"}}, "four digits"),
         ({"url": _URL, "include_data": "no"}, "true or false"),
     ],

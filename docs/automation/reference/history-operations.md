@@ -113,7 +113,11 @@ elsewhere.
   writes grouped in Activity, songs of one Apply of Mood or BPM and key, covers of several songs,
   and files of Audio leveling, Format conversion or trim runs). Each names an `operation_id`,
   `title`, `undo_operation` and `undone`. Use `review.undo` for one Review write. A separate
-  `with_repairs` choice also undoes its earlier repairs.
+  `with_repairs` choice also undoes its earlier repairs. `undo_chunks` lists outstanding
+  transactions in a run. `undo_albums` lists recorded Review releases and selected Rename albums.
+  Each gives a title, a recorded count, an `operation_id` and the `undo_operation` to preview. Use
+  that preview's eligible files for confirmation. `undo_unavailable` names files without a separate
+  Undo.
 - **Safety:** read-only; it undoes nothing.
 - **Limits:** the row must be among those `history.activity` can read; `changes` covers at most 50
   tracks and only writes whose journal kept the tags before (Tag history).

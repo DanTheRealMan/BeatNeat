@@ -4,16 +4,17 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Covers and art](covers.md) · Next: [Audio and formats](audio.md)
 
-How copies are compared, which copy is kept and what moves to it. This page explains the 65 settings of **Settings > Duplicates**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+How copies are compared, which copy is kept and what moves to it. This page explains the 66 settings of **Settings > Duplicates**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 65 Duplicates settings at a glance</summary>
+<summary>The 66 Duplicates settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
 | `duplicate_copies_compare_after_scan` | [Duplicates → Comparing and ranking copies → Automatic comparison](#setting-duplicate-copies-compare-after-scan) | On | On · Off | Compare copies in the background after a scan and save the full result. | yes |
 | `duplicate_copies_remember_exclusions` | [Duplicates → Comparing and ranking copies → Keep pairs apart](#setting-duplicate-copies-remember-exclusions) | On | On · Off | Keep pairs marked Not duplicates apart in future comparisons. | yes |
 | `duplicate_copies_video_tracks` | [Duplicates → Comparing and ranking copies → Files with a video track in Duplicates](#setting-duplicate-copies-video-tracks) | Leave out | `leave_out` · `include` | Choose whether music videos and other files with a video track take part in Duplicates. | yes |
+| `duplicate_copies_sound_workshop` | [Duplicates → Comparing and ranking copies → Copies made by the Sound workshop](#setting-duplicate-copies-sound-workshop) | Leave them alone, but show them | `leave_alone` · `like_any_other` | Choose whether copies you made in the Sound workshop count as duplicates. | yes |
 | `duplicate_copies_collect_steps` | [Duplicates → Comparing and ranking copies → Step through decisions](#setting-duplicate-copies-collect-steps) | On | On · Off | Review a page of duplicate decisions and preview the selected groups together. | yes |
 | `duplicate_copies_pattern_pilot_groups` | [Duplicates → Comparing and ranking copies → Groups in a removal pilot](#setting-duplicate-copies-pattern-pilot-groups) | 50 | 1 to 49 groups · 50 groups · 51 to 256 groups | Preview a small number of groups in the chosen duplicate pattern first. | yes |
 | `duplicate_copies_compact_threshold` | [Duplicates → Comparing and ranking copies → Show compact comparison from](#setting-duplicate-copies-compact-threshold) | 6 | 2 to 5 copies · 6 copies · 7 to 30 copies | Show the selected card at or above this number of copies. Smaller groups stack all cards. | machine-local |
@@ -151,6 +152,31 @@ How copies are compared, which copy is kept and what moves to it. This page expl
 **What never changes.** Only decides which files are compared. Nothing is removed without a preview and your confirmation, removed files go to the recovery folder, and past removals are never changed by this setting; restoring one is up to you.
 
 *Settings → Duplicates → Comparing and ranking copies → Files with a video track in Duplicates · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-duplicate-copies-sound-workshop"></a>
+<details>
+<summary><b>Copies made by the Sound workshop</b> · <code>duplicate_copies_sound_workshop</code> · default: Leave them alone, but show them</summary>
+
+**What it decides.** The Sound workshop makes copies on purpose: MP3s for the car, a FLAC of an old MP3, a version with an even loudness. This decides whether Duplicates counts them as duplicates of the song they were made from. It is read wherever copies are suggested or removed: Duplicates, look-alikes, Full Auto and the interfaces.
+
+**Choices and their effect**
+
+- **Leave them alone, but show them** (`leave_alone`): Your copy is shown beside its song and never ticked for removal by itself. You can tick it yourself.
+- **Treat them like any other duplicate** (`like_any_other`): The usual rules decide which copy stays. An enhanced copy, or one made from a lossy song, never ranks above its original.
+
+**Default.** Leave them alone, but show them: you made these copies because you want them.
+
+**Example.** You made MP3 copies of 200 FLAC albums. By default Duplicates shows them as your copies and leaves them; with the other choice they are suggested for removal.
+
+**Works with other settings.** It counts only while the original, or another copy that isn't yours, is still there. Which of two copies is better follows Audio quality, as for every other duplicate.
+
+**When to change it.** Choose the other one when you made copies inside your Library that you no longer need and want to clear away together.
+
+**What never changes.** Every removal still needs its own preview and confirmation and keeps a backup. A copy you remove is not made again by a saved recipe.
+
+*Settings → Duplicates → Comparing and ranking copies → Copies made by the Sound workshop · exported and imported with settings profiles.*
 
 </details>
 
@@ -660,7 +686,7 @@ Past removals: Finding lost ratings and plays. JRiver and Kodi follow it for the
 
 **When to change it.** Keep it on while you review tags. Turn it off when unreviewed kept copies should keep their own tags, for example when you plan to review the kept copies afresh.
 
-**What never changes.** A carry never renames or moves the kept copy and never runs without its verified backup and Undo; the removed copy is never deleted permanently. Undo duplicate removal undoes a run's carries from their backups (not possible with the Database history only backup strategy).
+**What never changes.** A carry never renames or moves the kept copy and never runs without its verified backup and Undo; the removed copy is never deleted permanently. Undo duplicate removal restores the old tags with either backup setting.
 
 *Settings → Duplicates → Comparing and ranking copies → Advanced → Duplicate copies: reviewed tags · exported and imported with settings profiles.*
 

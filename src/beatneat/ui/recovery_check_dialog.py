@@ -43,6 +43,7 @@ from beatneat.ui.action_availability import report_blocker, set_action_blocker, 
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.toast import announce
 from beatneat.ui.window_text import safe_status_error
+from beatneat.ui.wrapping_row import WrappingRowLayout
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
@@ -89,7 +90,6 @@ class RecoveryCheckDialog(QDialog):
         self.position = QLabel("")
         self.position.setObjectName("recoveryCheckPosition")
         self.position.setProperty("typeStyle", "caption")
-        top.addWidget(self.position, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(top)
         self.summary = QLabel("Checking the files in the background…")
         self.summary.setObjectName("recoveryCheckSummary")
@@ -113,20 +113,24 @@ class RecoveryCheckDialog(QDialog):
         self.status.setWordWrap(True)
         self.status.setAccessibleName("Check and resolve status")
         layout.addWidget(self.status)
-        row = QHBoxLayout()
+        navigation = QHBoxLayout()
+        layout.addLayout(navigation)
+        row = WrappingRowLayout()
         row.setSpacing(8)
         self.previous_button = self._button(
             msg.FOLDER_ART_PREVIOUS(), "recoveryCheckPreviousButton", quiet=True
         )
         self.previous_button.setToolTip("The entry before this one.")
         self.previous_button.clicked.connect(lambda: self._step(-1))
-        row.addWidget(self.previous_button)
+        navigation.addWidget(self.previous_button)
+        navigation.addWidget(self.position)
         self.next_button = self._button(
             msg.FOLDER_ART_NEXT(), "recoveryCheckNextButton", quiet=True
         )
         self.next_button.setToolTip("The next entry.")
         self.next_button.clicked.connect(lambda: self._step(1))
-        row.addWidget(self.next_button)
+        navigation.addWidget(self.next_button)
+        navigation.addStretch(1)
         self.check_again_button = self._button(msg.HOME_CHECK_AGAIN(), "recoveryCheckAgainButton")
         self.check_again_button.setToolTip("Read the files and the library's records again.")
         self.check_again_button.clicked.connect(lambda: self.start_check())
@@ -204,6 +208,7 @@ class RecoveryCheckDialog(QDialog):
         check = self.check or {}
         many = len(self._ids) > 1
         self.position.setText(f"Entry {self._index + 1} of {len(self._ids)}" if many else "")
+        self.position.setVisible(many)
         self.previous_button.setVisible(many)
         self.next_button.setVisible(many)
         set_action_blocker(

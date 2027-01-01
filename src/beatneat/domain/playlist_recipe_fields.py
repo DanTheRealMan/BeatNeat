@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Any, Final, Literal, Self
 from unicodedata import normalize
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    model_serializer,
+    model_validator,
+)
 
 type PlaylistField = Literal[
     "title",
@@ -176,9 +184,23 @@ class PlaylistRecipeSort(BaseModel):
     field: PlaylistField | Literal["random"]
     descending: bool = False
     seed: int | None = Field(default=None, ge=0, le=2**63 - 1)
+    then_by: PlaylistField | None = None
+    then_descending: bool = False
+
+    @model_serializer(mode="wrap")
+    def _document(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        result: dict[str, Any] = handler(self)
+        if self.then_by is None:
+            result.pop("then_by", None)
+            result.pop("then_descending", None)
+        return result
 
     @model_validator(mode="after")
     def validate_order(self) -> Self:
+        if self.then_by is not None and (self.field == "random" or self.field == self.then_by):
+            raise ValueError("Choose two different fields for sorting.")
+        if self.then_descending and self.then_by is None:
+            raise ValueError("Choose a second field before setting its direction.")
         if self.field == "random":
             if self.seed is None or self.descending:
                 raise ValueError("Randomize needs a saved shuffle seed and no direction.")

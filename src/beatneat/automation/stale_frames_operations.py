@@ -15,8 +15,8 @@ candidate refused, and a values row equal to the file's tags was "nothing to wri
   values (``review.approve_values``, the evidence note naming the (cl) frames, the file name kept),
   the Apply preview checked to change nothing but the (cl) frames (title, artist, album, album
   artist, date, genre, track and disc as the file has them; the same path; an album-frame plan:
-  else ``other_change``), then written through ``review.apply`` (verified backup kept whatever
-  ``backup_strategy`` says, staged copy, write rehearsal, verification, journal; Undo per file
+  else ``other_change``), then written through ``review.apply`` (verified backup,
+  saved tags or an original, staged copy, write rehearsal, verification, journal, Undo per file
   with ``review.undo`` or in bulk with ``library.stale_frames.rewrite.undo``), and its frames read
   back. A Various Artists album keeps its frames (the audit never lists it as stale).
 * Plex (``synchronize_plex``, default true): the written files are re-synchronized
@@ -145,7 +145,7 @@ class StaleFramesRewriteOperations:
             "next_offset": next_offset,
             "album_write_original_frames": settings.album_write_original_frames,
             "executable": bool(bound) and settings.album_write_original_frames == "align",
-            "confirmation_id": _confirmation(bound) if bound else None,
+            "confirmation_id": _confirmation(bound, settings.backup_strategy) if bound else None,
             # The same files as tranche rows, for a large run (batches, pilot, outage pause,
             # receipts, the Plex step).
             "tranche_rows": [{"path": item["path"], "decision": "frames_only"} for item in bound],
@@ -205,7 +205,12 @@ class StaleFramesRewriteOperations:
                     entry["other_change"] = change
                 skipped.append(entry)
         plex: dict[str, Any] | None = None
-        if synchronize_plex and written and settings.plex_enabled:
+        if (
+            synchronize_plex
+            and written
+            and settings.plex_enabled
+            and settings.plex_sync_mode != "prepare"
+        ):
             plex = self._plex_step([Path(item["target_path"]) for item in written])
         return {
             "written": written,
@@ -283,7 +288,6 @@ class StaleFramesRewriteOperations:
                 lock_filename=True,
                 path_update_mode="keep_current",
                 synchronize_plex=False,
-                retain_backup=True,
                 damage_handling="as_is",
             )
         except (OSError, RuntimeError, ValueError) as error:
@@ -452,7 +456,7 @@ def planned_other_change(
     return None
 
 
-def _confirmation(items: Sequence[Mapping[str, Any]]) -> str:
+def _confirmation(items: Sequence[Mapping[str, Any]], strategy: str) -> str:
     bound = [
         {
             "path": item["path"],
@@ -462,7 +466,9 @@ def _confirmation(items: Sequence[Mapping[str, Any]]) -> str:
         }
         for item in items
     ]
-    payload = json.dumps({"items": bound}, sort_keys=True, ensure_ascii=False)
+    payload = json.dumps(
+        {"items": bound, "backup_strategy": strategy}, sort_keys=True, ensure_ascii=False
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
 
 

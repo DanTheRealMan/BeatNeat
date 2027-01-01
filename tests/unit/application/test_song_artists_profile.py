@@ -5,6 +5,7 @@ from pydantic import ValidationError
 
 from beatneat.application.settings_profile import (
     V09100_PROFILE_FIELDS,
+    V0911_PROFILE_FIELDS,
     V0980_PROFILE_FIELDS,
     V0990_PROFILE_FIELDS,
     SettingsProfileError,
@@ -19,7 +20,7 @@ def test_song_artists_are_independent_of_other_release_fields() -> None:
     profiles = SettingsProfileService()
     enabled = UserSettings(fill_missing_song_artists=True)
     document = profiles.portable_document(enabled)
-    assert document["schema"] == "mp3-cleaner-settings-profile-v117"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v118"
     assert document["settings"]["fill_missing_song_artists"] is True
     preview = profiles.preview_document(document, UserSettings())
     assert preview.settings == enabled
@@ -31,7 +32,9 @@ def test_profile_from_094_preserves_the_local_song_artists_choice() -> None:
     document = profiles.portable_document(UserSettings(fill_missing_sort_names=True))
     document["schema"] = "mp3-cleaner-settings-profile-v111"
     del document["settings"]["fill_missing_conductor"]
-    for newer in V0980_PROFILE_FIELDS | V0990_PROFILE_FIELDS | V09100_PROFILE_FIELDS:
+    for newer in (
+        V0980_PROFILE_FIELDS | V0990_PROFILE_FIELDS | V09100_PROFILE_FIELDS | V0911_PROFILE_FIELDS
+    ):
         del document["settings"][newer]
     del document["settings"]["fill_missing_song_artists"]
     for selected in (False, True):

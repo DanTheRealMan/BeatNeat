@@ -90,6 +90,7 @@ def test_stop_halfway_and_compare_again(opened, tmp_path, monkeypatch, qtbot, qa
                         status="different" if diff else "synchronized",
                         expected=tags,
                         effective_expected=tags,
+                        plex_parents={"album": "Previous", "album_artist": "Previous"},
                         differences={k: [v, "Previous"] for k, v in tags.items()} if diff else {},
                     )
                 )

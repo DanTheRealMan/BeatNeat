@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Plugins](plugins.md) · Next: [Appearance](appearance.md)
 
-Backups, Undo, recovery space and the checks around every write. This page explains the 35 settings of **Settings > Backups and recovery**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+Backups, Undo, recovery space and the checks around every write. This page explains the 38 settings of **Settings > Backups and recovery**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 35 Backups and recovery settings at a glance</summary>
+<summary>The 38 Backups and recovery settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -19,11 +19,16 @@ Backups, Undo, recovery space and the checks around every write. This page expla
 | `recovery_max_file_count` | [Backups and recovery → Recovery space → Maximum recovery files](#setting-recovery-max-file-count) | 3,000 | 1-1,000,000 · Any value, with Disabled or Limit by disk space | Set the file-count limit for the recovery folder. | yes |
 | `recovery_max_bytes` | [Backups and recovery → Recovery space → Maximum recovery space](#setting-recovery-max-bytes) | 5 GiB | 1-1,125,899,906,842,624 bytes · Not a whole number of GiB · Above the proposed limit · Any value, with Disabled or Limit by file count · Any value, with Recovery limit sizing Follow the proposal | Set the disk-space limit for files in the recovery folder. | yes |
 | `recovery_min_free_percent` | [Backups and recovery → Recovery space → Low disk warning](#setting-recovery-min-free-percent) | 5 % | 0 · 1-50 | Warn when a write would leave less than this percentage free on the backup drive. | yes |
+| `full_auto_recovery_response` | [Backups and recovery → Recovery space → When recovery space runs out](#setting-full-auto-recovery-response) | Keep the usual space checks | `current` · `pause` · `cleanup` · `secondary` | Choose what happens when recovery copies no longer fit. | yes |
+| `write_confirmation_policy` | [Backups and recovery → Writes → When to ask before writing](#setting-write-confirmation-policy) | Keep individual settings | `current` · `always` · `significant` · `approved` | Moves, removals and extra files need confirmation under all three new choices. | yes |
 | `apply_changes_immediately` | [Backups and recovery → Writes → Apply confirmation](#setting-apply-changes-immediately) | Off | On · Off | Use desktop Apply and eligible Rename clicks as the write confirmation. | yes |
-| `tag_editor_enabled` | [Backups and recovery → Writes → Tag editor](#setting-tag-editor-enabled) | Off | On · Off | Edit tags in Library. Full Auto keeps the title and year you enter by hand. | yes |
+| `external_edit_response` | [Backups and recovery → Writes → When another program changes a file](#setting-external-edit-response) | Skip the file | `skip` · `rescan` · `ask` | BeatNeat leaves the changed file alone and needs a new preview before writing to it. | yes |
 | `approved_damage_handling` | [Backups and recovery → Writes → When an approved file is damaged](#setting-approved-damage-handling) | Repair it first, then apply | `repair_first` · `skip` | Choose whether Apply repairs an approved damaged file first or skips it. | yes |
+| `backup_compare_mirror_roots` | [Backups and recovery → Compare music backups → Compare with backup copies: mirror folders](#setting-backup-compare-mirror-roots) | Empty (the genre repair's mirror folders) | \<library root\>=\<mirror folder\>, one per line · Empty | Choose the mirror folders the backup comparison reads. | machine-local |
+| `backup_compare_depth` | [Backups and recovery → Compare music backups → Compare with backup copies: matching](#setting-backup-compare-depth) | By size | `sizes` · `hashes` | A Library file matches its mirror copy by size, or by size and SHA-256 (both copies read). | yes |
 | `frames_only_backup` | [Backups and recovery → Backups and Undo → Advanced → Frames-only write backups](#setting-frames-only-backup) | Keep the backup for Undo | `retain` · `backup_strategy` | Keep backups for writes that only align original dates, compilation flags or artist sort. | yes |
 | `journal_tag_before_state` | [Backups and recovery → Backups and Undo → Advanced → Tag history](#setting-journal-tag-before-state) | On | On · Off | Record earlier tag values that audits can use later. | yes |
+| `secondary_recovery_directory` | [Backups and recovery → Recovery space → Advanced → Second recovery folder](#setting-secondary-recovery-directory) | Empty | Not set · Second recovery folder | Choose a separate folder for recovery copies on this computer. | machine-local |
 | `recovery_limit_sizing` | [Backups and recovery → Recovery space → Advanced → Recovery limit sizing](#setting-recovery-limit-sizing) | Manual | `manual` · `follow_proposal` | Use your saved recovery limits or let them follow the latest proposal. | yes |
 | `recovery_limit_proposal_share_percent` | [Backups and recovery → Recovery space → Advanced → Proposal share of free space](#setting-recovery-limit-proposal-share-percent) | 50 % | 1-49 % · 50-90 % | Choose the share of free disk space beyond the reserve to propose for recovery. | yes |
 | `recovery_usage_check` | [Backups and recovery → Recovery space → Advanced → Recovery usage check](#setting-recovery-usage-check) | Refresh in the background | `background_refresh` · `walk_when_stale` · `walk_every_check` | Choose when write checks recalculate the recovery folder's size and file count. | machine-local |
@@ -33,8 +38,6 @@ Backups, Undo, recovery space and the checks around every write. This page expla
 | `approved_layer_ii_handling` | [Backups and recovery → Writes → Advanced → When an approved file is MPEG Layer II under .mp3](#setting-approved-layer-ii-handling) | Leave it out and name the conversion | `leave_out` · `convert_first` | Choose whether Apply leaves an approved MPEG Layer II file out or converts it first. | yes |
 | `truncated_frame_handling` | [Backups and recovery → Writes → Advanced → Truncated final MP3 frame](#setting-truncated-frame-handling) | Repair, then write | `repair` · `write_as_is` · `skip` | Choose how Full Auto handles an MP3 with a cut-short final audio frame. | yes |
 | `duration_header_handling` | [Backups and recovery → Writes → Advanced → Wrong duration header](#setting-duration-header-handling) | Repair, then write | `repair` · `write_as_is` · `skip` | Choose how Full Auto handles an MP3 whose header shows the wrong playing time. | yes |
-| `tag_editor_batch_size` | [Backups and recovery → Writes → Advanced → Maximum tracks per tag edit](#setting-tag-editor-batch-size) | 50 | 50 tracks · Recommended · 100 or 256 tracks · 500 or 1,000 tracks · Unlimited · Another number | Limit the tracks in one reviewed tag edit, up to Unlimited; large edits run in chunks. | yes |
-| `tag_editor_custom_fields` | [Backups and recovery → Writes → Advanced → Custom fields BeatNeat can write](#setting-tag-editor-custom-fields) | Empty list | Empty list · Comma-separated names | Choose the custom text fields that explicit tag edits and CSV imports can write. | yes |
 | `tag_names_allow_overwrite` | [Backups and recovery → Writes → Advanced → Tags from names](#setting-tag-names-allow-overwrite) | Off | On · Off | Allow reviewed name patterns to replace filled tags when field policies allow. | yes |
 | `rehearse_tag_writes` | [Backups and recovery → Writes → Advanced → Rehearse tag writes](#setting-rehearse-tag-writes) | On | On · Off | Test eligible MP3 and MP2 tag changes in memory to catch write refusals early. | yes |
 | `isolate_failure_class` | [Backups and recovery → Writes → Advanced → Isolate a refused class](#setting-isolate-failure-class) | On | On · Off | Skip other files in a credits repair when they plan to write the same refused field. | yes |
@@ -53,12 +56,12 @@ Backups, Undo, recovery space and the checks around every write. This page expla
 <details>
 <summary><b>Backup strategy</b> · <code>backup_strategy</code> · default: Full file backup</summary>
 
-**What it decides.** Whether BeatNeat normally keeps a verified backup after the write and the library update succeed. Full file backup keeps the original for Undo. Database history only can save space by rebuilding songs from saved tags during Undo in Full Auto and Review runs. Some individual changes still need full copies for Undo.
+**What it decides.** Whether BeatNeat normally keeps a verified backup after the write and the library update succeed. Full file backup keeps the original for Undo. Database history only can save space by rebuilding songs from the old tags and covers during Undo. Some changes still need full copies for Undo.
 
 **Choices and their effect**
 
 - **Full file backup · Recommended** (`full_file`): The verified backup stays in its operation folder under the Recovery folder after the commit. File Undo stays available and restart-safe (Undo, Bulk Undo, Undo cover write, each repair's Undo), a truncated-frame repair can be reverted with audio repair undo, and Library \> Credits and Library \> Comment Frames can use the kept backup as exact evidence of the file before the write. The folder grows with every write until you clean it up by hand (Retention, Clear all backups).
-- **Database history only** (`database_history`): BeatNeat still makes and verifies the backup for crash recovery. It normally releases the copy after the write and the library update succeed. The copy stays if another program has saved over the song by then. Activity keeps the record. Full Auto keeps the original when a cover changes or saved tags cannot restore the exact file. An explicit field removal always keeps one. A truncated final frame repair keeps the bytes it removed, so you can undo it with either setting.
+- **Database history only** (`database_history`): BeatNeat still makes and verifies the backup for crash recovery. It normally releases the copy after the write and the library update succeed. The copy stays if another program has saved over the song by then. Activity can undo changes using the saved tags and covers. BeatNeat keeps the whole original if it cannot rebuild the exact file, if you clear a field or if the sound changes, including repairs to the last frame.
 
 **Default.** Full file backup keeps the original for Undo. When a backup has been released, the Credits audit can still look for a missing producer credit in Tag history or a byte-identical copy in the library.
 
@@ -260,6 +263,58 @@ Retention (Retention (days)) and Clear all backups free room. A refusal names th
 
 </details>
 
+<a id="setting-full-auto-recovery-response"></a>
+<details>
+<summary><b>When recovery space runs out</b> · <code>full_auto_recovery_response</code> · default: Keep the usual space checks</summary>
+
+**What it decides.** The usual check can offer a higher limit for one run. The other choices keep your limits and never delete copies.
+
+**Choices and their effect**
+
+- **Keep the usual space checks** (`current`): The usual check offers a higher limit for one run when the drive has room.
+- **Pause until there is room** (`pause`): Make room, then preview again. For a paused Full Auto run, choose Continue.
+- **Open cleanup preview** (`cleanup`): Review older copies in Free recovery space. You decide whether to remove any.
+- **Use the checked second folder** (`secondary`): Only a preview that names the checked second folder can use it. Other tools stop if the usual folder is full.
+
+**Default.** The usual check offers a higher limit for one run when the drive has room.
+
+**Example.** If two more copies are needed and only one fits, Pause keeps both songs waiting.
+
+**Works with other settings.** Choose this folder under Advanced if you have a second place for recovery copies.
+
+**When to change it.** Choose Pause to keep a fixed limit even when the drive has more space.
+
+**What never changes.** Every write still needs a verified copy. Undo uses the recorded location of that copy.
+
+*Settings → Backups and recovery → Recovery space → When recovery space runs out · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-write-confirmation-policy"></a>
+<details>
+<summary><b>When to ask before writing</b> · <code>write_confirmation_policy</code> · default: Keep individual settings</summary>
+
+**What it decides.** Decide when pressing Apply confirms the exact tag edits you approved in Review.
+
+**Choices and their effect**
+
+- **Keep individual settings** (`current`): Keep the saved choices for Apply and Rename, covers and continuing Full Auto.
+- **Always ask** (`always`): Ask even for a single approved tag edit.
+- **Significant changes only** (`significant`): Apply confirms a routine tag edit on one approved song. A group still needs a question.
+- **Do not ask again for an unchanged approval** (`approved`): Apply can confirm selected songs if all edits still match unused approvals.
+
+**Default.** Keep the saved choices for Apply and Rename, covers and continuing Full Auto.
+
+**Example.** A new destination or a space warning brings the question back.
+
+**When to change it.** Choose Always ask to see each plan before writing.
+
+**What never changes.** Individual settings use the three switches below. Automation still needs permission.
+
+*Settings → Backups and recovery → Writes → When to ask before writing · exported and imported with settings profiles.*
+
+</details>
+
 <a id="setting-apply-changes-immediately"></a>
 <details>
 <summary><b>Apply confirmation</b> · <code>apply_changes_immediately</code> · default: Off</summary>
@@ -287,28 +342,29 @@ It also asks when companion files move, playlists change or a choice is needed. 
 
 </details>
 
-<a id="setting-tag-editor-enabled"></a>
+<a id="setting-external-edit-response"></a>
 <details>
-<summary><b>Tag editor</b> · <code>tag_editor_enabled</code> · default: Off</summary>
+<summary><b>When another program changes a file</b> · <code>external_edit_response</code> · default: Skip the file</summary>
 
-**What it decides.** When on, four selected tracks can get one exact write that replaces 'Vol.' with 'Volume' in their album tag, within Maximum tracks per tag edit; when off, Library explains how to turn the editor on. It covers direct values and ordered actions such as replacing text or changing case.
+**What it decides.** Choose whether to compare songs that a write leaves out because they changed after preview.
 
 **Choices and their effect**
 
-- **On**: Library can preview edits and confirm an exact tag write.
-- **Off**: Library shows how to enable the tag editor.
+- **Skip the file** (`skip`): Leave the file out and give the reason.
+- **Read again and show differences** (`rescan`): Compare the file with the preview and the tags saved in the Library. This does not accept the changes.
+- **Ask before reading again** (`ask`): Ask once whether to compare the files left out. Without an answer they stay skipped.
 
-**Default.** Off. Turn it on when you want to edit tags from Library.
+**Default.** Skip the file keeps the usual behavior after an update.
 
-**Example.** With the editor on, select four tracks in Library and preview replacing 'Vol.' with 'Volume' in the album tag.
+**Example.** If another program changes a genre from Jazz to Blues, compare the two values before you plan the repair again.
 
-**Works with other settings.** Maximum tracks per tag edit bounds one selection. Field write policies still apply, and writes need a recovery folder.
+**Works with other settings.** Independent files can continue. A group confirmed together may need a new preview as a whole.
 
-**When to change it.** Enable it when you want to correct selected tags in one reviewed batch.
+**When to change it.** Choose a comparison if you also edit songs in another program.
 
-**What never changes.** Enabling the setting changes no files. Preview and Apply are separate actions.
+**What never changes.** Reading again never approves a change or lets Undo replace a file that has changed.
 
-*Settings → Backups and recovery → Writes → Tag editor · exported and imported with settings profiles.*
+*Settings → Backups and recovery → Writes → When another program changes a file · exported and imported with settings profiles.*
 
 </details>
 
@@ -347,20 +403,70 @@ Full Auto keeps its own choices, Truncated final MP3 frame and Wrong duration he
 
 </details>
 
+<a id="setting-backup-compare-mirror-roots"></a>
+<details>
+<summary><b>Compare with backup copies: mirror folders</b> · <code>backup_compare_mirror_roots</code> · default: Empty (the genre repair's mirror folders)</summary>
+
+**What it decides.** Which folders Compare with backup copies compares with each Library root: a backup drive or share with the same folder layout, as it was when the copy was made.
+
+**Choices and their effect**
+
+- **\<library root\>=\<mirror folder\>, one per line**: Up to 8 lines, both absolute; for example "M:\\Music=D:\\Backup\\Music".
+- **Empty**: The genre repair's mirror folders (Genre repair: mirror folders) are compared.
+
+**Default.** Empty: the same backup copies the genre repair already reads. Machine-local: never in a settings profile; each computer keeps its own.
+
+**Example.** Two backup copies, a local drive and a NAS share: each is listed, and every audio file missing from the Library is classified.
+
+**Works with other settings.** A pair whose mirror or Library folder does not answer is left out and reported, so a sleeping share never makes every file look missing.
+
+**When to change it.** Set it when the comparison should use other copies than the genre repair.
+
+**What never changes.** Mirror copies are only read; a restore uses the recovery folder.
+
+*Settings → Backups and recovery → Compare music backups → Compare with backup copies: mirror folders · machine-local: settings profiles do not export it.*
+
+</details>
+
+<a id="setting-backup-compare-depth"></a>
+<details>
+<summary><b>Compare with backup copies: matching</b> · <code>backup_compare_depth</code> · default: By size</summary>
+
+**What it decides.** By size reads only the folder listings, so a missing or emptied file shows quickly, while the slower hashing of every same-size pair also catches a change that kept the size. The mirror copy compared is the one at the same relative path.
+
+**Choices and their effect**
+
+- **By size · Recommended** (`sizes`): The same size counts as unchanged; only the folder listings are read.
+- **By size and SHA-256** (`hashes`): Both copies of every same-size pair are read and hashed (slow on a share).
+
+**Default.** By size: a missing or emptied file is what music loss looks like, and listings are quick.
+
+**Example.** A FLAC whose tags the app wrote has another size than its mirror copy: it is counted as written by the app either way; By size and SHA-256 also catches a same-size change.
+
+**Works with other settings.** The scheduled manifest check records hashes of the Library side anyway.
+
+**When to change it.** Choose By size and SHA-256 for a thorough check of a local mirror.
+
+**What never changes.** Read-only: the mirrors and the Library are read, never written.
+
+*Settings → Backups and recovery → Compare music backups → Compare with backup copies: matching · exported and imported with settings profiles.*
+
+</details>
+
 <a id="setting-frames-only-backup"></a>
 <details>
 <summary><b>Frames-only write backups</b> · <code>frames_only_backup</code> · default: Keep the backup for Undo</summary>
 
-**What it decides.** By default frames-only writes keep their verified backup in the recovery folder whatever the backup strategy says, so Undo of the item's operation restores the exact bytes. The artist sort concerned is a Various Artists album-artist sort. Such writes are a tranche `frames_only` row, or Full Auto on an approval whose only change is stale frames. Under `database_history` the write would release its backup after the commit, and Undo would identify the file and explain that its backup is gone.
+**What it decides.** By default frames-only writes keep their verified backup in the recovery folder whatever the backup strategy says, so Undo of the item's operation restores the exact bytes. The artist sort concerned is a Various Artists album-artist sort. Such writes are a tranche `frames_only` row, or Full Auto on an approval whose only change is stale frames. If you follow the backup strategy, Undo can use saved tags.
 
 **Choices and their effect**
 
 - **Keep the backup for Undo · Recommended** (`retain`): The backup stays in the recovery folder; Undo of the item's `metadata_operation_id` (or stale frames rewrite undo of the receipt's `undo.operation_ids`) restores the exact bytes.
-- **Follow the backup strategy** (`backup_strategy`): Under `database_history` the backup is released after the commit: no file Undo.
+- **Follow the backup strategy** (`backup_strategy`): Database history saves the old tags for Undo before releasing the backup.
 
-**Default.** Keep the backup: rewriting stale album frames already keeps it, and the tranche rows are the same rewrite at scale.
+**Default.** Keep the verified copy of the whole file.
 
-**Example.** A tranche `frames_only` row rewrites a file's original-date frames while Backup strategy is `database_history`. With Keep the backup, Undo of its operation restores the file; with Follow the backup strategy, Undo is refused.
+**Example.** A tranche `frames_only` row rewrites a file's original-date frames while Backup strategy is Database history. Undo restores the original with either choice.
 
 **Works with other settings.** Backup strategy decides every other write; backups follow Retention (days) and the recovery limit (Maximum recovery space).
 
@@ -396,6 +502,31 @@ Entries that do not fit the 16,384-character limit are left out. This applies to
 **What never changes.** Neither value changes what a write may change: every write still compares each tag value it does not manage with the original before promotion and refuses any difference (the tag preservation invariant). When the tags cannot be read for the journal, nothing is recorded and the write is not stopped.
 
 *Settings → Backups and recovery → Backups and Undo → Advanced → Tag history · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-secondary-recovery-directory"></a>
+<details>
+<summary><b>Second recovery folder</b> · <code>secondary_recovery_directory</code> · default: Empty</summary>
+
+**What it decides.** BeatNeat checks the folder, its limits and free space before writing. Leave it connected for Undo.
+
+**Choices and their effect**
+
+- **Not set**: No second folder is set. A profile never brings a folder from another computer.
+- **Second recovery folder**: Choose an existing folder outside your library and recovery folder. BeatNeat checks it before use.
+
+**Default.** No second folder is set. A profile never brings a folder from another computer.
+
+**Example.** A folder on a second drive can hold the copies while the usual folder is full.
+
+**Works with other settings.** Only a preview that names the checked second folder can use it. Other tools stop if the usual folder is full.
+
+**When to change it.** Choose this folder under Advanced if you have a second place for recovery copies.
+
+**What never changes.** Every write still needs a verified copy. Undo uses the recorded location of that copy.
+
+*Settings → Backups and recovery → Recovery space → Advanced → Second recovery folder · machine-local: settings profiles do not export it.*
 
 </details>
 
@@ -599,7 +730,7 @@ Manual Apply, Bulk Apply and Approve with my values never trim and write tags ar
 
 **Example.** With Skip the file selected, a track whose only audio audit failure is a cut-short final frame appears in Full Auto as Source Recovery Required.
 
-**Works with other settings.** Read only while Full Auto Process is on. The value is bound into the Full Auto preview, so changing it invalidates a pending confirmation ID. Repair needs Recovery folder and is checked against Recovery capacity limit before the trim, so a track stopped there is unchanged. Whether a trim can be undone (audio repair undo) follows Backup strategy: with Database history only its backup is released and it cannot.
+**Works with other settings.** Read only while Full Auto Process is on. The value is bound into the Full Auto preview, so changing it invalidates a pending confirmation ID. Repair needs Recovery folder and is checked against Recovery capacity limit before the trim, so a track stopped there is unchanged. A trim keeps the whole original for Undo with either backup setting.
 
 **When to change it.** Choose Write tags without repairing if Full Auto should never change audio bytes, or Skip the file to look at every such file yourself and repair it with Library \> Repair Frames.
 
@@ -636,59 +767,6 @@ A repaired file is undone with audio lossless repairs undo (the original is kept
 **What never changes.** The repair keeps every audio frame byte for byte, checks that the decoded PCM is identical (SHA-256) and that the file decodes with no more errors, keeps every tag but TLEN, and moves the original to the recovery folder before the repaired file takes its name. No value lets Full Auto write a file with any other Fail finding, and a header that claims a longer or shorter stream than the file holds is never rewritten.
 
 *Settings → Backups and recovery → Writes → Advanced → Wrong duration header · exported and imported with settings profiles.*
-
-</details>
-
-<a id="setting-tag-editor-batch-size"></a>
-<details>
-<summary><b>Maximum tracks per tag edit</b> · <code>tag_editor_batch_size</code> · default: 50</summary>
-
-**What it decides.** The most selected tracks one tag edit can preview. An edit of up to 256 tracks is one batch. A larger edit is previewed and written in chunks of 256 on the job runner, with a percentage, an estimated time left, and Pause, Continue and Cancel. It still has one preview, one confirmation and one Undo for the whole edit.
-
-**Choices and their effect**
-
-- **50 tracks · Recommended**: A selection you can read through before applying it, in one batch.
-- **100 or 256 tracks**: A larger known edit, still in one batch.
-- **500 or 1,000 tracks**: Larger edits, previewed and written in chunks. The preview shows its changes a page at a time.
-- **Unlimited**: Any selection, the whole Library included. A very large edit can take hours to preview and write; pause it and continue later.
-- **Another number**: changing Settings accepts any whole number from 1 to 1,000,000, or null for Unlimited; Settings lists such a value as an extra choice.
-
-**Default.** 50 tracks. Start with a selection you can review before applying the edits.
-
-**Example.** With the limit at 50, Edit tags asks you to narrow a selection of 62 tracks. With Unlimited, a selection of 300,000 tracks previews in chunks; you page through the changes, confirm once, and Activity shows one row with one Undo.
-
-**Works with other settings.** Tag editor must be on to edit selected tracks. In a chunked edit a track a check refuses is left out with its reason and the rest go ahead. The confirmation of a chunked edit lasts as long as Run retention keeps its run. CSV import follows its own limit of 256 rows.
-
-**When to change it.** Use a smaller limit while you learn an edit, or a larger one, up to Unlimited, for edits you know.
-
-**What never changes.** Apply checks the current limit again. Every track is checked again right before its chunk is written, and every changed file gets a verified backup first.
-
-*Settings → Backups and recovery → Writes → Advanced → Maximum tracks per tag edit · exported and imported with settings profiles.*
-
-</details>
-
-<a id="setting-tag-editor-custom-fields"></a>
-<details>
-<summary><b>Custom fields BeatNeat can write</b> · <code>tag_editor_custom_fields</code> · default: Empty list</summary>
-
-**What it decides.** Each listed name, compared without regard to case, becomes a Set and Clear choice in the Tag editor, and a CSV row that maps a value to an unlisted name is refused.
-
-**Choices and their effect**
-
-- **Empty list**: Read existing custom text tags without writing them.
-- **Comma-separated names**: Offer those fields for explicit edits. Compare names without regard to case.
-
-**Default.** Empty. No custom field is writable until you list it.
-
-**Example.** Enter ShelfCode, CollectionNote to allow edits to two named fields.
-
-**Works with other settings.** Enable Tag editor to offer these names for Set and Clear. CSV import refuses a row that maps a value to an unlisted field. Built-in field policies still apply to built-in tags in the same edit.
-
-**When to change it.** Add a field when you want to manage it in your own music tags.
-
-**What never changes.** Reserved tag names and non-text values cannot be changed through this setting. Each custom write needs an exact preview, confirmation and verified recovery copy. Identification and Full Auto do not use these fields.
-
-*Settings → Backups and recovery → Writes → Advanced → Custom fields BeatNeat can write · exported and imported with settings profiles.*
 
 </details>
 

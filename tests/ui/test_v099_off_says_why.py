@@ -17,7 +17,6 @@ from tests.ui.measuring_pages import FakeRuns
 from beatneat.ui.audio_trim_page import AudioTrimPage
 from beatneat.ui.cover_pictures import CoverPictures
 from beatneat.ui.cover_tiles import CoverTile
-from beatneat.ui.format_conversion_page import FormatConversionPage
 from beatneat.ui.genre_groups import GenreGroup, GroupCard
 from beatneat.ui.leveling_workbench import LevelingWorkbench
 from beatneat.ui.mood_page import MoodPage
@@ -32,7 +31,7 @@ def mood(service: Any) -> MoodPage:
     return MoodPage(service, title="Mood", help_topic="mood", addon_available=lambda: True)
 
 
-PAGES = [LevelingWorkbench, TempoKeyWorkbench, mood, FormatConversionPage, AudioTrimPage]
+PAGES = [LevelingWorkbench, TempoKeyWorkbench, mood, AudioTrimPage]
 
 
 def _said(widget: QWidget) -> str:

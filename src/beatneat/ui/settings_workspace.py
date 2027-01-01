@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from functools import partial
 from itertools import pairwise
+from pathlib import Path
 from typing import ClassVar, cast
 
 import shiboken6
@@ -32,6 +33,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QSize, Qt,
 from PySide6.QtGui import (
     QFontMetrics,
     QHideEvent,
+    QKeyEvent,
     QKeySequence,
     QResizeEvent,
     QShortcut,
@@ -62,6 +64,10 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from beatneat.application.settings_presets import SETTINGS_PRESETS
+from beatneat.config import UserSettings
+from beatneat.ui import messages_settings as places
+from beatneat.ui import messages_settings_overviews as overview_words
+from beatneat.ui import messages_write_safety
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import (
     _theme_tokens,
@@ -78,6 +84,7 @@ from beatneat.ui.documentation_business_logic import (
 from beatneat.ui.documentation_model import SETTINGS_TAB_KEYS
 from beatneat.ui.documentation_workspace import DocumentationLinkButton
 from beatneat.ui.layout_items import form_row_minimum, form_row_widget, nested_layouts
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.setting_details.model import SettingOption
 from beatneat.ui.setting_details.render import details_plain
 from beatneat.ui.setting_info import (
@@ -127,12 +134,18 @@ from beatneat.ui.settings_layout import (
     SettingPlacement,
     SettingsGroup,
     SettingsSubgroup,
+    former_location,
     group_settings,
     placement,
     subgroup_of,
     subgroup_path,
 )
+from beatneat.ui.settings_lists import SettingsList
 from beatneat.ui.settings_marks import NAMED_PROFILE_CHANGE, PendingChange, ProfileMark
+from beatneat.ui.settings_overviews import OVERVIEWS
+from beatneat.ui.settings_overviews.panel import OverviewPanel
+from beatneat.ui.settings_overviews.row import Row
+from beatneat.ui.settings_places import add_section_guidance
 from beatneat.ui.settings_rehome import SourceRow, arrange, collect_rows, ordered, take_row
 from beatneat.ui.settings_row_label import (
     ROW_DESCRIPTION_PROPERTY,
@@ -164,6 +177,7 @@ from beatneat.ui.settings_subgroups import (
     SubgroupHeading,
     shared_choice_lines,
 )
+from beatneat.ui.wrapping_row import WrappingRowLayout
 
 # 0.7.67: extra words the Settings search finds a control by (another name for the setting, its
 # former label), set with ``set_search_terms``. A query that is one of them, or a phrase of the
@@ -265,6 +279,10 @@ class SettingsCallbacks:
     # 0.8.61: a setting's explanation in Help, as F1 on its control opens it, for a related
     # setting whose row has no info button (its references and its control).
     show_setting_help: Callable[[tuple[SettingReference, ...], QWidget], None] | None = None
+    save_pins: Callable[[tuple[str, ...]], bool] | None = None
+    refresh_comparison: Callable[[], None] | None = None
+    try_rules: Callable[[], None] | None = None
+    explain_songs: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,6 +328,7 @@ class _SettingsSearchEntry:
 
 @dataclass(frozen=True, slots=True)
 class _SectionCard:
+    link: QWidget | None
     essentials: QWidget | None
     toggle: QToolButton | None
     advanced: QWidget | None
@@ -652,6 +671,7 @@ class SettingsWorkspace(QWidget):
     # 0.8.58: the names column's share after the user moved the divider (None: put back to half
     # and half), a moment after the last move; the window remembers it (interface state).
     description_share_changed = Signal(object)
+    pinnable = frozenset(item.field for item in SETTINGS_REFERENCE)
     SHARE_SAVE_MS = 400
 
     def __init__(
@@ -661,10 +681,13 @@ class SettingsWorkspace(QWidget):
         parent: QWidget | None = None,
         *,
         defer_group_pages: bool = False,
+        database: Path | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("settingsPage")
         self._callbacks = callbacks
+        self._database = database
+        self._overviews: list[OverviewPanel] = []
         self._defer_group_pages = defer_group_pages
         self._description_share: float | None = None
         self._share_save_timer = QTimer(self)
@@ -679,6 +702,10 @@ class SettingsWorkspace(QWidget):
         self._show_timer = deferred_layout_timer(self, self._prepare_visible)
         self._group_build_timer = deferred_layout_timer(self, self._build_group_turn)
         self._profile_values: Mapping[str, str] = {}
+        self._saved_values: Mapping[str, str] = {}
+        self._comparison_invalid = False
+        self.pinned_fields: tuple[str, ...] = ()
+        self.setting_list: SettingsList | None = None
         self._named_profile: str | None = None
         self._details_dialog: SettingDetailsDialog | None = None
         self._inspector: SettingInspector | None = None
@@ -784,6 +811,10 @@ class SettingsWorkspace(QWidget):
         self.search_box.setPlaceholderText(f"Search all {len(SETTINGS_REFERENCE):,} settings…")
         self._search_timer = QTimer(self, singleShot=True, interval=75)
         self._search_timer.timeout.connect(self._finish_typing)
+        self.search_box.installEventFilter(self)
+        self.search_results.currentRowChanged.connect(
+            lambda _row: self.search_results.doItemsLayout()
+        )
         self.search_box.textChanged.connect(self._search_changed)
         self.search_box.returnPressed.connect(self._open_current_search_result)
         self.search_results.itemClicked.connect(self._open_search_result)
@@ -813,7 +844,7 @@ class SettingsWorkspace(QWidget):
         self.search_box = QLineEdit()
         self.search_box.setObjectName("settingsSearchEdit")
         self.search_box.setAccessibleName("Search settings")
-        self.search_box.setClearButtonEnabled(True)
+        enable_search_clear(self.search_box)
         self.search_box.setMinimumWidth(280)
         self.search_box.setMaximumWidth(460)
         self.search_box.setToolTip(
@@ -825,6 +856,7 @@ class SettingsWorkspace(QWidget):
         self._clear_search = reach_clear_button(self.search_box, name)
         title_row.addWidget(self.search_box, 1)
         self.search_status = QLabel("")
+        self.search_status.setWordWrap(True)
         self.search_status.setObjectName("settingsSearchStatus")
         self.search_status.setAccessibleName("Settings search result count")
         title_row.addWidget(self.search_status)
@@ -896,11 +928,14 @@ class SettingsWorkspace(QWidget):
         profile_form.addRow(profile_label, self.profile_combo)
         self._profile_row = profile_row
         card_layout.addWidget(profile_row)
-        self.profile_change_count = QLabel("")
+        self.profile_change_count = QPushButton()
         self.profile_change_count.setObjectName("settingsProfileChangeCount")
-        self.profile_change_count.setTextFormat(Qt.TextFormat.PlainText)
-        self.profile_change_count.setAccessibleName("Settings changed from the profile")
-        self.profile_change_count.setWordWrap(True)
+        self.profile_change_count.setProperty("kind", "quiet")
+        self.profile_change_count.setMinimumHeight(24)
+        self.profile_change_count.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        self.profile_change_count.clicked.connect(lambda: self._show_list(compare=True))
         card_layout.addWidget(self.profile_change_count)
         self.profile_reset_button = QPushButton("Reset all to the profile")
         self.profile_reset_button.setObjectName("settingsProfileResetButton")
@@ -920,7 +955,34 @@ class SettingsWorkspace(QWidget):
             self.saved_profiles_button.clicked.connect(self._callbacks.open_named_profiles)
         else:
             self.saved_profiles_button.hide()
-        card_layout.addWidget(self.saved_profiles_button)
+        # The links share their lines, so the card stays low in a narrow window.
+        links = QWidget(card)
+        _mark_transparent(links)
+        links_layout = WrappingRowLayout(links)
+        links_layout.setContentsMargins(0, 0, 0, 0)
+        links_layout.setSpacing(0)
+        links_layout.addWidget(self.saved_profiles_button)
+        self.pins_button = QPushButton(places.PINS())
+        self.pins_button.setObjectName("settingsPinsButton")
+        self.pins_button.setProperty("kind", "quiet")
+        self.pins_button.setMinimumHeight(24)
+        self.pins_button.setAccessibleName(places.PINS())
+        self.pins_button.clicked.connect(lambda: self._show_list(compare=False))
+        links_layout.addWidget(self.pins_button)
+        # Said before the first change: the save bar with the same command comes only then.
+        self.try_rules_link = QPushButton(words.TRY_TITLE())
+        self.try_rules_link.setObjectName("settingsTryRulesLink")
+        self.try_rules_link.setProperty("kind", "quiet")
+        self.try_rules_link.setProperty("actionIcon", "none")
+        self.try_rules_link.setMinimumHeight(24)
+        self.try_rules_link.setAccessibleName(words.TRY_TITLE())
+        self.try_rules_link.setToolTip(words.TRY_HELP())
+        if self._callbacks.try_rules is not None:
+            self.try_rules_link.clicked.connect(self._callbacks.try_rules)
+        else:
+            self.try_rules_link.hide()
+        links_layout.addWidget(self.try_rules_link)
+        card_layout.addWidget(links)
         self.profile_card = card
         self._card_layout = card_layout
         self._profile_form = profile_form
@@ -982,7 +1044,10 @@ class SettingsWorkspace(QWidget):
             return  # the narrow layout's column is as wide as the workspace
         metrics = QFontMetrics(self.group_index.font())
         widest = max(metrics.horizontalAdvance(group_caption(group)) for group in SETTINGS_GROUPS)
-        self._side_column.setFixedWidth(max(240, widest + 88))
+        # The count is a button, including an icon. Keep room for it at large text
+        # without letting a long personal profile name squeeze out the settings.
+        count = min(340, self.profile_change_count.sizeHint().width() + 26)
+        self._side_column.setFixedWidth(max(240, widest + 88, count))
 
     def _refresh_category_icons(self) -> None:
         tokens = _theme_tokens()
@@ -1203,6 +1268,18 @@ class SettingsWorkspace(QWidget):
             group_page = _GroupPage(group, scroll, page, {}, items)
             self.group_stack.addWidget(scroll)
             self._groups.append(group_page)
+            for spec in OVERVIEWS:
+                if spec.group == group.key:
+                    panel = OverviewPanel(
+                        spec,
+                        page,
+                        self._open_overview_row,
+                        self._database,
+                        self._callbacks.explain_songs,
+                    )
+                    panel.hide()
+                    self._overviews.append(panel)
+                    self._source_group[panel] = index
             self._group_watches.append(_GroupRestyleWatch(group_page, self._align_settled))
             for place, row in items:
                 for source_row in (row, *row.companions):
@@ -1240,6 +1317,10 @@ class SettingsWorkspace(QWidget):
         )
         group_page.header = header
         page_layout.addWidget(header)
+        for panel in self._overviews:
+            if panel.spec.group == group.key and not panel.spec.section:
+                page_layout.addWidget(panel)
+                panel.show()
         loading = QLabel("Loading settings…", group_page.page) if progressive else None
         if loading is not None:
             loading.setWordWrap(True)
@@ -1320,6 +1401,11 @@ class SettingsWorkspace(QWidget):
             section_heading.setProperty("typeStyle", "heading")
             section_heading.setWordWrap(True)
             card_layout.addWidget(section_heading)
+            link = add_section_guidance(card_layout, group.key, section.key, self.open_shortcut)
+            for panel in self._overviews:
+                if (panel.spec.group, panel.spec.section) == (group.key, section.key):
+                    card_layout.addWidget(panel)
+                    panel.show()
             essentials_form: QWidget | None = None
             if regular:
                 essentials_form = yield from self._add_section_form(
@@ -1327,7 +1413,7 @@ class SettingsWorkspace(QWidget):
                 )
                 essentials_form.show()
                 card_layout.addWidget(essentials_form)
-            group_page.sections[section.key] = _SectionCard(essentials_form, None, None)
+            group_page.sections[section.key] = _SectionCard(link, essentials_form, None, None)
             page_layout.insertWidget(page_layout.count() - 1, card)
             cards.append(card)
             if essentials_form is not None:
@@ -1346,7 +1432,9 @@ class SettingsWorkspace(QWidget):
                 toggle = self._section_toggle(group, section.key, more, advanced)
                 card_layout.addWidget(toggle, 0, Qt.AlignmentFlag.AlignLeft)
                 card_layout.addWidget(advanced)
-                group_page.sections[section.key] = _SectionCard(essentials_form, toggle, advanced)
+                group_page.sections[section.key] = _SectionCard(
+                    link, essentials_form, toggle, advanced
+                )
                 advanced.setVisible(toggle.isChecked())
                 yield
         # The tiles precede the rows in the tab chain, even while building offscreen.
@@ -1571,6 +1659,35 @@ class SettingsWorkspace(QWidget):
         if target is not None:
             self.flash_row(target)
 
+    def show_overview_settings(self, saved: UserSettings) -> None:
+        for panel in self._overviews:
+            panel.set_saved(saved)
+
+    def stop_overviews(self) -> None:
+        for panel in self._overviews:
+            panel.stop()
+
+    def _open_overview_row(self, row: Row) -> None:
+        # Use the same incremental category build and cancellation as a search result.
+        if row.field:
+            reference = SETTINGS_BY_FIELD[row.field]
+            index = GROUP_KEYS.index(reference.placement.group)
+            self._navigate_to_result(self._deferred_search_entry(reference, index, ()))
+        elif row.control:
+            index = GROUP_KEYS.index(placement("@" + row.control).group)
+            self._navigate_to_result(
+                _SettingsSearchEntry(
+                    group_caption(self._groups[index].group),
+                    row.text,
+                    index,
+                    False,
+                    None,
+                    "",
+                    "",
+                    control=row.control,
+                )
+            )
+
     def flash_row(self, widget: QWidget) -> bool:
         """Tint the row that holds ``widget`` for a moment (0.8.60: a search result or a status
         tile opened it)."""
@@ -1586,6 +1703,7 @@ class SettingsWorkspace(QWidget):
         toggle = QToolButton()
         toggle.setObjectName(advanced_toggle_name(group.key, section))
         toggle.setProperty("settingsAdvancedToggle", True)
+        toggle.setProperty("actionIcon", "none")  # the disclosure arrow is its icon
         toggle.setCheckable(True)
         toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         toggle.setArrowType(Qt.ArrowType.RightArrow)
@@ -1674,8 +1792,11 @@ class SettingsWorkspace(QWidget):
             self.show_advanced_box,
             self._documentation_link,
             self.profile_combo,
+            self.profile_change_count,
             self.profile_reset_button,
             self.saved_profiles_button,
+            self.pins_button,
+            self.try_rules_link,
             self.group_choice,
             self.group_index,
         )
@@ -1705,6 +1826,10 @@ class SettingsWorkspace(QWidget):
                     QWidget.setTabOrder(previous, tile)
                 previous = tile
             for card in group.sections.values():
+                if card.link is not None:
+                    if previous is not None:
+                        QWidget.setTabOrder(previous, card.link)
+                    previous = card.link
                 for form_widget in (card.essentials, card.advanced):
                     if form_widget is None:
                         continue
@@ -2307,8 +2432,39 @@ class SettingsWorkspace(QWidget):
             self._callbacks.reset_to_profile(self._changed_from_profile)
 
     def _reset_row(self, fields: tuple[str, ...]) -> None:
-        if self._callbacks.reset_to_profile is not None:
+        if not self._read_only and self._callbacks.reset_to_profile is not None:
             self._callbacks.reset_to_profile(fields)
+
+    def _show_list(self, *, compare: bool) -> None:
+        if compare and self._callbacks.refresh_comparison is not None:
+            self._callbacks.refresh_comparison()
+        if compare and (self._comparison_invalid or not self._changed_from_profile):
+            return
+        self._close_inspector(return_focus=False)
+        if self.setting_list is None:
+            self.setting_list = SettingsList(self)
+        self.setting_list.present(compare=compare)
+
+    @property
+    def lists_writable(self) -> bool:
+        return not self._read_only
+
+    def toggle_pin(self, field: str) -> bool:
+        if self._read_only or field not in self.pinnable:
+            return False
+        pins = self.pinned_fields
+        updated = tuple(key for key in pins if key != field) if field in pins else (*pins, field)
+        if self._callbacks.save_pins is None or not self._callbacks.save_pins(updated):
+            return False
+        self.pinned_fields = updated
+        return True
+
+    def comparison_values(self, field: str) -> tuple[str, str]:
+        return self._saved_values.get(field, ""), self._profile_values.get(field, "")
+
+    def reset_difference(self, field: str) -> None:
+        if not self._comparison_invalid and field in self._changed_from_profile:
+            self._reset_row((field,))
 
     def show_profile_state(
         self,
@@ -2316,6 +2472,7 @@ class SettingsWorkspace(QWidget):
         changed: Iterable[str],
         profile_values: Mapping[str, str],
         *,
+        saved_values: Mapping[str, str] | None = None,
         name: str | None = None,
     ) -> None:
         """The chosen profile ``key``, the settings ``changed`` from it and each one's profile
@@ -2324,10 +2481,12 @@ class SettingsWorkspace(QWidget):
         changed_fields = tuple(
             field
             for field in changed
-            if field in SETTINGS_BY_FIELD and (name is not None or field not in WORKSPACE_FIELDS)
+            if field in self.pinnable and (name is not None or field not in WORKSPACE_FIELDS)
         )
         self._changed_from_profile = changed_fields
         self._profile_values = dict(profile_values)
+        if saved_values is not None:
+            self._saved_values = saved_values
         self._named_profile = name
         if key != self.profile_combo.currentData():
             self.set_profile(key)
@@ -2340,10 +2499,15 @@ class SettingsWorkspace(QWidget):
             if count
             else f"Every setting matches {display_name}"
         )
-        self.profile_change_count.setToolTip(
-            "Settings changed from the profile are marked “Changed from profile”; Reset puts "
-            "the profile's value back as an unsaved change."
-        )
+        if self._comparison_invalid:
+            self.profile_change_count.setText(places.INVALID())
+        caption = self.profile_change_count.text()
+        self.profile_change_count.setAccessibleName(f"{places.DIFFERENCES()} · {caption}")
+        self.profile_change_count.setToolTip(caption + "\n" + places.COMPARE_TIP())
+        self.profile_change_count.setEnabled(bool(count) and not self._comparison_invalid)
+        self._fit_side_column()
+        if self.setting_list is not None and self.setting_list.isVisible():
+            self.setting_list.refresh()
         self.profile_reset_button.setEnabled(bool(count) and not self._read_only)
         self.profile_reset_button.setText(
             f"Reset {count:,} to the profile" if count else "Reset all to the profile"
@@ -2409,6 +2573,14 @@ class SettingsWorkspace(QWidget):
         self.unsaved_preview.setObjectName("settingsUnsavedPreview")
         self.unsaved_preview.setProperty("typeStyle", "caption")
         row.addWidget(self.unsaved_preview, 1)
+        if callbacks.try_rules is not None:
+            trial = QPushButton(words.TRY_TITLE())
+            trial.setObjectName("tryRulesButton")
+            trial.setAccessibleName(words.TRY_TITLE())
+            trial.setToolTip(words.TRY_HELP())
+            trial.setMinimumSize(24, 24)
+            trial.clicked.connect(callbacks.try_rules)
+            row.addWidget(trial)
         self.unsaved_review_button = QToolButton()
         self.unsaved_review_button.setObjectName("settingsUnsavedReviewButton")
         self.unsaved_review_button.setCheckable(True)
@@ -2490,6 +2662,7 @@ class SettingsWorkspace(QWidget):
         cannot be saved as it is."""
 
         self._pending = tuple(changes)
+        self._comparison_invalid = bool(problem)
         self._show_inline_validation(invalid_field, problem)
         self._show_category_state(changes, invalid_field)
         count = len(self._pending)
@@ -2573,6 +2746,8 @@ class SettingsWorkspace(QWidget):
         """Safe Mode: nothing can be saved, discarded or reset."""
 
         self._read_only = read_only
+        if self.setting_list is not None and self.setting_list.isVisible():
+            self.setting_list.refresh()
         if self._inspector is not None:
             self._inspector.reset_button.setEnabled(not read_only)
         self.save_button.setEnabled(not read_only)
@@ -2658,7 +2833,8 @@ class SettingsWorkspace(QWidget):
             if not topic:
                 continue
             target = _preferred_focus_target(field)
-            keywords = [section, topic, *(reference.governs for reference in row.references)]
+            keywords = [section, topic, path, *(reference.governs for reference in row.references)]
+            keywords.extend(former_location(ref.field) for ref in row.references)
             if group_index >= 0:
                 keywords.append(SETTINGS_GROUPS[group_index].label)
             keywords.extend(reference.topic for reference in row.references)
@@ -2713,6 +2889,22 @@ class SettingsWorkspace(QWidget):
                     path=path,
                 )
             )
+        for panel in self._overviews:
+            spec = panel.spec
+            section = group_caption(GROUPS_BY_KEY[spec.group])
+            title = spec.title()
+            entries.append(
+                _SettingsSearchEntry(
+                    section,
+                    title,
+                    GROUP_KEYS.index(spec.group),
+                    False,
+                    panel,
+                    " ".join((section, title, spec.title.text)).casefold(),
+                    overview_words.OVERVIEW_SAVED(),
+                    title_text=title.casefold(),
+                )
+            )
         return tuple(entries)
 
     @staticmethod
@@ -2731,6 +2923,8 @@ class SettingsWorkspace(QWidget):
             topic,
             reference.topic,
             _humanize_object_name(reference.control),
+            subgroup_path(reference.field),
+            former_location(reference.field),
             description,
             *terms,
         ]
@@ -2817,9 +3011,9 @@ class SettingsWorkspace(QWidget):
             # 0.8.60: the line shown names the row's section and sub-group too.
             path = entry.path or entry.section
             line = (
-                f"{path} · Advanced  →  {entry.topic}"
+                f"{entry.topic}  →  {path} · Advanced"
                 if entry.advanced
-                else (f"{path}  →  {entry.topic}")
+                else (f"{entry.topic}  →  {path}")
             )
             item.setData(LINE_ROLE, line)
             item.setData(Qt.ItemDataRole.AccessibleTextRole, line)
@@ -2858,7 +3052,18 @@ class SettingsWorkspace(QWidget):
         entry_index = item.data(Qt.ItemDataRole.UserRole)
         if not isinstance(entry_index, int) or not 0 <= entry_index < len(self._search_entries):
             return
-        entry = self._search_entries[entry_index]
+        self._navigate_to_result(self._search_entries[entry_index])
+
+    def open_shortcut(self, field: str) -> None:
+        """Use search's incremental build and cancellation for a still-deferred editor."""
+        entry = next((entry for entry in self._search_entries if entry.field == field), None)
+        if entry is not None:
+            self._navigate_to_result(entry)
+        else:
+            self._pending_search = None
+            self._open_from_tile(field)
+
+    def _navigate_to_result(self, entry: _SettingsSearchEntry) -> None:
         self._pending_search = None
         index = entry.group_index
         if self.isVisible() and index >= 0 and not self._groups[index].attached:
@@ -2869,18 +3074,28 @@ class SettingsWorkspace(QWidget):
             self._pending_search = entry
             self.group_index.setCurrentRow(index)
             self._group_shown(index)
+            # The overviews at the top of a category are ready before its editors.
+            # Render the requested one now, away from the final form layout.
+            if isinstance(entry.target, OverviewPanel) and entry.target.isVisible():
+                self._pending_search = None
+                self._focus_search_result(entry)
             return
         self._focus_search_result(entry)
 
     def _focus_search_result(self, entry: _SettingsSearchEntry) -> None:
         target = entry.target
-        if entry.field:
+        if isinstance(target, OverviewPanel):
+            target.toggle.setChecked(True)
+            target = target.toggle
+        elif entry.field:
             target = self.open_field(entry.field)
         elif entry.control:
             target = self.find_control(entry.control)
         if target is None:
             return
-        self._open_widget(target)
+        # Opening the group again would synchronously build every remaining editor.
+        if not isinstance(entry.target, OverviewPanel) or not target.isVisible():
+            self._open_widget(target)
         self.search_results.hide()
         self.search_status.setText(f"Opened {entry.section} → {entry.topic}")
         _scroll_into_view(target)
@@ -3026,6 +3241,29 @@ class SettingsWorkspace(QWidget):
             panel.raise_()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if (
+            watched is self.search_box
+            and isinstance(event, QKeyEvent)
+            and event.type() == QEvent.Type.KeyPress
+        ):
+            if event.key() == Qt.Key.Key_Escape and (
+                self._search_timer.isActive() or self.search_results.isVisible()
+            ):
+                self._search_timer.stop()
+                self._pending_search = None
+                self.search_results.hide()
+                self.search_results.clear()
+                self.search_status.clear()
+                return True
+            if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down) and self.search_box.text():
+                if self._search_timer.isActive() or self.search_results.isHidden():
+                    self._finish_typing()
+                elif self.search_results.count():
+                    step = 1 if event.key() == Qt.Key.Key_Down else -1
+                    self.search_results.setCurrentRow(
+                        (self.search_results.currentRow() + step) % self.search_results.count()
+                    )
+                return True
         if watched is self.group_stack and event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
             # Moving between the side and overlay layouts changes the stack's geometry too.
             # Wait for its current layout pass to finish before moving the inspector again.
@@ -3304,7 +3542,7 @@ def _humanize_object_name(value: str) -> str:
     if value == tag_editor.control:
         return tag_editor.topic
     if value == "requiredSafetyPolicies":
-        return "Enforced safety policies"
+        return messages_write_safety.WRITES_HEADING()
     words = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", value)
     words = re.sub(
         r"\b(?:check box|combo box|line edit|spin box|button|setting|status|edit)\b",

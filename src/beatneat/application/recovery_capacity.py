@@ -114,7 +114,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from functools import partial
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Final, Literal
@@ -367,6 +367,12 @@ class RecoveryCapacityAssessment:
     maximum_bytes: int | None = None
     limit_source: str = "setting"
     proposal: RecoveryLimitProposal | None = None
+
+
+class FixedLimitRefusal(RecoveryCapacityAssessment):
+    """The saved response precludes increasing the limit for a single run."""
+
+    __slots__ = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1198,6 +1204,8 @@ def assess_recovery_capacity(
     on_reserved: Callable[[int], None] | None = None,
     fresh_seconds: float | None = None,
     reserve: bool = True,
+    require_room: bool = False,
+    protect_free_space: bool = False,
 ) -> RecoveryCapacityAssessment:
     """Measure the exact recovery tree and evaluate one prospective file action.
 
@@ -1356,8 +1364,9 @@ def assess_recovery_capacity(
 
         assessment = evaluate(0, 0)
         fell_back[0] = usage.fell_back
-        if usage.stale:
-            # 0.7.93 (F1): stale figures answer only with headroom, else a fresh walk decides.
+        if usage.stale or (require_room and usage.reused and (not refresh or usage.fell_back)):
+            # A count made at startup can predate another program's copies. For a fixed
+            # limit, even recent figures need headroom. Otherwise a fresh walk decides.
             counted = within_headroom(evaluate(usage.reserved_files, usage.reserved_bytes))
         else:
             counted = assessment.allowed and (
@@ -1392,6 +1401,10 @@ def assess_recovery_capacity(
                 "confirmed for this action. Try again."
             ),
         )
+    if (require_room and planned_bytes > assessment.disk_free_bytes) or (
+        protect_free_space and assessment.low_disk_warning
+    ):
+        assessment = replace(assessment, allowed=False)
     if cache_seconds > 0 and assessment.allowed and reserve:
         order = _reserve(
             root,
@@ -1431,8 +1444,16 @@ def assess_recovery_capacity_for(
 
     from beatneat.application.run_capacity import run_settings
 
-    settings = run_settings(settings, root)
-    return assess_recovery_capacity(
+    response = settings.full_auto_recovery_response
+    if response == "current":
+        settings = run_settings(settings, root)
+    other = (
+        response == "secondary"
+        and bool(settings.secondary_recovery_directory)
+        and (Path(settings.secondary_recovery_directory or "") == root)
+    )
+    extra = {} if response == "current" else {"require_room": True, "protect_free_space": other}
+    check = assess_recovery_capacity(
         root,
         mode=settings.recovery_limit_mode,
         maximum_file_count=settings.recovery_max_file_count,
@@ -1441,7 +1462,7 @@ def assess_recovery_capacity_for(
         planned_bytes=planned_bytes,
         minimum_free_percent=settings.recovery_min_free_percent,
         usage_cache_seconds=RECOVERY_USAGE_CACHE_SECONDS,
-        usage_check=settings.recovery_usage_check,
+        usage_check="walk_every_check" if other else settings.recovery_usage_check,
         refresh_seconds=settings.recovery_usage_refresh_minutes * 60.0,
         headroom_percent=settings.recovery_usage_headroom_percent,
         # 0.7.88 (part A): the limit proposed from the volume (named in a refusal; the
@@ -1455,7 +1476,34 @@ def assess_recovery_capacity_for(
         on_reserved=on_reserved,
         fresh_seconds=fresh_seconds,
         reserve=reserve,
+        **extra,
     )
+    if response == "current":
+        return check
+    from beatneat.ui import messages_write_safety as words
+
+    if (
+        check.allowed
+        and planned_bytes <= check.disk_free_bytes
+        and not (other and check.low_disk_warning)
+    ):
+        if response == "secondary" and not other and not reserve:
+            return replace(check, message=f"{check.message} {words.ROOM_NOTICE()}")
+        return check
+
+    values = {item.name: getattr(check, item.name) for item in fields(check)}
+    reason = words.ROOM_NEEDED(
+        count=f"{planned_file_count:,}",
+        needed=f"{planned_bytes:,}",
+        free=f"{check.disk_free_bytes:,}",
+    )
+    action = {
+        "pause": words.ROOM_RETRY,
+        "cleanup": words.ROOM_CLEANUP,
+        "secondary": words.ROOM_OTHER_FULL if other else words.ROOM_FIXED,
+    }[response]
+    values.update(allowed=False, message=" ".join((reason, check.message, action())))
+    return FixedLimitRefusal(**values)
 
 
 def _assessment_without_walk(

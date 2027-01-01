@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from tests.unit.automation.full_auto_preview import confirmed_preview
 
 import beatneat.automation.service as automation_module
 from beatneat.automation.service import (
@@ -228,8 +229,9 @@ def test_a_failed_chunk_is_reported_without_stopping_the_others() -> None:
     assert collected[1] == {"status": "accepted"}
 
 
-def _record(path: Path, album: str = "Album") -> SimpleNamespace:
+def _record(record_id: int, path: Path, album: str) -> SimpleNamespace:
     return SimpleNamespace(
+        id=record_id,
         path=path,
         status="ok",
         metadata_state="read",
@@ -273,15 +275,14 @@ def _prepare_service(
             "plex_sync_mode": "automatic",
         }
     )
-    records = [_record(path, (albums or {}).get(path, path.stem)) for path in paths]
+    records = [
+        _record(index, path, (albums or {}).get(path, path.stem))
+        for index, path in enumerate(paths, 1)
+    ]
     monkeypatch.setattr(
         service,
         "preview_full_auto",
-        lambda _paths: {
-            "preview_id": "confirmed",
-            "confirmation_id": "confirmed",
-            "preview": {"paths": [str(path) for path in paths]},
-        },
+        confirmed_preview(paths),
     )
     monkeypatch.setattr(service, "_inventory_records", lambda *_a, **_k: records)
     monkeypatch.setattr(service, "_recent_application_backup_events", lambda: ())

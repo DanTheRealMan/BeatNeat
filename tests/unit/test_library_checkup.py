@@ -714,7 +714,7 @@ def test_desktop_deep_due_click_claims_only_a_durably_accepted_slot(
             "persisted": len(invocations) != 2,
         }
 
-    monkeypatch.setattr(service, "submit_operation_run", run)
+    monkeypatch.setattr(service.operation_runs, "submit", run)
     try:
         assert checkup_operations.desktop_deep_checkup_due(tmp_path, settings) == now
         monkeypatch.setattr(service, "derived_writes_gate", lambda: False)

@@ -63,10 +63,18 @@ def test_cover_uses_the_previewed_backup_strategy(tmp_path: Path, mode: str, kee
         assert confirmation != other["confirmation_id"]
         assert result["backup_retained"] is keep
         if mode != "embed":
-            assert result["undo"]["operation_ids"] == ([receipt["operation_id"]] if keep else [])
-        if keep:
-            service.undo_artwork(receipt["operation_id"])
-            assert source.read_bytes() == before
+            assert result["undo"]["operation_ids"] == [receipt["operation_id"]]
+        from beatneat.application.review_tag_history import history_bytes
+
+        assert (history_bytes(service.session_factory) > 0) is (not keep)
+        service.close()
+        service = AutomationService.open(seed.app_paths)
+        entries = service.invoke("history.activity", {})["entries"]
+        assert any(row["undo_operation"] == "artwork.undo" for row in entries)
+        service.undo_artwork(receipt["operation_id"])
+        assert source.read_bytes() == before
+        assert history_bytes(service.session_factory) == 0
+        assert Path(receipt["backup_path"]).exists() is keep
     finally:
         service.close()
 
@@ -101,5 +109,56 @@ def test_linked_folder_image_needs_the_track_backup_for_undo(tmp_path: Path) -> 
             service.undo_artwork(result["operation_id"])
         assert (track.read_bytes(), folder.read_bytes()) == before
         assert result["backup_retained"] is True
+    finally:
+        service.close()
+
+
+@pytest.mark.parametrize("fault", ["corrupt", "changed", "foreign"])
+def test_cover_history_never_overwrites_an_unproven_file(tmp_path: Path, fault: str) -> None:
+    from beatneat.application.review_tag_history import HISTORY_PREFIX
+    from beatneat.db.models import AppSettingModel
+
+    seed = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-cover-proof")
+    service = AutomationService.open(seed.app_paths)
+    source = seed.source_path
+    original = source.read_bytes()
+    picture = tmp_path / "front.png"
+    picture.write_bytes(_image())
+    try:
+        service.update_settings({"backup_strategy": "database_history"})
+        plan = service.preview_cover_only(source, image_path=str(picture))
+        result = service.execute_cover_only(
+            source, confirmation_id=plan["confirmation_id"], synchronize_plex=False
+        )
+        (operation,) = result["undo"]["operation_ids"]
+        backup = Path(result["receipts"][0]["backup_path"])
+        written = source.read_bytes()
+        with service.session_factory.begin() as session:
+            record = session.get(AppSettingModel, HISTORY_PREFIX + operation)
+            saved = record.value
+            if fault == "corrupt":
+                record.value = "invalid"
+        if fault == "changed":
+            source.write_bytes(written[:-1] + bytes([written[-1] ^ 1]))
+        elif fault == "foreign":
+            backup.parent.mkdir(exist_ok=True)
+            backup.write_bytes(b"another file")
+        expected = source.read_bytes()
+        with pytest.raises((ArtworkMutationError, ValueError)):
+            service.undo_artwork(operation)
+        assert source.read_bytes() == expected
+        if fault == "foreign":
+            assert backup.read_bytes() == b"another file"
+            backup.rename(tmp_path / "other")
+        else:
+            assert not backup.exists()
+        if fault == "changed":
+            source.write_bytes(written)
+        with service.session_factory.begin() as session:
+            record = session.get(AppSettingModel, HISTORY_PREFIX + operation)
+            assert record is not None
+            record.value = saved
+        service.undo_artwork(operation)
+        assert source.read_bytes() == original
     finally:
         service.close()

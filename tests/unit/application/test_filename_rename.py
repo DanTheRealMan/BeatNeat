@@ -27,6 +27,7 @@ def _seed_track(
     *,
     title: str = "Song Title",
     artist: str = "Track Artist",
+    payload: bytes = b"",
 ) -> Path:
     source = root / name
     source.parent.mkdir(parents=True, exist_ok=True)
@@ -37,6 +38,9 @@ def _seed_track(
     tags.add(TALB(encoding=3, text=["Album Name"]))
     tags.add(TRCK(encoding=3, text=["3/10"]))
     tags.save(source, v2_version=3)
+    if payload:
+        with source.open("ab") as stream:
+            stream.write(payload)
     stat = source.stat()
     with session_factory.begin() as session:  # type: ignore[attr-defined]
         RootRepository(session).upsert_root(ScanRoot(path=root, recursive=True), available=True)
@@ -451,6 +455,133 @@ def test_new_intake_location_refuses_a_reviewed_shared_image_move(
     assert cover.read_bytes() == b"synthetic cover"
     assert not image.target_path.exists()
     assert not preview().plan.companion_moves
+
+
+@pytest.mark.parametrize(
+    ("policy", "same_audio", "number"),
+    [
+        ("number", True, True),
+        ("ask", True, True),
+        ("compare", True, False),
+        ("compare", False, True),
+        ("skip", False, False),
+        ("attention_only", False, False),
+        ("report_duplicates", False, False),
+    ],
+)
+def test_taken_name_is_decided_in_preview_and_never_again_at_publication(
+    tmp_path: Path, policy: str, same_audio: bool, number: bool
+) -> None:
+    root = tmp_path / "library"
+    factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
+    source = _seed_track(factory, root, payload=b"\xff\xfb\x90\x64" * 100)
+    original = source.read_bytes()
+    taken = root / "Song Title - Track Artist.mp3"
+    taken.write_bytes(original if same_audio else original + b"different")
+    second = taken.with_stem(taken.stem + " (2)")
+    second.write_bytes(b"reserved")
+    with factory.begin() as session:
+        UserSettingsRepository(session).save(UserSettings(tranche_filename_collisions=policy))
+    service = FilenameRenameService(factory)
+    preview = service.preview(
+        (source,),
+        naming_template="{title} - {artist}.mp3",
+        include_disc_when_single=False,
+        backup_root=tmp_path / "backups",
+    )
+    assert source.read_bytes() == original
+    if not number:
+        assert not preview.plan.members and preview.skipped[0].target_path == taken
+        return
+    [member] = preview.plan.members
+    third = taken.with_stem(taken.stem + " (3)")
+    assert member.target_path == third
+    assert preview.numbered_names == ((source, taken, third),)
+    if policy == "ask":
+        third.write_bytes(b"late arrival")
+        with pytest.raises(FilenameRenameError):
+            service.execute(preview.plan, confirmation_id=preview.plan.plan_id)
+        assert third.read_bytes() == b"late arrival"
+        assert not taken.with_stem(taken.stem + " (4)").exists()
+    else:
+        receipt = service.execute(preview.plan, confirmation_id=preview.plan.plan_id)
+        assert third.read_bytes() == original
+        service.undo(receipt.operation_id)
+        assert not third.exists()
+    assert source.read_bytes() == original and second.read_bytes() == b"reserved"
+    assert taken.read_bytes() == (original if same_audio else original + b"different")
+
+
+@pytest.mark.parametrize(
+    "case", ["already_numbered", "changed_since_scan", "changed_after_preview"]
+)
+def test_numbering_never_advances_a_number_or_reuses_stale_tags(tmp_path: Path, case: str) -> None:
+    root = tmp_path / "library"
+    factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
+    source = _seed_track(
+        factory, root, "Song Title (2).mp3" if case == "already_numbered" else "Track.mp3"
+    )
+    taken = root / "Song Title.mp3"
+    taken.write_bytes(b"reserved")
+    with factory.begin() as session:
+        UserSettingsRepository(session).save(UserSettings(tranche_filename_collisions="number"))
+    if case == "changed_since_scan":
+        source.write_bytes(b"edited elsewhere")
+    service = FilenameRenameService(factory)
+    preview = service.preview(
+        (source,),
+        naming_template="{title}.mp3",
+        include_disc_when_single=False,
+        backup_root=tmp_path / "backups",
+    )
+    if case == "changed_after_preview":
+        before = source.stat()
+        source.write_bytes(b"x" * before.st_size)
+        os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+        with pytest.raises(FilenameRenameError):
+            service.execute(preview.plan, confirmation_id=preview.plan.plan_id)
+        assert source.read_bytes() == b"x" * before.st_size
+    else:
+        assert not preview.plan.members
+    assert taken.read_bytes() == b"reserved" and source.is_file()
+    assert not (root / "Song Title (3).mp3").exists()
+
+
+def test_two_selected_songs_reserve_separate_names_before_preview(tmp_path: Path) -> None:
+    root = tmp_path / "library"
+    factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
+    sources = tuple(_seed_track(factory, root, key) for key in ("one.mp3", "two.mp3"))
+    with factory.begin() as session:
+        UserSettingsRepository(session).save(UserSettings(tranche_filename_collisions="number"))
+    preview = FilenameRenameService(factory).preview(
+        sources,
+        naming_template="{title} - {artist}.mp3",
+        include_disc_when_single=False,
+        backup_root=tmp_path / "backups",
+    )
+    assert {member.target_path.name for member in preview.plan.members} == {
+        "Song Title - Track Artist.mp3",
+        "Song Title - Track Artist (2).mp3",
+    }
+
+
+def test_number_also_fits_the_saved_filename_limit(tmp_path: Path) -> None:
+    root = tmp_path / "library"
+    factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
+    source = _seed_track(factory, root, title="A" * 28)
+    (root / ("A" * 28 + ".mp3")).write_bytes(b"original")
+    with factory.begin() as session:
+        UserSettingsRepository(session).save(
+            UserSettings(tranche_filename_collisions="number", filename_max_characters=32)
+        )
+    preview = FilenameRenameService(factory).preview(
+        (source,),
+        naming_template="{title}.mp3",
+        include_disc_when_single=False,
+        backup_root=tmp_path / "backups",
+    )
+    [member] = preview.plan.members
+    assert member.target_path.name == "A" * 24 + " (2).mp3"
 
 
 def test_filename_rename_accepts_the_available_configured_plex_root(tmp_path: Path) -> None:

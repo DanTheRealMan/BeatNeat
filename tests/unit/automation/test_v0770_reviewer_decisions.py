@@ -638,7 +638,20 @@ def test_an_undone_decision_is_stale_and_never_written_again(
     undone = path.read_bytes()
     assert inspect_media(path).metadata.title == "Synthetic Source"
 
-    again = _run_full_auto(service, seeded, monkeypatch, reviewer_decision_stale_route="hold")
+    # The default protection of an undone Apply takes priority over a stale decision.
+    protected = _run_full_auto(service, seeded, monkeypatch, reviewer_decision_stale_route="hold")
+    assert protected["item"]["outcome"] == "manual_release_review"
+    assert protected["item"]["recovery_classification"]["reason"] == "review_apply_undone"
+    assert path.read_bytes() == undone
+
+    # Even when fresh proposals are allowed, the stale decision must not write again.
+    again = _run_full_auto(
+        service,
+        seeded,
+        monkeypatch,
+        full_auto_reviewed_metadata="automatic",
+        reviewer_decision_stale_route="hold",
+    )
 
     item = again["item"]
     assert item["outcome"] == "reviewer_decision_stale", item

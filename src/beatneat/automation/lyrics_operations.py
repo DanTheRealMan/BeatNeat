@@ -39,6 +39,7 @@ from beatneat.application.provider_runtime import (
     TransactionalProviderCache,
     create_lrclib_gateway,
 )
+from beatneat.application.review_tag_history import finish_tag_writes
 from beatneat.application.write_readiness import (
     damaged_source_refusal,
     manifest_path_refusal,
@@ -141,8 +142,11 @@ def _confirmation(
     *,
     sidecar: CompanionCreationPlan | None,
     write_lrc: bool,
+    strategy: str,
 ) -> str:
     identity = f"{manifest_id}:{record_id}:{inventory_id}:{expires.isoformat()}"
+    if strategy == "database_history":
+        identity += ":history"
     if write_lrc:
         identity += f":{sidecar.plan_id if sidecar else 'no-synced-lyrics'}"
     return hashlib.sha256(identity.encode("ascii")).hexdigest()
@@ -225,6 +229,7 @@ class LyricsOperations:
             expires,
             sidecar=plan,
             write_lrc=settings.lyrics_write_lrc,
+            strategy=settings.backup_strategy,
         )
         self.cache.upsert(
             provider=_PREVIEWS,
@@ -368,6 +373,7 @@ class LyricsOperations:
                 preview.expires_at,
                 sidecar=plan,
                 write_lrc=settings.lyrics_write_lrc,
+                strategy=settings.backup_strategy,
             )
             != confirmation_id
         ):
@@ -380,7 +386,7 @@ class LyricsOperations:
             )
         )
         self.bind_writes([write], batch_id=manifest.decision_id)
-        return self.write_single(write)
+        return self.write_single(write, history=settings.backup_strategy == "database_history")
 
     def write_settings(self) -> UserSettings:
         return self._settings()
@@ -471,7 +477,7 @@ class LyricsOperations:
             for write in writes:
                 repository.bind(write.manifest, write.authorization)
 
-    def write_single(self, write: LyricsWrite) -> dict[str, Any]:
+    def write_single(self, write: LyricsWrite, *, history: bool = False) -> dict[str, Any]:
         manifest, plan, synced = write.manifest, write.sidecar, write.synced_lyrics
         event_store = FileTransactionEventStore(self.service.session_factory)
         operation_id = uuid4().hex
@@ -498,6 +504,8 @@ class LyricsOperations:
             if companion is not None:
                 companion_service.finish(companion)
             raise
+        if companion is None:
+            finish_tag_writes(self.service.session_factory, [receipt], history=history)
         sidecar = None
         if companion is not None and plan is not None:
             companion_service.finish(companion)

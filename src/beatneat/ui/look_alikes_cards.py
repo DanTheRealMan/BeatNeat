@@ -31,7 +31,7 @@ from beatneat.application.look_alikes import FACTS, Fact, LookAlike
 from beatneat.db.plex_facts import PlexFact, PlexFactIdentity
 from beatneat.db.repositories import normalize_path
 from beatneat.ui import review_messages as msg
-from beatneat.ui.duplicate_ranking_text import origin_text
+from beatneat.ui.duplicate_ranking_text import origin_text, sound_text
 from beatneat.ui.duplicate_refusals import display_reasons
 from beatneat.ui.duplicate_why import ahead_sentence, playback_words
 from beatneat.ui.duplicates_presenter import plays, stars
@@ -118,6 +118,8 @@ def fact_words(
             parts.append(msg.LOOK_ALIKES_CHANNELS(count=member.channels))
         if member.made_from is not None:
             parts.append(origin_text(member.made_from.phrase))
+        if member.sound is not None and (words := sound_text(member.sound.document())):
+            parts.append(words)
         return " · ".join(parts)
     if fact == "check":
         if member.playback.decoded is not None and (
@@ -220,6 +222,12 @@ class CopyPanel(QFrame):
         self.suggested.setToolTip(msg.LOOK_ALIKES_SUGGESTED_TIP())
         self.suggested.setVisible(member.path == row.found.suggested)
         head.addWidget(self.suggested)
+        self.own: QLabel | None = None
+        if (song := row.found.own.get(member.path)) is not None:
+            words = msg.LOOK_ALIKES_OWN_COPY(name=Path(song).name)
+            self.own = _pill("lookAlikesOwnCopy", "neutral", "outline", words)
+            self.own.setToolTip(msg.LOOK_ALIKES_OWN_COPY_TIP(path=song))
+            head.addWidget(self.own)
         self.state = _pill("lookAlikesCopyState", "ok", "solid")
         head.addWidget(self.state)
         column.addLayout(head)

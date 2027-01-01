@@ -305,7 +305,7 @@ def test_paired_speed():
 
 @pytest.mark.parametrize(("layout", "channels"), [("5.0", 5), ("5.1", 6), ("6.1", 7), ("7.1", 8)])
 def test_opus_speakers(layout, channels):
-    from beatneat.audio.format_conversion_codec import _encoder_options
+    from beatneat.audio.format_conversion_codec import encoder_options
     from beatneat.domain.format_conversion import (
         ConversionOptions,
         ConversionSourceAudio,
@@ -317,7 +317,7 @@ def test_opus_speakers(layout, channels):
         ConversionSourceAudio(48000, channels, 24, True, layout),
         ConversionOptions(ConversionTarget.OPUS, bitrate_kbps=256),
     )
-    args = _encoder_options(plan)
+    args = encoder_options(plan)
     t = np.arange(48000) / 48000
     x = np.array(
         [

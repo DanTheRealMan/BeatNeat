@@ -85,3 +85,15 @@ def test_same_links_in_a_different_order_are_rejected() -> None:
     swapped = ENGLISH.replace("#albums", "#other").replace("#credits", "#albums")
     with pytest.raises(ValueError):
         validate_translation(ENGLISH, swapped.replace("#other", "#credits"))
+
+
+def test_only_mermaid_labels_may_be_translated():
+    source = '## Help\n\n```mermaid\nflowchart LR\n  A["Backup<br/>File"]\n  A --> B\n```\n'
+    draft = source.replace("Backup", "Kopie").replace("File", "Datei")
+    validate_translation(source, draft)
+    for bad in ("A --> C", "B --> A", "A --- B", 'click A "text"'):
+        with pytest.raises(ValueError):
+            validate_translation(source, draft.replace("A --> B", bad))
+    for bad in ("<script>", "<img>", "https://example.org", "{other}", '"]\n  C["'):
+        with pytest.raises(ValueError):
+            validate_translation(source, draft.replace("Kopie", bad))

@@ -98,6 +98,8 @@ def _check_history(server, items, personal, start, index, mode):
 
 @pytest.mark.parametrize("mode", ["replace", "return", "insert", "reverse"])
 def test_two_listener_edits_at_every_write(mode, monkeypatch):
+    # This in-memory server has no concurrent arrangement.
+    monkeypatch.setattr(p, "playlist_hold", lambda *args, **kwargs: None)
     monkeypatch.setattr(p, "_source_still_present", lambda row: False)
     monkeypatch.setattr(p, "restore_receipts", lambda _, paths: dict.fromkeys(paths, True))
     monkeypatch.setattr(rename_user_data, "verified_restore", lambda proof: proof)

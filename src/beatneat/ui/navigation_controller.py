@@ -456,7 +456,7 @@ class NavigationController(WindowController):
             and self._window.workspace_stack.currentIndex() == Workspace.TOOLS
         ):
             tools = self._window.tools_workspace
-            if tools.pages.currentIndex() != 0 or tools._opening_leveling is not None:
+            if tools.pages.currentIndex() != 0:
                 tools.show_list()
 
     def install_control_help(self, root: QWidget | None = None) -> None:

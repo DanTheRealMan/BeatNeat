@@ -101,8 +101,9 @@ DETAILS: dict[str, SettingDetails] = {
             "at once."
         ),
         interactions=(
-            "Worker processes is the upper bound. Plex reads the same share: lower it while "
-            "Plex scans or streams if the share slows down."
+            "Scans, playlist searches, duplicate analysis, Full decode and conversions on a "
+            "share draw from the same allowance in this program. Compare workloads shows "
+            "Quiet, Balanced and Fast alongside your own limits before you save."
         ),
         when_to_change=(
             "Lower it when the share is busy or slow (Wi-Fi, a USB disk behind a router); raise "

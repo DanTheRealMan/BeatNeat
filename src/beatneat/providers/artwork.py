@@ -15,11 +15,15 @@ from beatneat import __version__
 from beatneat.providers.http import (
     HttpRequest,
     HttpTransport,
+    ProviderCircuitBreaker,
     ProviderHttpError,
     ProviderResponseError,
     ProviderResponseSizeError,
     RateLimiter,
     RedirectPolicy,
+    _asked_wait,
+    _is_web_page,
+    _rate_limited,
 )
 
 _USER_AGENT = f"BeatNeat/{__version__} (https://github.com/DanTheRealMan/beatneat)"
@@ -57,6 +61,14 @@ class ArtworkImageMemoryCache:
         self._entries: OrderedDict[str, ArtworkImageBytes] = OrderedDict()
         self._stored_bytes = 0
         self._lock = Lock()
+        self._breakers: dict[RedirectPolicy, ProviderCircuitBreaker] = {}
+
+    def breaker(self, policy: RedirectPolicy) -> ProviderCircuitBreaker:
+        """Jobs share a cooldown per configured picture service, independent of metadata."""
+        with self._lock:
+            if policy not in self._breakers:
+                self._breakers[policy] = ProviderCircuitBreaker("Artwork")
+            return self._breakers[policy]
 
     def get(self, url: str, *, maximum_bytes: int) -> ArtworkImageBytes | None:
         """Return a compatible validated image and refresh its LRU position."""
@@ -114,6 +126,9 @@ class ArtworkImageClient:
         self._url_policy = url_policy
         self._request_timeout_seconds = request_timeout_seconds
         self._memory_cache = memory_cache
+        self._breaker = (
+            memory_cache.breaker(url_policy) if memory_cache else ProviderCircuitBreaker("Artwork")
+        )
 
     def fetch(
         self,
@@ -153,28 +168,50 @@ class ArtworkImageClient:
                 if cached is not None:
                     return cached
         self._rate_limiter.acquire(is_cancelled=is_cancelled)
-        response = self._transport.send(
-            HttpRequest(
-                method="GET",
-                url=url,
-                headers=headers,
-                body=None,
-                timeout=self._request_timeout_seconds,
-                maximum_response_bytes=maximum_bytes,
-                is_cancelled=is_cancelled,
+        self._breaker.before_request()
+        try:
+            response = self._transport.send(
+                HttpRequest(
+                    method="GET",
+                    url=url,
+                    headers=headers,
+                    body=None,
+                    timeout=self._request_timeout_seconds,
+                    maximum_response_bytes=maximum_bytes,
+                    is_cancelled=is_cancelled,
+                )
             )
-        )
-        final_url = response.final_url or url
-        if not self._url_policy.permits(final_url):
-            raise ProviderResponseError(
-                "Artwork response final destination is outside the provider allowlist."
-            )
+            final_url = response.final_url or url
+            if not self._url_policy.permits(final_url):
+                raise ProviderResponseError(
+                    "Artwork response final destination is outside the provider allowlist."
+                )
+        except ProviderHttpError as exc:
+            self._breaker.record_failure(exc)
+            raise
+        except BaseException:
+            self._breaker.record_neutral()
+            raise
         if not 200 <= response.status < 300:
-            raise ProviderHttpError(
+            limited = _rate_limited(response)
+            error = ProviderHttpError(
                 f"Artwork provider returned HTTP {response.status}.",
                 status=response.status,
-                retryable=response.status in {429, 500, 502, 503, 504},
+                retryable=limited or response.status in {500, 502, 503, 504},
+                rate_limited=limited,
             )
+            if error.retryable and (wait := _asked_wait(response)) is not None:
+                self._breaker.hold(wait)
+                self._rate_limiter.hold(wait)
+            if response.status == 403:
+                self._breaker.record_refusal()
+            else:
+                self._breaker.record_failure(error)
+            raise error
+        if _is_web_page(response):
+            self._breaker.record_refusal()
+            raise ProviderResponseError("Artwork provider returned an unsupported media type.")
+        self._breaker.record_success()
         content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().casefold()
         if content_type not in _ALLOWED_IMAGE_TYPES:
             raise ProviderResponseError("Artwork provider returned an unsupported media type.")

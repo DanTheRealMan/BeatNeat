@@ -27,8 +27,7 @@ copiés, réécriture de l’identifiant d’artiste Plex et Noms des artistes.
   entre deux mots jusqu’à ce que le chemin respecte la limite. Les dossiers ne changent que si
   raccourcir le nom ne suffit pas. Si le nom est déjà pris, BeatNeat ajoute « (2) ». L’aperçu indique
   **Renamed to fit: old name → new name (Renommé pour raccourcir le chemin, ancien nom → nouveau nom)**
-  et le nombre de fichiers concernés. La sauvegarde de l’écriture couvre aussi le renommage.
-  Vous pouvez annuler la modification si vous conservez la sauvegarde. Si la synchronisation
+  et le nombre de fichiers concernés. L’annulation restaure les tags et le nom avec les deux stratégies de sauvegarde. Si la synchronisation
   automatique est activée, Plex indexe le nouveau chemin. Si vous activez les options de transfert
   correspondantes, les entrées des listes de lecture, les notes, les nombres d’écoutes, les
   collections et les étiquettes peuvent suivre le morceau. Voir
@@ -67,9 +66,7 @@ dossier de récupération. Renommer ne nécessite aucune approbation et ne modif
    des fichiers associés, des modifications de listes de lecture ou des choix concernant des
    modifications antérieures peuvent toujours nécessiter une confirmation.
 
-- BeatNeat ignore une destination déjà prise ou demandée deux fois. Les fichiers déjà conformes
-  au format ne nécessitent aucune modification. Si aucun déplacement n’est possible,
-  **Filename unchanged (Nom de fichier inchangé)** en explique la raison.
+- **Noms de fichiers déjà pris** règle les conflits de noms. Les quatre choix communs affichent tous les chemins proposés et les numéros avant confirmation. Si aucun déplacement n’est possible, **Nom de fichier inchangé** en explique la raison.
 - Le renommage est consigné dans **Activité > Tout le journal > Noms de fichiers**.
   Vous y trouverez **Annuler le dernier renommage…**, qui rétablit tous les chemins d’origine
   après une nouvelle vérification des fichiers et des sauvegardes.

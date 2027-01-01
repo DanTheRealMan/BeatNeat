@@ -271,7 +271,7 @@ def test_approve_values_is_reachable_through_invoke_and_the_cli(
                 "review.approve_values",
                 {"path": str(seeded.source_path), "title": "", "evidence_note": NOTE},
             )
-        with pytest.raises(ValueError, match="track_number must be an integer"):
+        with pytest.raises(ValueError, match='"track_number" must be a whole number'):
             service.invoke(
                 "review.approve_values",
                 {

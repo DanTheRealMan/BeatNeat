@@ -147,7 +147,9 @@ def test_a_quick_pass_without_audio_is_never_proof() -> None:
 def test_basic_reads_the_saved_mp3_measurement_without_decoding(monkeypatch) -> None:
     member = _member(song("10"), BASIC, 1)
     measured, member.profile = member.profile, None
-    auditor = copies.DuplicateCopiesAuditor(MagicMock(), BASIC, folders=Mock(), origins=Mock())
+    origins = Mock()
+    origins.of.return_value = origins.sound_of.return_value = None
+    auditor = copies.DuplicateCopiesAuditor(MagicMock(), BASIC, folders=Mock(), origins=origins)
     read = Mock(return_value=measured)
     monkeypatch.setattr(copies.QualityProfiles, "profile", read)
     auditor.copy_facts(member)

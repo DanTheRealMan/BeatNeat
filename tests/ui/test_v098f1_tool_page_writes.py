@@ -285,7 +285,6 @@ def test_an_action_that_only_reads_runs_on_the_read_service_without_asking(qtbot
         ("album_duplicates", "journal"),
         ("missing_albums", "use_artist"),
         ("missing_albums", "export_csv"),
-        ("plex_playlist_repeats", "ordered_audit"),
     ],
 )
 def test_the_actions_that_only_read_are_marked(key: str, action: str) -> None:
@@ -304,8 +303,6 @@ _READS_ONLY: frozenset[str] = frozenset(
         "missing_albums_tool.py:change_artist",
         "missing_albums_tool.py:open_page",
         "missing_albums_tool.py:export_csv",
-        "plex_playlist_repeats_tool.py:ordered_audit",
-        "tool_adapters_duplicates.py:broken_albums",
     }
 )
 
@@ -366,7 +363,6 @@ def test_the_actions_that_save_a_decision_or_plan_a_change_need_writing() -> Non
         if not spec.reads_only
     ]
     assert "artist_names:remove_choice" in needs_writing
-    assert "plex_playlist_repeats:verify" in needs_writing
 
 
 _WRITING_TOOLS = sorted(key for key, adapter in ADAPTERS.items() if tool_writes(adapter))

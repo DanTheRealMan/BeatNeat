@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from beatneat.ui import messages_write_safety as safety
 from beatneat.ui.setting_details.model import SettingDetails, choice, level, off, on
 
 DETAILS: dict[str, SettingDetails] = {
@@ -60,8 +61,7 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "Whatever the mode, a rename is part of the write's exact preview and confirmation, "
             "with a verified backup, the write transaction and Undo, which restores the previous "
-            "path. An occupied destination is never overwritten: the rename is skipped "
-            "(`skipped_occupied_destination`) and the tags are still written at the current path."
+            "path. " + safety.NAMES_SAFE.text
         ),
         example=(
             "With Keep current path and filename, changing the title tag from Coast to North "

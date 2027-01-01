@@ -10,6 +10,26 @@ from __future__ import annotations
 
 from beatneat.messages import Message
 
+DUP_CHOICES_STAY = Message(
+    "duplicates.choices.stay",
+    "{n} group stays as it is because of your choices.",
+    "Duplicates, groups left out of a pattern removal, including whole albums.",
+    plural="{n} groups stay as they are because of your choices.",
+    fields={"n": "number"},
+)
+DUP_CHOICES_LEFT = Message(
+    "duplicates.choices.left",
+    "{n} file changed since the comparison and stays as it is.",
+    "Duplicates, the removal question: named files whose group is not in this removal any more.",
+    plural="{n} files changed since the comparison and stay as they are.",
+    fields={"n": "number"},
+)
+DUP_CHOICES_RESUME = Message(
+    "duplicates.choices.resume",
+    "You changed a group in this run. Cancel the run and preview the pattern again.",
+    "Duplicates, Continue would remove a copy the person has since chosen to keep.",
+)
+
 DUP_RELEASE_CHOICE = Message(
     "duplicates.release_choice",
     "To take back your choice, open Keep a different copy and choose "
@@ -1180,4 +1200,16 @@ DUP_HISTORY_UNDO_COUNT = Message(
     "Undo ({count})…",
     "Duplicates, past removals.",
     fields={"count": "number"},
+)
+
+
+DUP_FIND_REMOVAL = Message(
+    "duplicates.find_removal",
+    "Find a removed song",
+    "duplicates. Local picker label.",
+)
+DUP_FIND_PAIR = Message(
+    "duplicates.find_pair",
+    "Find a saved pair by file name or path",
+    "duplicates. Local picker label.",
 )

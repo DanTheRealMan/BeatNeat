@@ -371,6 +371,13 @@ def test_history_keeps_one_undo_until_all_chunks_are_restored(
     row = next(item for item in page.entries if item.key == key)
     assert row.undo_applies and row.undo_operation == TAG_UNDO
     assert sum(c.count for c in row.chunks if c.undone) == result["restored_count"]
+    detail = service.invoke("history.activity.detail", {"key": key})
+    assert detail["undo_chunks"] == [
+        {"operation_id": c.operation_id, "count": c.count, "undo_operation": c.undo_operation}
+        for c in row.chunks
+        if not c.undone
+    ]
+    assert not detail["undo_albums"]
     for chunk in row.chunks:
         assert chunk.undo_operation == ("review.undo" if chunk.count == 1 else "review.bulk_undo")
     if lost == 0:

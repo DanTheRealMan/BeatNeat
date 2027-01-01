@@ -88,10 +88,12 @@ def test_cover_activity_and_home_use_selection_across_parts(delay, second, count
     collected = SimpleNamespace(
         cover_parents={}, parents={}, put_back={}, backups={}, cover_songs={}
     )
+    sessions = Mock()
     assert [
-        len(activity._cover_undo_row(row, collected, {}).undo_parts)
+        len(activity._cover_undo_row(sessions, row, collected, {}).undo_parts)
         for row in activity._join_steps(rows, collected)
     ] == counts
+    sessions.assert_not_called()
 
 
 @pytest.mark.parametrize("action", ["deep_research", "research", "show_in_review", "copy"])
@@ -260,7 +262,7 @@ def test_large_rename_keeps_selected_paths_in_batch_preview(monkeypatch, tmp_pat
 
     paths = tuple(tmp_path / f"{i}.mp3" for i in range(257))
     window = Mock(_safe_mode=False)
-    monkeypatch.setattr(renames, "rename_job_conflict", lambda *_: False)
+    window._blocking_job_key.return_value = None
     renames.FilenameRenameController._rename(Mock(_window=window), paths, "Library")
     window.library_page.show_whole_rename.assert_called_once_with(selected=paths)
     request = RenameBatchPreviewRequest(selected_paths=list(map(str, paths)))

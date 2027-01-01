@@ -58,7 +58,9 @@ from weakref import WeakValueDictionary
 
 from beatneat.application import recovery_availability as availability
 from beatneat.application.companion_files import path_present
+from beatneat.application.external_edits import external_edit
 from beatneat.application.filename_playlist_recovery import guard_rename_paths
+from beatneat.application.filesystem_safety import visibility_at
 from beatneat.application.metadata_mutation import capture_source_identity
 from beatneat.application.mutation_plan import SourceIdentity
 from beatneat.application.song_turns import HELD, SONG_IN_USE
@@ -469,6 +471,7 @@ class MediaRepairs:
             size, modified = int(started["size_bytes"]), int(started["modified_time_ns"])
             copy_to_backup(place, copy, size=size, modified=modified, sha256=original)
             self._require_own(entry, swap, copy, size)
+            swap = replace(swap, visibility=visibility_at(place))
             leaves = True
             take_off(swap)
             taken_off = True
@@ -499,7 +502,19 @@ class MediaRepairs:
         message = f"The {self._noun(entry.started)} was refused; nothing changed: {problem}"
         with suppress(Exception):  # then the next start finds the original and closes the entry
             self._step(entry, "FAILED", message, {"code": code, **_given(details)})
-        return {"state": "FAILED", "code": code, "error": problem}
+        refused: dict[str, Any] = {"state": "FAILED", "code": code, "error": problem}
+        if code == "source_changed":
+            refused.update(
+                external_edit(
+                    self._service._settings(),
+                    self._service.session_factory,
+                    Path(entry.scope),
+                    entry.started["size_bytes"],
+                    entry.started["modified_time_ns"],
+                    entry.started["sha256"],
+                )
+            )
+        return refused
 
     def _require_own(self, entry: JournalEntry, swap: Swap, copy: Path, size: int) -> None:
         """The last look before a song leaves its place: the computer may have slept since the last
@@ -1029,6 +1044,7 @@ class MediaRepairs:
                 require_publication_without_replace(staged)
                 copy_to_backup(swap.place, parked, size=size, modified=modified, sha256=swap.old)
                 self._require_own(entry, swap, parked, size)
+                swap = replace(swap, visibility=visibility_at(swap.place))
                 take_off(swap)
                 knows["taken_off"] = begun["taken_off"] = True
                 details = {**begun, "forward": forward}

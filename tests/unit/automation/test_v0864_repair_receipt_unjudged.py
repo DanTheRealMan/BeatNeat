@@ -203,9 +203,9 @@ def test_f4_an_unjudged_receipt_releases_the_moved_aside_original_once_the_name_
         (receipt,) = _receipts(service, source)
         if change == "time_touched":
             # The seventh review: the same bytes, so the file is still proven; its row knows the
-            # earlier time, so it is judged in memory, and both copies go after that judged audit.
+            # earlier time, so it is judged in memory, and only the recovery backup stays.
             assert judged == [True]
-            assert (receipt.projection_pending, _copies(seeded, source)) == (False, [])
+            assert (receipt.projection_pending, _copies(seeded, source)) == (False, [original])
             return
         # Expected under the round's rule: no fully judged audit, so both copies stay (or at
         # least the step stays owed and visible).
@@ -246,8 +246,8 @@ def test_a_file_with_no_row_is_judged_in_memory_and_nothing_is_saved(
         found = unscanned.stat()
         assert told == [(found.st_dev, found.st_ino)]  # the proven file, and no other
         (done,) = _receipts(service, unscanned)
-        assert not done.projection_pending and done.backup_path is None
-        assert _copies(seeded, unscanned) == []
+        assert not done.projection_pending and done.backup_path.read_bytes() == _original
+        assert _copies(seeded, unscanned) == [_original]
         with service.session_factory() as session:  # nothing was saved for it
             assert InventoryRepository(session).get_by_path(unscanned) is None
 
@@ -270,7 +270,7 @@ def test_a_file_with_no_row_that_cant_be_read_waits_and_is_listed(
         # It reads again: the next try judges it, and both copies go.
         assert service.retry_frame_trim_cleanups() == {"resolved": 1, "unresolved": 0}
         assert service.frame_trim_cleanups_owed() == []
-        assert _copies(seeded, unscanned) == []
+        assert _copies(seeded, unscanned) == [original]
 
 
 # ---- the name no longer holds the proven file ----------------------------------------------------
@@ -314,7 +314,7 @@ def test_a_touched_file_is_judged_in_memory_and_its_row_left_to_the_scan(
         found = source.stat()
         assert told == [(0, (found.st_dev, found.st_ino))]  # in memory, told the proven file
         (done,) = _receipts(service, source)
-        assert not done.projection_pending and _copies(seeded, source) == []
+        assert not done.projection_pending and _copies(seeded, source) == [_original]
         after = _record(service, source)  # nothing saved: the scan reads the file
         assert (after.size_bytes, after.modified_time_ns, after.audio_integrity_state) == (
             row.size_bytes,
@@ -516,7 +516,7 @@ def test_g1_a_stale_row_no_scan_visits_waits_for_good_although_the_file_is_judge
         kept = _copies(seeded, source)
         # The seventh review's fix releases both copies after the judged audit (the probe as
         # written asserted they were kept while the step waited: no longer the case).
-        assert kept == [] and original
+        assert kept == [original]
         # Expected: a judged, proven file finishes its step (as a file with no row does).
         assert not receipt.projection_pending, "still waiting after three starts and a scan"
 

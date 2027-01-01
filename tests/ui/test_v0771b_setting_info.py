@@ -355,7 +355,7 @@ def test_the_settings_search_finds_a_phrase_of_the_details(window: MainWindow) -
     results = window.findChild(QListWidget, "settingsSearchResults")
     assert search is not None and results is not None
 
-    search.setText("compilation_release_unproven")
+    search.setText("a proven album with a disputed date")
 
     entries = [results.item(row).text() for row in range(results.count())]
     assert "Automation  →  Moderate evidence" in entries

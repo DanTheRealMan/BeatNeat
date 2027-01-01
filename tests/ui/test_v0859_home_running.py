@@ -142,7 +142,7 @@ def test_running_now_and_coming_up_sit_side_by_side_then_stack_then_go_dense(
         "b" * 32, status="queued", done=0, total=18, operation="x", name="Embedding covers"
     )
     home.set_runtime(_runtime((_card(), queued)))
-    home.set_pipeline_counts(PipelineCounts(18, 0, 214, 0, 0, 18))
+    home.set_pipeline_counts(PipelineCounts(232, 0, 214, 0, 0, 18, identified=18))
     panel = home.running_panel
     qtbot.waitUntil(lambda: panel.width() >= LANES_FROM)
 
@@ -152,8 +152,7 @@ def test_running_now_and_coming_up_sit_side_by_side_then_stack_then_go_dense(
     assert now.x() < coming.x() < later.x()
     assert panel.card(f"run:{'b' * 32}").parentWidget() is coming
     assert panel.step_card.isHidden()
-    assert home.next_step.action == "process"
-    assert home.next_step_button.isVisible()
+    assert home.first_step is None
     assert (
         "starts after re-auditing past removals"
         in panel.card(f"run:{'b' * 32}").count_label.full_text()
@@ -328,7 +327,9 @@ def test_a_check_under_later_is_never_cut(home: HomeWorkspace, qtbot: Any) -> No
         qtbot.waitUntil(lambda shown=label: shown.height() >= shown.heightForWidth(shown.width()))
 
 
-def test_nothing_running_names_the_next_check_and_the_next_best_step(home: HomeWorkspace) -> None:
+def test_nothing_running_names_the_next_check_and_a_new_librarys_first_step(
+    home: HomeWorkspace,
+) -> None:
     soon = ScheduledCheck(
         "Intake check",
         datetime.now(UTC) + timedelta(hours=2, minutes=5),
@@ -347,13 +348,15 @@ def test_nothing_running_names_the_next_check_and_the_next_best_step(home: HomeW
     assert "waits for the background server" in panel.soon_detail.full_text()
     assert panel.badges["idle"].isVisibleTo(panel)
     assert panel.server_label.full_text().startswith("Background server not running")
-    assert panel.step_card.isHidden()
-    assert home.next_step_button.text() == "Start review"
-    assert home.next_step_button.property("kind") == "primary"
+    assert panel.step_card.isHidden()  # Your decisions has Start review
+    home.set_pipeline_counts(PipelineCounts(0, 0, 0, 0, 0, 1))
+    assert panel.step_card.isVisibleTo(home)
+    assert panel.step_button.text() == "Scan now"
+    assert panel.step_button.property("kind") == "primary"
     asked: list[str] = []
     home.next_step_requested.connect(asked.append)
-    home.next_step_button.click()
-    assert asked == ["open_review"]
+    panel.step_button.click()
+    assert asked == ["scan"]
 
 
 def test_the_card_has_no_grey_band(home: HomeWorkspace) -> None:

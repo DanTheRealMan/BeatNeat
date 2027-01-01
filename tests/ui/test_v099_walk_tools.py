@@ -1,7 +1,6 @@
 """0.9.9: faults a walk through every tool found.
 
 * Research ended for good at the first track it can't research, although others were left.
-* Plex playlist repeats kept asking for a test that had passed, and the test took the tick off.
 * Duplicate albums named a web address of Plex in its question.
 
 Synthetic records and a fake Plex; no provider, no network and no file."""
@@ -15,15 +14,12 @@ from typing import Any
 
 import pytest
 from sqlalchemy import select
-from tests.ui.test_v099e_playlist_repeats import Service, checked
 from tests.ui.test_v099l_research import _finish, _window, factory, held  # noqa: F401
-from tests.ui.tool_pages import apply, idle, run_menu_action
 from tests.unit.application.test_v099l_research_outcomes import _track
 
 from beatneat.application.identification_service import IdentificationService
 from beatneat.application.research_outcomes import ResearchState, read_scope
 from beatneat.automation.plex_album_duplicate_operations import UNDO_NOTE
-from beatneat.automation.plex_playlist_repeats import UNVERIFIED
 from beatneat.db.engine import SessionFactory
 from beatneat.db.identification_repository import IdentificationWorkRepository
 from beatneat.db.models import InventoryRecordModel
@@ -299,101 +295,6 @@ def test_the_ticked_deep_research_takes_them_after_the_run(
     _finish(window, ready)
     qtbot.waitUntil(lambda: len(held) == 2)
     assert held[1]._paths == (broken,)
-
-
-# ---- Plex playlist repeats ------------------------------------------------------------------
-
-
-class _Testable(Service):
-    """A Plex server that nobody tested yet; the test passes."""
-
-    passes = True
-
-    def invoke(self, operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        if operation.endswith("verify.preview"):
-            self.calls.append(("verify.preview", arguments))
-            return {
-                "scratch_title": "Scratch",
-                "source_entry_count": 6,
-                "tracks": (),
-                "actions": ["Create the scratch playlist."],
-                "confirmation_id": "token",
-            }
-        if operation.endswith("verify.execute"):
-            self.calls.append(("verify.execute", arguments))
-            if not self.passes:
-                return {"status": "failed", "scratch_title": "Scratch", "scratch_deleted": True}
-            self.reason = None
-            return {"status": "verified"}
-        return super().invoke(operation, arguments)
-
-
-@pytest.mark.parametrize("changed", [False, True])
-def test_one_question_tests_then_removes_only_the_reviewed_repeats(
-    qtbot: Any, changed: bool
-) -> None:
-    class Changing(_Testable):
-        def invoke(self, operation, arguments):
-            result = super().invoke(operation, arguments)
-            if changed and operation.endswith("verify.execute"):
-                self.orders["10"][1].append("a")
-            return result
-
-    service = Changing(reason=UNVERIFIED)
-    page, specs = checked(qtbot, service)
-    apply(qtbot, page, ["10"])
-    assert len(specs) == 1 and "test playlist" in specs[0].summary
-    assert service.called("verify.execute")
-    assert bool(service.called("execute")) is not changed
-
-
-_WAITS = "Test Plex"
-
-
-def _said(page: Any) -> str:
-    shell = page._view.shell
-    return (
-        f"{shell.summary.note_label.text()} {shell.bar.why_label.text()} {page.apply_button.text()}"
-    )
-
-
-@pytest.mark.parametrize("passes", [True, False])
-def test_the_test_keeps_the_tick_and_ends_the_wait(qtbot: Any, passes: bool) -> None:
-    service = _Testable(reason=UNVERIFIED)
-    service.passes = passes
-    page, specs = checked(qtbot, service)
-    assert _WAITS in _said(page)  # before anything is ticked
-    page.set_checked(["10"])
-    assert page.select_key("10")
-    assert _WAITS in _said(page)
-    assert page.apply_button.isEnabled()
-
-    run_menu_action(qtbot, page, "verify")
-    idle(qtbot, page)
-
-    assert service.called("verify.execute")
-    assert [row.key for row in page.checked_rows()] == ["10"]
-    assert "without its tick" not in _said(page)
-    assert (_WAITS in _said(page)) is not passes
-    assert page.apply_button.isEnabled()
-    from beatneat.ui.tool_steps import PAGE_REVIEW
-
-    assert page.current_step() == PAGE_REVIEW
-    if not passes:
-        return
-    specs.clear()
-    apply(qtbot, page, ["10"])
-    assert specs and "Removed 3 repeats" in page.message_label.text()
-    assert _WAITS not in _said(page)
-    page._view.chips["show"].buttons["none"].click()
-    assert page.select_key("10")
-    page.undo_button.click()
-    idle(qtbot, page)
-    assert "Put 3 repeats back" in page.message_label.text()
-    assert _WAITS not in _said(page)
-    page._view.chips["show"].buttons["repeats"].click()
-    page.set_checked(["20"])  # the test counts for every playlist of the server
-    assert page.apply_button.isEnabled()
 
 
 # ---- Duplicate albums -----------------------------------------------------------------------

@@ -56,7 +56,7 @@ def test_library_opens_each_tool_on_its_page_without_a_window(
     window.close()
 
 
-def test_library_selection_fills_the_artist_and_folder_filters(
+def test_library_selection_hints_at_artist_without_widening_file_audits(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
@@ -72,9 +72,15 @@ def test_library_selection_fills_the_artist_and_folder_filters(
     page = window.tools_workspace.run_page
     assert page.filter_value("query") == "The Kingsmen"
     window.tools_wiring.open_tool("release_ids")
-    assert page.filter_value("folder") == str(Path("M:/Music/K"))
+    # A single selected record can hint at an artist. Only an explicit folder choice
+    # may broaden the scope of a file audit, even with Library suggestions available.
+    from beatneat.ui.local_lookups import Suggestions
+
+    assert page.filter_value("folder") == ""
+    assert isinstance(page._filter_widgets["folder"].completer(), Suggestions)
     window.tools_wiring.open_tool("credits")
     assert page.filter_value("folder") == ""
+    assert isinstance(page._filter_widgets["folder"].completer(), Suggestions)
     window.close()
 
 

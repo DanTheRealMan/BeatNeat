@@ -4,8 +4,8 @@
 **[User guide](../user-guide.md)** · Previous: [Duplicates](duplicates.md) · Next: [Tools](tools.md)
 
 Use Activity to check a change or undo it. **Full file backup** (the default) keeps
-the originals for file Undo. With **Database history**, Apply saves the old tags and keeps
-any original it cannot rebuild.
+the originals for file Undo. With **Database history**, BeatNeat saves the old tags and
+covers. It keeps the whole original for sound changes and any file it cannot rebuild exactly.
 
 Each Undo checks the current file before restoring anything.
 The record alone cannot authorize a write. Recovery tools explain interrupted writes
@@ -225,8 +225,8 @@ Review · 3 files tagged, 2 moved to album folders · files verified", "Decision
 written").
 
 **Files verified** describes the completed write. **Full file backup** (the default) keeps
-the backup for Undo. With **Database history only**, an Apply in Review keeps the old tags
-for Undo and then releases the backup. Some tools keep only the record.
+the backup for Undo. With **Database history only**, BeatNeat saves the old tags and
+covers before releasing the backup. Undo checks the rebuilt file against the original.
 
 If a server Review request stops before writing starts, Activity says **did not run**.
 If the server stopped before it could report the result and writing might have begun, Activity
@@ -278,6 +278,17 @@ If the row changes, open Activity again and check the new preview.
 **Undo one song of the group.** Open the row's details and choose **Undo this song…** beside it.
 The other songs stay as they are. For a song you wrote twice, the later change comes first; then
 the earlier one gets its own button.
+
+**Undo one album.** Open the row and choose **Undo this album…** beside the album.
+For separate Review changes, the songs must share a saved release ID. Two editions
+with the same name stay separate. For a selection you renamed with copies, you can
+choose each album that finished. Only changes in that entry are included.
+Check the file count and the names of any files that will stay as they are before
+confirming. If every file is blocked, there is nothing to confirm.
+
+Each tool offers the choices its history supports. A change saved as a single
+transaction stays together. A row for several transactions can offer Undo for
+one part or the whole batch. A later edit or a missing backup can prevent Undo.
 
 **Undo a removal of several songs.** Every song whose recovery copy is there comes back.
 
@@ -393,6 +404,10 @@ which files the removal affected.
 **Undone later** marks an earlier change that was reversed. A cancelled **Sync to Plex** can
 still have sent some changes. Check the last reply before sending anything again.
 
+On **Sync to Plex** rows, **Undo** restores verified values and removes only locks BeatNeat
+added. It names the fields it cannot verify or that changed later. A sync with no saved lock
+information stays as it is. Undo leaves covers and merged items alone.
+
 **All journal entries** holds older journal records. Opening a row from Home or the activity strip
 shows everything and opens the page with the matching row when it is in the recent activity feed.
 
@@ -474,12 +489,16 @@ they are:
 | *Kodi · Clean library*, *Kodi · Cached pictures* | None. The row says **No Undo**. |
 | *JRiver · Repaired 3 playlists*, *Plex · Repaired 3 playlists* | Each playlist gets its former places back. |
 | *Plex playlists · Road Songs*, *Removed 3 repeats from Road Songs* | The playlist is as it was. A new one is removed. |
+| *Playlists · Road Songs.m3u8* | The file is as it was. |
 | *Gave back 12 approvals* | They are marked as used again. |
 
 - It is the same Undo as in the tool, with the same confirmation.
 - What changed in Plex or JRiver since stays as it is, and the row or the message says so.
 - **The Undo isn't finished** means that a part is still to do. Choose **Undo…** again.
 - Repeats that you removed twice from one playlist go back one at a time, the newest first.
+- **Saved by another program, so that version stays** means that a player saved the playlist file
+  while BeatNeat changed it or its songs. BeatNeat leaves that version alone and finishes the rest.
+  The row says where BeatNeat's copy of the old version is, if it had made one. The row has no Undo.
 - A request to read folders again, such as **Refresh after writes**, changes nothing and has no row.
 
 ## All journal entries
@@ -559,7 +578,9 @@ tab never retries a write or changes a file. Select one or more rows to reveal t
 resolution:
 
 - **Reconcile inventory** revalidates an already-durable file and completes only its Library/Review
-  projection; it writes no media bytes.
+  projection; it writes no media bytes. A scan does the same for the songs it reads, also when you
+  took the approval back in the meantime. If another program changed the file after BeatNeat wrote
+  it, the scan shows the file as it is now. The entry is closed and has no **Undo**.
 - **Open in Review** routes every available affected path to Review, where any new media change
   still requires a fresh proposal and authorization.
 - **Check and resolve…** opens [Check and resolve](#check-and-resolve) for the selected rows. Enter

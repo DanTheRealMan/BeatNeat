@@ -161,6 +161,9 @@ def test_conversion_uses_the_latest_completed_run_or_preset_receipt(
     assert "FLAC" in badge().tooltip
     _run(factory, 5, "completed")
     assert badge().text == "Last run · 5 min ago"
+    # 0.9.11: the tool opens the Sound workshop, so new files that it wrote count too.
+    _run(factory, 2, "completed", "library.sound.execute")
+    assert badge().text == "Last run · 2 min ago"
     preset.updated_at = _NOW
     preset.state = "UNDONE"
     assert badge().text == "Conversion undone · just now"

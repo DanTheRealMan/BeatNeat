@@ -26,6 +26,7 @@ from beatneat.ui.plugin_run_dialog import PluginRunWiring
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool
 from beatneat.ui.tool_catalog import ADAPTERS, resolve_tool
+from beatneat.ui.tool_defaults import folder_recursive
 from beatneat.ui.tool_server_service import ToolWriteRoute
 from beatneat.ui.tools_open_audio import AUDIO_OPENERS, SCOPED_AUDIO_TOOLS
 from beatneat.ui.tools_open_plex import PLEX_OPENERS
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
     from beatneat.ui.musicbrainz_recheck_dialog import MusicBrainzRecheckDialog
     from beatneat.ui.operation_run_job import OperationRunJob
+    from beatneat.ui.playlists_page import PlaylistsPage
     from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
     from beatneat.ui.plex_sync_form import PlexSyncForm
     from beatneat.ui.tool_form_page import ToolFormPage
@@ -90,7 +92,7 @@ class ToolsWiring(WindowController):
         self._closed = False
         self._plex_sync_form: PlexSyncForm | None = None
         self._playlists_dialog: PlexPlaylistsDialog | None = None
-        self._playlists_page: ToolFormPage | None = None
+        self._playlists_page: PlaylistsPage | None = None
         self._duplicate_menu_runner = TaskRunner(self)
         self._duplicate_menu_runner.succeeded.connect(self._on_duplicate_menu_read)
         self._duplicate_counts: tuple[int, int] | None = None
@@ -301,7 +303,14 @@ class ToolsWiring(WindowController):
             window.tools_workspace.refresh_states()
 
     def open_folder_art(self) -> None:
-        tools_open_tags.open_folder_art(self)
+        window = self._window
+        if window.library_actions_controller.first_selected_inventory_record() is not None:
+            tools_open_tags.open_folder_art(self)
+            return
+        folder = window._user_settings.default_library_location
+        self.open_folder_art_for(
+            Path(folder) if folder else None, recursive=folder_recursive(window._user_settings)
+        )
 
     def open_folder_art_for(
         self, folder: Path | None, *, origin: str = "Library", recursive: bool = False
@@ -411,8 +420,8 @@ class ToolsWiring(WindowController):
             self._checkup_job.shutdown()
         if self._loudness_dialog is not None:
             self._loudness_dialog.shutdown()
-        if self._playlists_dialog is not None:
-            self._playlists_dialog.shutdown()
+        if self._playlists_page is not None:
+            self._playlists_page.shutdown()  # with the recipe builder inside it
         if self._musicbrainz_recheck_dialog is not None:
             self._musicbrainz_recheck_dialog.shutdown()
         if self._musicbrainz_recheck_job is not None:
@@ -476,8 +485,10 @@ class ToolsWiring(WindowController):
             )
         elif key == "plex_sync":
             tools_open_plex.open_plex_sync_scope(self, paths=paths)
-        elif key == "plex_playlists":
+        elif key in {"playlists", "plex_playlists"}:
             self.open_plex_playlists(paths=paths)
+        elif key == "sound_workshop":
+            tools_open_audio.open_sound_workshop(self, origin, named=paths)
         elif key == "plex_sidecars" and len(paths) == 1:
             self.open_plex_sidecars_for_track(paths[0], origin=origin)
         elif key == "research":
@@ -492,6 +503,8 @@ class ToolsWiring(WindowController):
             window.tools_workspace.show_genres(origin=back).open_selection(paths)
         elif key == "musicbrainz_recheck":
             tools_open_tags.open_musicbrainz_recheck(self, named=paths)
+        elif key == "changed_files":
+            window.open_changed_files(named=paths)
         elif key == "look_alikes":
             window.look_alikes_controller.open_tool(named=paths)
         elif key == "integrity":
@@ -621,6 +634,7 @@ class ToolsWiring(WindowController):
                 register_job=self._window.register_tool_job,
                 make_folder_art=lambda: FolderArtworkTool(
                     self._window.reviewer_decisions_controller.cover_only_write_blocker,
+                    recursive=lambda: folder_recursive(self._window._user_settings),
                     ensure_removal_location=self._window.backup_controls.ensure_removal_location,
                 ),
                 # 0.8.58: the check-up's refit finding opens the refit preview.
@@ -657,9 +671,157 @@ class ToolsWiring(WindowController):
             self._window.library_actions_controller.inventory_selection_count()
         )
         self._window.tools_workspace = workspace
+        workspace.place_changed.connect(self._connect_tool_controls)
+        self._window.navigation.currentRowChanged.connect(self._tool_return)
         if self._duplicate_counts is not None:
             workspace.show_duplicate_checkup_counts(*self._duplicate_counts)
         return workspace
+
+    def _tool_return(self, row: int) -> None:
+        if row != Workspace.TOOLS:
+            return
+        self._connect_tool_controls()
+        workspace = self._window.tools_workspace
+        shown = workspace.pages.currentWidget()
+        if shown is self._plex_sync_form and self._plex_sync_form is not None:
+            self._plex_sync_form.rebuild_if_needed()
+        if workspace.run_page_built and shown is workspace.run_page:
+            page = workspace.run_page
+            if page.property("recheckAdapter") and not page.busy and page.adapter:
+                key = page.property("recheckAdapter")
+                page.setProperty("recheckAdapter", None)
+                if (
+                    key == page.adapter.key
+                    and page._list_outdated
+                    and not page.another_scope()
+                    and not page.waiting
+                    and not page.audit_run.paused
+                    and not page._apply_paused()
+                    and not getattr(page.adapter, "audit_uses_writer", False)
+                ):
+                    page.audit(refresh=False)
+
+    def tool_defaults_changed(self, settings: UserSettings, changed: list[str]) -> None:
+        from beatneat.ui.research_page import ResearchPage
+        from beatneat.ui.tool_preferences import adapter_fields
+
+        workspace = self._window.tools_workspace
+        current = workspace.pages.currentWidget()
+        if isinstance(current, ResearchPage) and "tool_deep_after" in changed:
+            current.refresh_default()
+        if self._plex_sync_form is not None and any(
+            key.startswith("plex_") or key == "tool_sync_compare" for key in changed
+        ):
+            form = self._plex_sync_form
+            form.settings_changed(
+                settings.tool_sync_compare
+                if "tool_sync_compare" in changed
+                else form.compare_preset.currentData()
+            )
+        workshop = workspace._sound_workshop
+        if workshop is not None:
+            workshop.defaults_changed(settings, changed)
+        if workspace.run_page_built:
+            page = workspace.run_page
+            adapter = page.adapter
+            if adapter and set(changed).intersection(adapter_fields(adapter)):
+                page._leave_plan()
+                page._preview = None
+                page._preview_service = None
+                if page.busy and page._runner.phase == "audit":
+                    page._rules_changed_during_check = True
+                if page._audit_summary is not None:
+                    page._list_outdated = True
+                    # Only repeat local, read-only checks. A provider request or a
+                    # paused job must wait for the person's next explicit action.
+                    if (
+                        current is page
+                        and adapter.key
+                        in {
+                            "backup_compare",
+                            "repair_files",
+                            "credits",
+                            "comment_frames",
+                            "content_mismatch",
+                            "folder_art",
+                        }
+                        and not page.busy
+                    ):
+                        page.setProperty("recheckAdapter", adapter.key)
+                if (
+                    not page.busy
+                    and adapter.key == "repair_files"
+                    and not getattr(adapter, "targeted", False)
+                ):
+                    for key in changed:
+                        if key.startswith("tool_check_"):
+                            box = page.option_checkbox(key.removeprefix("tool_check_"))
+                            if box is not None:
+                                box.setChecked(getattr(settings, key))
+                page._update()
+        self._connect_tool_controls()
+
+    def _connect_tool_controls(self) -> None:
+        from beatneat.ui.tool_header import ToolHeader
+        from beatneat.ui.tool_preferences import FIELDS, TRIM, adapter_fields, page_key
+
+        workspace = self._window.tools_workspace
+        current = workspace.pages.currentWidget()
+        if current is None:
+            return
+        open_field = self._window.navigation_controller.setup_open_settings
+        if not workspace.run_page_built or current is not workspace.run_page:
+            header = getattr(current, "header", None)
+            if isinstance(header, ToolHeader):
+                # The page is already known. Looking up its class via page_key
+                # would load every other tool before the first playlist paint.
+                if self._playlists_page is not None and current is self._playlists_page:
+                    fields = FIELDS["playlists"]
+                else:
+                    from beatneat.ui.sound_trim import SoundTrim
+
+                    fields = (
+                        TRIM
+                        if isinstance(current, SoundTrim)
+                        else FIELDS.get(page_key(current), ())
+                    )
+                if fields:
+                    header.set_settings(
+                        fields,
+                        self._window._user_settings,
+                        open_field,
+                        current=lambda key: _page_choice(current, key),
+                    )
+            return
+        page = workspace.run_page
+        if page.adapter is None:
+            return
+        if page._view is not None:
+            fields = adapter_fields(page.adapter)
+            header = page._view.shell.header
+
+            def choice(key: str) -> object:
+                if key.startswith("tool_check_"):
+                    return page.option(key.removeprefix("tool_check_"))
+                if key == "tool_folder_depth" and "recursive" in page._filter_widgets:
+                    return "below" if page.filter_value("recursive") else "here"
+                return None
+
+            header.set_settings(fields, self._window._user_settings, open_field, current=choice)
+        from PySide6.QtWidgets import QLineEdit
+
+        from beatneat.ui.local_lookups import suggest
+
+        for spec in getattr(page.adapter, "filters", ()):
+            edit = page._filter_widgets.get(spec.key)
+            if isinstance(edit, QLineEdit):
+                if spec.browse == "folder":
+                    suggest(edit, "folder")
+                elif (page.adapter.key, spec.key) in {
+                    ("artist_names", "query"),
+                    ("missing_albums", "artist"),
+                }:
+                    suggest(edit, "artist")
 
     def _tools_widgets_built(self, root: object) -> None:
         if isinstance(root, QWidget):
@@ -673,7 +835,14 @@ class ToolsWiring(WindowController):
         """Open one tool as Tools opens it (0.8.10: Library > More's entries): its
         five-step page in Tools, or today's window or action (``_open_tool_window``)."""
 
+        from beatneat.ui.selection_tools import FILE_AUDITS
+
         window = self._window
+        if key in FILE_AUDITS and (
+            paths := window.library_actions_controller.selected_inventory_paths()
+        ):
+            self.open_for_files(key, paths)
+            return
         # 0.9.8: opened from another workspace (Library > More), Back returns there (it went to
         # the Tools list).
         current = window.navigation.currentRow()
@@ -689,22 +858,12 @@ class ToolsWiring(WindowController):
         )
 
     def _selection_filters(self, key: str) -> dict[str, str]:
-        """0.8.36 (6A): what Library's selection puts in a tool's filters, as the retired
-        windows opened: Artist names finds the selected track's artist, Release IDs audits its
-        folder, Duplicate albums (0.8.37) audits its artist (Credits opened unfiltered and still
-        does)."""
-
-        if key not in {"artist_names", "release_ids", "album_duplicates"}:
+        """An artist is a search hint only. File audits never inherit a folder."""
+        if key not in {"artist_names", "album_duplicates"}:
             return {}
-        record = self._window.library_actions_controller.first_selected_inventory_record()
-        if record is None:
-            return {}
-        if key in {"artist_names", "album_duplicates"}:
-            # 0.8.37: Duplicate albums audits the selected track's artist, as its window opened.
-            artist = (record.album_artist or record.artist or "").split(";")[0].strip()
-            filter_key = "query" if key == "artist_names" else "artists"
-            return {filter_key: artist} if artist else {}
-        return {"folder": str(Path(record.path).parent)}
+        artist = self.selected_artist()
+        filter_key = "query" if key == "artist_names" else "artists"
+        return {filter_key: artist} if artist else {}
 
     def selected_artist(self) -> str:
         """0.8.61: the first selected Library track's album artist, else its artist (the first
@@ -941,3 +1100,22 @@ class ToolsWiring(WindowController):
 
         if self._window.lazy_pages.is_built(Workspace.TOOLS):
             self._window.tools_workspace.undone_elsewhere(operations)
+
+
+def _page_choice(page: QWidget, field: str) -> object:
+    if field == "tool_deep_after":
+        from beatneat.ui.research_page import ResearchPage
+
+        if isinstance(page, ResearchPage):
+            return page.deep_box.isChecked()
+    elif field == "tool_sync_compare":
+        from beatneat.ui.plex_sync_form import PlexSyncForm
+
+        if isinstance(page, PlexSyncForm):
+            return page.compare_preset.currentData()
+    elif field.startswith("audio_leveling_"):
+        from beatneat.ui.leveling_workbench import LevelingWorkbench
+
+        if isinstance(page, LevelingWorkbench):
+            return page.choices.options().get(field.removeprefix("audio_leveling_"))
+    return None

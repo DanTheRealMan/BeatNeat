@@ -105,10 +105,20 @@ def test_an_undo_says_which_items_can_be_tried_again(
         ["185471"], confirmation_id=plan["confirmation_id"]
     )
     batch = repaired["undo"]["batch_id"]
-    plex.refuse_edits = True
-    [item] = service.undo_plex_artist_repair(batch)["items"]
-    assert (item["outcome"], item["can_retry"]) == ("failed", True)
-    plex.refuse_edits = False
+    # A failed preflight read has not spent the single-use field receipt.
+    # A refused PUT is different: even if the old value still appears, no
+    # second request may be sent under that receipt.
+    with monkeypatch.context() as unavailable:
+        original = plex.__class__.__call__
+
+        def no_locks(self: Any, method: str, url: str, *args: Any) -> bytes:
+            if method == "GET" and "/library/metadata/185471?skipRefresh=1" in url:
+                raise PlexIntegrationError("No lock details.")
+            return original(self, method, url, *args)
+
+        unavailable.setattr(type(plex), "__call__", no_locks)
+        [item] = service.undo_plex_artist_repair(batch)["items"]
+        assert (item["outcome"], item["can_retry"]) == ("failed", True)
 
     settings, client, mapper = service._configured_plex()
     with monkeypatch.context() as offline:
@@ -122,6 +132,23 @@ def test_an_undo_says_which_items_can_be_tried_again(
         assert (item["outcome"], item["can_retry"]) == ("failed", True)
     [item] = service.undo_plex_artist_repair(batch)["items"]
     assert item["outcome"] == "undone" and "can_retry" not in item
+
+
+def test_an_attempted_artist_undo_is_never_sent_twice(tmp_path: Path) -> None:
+    service, plex, _music = v0762._library(tmp_path)
+    plan = service.preview_plex_artist_repair(["185471"])
+    repaired = service.execute_plex_artist_repair(
+        ["185471"], confirmation_id=plan["confirmation_id"]
+    )
+    batch = repaired["undo"]["batch_id"]
+    plex.refuse_edits = True
+    [item] = service.undo_plex_artist_repair(batch)["items"]
+    assert item["outcome"] == "failed" and not item.get("can_retry")
+    count = len(plex.writes())
+    plex.refuse_edits = False
+    [again] = service.undo_plex_artist_repair(batch)["items"]
+    assert again["outcome"] == "failed" and not again.get("can_retry")
+    assert len(plex.writes()) == count
 
 
 def test_filing_split_compilations_drops_the_kept_album_list(

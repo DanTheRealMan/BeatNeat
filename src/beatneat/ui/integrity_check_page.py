@@ -72,6 +72,7 @@ from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.table_paint import TextTableModel
 from beatneat.ui.table_widgets import fit_table_contents, remember_table_layout
 from beatneat.ui.tool_chips import CountChip, CountChips, FilterRow
+from beatneat.ui.tool_damage import repair_note
 from beatneat.ui.tool_inspector import InspectorAction, WhyInspector
 from beatneat.ui.tool_left_open import LeftOpen, files_left_out
 from beatneat.ui.tool_model import ToolFilter, Why
@@ -894,7 +895,19 @@ class IntegrityCheckPage(ToolShell):
 
     def _row_actions(self, row: CheckRow) -> tuple[InspectorAction, ...]:
         actions: list[InspectorAction] = []
-        if row.kind == "repairable":
+        if not row.path:
+            return ()
+        if row.kind == "damaged" and not row.reason:
+            wiring = getattr(self.window(), "tools_wiring", None)
+            if wiring is not None:
+                actions.append(
+                    InspectorAction(
+                        words.TOOLS_CATALOG_DECODE_VERIFY_NAME(),
+                        lambda: wiring.open_for_files("decode_verify", (Path(row.path),)),
+                        words.CHECK_DECODE(),
+                    )
+                )
+        elif row.kind == "repairable" and not row.reason:
             actions.append(
                 InspectorAction(
                     words.INTEGRITY_CHECK_OPEN_REPAIR(),
@@ -1228,15 +1241,9 @@ def _why(row: CheckRow) -> Why:
             text += "\n\n" + words.INTEGRITY_CHECK_EARLIER_FOUND(findings=findings)
     note = ""
     if row.repairs:
-        advice = {
-            "flac_rebuild": audio_words.SOUND_REPAIR_FLAC,
-            "duration_header": audio_words.SOUND_REPAIR_LENGTH,
-            "mp4_container": audio_words.SOUND_REPAIR_MP4,
-            "final_frames": audio_words.SOUND_REPAIR_END,
-        }
-        note = " ".join(advice.get(kind, audio_words.SOUND_CHECK_FAILED)() for kind in row.repairs)
+        note = repair_note(row.repairs)
     elif row.kind == "damaged":
-        note = words.LIBRARY_DAMAGE_GUIDANCE()
+        note = words.CHECK_DECODE()
     elif row.kind == "repairable":
         note = words.INTEGRITY_CHECK_REPAIR_NOTE()
     return Why(

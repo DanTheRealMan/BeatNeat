@@ -100,7 +100,9 @@ class Service:
         self.clock = Clock()
         self.deezer = Deezer(answer)
         self.cache = cache or FakeCache()
-        self.presence = ProviderPresence("Deezer", cache=self.cache, refuses=deezer_refuses)
+        self.presence = ProviderPresence(
+            "Deezer", cache=self.cache, refuses=deezer_refuses, other_service_reached=lambda: True
+        )
         self.client = JsonHttpClient(
             transport=self.deezer,
             rate_limiter=RateLimiter(requests_per_second=100_000),

@@ -13,7 +13,7 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Final
 
 import shiboken6
@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -38,7 +39,7 @@ from beatneat.providers.lastfm_top_tags import (
     LASTFM_ARTWORK_WARNING,
     LASTFM_PERSONAL_USE,
 )
-from beatneat.ui import messages_full_auto, messages_review
+from beatneat.ui import messages_full_auto, messages_pages, messages_review, messages_settings
 from beatneat.ui import review_messages as msg
 from beatneat.ui.appearance import style_sheet_notifier
 from beatneat.ui.deferred_layout import deferred_layout_timer
@@ -88,8 +89,10 @@ from beatneat.ui.documentation_rendering import (
 from beatneat.ui.documentation_your_data import YOUR_DATA_SECTION
 from beatneat.ui.focus_order import first_focus_widget, place_in_tab_order
 from beatneat.ui.help_cards import default_settings
+from beatneat.ui.messages_tools_plex import PLEX_PLAYLISTS_LONG_HELP
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.related_settings_widgets import RelatedSettings
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.settings_layout import LEGACY_FIELDS
 
 __all__ = [
@@ -119,10 +122,56 @@ def _fields(*fields: str) -> tuple[SettingsLink, ...]:
     return tuple(SETTINGS_BY_FIELD[field].link for field in fields)
 
 
+_TITLES = {
+    "business-logic": messages_pages.HEADING_BUSINESS_LOGIC,
+    "settings-details": messages_pages.HEADING_SETTINGS_DETAILS,
+    "your-data": messages_pages.HEADING_YOUR_DATA,
+    "ai-and-cli-examples": messages_pages.HEADING_AI_AND_CLI_EXAMPLES,
+    "glossary": messages_pages.HEADING_GLOSSARY,
+    "overview": messages_pages.HEADING_OVERVIEW,
+    "library": messages_pages.HEADING_LIBRARY,
+    "fingerprinting": messages_pages.HEADING_FINGERPRINTING,
+    "audio-integrity": messages_pages.HEADING_AUDIO_INTEGRITY,
+    "damaged-sources": messages_pages.HEADING_DAMAGED_SOURCES,
+    "lossless-conversion": messages_pages.HEADING_LOSSLESS_CONVERSION,
+    "providers": messages_pages.HEADING_PROVIDERS,
+    "review": messages_pages.HEADING_REVIEW,
+    "reviewer-decisions": messages_pages.HEADING_REVIEWER_DECISIONS,
+    "plex": messages_pages.HEADING_PLEX,
+    "media-servers": messages_pages.HEADING_MEDIA_SERVERS,
+    "deep-research": messages_pages.HEADING_DEEP_RESEARCH,
+    "apply": messages_pages.HEADING_APPLY,
+    "albums": messages_pages.HEADING_ALBUMS,
+    "cover-only": messages_pages.HEADING_COVER_ONLY,
+    "cover-facts": messages_pages.HEADING_COVER_FACTS,
+    "trim-songs": messages_pages.HEADING_TRIM_SONGS,
+    "musicbrainz-recheck": messages_pages.HEADING_MUSICBRAINZ_RECHECK,
+    "duplicates": messages_pages.HEADING_DUPLICATES,
+    "activity": messages_pages.HEADING_ACTIVITY,
+    "tools": messages_pages.HEADING_TOOLS,
+    "tool-artist-names": messages_pages.HEADING_TOOL_ARTIST_NAMES,
+    "tool-release-ids": messages_pages.HEADING_TOOL_RELEASE_IDS,
+    "tool-credits": messages_pages.HEADING_TOOL_CREDITS,
+    "tool-genres": messages_pages.HEADING_TOOL_GENRES,
+    "tool-backup-compare": messages_pages.HEADING_TOOL_BACKUP_COMPARE,
+    "tool-missing-albums": messages_pages.HEADING_TOOL_MISSING_ALBUMS,
+    "tool-rolled-back-approvals": messages_pages.HEADING_TOOL_ROLLED_BACK_APPROVALS,
+    "tool-comment-frames": messages_pages.HEADING_TOOL_COMMENT_FRAMES,
+    "history": messages_pages.HEADING_HISTORY,
+    "analytics": messages_pages.HEADING_ANALYTICS,
+    "review-in-a-browser": messages_pages.HEADING_REVIEW_IN_A_BROWSER,
+    "assistant": messages_pages.HEADING_ASSISTANT,
+    "plugins": messages_pages.HEADING_PLUGINS,
+    "plugin-authoring": messages_pages.HEADING_PLUGIN_AUTHORING,
+    "settings": messages_pages.HEADING_SETTINGS,
+    "settings-profiles": messages_pages.HEADING_SETTINGS_PROFILES,
+    "maintenance": messages_pages.HEADING_MAINTENANCE,
+}
+
 DOCUMENTATION_SECTIONS = (
     DocumentationSection(
         "overview",
-        "Overview",
+        messages_pages.HEADING_OVERVIEW.text,
         "documentation",
         (
             "BeatNeat inventories, identifies, reviews, and safely updates MP3, M4A, "
@@ -216,7 +265,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "library",
-        "Library",
+        messages_pages.HEADING_LIBRARY.text,
         "library",
         (
             "Choose local folders, mapped drives, UNC/SMB shares, or bounded individual "
@@ -501,6 +550,7 @@ DOCUMENTATION_SECTIONS = (
             "full_auto_processing_enabled",
             "confirm_full_auto_processing",
             "full_auto_moderate_evidence",
+            "full_auto_reviewed_metadata",
             "album_change_track_numbers",
             "matroska_ffmpeg_names",
             "matroska_rename_to_mka",
@@ -508,7 +558,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "fingerprinting",
-        "Fingerprinting",
+        messages_pages.HEADING_FINGERPRINTING.text,
         "library",
         "Generate a local Chromaprint fingerprint with fpcalc; no audio is uploaded by this step.",
         (
@@ -536,7 +586,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "audio-integrity",
-        "Audio integrity check",
+        messages_pages.HEADING_AUDIO_INTEGRITY.text,
         "library",
         (
             "Check that songs are whole and readable. The check reads parts of each file and "
@@ -611,6 +661,7 @@ DOCUMENTATION_SECTIONS = (
                 "doesn't match its own checksum. Listen to it first."
             ),
             DocHeading("Files that changed by themselves", "integrity"),
+            DocText(msg.LIBRARY_CHANGED_HELP()),
             DocText(
                 "In Tools, open Audio files and choose <b>Files that changed by themselves</b>. "
                 "Choose the entire Library or a saved folder, then <b>Check</b>. One check reads "
@@ -741,7 +792,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "damaged-sources",
-        "Damaged sources (manual review)",
+        messages_pages.HEADING_DAMAGED_SOURCES.text,
         "review",
         (
             "A file whose integrity check found damage a tag write cannot fix is retained for "
@@ -830,7 +881,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "lossless-conversion",
-        "WAV and SHN to FLAC (lossless conversion)",
+        messages_pages.HEADING_LOSSLESS_CONVERSION.text,
         "library",
         (
             "With lossless conversion on (the default), Library > More > Convert WAV and SHN to "
@@ -919,7 +970,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "providers",
-        "Identification providers and cache",
+        messages_pages.HEADING_PROVIDERS.text,
         "research",
         (
             "Use AcoustID and MusicBrainz evidence only when online lookup is enabled and the "
@@ -990,7 +1041,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "review",
-        "Review proposals and evidence",
+        messages_pages.HEADING_REVIEW.text,
         "review",
         (
             "Compare each current field with its sourced proposal, confidence, provider, "
@@ -1024,8 +1075,9 @@ DOCUMENTATION_SECTIONS = (
                 "confidence</b>, <b>Held by you</b>), What "
                 "changes and Evidence, each with its live count. Filters combine: any entry "
                 "within a group, every group across them. Chips above the list mirror them; "
-                "<b>✕</b> removes one. <b>Other lists</b> opens Damaged files, Your decisions "
-                "and the Intake inbox.",
+                "<b>✕</b> removes one. Filters with nothing in the list are left out; tick "
+                "<b>Show all filters</b> to see them too. "
+                "<b>Other lists</b> opens Damaged files, Your decisions and the Intake inbox.",
                 "<b>Search.</b> The search box (<code>/</code>) searches the file name and path, "
                 "metadata, provider, state, integrity and the proposal explanations.",
                 "<b>The proposal list.</b> Title, Artist, Album, Changes, Confidence (the bar "
@@ -1309,7 +1361,7 @@ DOCUMENTATION_SECTIONS = (
     # 0.7.71 (part C): reviewer decisions in the desktop.
     DocumentationSection(
         "reviewer-decisions",
-        "Reviewer decisions",
+        messages_pages.HEADING_REVIEWER_DECISIONS.text,
         "review",
         (
             "Record what you decided about a track so that it holds: it follows the track through "
@@ -1391,7 +1443,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "plex",
-        "Plex synchronization",
+        messages_pages.HEADING_PLEX.text,
         "settings",
         (
             "Compare current media metadata with Plex and selectively synchronize exact tracks "
@@ -1482,6 +1534,7 @@ DOCUMENTATION_SECTIONS = (
                 "Activity strip streams the current stage, completed/total work, and a stage-"
                 "specific ETA while up to eight path-stable updates run beside one monitored scan "
                 "per shallow root.",
+                f"{messages_pages.CONTENT_PREPARE()} · {messages_pages.CONTENT_PREPARE_NOTE()}",
                 "Automatic mode is opt-in. After a verified metadata or artwork Apply, it runs the "
                 "same exact preview and selective synchronization.",
                 "Multi-file results are coalesced into one job so path changes cause one root scan "
@@ -1781,8 +1834,8 @@ DOCUMENTATION_SECTIONS = (
             DocText(
                 "Choose <b>Show only skipped lines</b> to check every omission. When some "
                 "songs are missing, tick the box to create the playlist with the songs found, "
-                "then confirm <b>Create playlist</b>. The limit is 10,000 different "
-                "songs. The file, songs and other playlists stay unchanged. In <b>Change "
+                "then confirm <b>Create playlist</b>. The file, songs and other playlists "
+                "stay unchanged. In <b>Change "
                 "history</b>, Undo can remove even a partly created playlist if its details "
                 "and songs still match what BeatNeat verified."
             ),
@@ -1794,6 +1847,7 @@ DOCUMENTATION_SECTIONS = (
                 "this change</b> and confirm. You cannot undo it here afterwards. This "
                 "choice also applies to unfinished changes made with a recipe."
             ),
+            DocText(PLEX_PLAYLISTS_LONG_HELP()),
             # 0.7.45: a moved file's playlist entries follow it to its successor.
             DocHeading("Playlist entries follow moved files", "sync", "playlist-carry"),
             DocText(
@@ -2225,7 +2279,7 @@ DOCUMENTATION_SECTIONS = (
     # Navidrome and Lidarr.
     DocumentationSection(
         "media-servers",
-        "Other media servers",
+        messages_pages.HEADING_MEDIA_SERVERS.text,
         "settings",
         (
             "BeatNeat keeps JRiver Media Center and Kodi up to date when it renames, moves "
@@ -2484,7 +2538,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "deep-research",
-        "Deep Research",
+        messages_pages.HEADING_DEEP_RESEARCH.text,
         "research",
         (
             "Resolve multiple fingerprinted tracks from filename and current-tag clues when "
@@ -2525,11 +2579,8 @@ DOCUMENTATION_SECTIONS = (
                 "and nothing is written.",
                 "A 180-second total budget and 45-second provider-progress watchdog turn a stalled "
                 "track into a retryable failure while retaining evidence.",
-                "One Process To Approval batch may run beside one disjoint Full Auto Process batch."
-                " Exact path snapshots are compared before launch, overlap is refused, and Cancel "
-                "stops both at safe track boundaries while completed work remains saved.",
-                "Up to eight additional disjoint Process To Approval selections wait in order; the "
-                "compact Active and Queued indicator remains visible until the queue drains.",
+                messages_pages.GUIDE_TOGETHER.text,
+                messages_pages.GUIDE_QUEUE.text,
                 "Fingerprint and identification stages process up to three tracks concurrently; "
                 "Deep Research and artwork stages process up to six. All lanes share the same "
                 "provider limits and contiguous restart checkpoints.",
@@ -2834,7 +2885,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "apply",
-        "Apply, artwork, backups, and Undo",
+        messages_pages.HEADING_APPLY.text,
         "review",
         (
             "Apply uses an exact preview, verifies a backup and records the write in Activity. "
@@ -2957,13 +3008,13 @@ DOCUMENTATION_SECTIONS = (
             bullets(
                 "Undo checks the transaction record and exact file identity. When all the backups "
                 "are kept, Bulk Undo restores them in reverse order, even after a restart.",
-                "<b>Backup strategy</b> decides whether Undo remains possible. <i>Full file "
+                "<b>Backup strategy</b> decides what BeatNeat keeps for Undo. <i>Full file "
                 "backup</i> (the default) keeps each verified original until manual cleanup. "
                 "<i>Database history only</i> still creates and verifies a temporary backup for "
                 "crash safety. It usually releases the copy after the write and library update. "
-                "An Apply in Review keeps the old tags first, so Undo still works. Some tools "
-                "have no Undo then. A truncated final frame repair keeps the few "
-                "bytes it removed for Undo with either setting.",
+                "BeatNeat saves the old tags and covers first and checks that they can restore "
+                "the exact file. If it cannot prove that, it keeps the whole original. "
+                "Changes to the sound always keep the whole original for Undo.",
             ),
             DocCallout(
                 "warning",
@@ -3046,7 +3097,7 @@ DOCUMENTATION_SECTIONS = (
     # The Albums view: Library's Tracks | Albums switch.
     DocumentationSection(
         "albums",
-        "Albums",
+        messages_pages.HEADING_ALBUMS.text,
         "artwork",
         (
             "Find the albums whose covers need attention, and fix them through Write a cover or "
@@ -3140,7 +3191,7 @@ DOCUMENTATION_SECTIONS = (
     # 0.7.71 (part C): artwork.cover_only in the desktop.
     DocumentationSection(
         "cover-only",
-        "Write a cover",
+        messages_pages.HEADING_COVER_ONLY.text,
         "library",
         ("Compare and write front covers for selected tracks and albums."),
         (),
@@ -3191,7 +3242,7 @@ DOCUMENTATION_SECTIONS = (
     # Part AF: the cover facts behind the Albums view's Small cover and Mixed covers.
     DocumentationSection(
         "cover-facts",
-        "Read cover facts",
+        messages_pages.HEADING_COVER_FACTS.text,
         "library",
         (
             "Read what each track's embedded picture is (its size, type and a fingerprint of the "
@@ -3244,7 +3295,7 @@ DOCUMENTATION_SECTIONS = (
     # 0.9.1: silence, and other songs of a radio recording, at the edges of songs.
     DocumentationSection(
         "trim-songs",
-        "Trim song starts and ends",
+        messages_pages.HEADING_TRIM_SONGS.text,
         "library",
         (
             "Find long silence, and parts of the previous or next song on radio recordings, at the "
@@ -3317,7 +3368,7 @@ DOCUMENTATION_SECTIONS = (
     # 0.8.61: corrections made on MusicBrainz after a track was matched, into Review.
     DocumentationSection(
         "musicbrainz-recheck",
-        "Check matched tracks against MusicBrainz",
+        messages_pages.HEADING_MUSICBRAINZ_RECHECK.text,
         "library",
         (
             "Bring the corrections MusicBrainz's editors made after a track was matched to the "
@@ -3364,7 +3415,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "duplicates",
-        "Duplicates",
+        messages_pages.HEADING_DUPLICATES.text,
         "duplicates",
         (
             "Compare the copies of one recording, keep the best (or the one you "
@@ -3523,7 +3574,7 @@ DOCUMENTATION_SECTIONS = (
     # 0.8.9 (Activity and Tools): Activity replaced History and the transaction drawer.
     DocumentationSection(
         "activity",
-        "Activity",
+        messages_pages.HEADING_ACTIVITY.text,
         "history",
         "See and undo what happened: one row per thing you did, newest first, times local.",
         (),
@@ -3643,7 +3694,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "tools",
-        "Tools",
+        messages_pages.HEADING_TOOLS.text,
         "tuning",
         (
             "Maintenance tools for your files and Plex, in groups: each audits first "
@@ -3668,8 +3719,8 @@ DOCUMENTATION_SECTIONS = (
                 "The steps stand on the page from top to bottom. If an action has to wait, its "
                 "tooltip or the tool's message names the job. A shortcut gives the same reason.",
                 "Undo… restores files when their verified backups are kept. Activity has it too.",
-                "Format conversion and Trim song starts and ends have a page of their own. Both "
-                "show a plan first, ask once, and have an Undo.",
+                "The Sound workshop and Trim song starts and ends have a page of their own. Both "
+                "show first what they would do, ask once, and have an Undo.",
                 "Integrity check, Read cover facts, Full decode check, Missing albums, Research "
                 "and Check matched tracks against MusicBrainz have the new tool page without "
                 "Apply. Proposals from the last two wait in Review.",
@@ -3679,6 +3730,8 @@ DOCUMENTATION_SECTIONS = (
                 "actions, for example Artist names' earlier changes. A tool can also have filters "
                 "above the results and Load more for the next page.",
                 msg.LIBRARY_OPEN_TOOL_HELP(),
+                msg.LIBRARY_ARTIST_HINT(),
+                msg.LIBRARY_FOLDER_HINT(),
                 "A running audit shows its progress; it reads only, so it is safe to leave. A write"
                 " keeps the window open until it has finished, and its result appears in Activity "
                 "with Undo.",
@@ -3704,12 +3757,13 @@ DOCUMENTATION_SECTIONS = (
                     (
                         "<b>Audio files</b>",
                         "Duplicates, Fingerprint look-alikes, Integrity check, Files that changed "
-                        "by themselves, Full decode check, Audio leveling, Trim song starts and "
-                        "ends, BPM and key, Mood, Repair files, Format conversion, "
-                        "Files named as another format (AAC and other audio under "
-                        "an .mp3 name renamed to its own extension, and audio-only .webm and "
-                        ".mkv files renamed .mka for media servers while Matroska: rename "
-                        "audio-only WebM and MKV to .mka is on) and Compare with backup copies.",
+                        "by themselves, Full decode check, Sound workshop, BPM and key, Mood, "
+                        "Repair files, Audio leveling, Trim song starts and ends and Format "
+                        "conversion (three goals of the Sound workshop), Files named as another "
+                        "format (AAC and other audio under an .mp3 name renamed to its own "
+                        "extension, and audio-only .webm and .mkv files renamed .mka for media "
+                        "servers while Matroska: rename audio-only WebM and MKV to .mka is on) and "
+                        "Compare with backup copies.",
                     ),
                 ),
                 stretch=(2, 5),
@@ -3725,7 +3779,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "tool-artist-names",
-        "Artist names",
+        messages_pages.HEADING_TOOL_ARTIST_NAMES.text,
         "tuning",
         "One spelling per artist across your files and Plex.",
         (
@@ -3746,7 +3800,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "tool-release-ids",
-        "Release IDs",
+        messages_pages.HEADING_TOOL_RELEASE_IDS.text,
         "tuning",
         "MusicBrainz identifiers left from an older album, repaired.",
         (),
@@ -3771,7 +3825,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "tool-credits",
-        "Credits",
+        messages_pages.HEADING_TOOL_CREDITS.text,
         "tuning",
         "Credits an older write dropped or joined, written back exactly.",
         (),
@@ -3797,7 +3851,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "tool-genres",
-        "Genres",
+        messages_pages.HEADING_TOOL_GENRES.text,
         "tuning",
         "Junk, missing and misspelled genres, and the real genre restored.",
         (),
@@ -3863,13 +3917,14 @@ DOCUMENTATION_SECTIONS = (
     # 0.8.37 part QX: Compare with backup copies and the scheduled Library manifest check.
     DocumentationSection(
         "tool-backup-compare",
-        "Compare with backup copies",
+        messages_pages.HEADING_TOOL_BACKUP_COMPARE.text,
         "tuning",
         "Whether any music is missing from the Library, compared with its backup copies.",
         (),
         Workspace.TOOLS,
         "Open Tools",
         blocks=(
+            DocText(msg.LIBRARY_BACKUPS_HELP()),
             DocText(
                 "A backup copy of the Library (a mirror folder) holds each file at the same path "
                 "relative to its Library root. The check looks in the Library for every audio "
@@ -3921,7 +3976,7 @@ DOCUMENTATION_SECTIONS = (
     # 0.8.61: the albums MusicBrainz knows for an artist that the Library lacks.
     DocumentationSection(
         "tool-missing-albums",
-        "Missing albums",
+        messages_pages.HEADING_TOOL_MISSING_ALBUMS.text,
         "tuning",
         "The albums MusicBrainz knows for an artist that your library lacks.",
         (),
@@ -3937,6 +3992,7 @@ DOCUMENTATION_SECTIONS = (
             bullets(
                 "Open it from a track or an album in Library (right-click, Missing albums of "
                 "this artist…), or from Tools and type the artist.",
+                msg.LIBRARY_ARTIST_HINT(),
                 "Your library has a release group when your matched files belong to it. An "
                 "album whose files are not matched yet counts as one release group of the same "
                 "title (case, accents, punctuation, a leading The and a qualifier such as "
@@ -3967,7 +4023,7 @@ DOCUMENTATION_SECTIONS = (
     # 0.8.63: approvals a failed Apply marked as used although it put the files back.
     DocumentationSection(
         "tool-rolled-back-approvals",
-        "Give back lost approvals",
+        messages_pages.HEADING_TOOL_ROLLED_BACK_APPROVALS.text,
         "tuning",
         "Approvals a failed Apply used up although it put the files back.",
         (),
@@ -4003,7 +4059,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "tool-comment-frames",
-        "Copied comments",
+        messages_pages.HEADING_TOOL_COMMENT_FRAMES.text,
         "tuning",
         "Second comments an older write copied from the old-style (ID3v1) one, removed.",
         (
@@ -4019,7 +4075,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "history",
-        "All journal entries",
+        messages_pages.HEADING_HISTORY.text,
         "history",
         "Inspect immutable decisions, operational outcomes, and append-only transaction events.",
         (),
@@ -4100,7 +4156,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "analytics",
-        "Analytics",
+        messages_pages.HEADING_ANALYTICS.text,
         "analytics",
         (
             "See the library in charts: formats and quality, lengths, years and decades, genres, "
@@ -4244,7 +4300,7 @@ DOCUMENTATION_SECTIONS = (
     # 0.8.62 (T0913): Review in a browser on this computer.
     DocumentationSection(
         "review-in-a-browser",
-        "Review in a browser",
+        messages_pages.HEADING_REVIEW_IN_A_BROWSER.text,
         "review",
         (
             "Open Review in a web browser on this computer. You can allow decisions and "
@@ -4304,7 +4360,7 @@ DOCUMENTATION_SECTIONS = (
     # The Assistant side panel (ui/assistant_panel.py, ui/assistant_controller.py).
     DocumentationSection(
         "assistant",
-        "The Assistant",
+        messages_pages.HEADING_ASSISTANT.text,
         "automation",
         (
             "Ask about your library in plain words. The Assistant reads the Library and "
@@ -4385,7 +4441,7 @@ DOCUMENTATION_SECTIONS = (
     # 0.8.62: plugins that propose (application/plugin_service.py, Settings > Plugins).
     DocumentationSection(
         "plugins",
-        "Plugins",
+        messages_pages.HEADING_PLUGINS.text,
         "settings",
         (
             "Plugins are small reviewed programs that add evidence, checks and reports and "
@@ -4469,7 +4525,7 @@ DOCUMENTATION_SECTIONS = (
     # 0.8.62 (phase 5): writing a plugin (examples/plugins, beatneat plugin).
     DocumentationSection(
         "plugin-authoring",
-        "Writing a plugin",
+        messages_pages.HEADING_PLUGIN_AUTHORING.text,
         "settings",
         (
             "For plugin authors and the project's reviewer: the templates, the SDK, building a "
@@ -4519,7 +4575,7 @@ DOCUMENTATION_SECTIONS = (
     SETTINGS_DETAILS_SECTION,
     DocumentationSection(
         "settings",
-        "Settings and accessibility",
+        messages_pages.HEADING_SETTINGS.text,
         "settings",
         (
             "Configure library defaults, fpcalc, providers, naming, artwork, safety, themes, "
@@ -4538,6 +4594,8 @@ DOCUMENTATION_SECTIONS = (
             "settings included; settings found only through their details are listed after the "
             "others. Choose a result with the pointer or press Enter to open its group (and its "
             "Advanced) and focus the related control.",
+            messages_settings.LIST_HELP(),
+            messages_settings.HELP(),
             "The profile card names the starting profile (Recommended is today's defaults; "
             "Careful, Hands-off and Tags only change a few settings) and counts the settings "
             "changed from it. Each one is marked Changed from profile, with a Reset; choosing "
@@ -4599,12 +4657,13 @@ DOCUMENTATION_SECTIONS = (
             "table_row_height_mode",
             "reduced_motion",
             "diagnostics_enabled",
+            "diagnostics_file_kib",
             "responsiveness_monitor_enabled",
         ),
     ),
     DocumentationSection(
         "settings-profiles",
-        "Portable settings profiles",
+        messages_pages.HEADING_SETTINGS_PROFILES.text,
         "settings",
         (
             "Move validated behavioral preferences between installations without copying secrets "
@@ -4640,7 +4699,7 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "maintenance",
-        "Maintenance and support",
+        messages_pages.HEADING_MAINTENANCE.text,
         "settings",
         (
             "Keep the application, fpcalc, provider policy, backups, database, and diagnostics "
@@ -5225,10 +5284,38 @@ def section_title(section_id: str) -> str:
     paragraph: its group's heading); "" for none (0.8.61: Back and Forward's tooltips)."""
 
     section_id = _current_setting_anchor(section_id)
+    if section_id in _TITLES:
+        return _TITLES[section_id]()
     title = _PART_TITLES.get(section_id)
     if title is None:
         title = _PART_TITLES.get(_setting_group_anchor(section_id) or "", "")
     return title
+
+
+def _reader_sections() -> tuple[DocumentationSection, ...]:
+    """Resolve labels when the guide opens, after the reader's language has been chosen."""
+
+    notes = {
+        message.text: message()
+        for message in (messages_pages.GUIDE_TOGETHER, messages_pages.GUIDE_QUEUE)
+    }
+    sections = []
+    for section in DOCUMENTATION_SECTIONS:
+        blocks = section.blocks
+        if section.section_id == "deep-research":
+            blocks = tuple(
+                replace(
+                    block,
+                    items=tuple(
+                        replace(item, text=notes.get(item.text, item.text)) for item in block.items
+                    ),
+                )
+                if isinstance(block, DocList)
+                else block
+                for block in blocks
+            )
+        sections.append(replace(section, title=_TITLES[section.section_id](), blocks=blocks))
+    return tuple(sections)
 
 
 def _pieces(section: DocumentationSection) -> tuple[DocBlock, ...]:
@@ -5314,7 +5401,7 @@ class DocumentationWorkspace(QWidget):
         self.contents_search.setAccessibleName("Search the guide")
         self.contents_search.setPlaceholderText("Search the guide")
         self.contents_search.setToolTip("Filter the guide's contents by title or heading (Ctrl+F).")
-        self.contents_search.setClearButtonEnabled(True)
+        enable_search_clear(self.contents_search)
         self.contents_search.setMinimumHeight(28)
         self.contents_search.setMaximumWidth(260)
         title_row.addWidget(self.contents_search, 1)
@@ -5352,6 +5439,9 @@ class DocumentationWorkspace(QWidget):
         self._contents_empty.hide()
         contents_layout.addWidget(self._contents_empty)
         self.contents_search.textChanged.connect(self.contents.filter)
+        self._found_item: QTreeWidgetItem | None = None
+        self.contents_search.textChanged.connect(self._new_search)
+        self.contents_search.installEventFilter(self)
         self.contents.match_count_changed.connect(
             lambda count: self._contents_empty.setVisible(count == 0)
         )
@@ -5374,7 +5464,8 @@ class DocumentationWorkspace(QWidget):
         self._collapsibles: dict[str, CollapsibleWidget] = {}
         # 0.8.x: how far each section is built and whether the guide was opened; the timer
         # builds what scrolling brought near the view (on the next event-loop turn).
-        self._sections = [_SectionBuild(_pieces(section)) for section in DOCUMENTATION_SECTIONS]
+        self._reader_guide = _reader_sections()
+        self._sections = [_SectionBuild(_pieces(section)) for section in self._reader_guide]
         self._started = False
         self._show_timer = deferred_layout_timer(self, self._prepare_visible)
         self._filler = QTimer(self)
@@ -5477,6 +5568,9 @@ class DocumentationWorkspace(QWidget):
         self.contents.setVisible(shown)
         self.contents_search.setVisible(shown)
         self.contents_toggle.setText("Hide contents" if shown else "Show contents")
+
+    def _new_search(self) -> None:
+        self._found_item = None
 
     def _focus_contents_search(self) -> None:
         self.contents_toggle.setChecked(True)
@@ -5628,7 +5722,7 @@ class DocumentationWorkspace(QWidget):
         if not self._started or not self.isVisible() or self._column_held():
             return
         top = self.content_scroll.verticalScrollBar().value() + 12
-        for section, build in zip(DOCUMENTATION_SECTIONS, self._sections, strict=True):
+        for section, build in zip(self._reader_guide, self._sections, strict=True):
             frame = build.panel if build.panel is not None else build.placeholder
             if frame is None or not frame.y() <= top < frame.y() + frame.height():
                 continue
@@ -5745,6 +5839,33 @@ class DocumentationWorkspace(QWidget):
         super().hideEvent(event)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        from PySide6.QtGui import QKeyEvent
+
+        if (
+            watched is self.contents_search
+            and isinstance(event, QKeyEvent)
+            and event.type() == QEvent.Type.KeyPress
+            and self.contents_search.text().strip()
+        ):
+            if event.key() == Qt.Key.Key_Escape:
+                self.contents_search.clear()
+                return True
+            if event.key() in (Qt.Key.Key_Down, Qt.Key.Key_Up, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                found = self.contents.found()
+                if found:
+                    # The page that is open can match, too. Only this search's own step counts.
+                    index = found.index(self._found_item) if self._found_item in found else -1
+                    if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                        best = found[index] if index >= 0 else self.contents.best(found)
+                        self.contents.itemClicked.emit(best, 0)
+                    else:
+                        step = 1 if event.key() == Qt.Key.Key_Down else -1
+                        if index >= 0:
+                            self._found_item = found[(index + step) % len(found)]
+                        else:
+                            self._found_item = self.contents.best(found) if step == 1 else found[-1]
+                        self.contents.setCurrentItem(self._found_item)
+                return True
         if (
             watched is self.content_scroll
             and isinstance(event, QResizeEvent)
@@ -5844,7 +5965,7 @@ class DocumentationWorkspace(QWidget):
             target,
             _READING_PLANS.submit(
                 reflow_lines,
-                DOCUMENTATION_SECTIONS,
+                self._reader_guide,
                 tuple(b.pieces for b in self._sections),
                 *target.chars,
             ),
@@ -5936,7 +6057,7 @@ class DocumentationWorkspace(QWidget):
         if self._started:
             return
         self._started = True
-        self.contents.populate(DOCUMENTATION_SECTIONS)
+        self.contents.populate(self._reader_guide)
         self._place_placeholders()
 
     def _place_placeholders(self) -> None:
@@ -5946,7 +6067,7 @@ class DocumentationWorkspace(QWidget):
             build.blocks = [None] * len(build.pieces)
             build.block_focus = [False] * len(build.pieces)
             # 0.8.x (unreleased): its place in the column until its frame is built.
-            holder = self._new_placeholder(DOCUMENTATION_SECTIONS[index].title)
+            holder = self._new_placeholder(self._reader_guide[index].title)
             build.placeholder = holder
             self.content_layout.insertWidget(index, holder)
         self._update_placeholders()
@@ -6492,7 +6613,7 @@ class DocumentationWorkspace(QWidget):
             self._build_block(index, position)
 
     def _build_frame(self, index: int) -> None:
-        section = DOCUMENTATION_SECTIONS[index]
+        section = self._reader_guide[index]
         build = self._sections[index]
         panel, body, frame_focus = self._section_frame(section)
         holder = build.placeholder
@@ -6542,7 +6663,7 @@ class DocumentationWorkspace(QWidget):
                 holder.hide()
                 holder.deleteLater()
             else:
-                row = 1 + len(DOCUMENTATION_SECTIONS[index].details)
+                row = 1 + len(self._reader_guide[index].details)
                 row += sum(1 for built in build.blocks[:position] if built is not None)
             body.insertWidget(row, placed)
             build.blocks[position] = widget
@@ -6734,7 +6855,7 @@ class DocumentationWorkspace(QWidget):
         if known is not None and abs(known[0] - chars) <= 2:
             return known[1]
         if block is None:
-            lines = frame_lines(DOCUMENTATION_SECTIONS[index], chars)
+            lines = frame_lines(self._reader_guide[index], chars)
         else:
             lines = block_lines(block, chars)
         self._lines[piece] = (chars, lines)

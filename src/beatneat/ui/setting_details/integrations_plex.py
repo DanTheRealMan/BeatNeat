@@ -325,11 +325,8 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "plex_sync_mode": SettingDetails(
         decides=(
-            "Under Manual, Review writes and Full Auto send nothing to Plex until you run and "
-            "confirm a Plex sync; under Automatic, each write syncs without a dialog and Full Auto "
-            "runs its Plex stage. The writes that sync are Review's Apply and Bulk Apply, artwork "
-            "writes, cover retries and desktop filename renames. The desktop, CLI, HTTP API and "
-            "MCP read the same saved value."
+            "Choose when to compare changed songs with Plex and whether to ask before sending. "
+            "Prepare and show me keeps the list on Home even if you close BeatNeat."
         ),
         options=(
             choice(
@@ -339,6 +336,12 @@ DETAILS: dict[str, SettingDetails] = {
                 "Plex sync preview) or saved roots (Sync Plex Folder, `plex.folder_sync`), "
                 "review the comparison and confirm. Full Auto writes the files and leaves "
                 "Plex for a later sync.",
+            ),
+            choice(
+                "prepare",
+                "Prepare and show me",
+                "BeatNeat compares the songs it changed and waits for you to confirm "
+                "in Sync to Plex.",
             ),
             choice(
                 "automatic",
@@ -360,8 +363,8 @@ DETAILS: dict[str, SettingDetails] = {
             "Full Auto preview, so changing it invalidates a pending Full Auto confirmation "
             "ID; a Plex sync preview binds it too. Automatic syncs follow Reconciliation, "
             "When media is blank and the scan settings, and Check posters twice matters only "
-            "in Automatic. The artist-name unification and the duplicates removal synchronize "
-            "their own files in either mode."
+            "in Automatic. Prepare and show me also holds back updates after Artist names "
+            "and duplicate removal. Ratings and playlist transfers have their own choices."
         ),
         when_to_change=(
             "Choose Automatic for unattended Full Auto batches, so Plex shows each batch's tags, "
@@ -369,7 +372,7 @@ DETAILS: dict[str, SettingDetails] = {
             "Plex change first."
         ),
         safety=(
-            "Either way Plex is updated from the files and never the files from Plex, and an "
+            "Plex is updated from the files and never the files from Plex, and an "
             "automatic sync is best effort: a Plex failure is recorded separately and never "
             "rolls back the committed write."
         ),
@@ -522,8 +525,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         default="Off. Turn it on when you are ready to supervise the first scratch check.",
         when_to_change=(
-            "Enable this for a supervised first check on the connected Plex server. "
-            "Run Verify repeat restoration under Tools > Plex > Plex playlist repeats."
+            "Enable this for a script or an assistant that removes repeats with the "
+            "plex.playlists.repeats operations. The Playlists page in Tools doesn't need it."
         ),
         interactions=(
             "Desktop, CLI, HTTP and MCP all read this setting. Which occurrence to keep "

@@ -18,6 +18,7 @@ from beatneat.audio.decoded_audio import DecodedAudio, DecodeUnavailableError, d
 from beatneat.audio.lossless_codec import StreamingRunner
 from beatneat.audio.pcm_trim import PcmTrimError, read_source
 from beatneat.audio.quality_analysis import flac_md5, read_header
+from beatneat.media_reads import read_slot
 
 FLAC_DAMAGED: Final = "The FLAC's audio does not match its own checksum: the file is damaged."
 WAVPACK_DAMAGED: Final = "The WavPack's audio does not match its own checksum: the file is damaged."
@@ -113,6 +114,7 @@ class _FlacMd5:
         return self.stored is not None and self._md5.hexdigest() != self.stored
 
 
+@read_slot()
 def _read_wav(
     song: Path,
     channels: int,

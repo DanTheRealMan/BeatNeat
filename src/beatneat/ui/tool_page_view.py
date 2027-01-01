@@ -29,6 +29,8 @@ from beatneat.ui import review_messages as labels
 from beatneat.ui import tool_run_labels as display
 from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.messages_tools_audio import SOUND_OPTIONS
+from beatneat.ui.plex_details import ArtistChoice, cached_artists
+from beatneat.ui.selection_tools import EXCEPTIONS
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.tool_action_bar import ApplyKind, set_kind
 from beatneat.ui.tool_changes import ChangeCellDelegate
@@ -41,6 +43,7 @@ from beatneat.ui.tool_scope import CoverageLine, ScopeCards, ScopeChoice
 from beatneat.ui.tool_shell import ToolShell
 from beatneat.ui.tool_status_line import Tone
 from beatneat.ui.tool_steps import PAGE_APPLY, PAGE_CHECK, PAGE_DONE, PAGE_REVIEW, PAGE_SCOPE
+from beatneat.ui.tool_suggestions import Suggestions
 
 if TYPE_CHECKING:
     from beatneat.ui.tool_run import ToolRunPage
@@ -98,6 +101,15 @@ def page_message(message: Message) -> Message:
     return _PAGE_WORDS.get(message.context, message)
 
 
+def header_text(key: str, description: str) -> str:
+    """What the tool ``key`` does, and why it does not take the selected songs."""
+
+    if (explanation := EXCEPTIONS.get(key)) is None:
+        return description
+    end = "" if description.endswith((".", "!", "?", "…")) else "."
+    return f"{description}{end} {explanation()}"
+
+
 # Beside another kind, each of these means that Undo is only for some of the changes.
 _NOT_ALL: Final = frozenset({"no_undo", "some_undo"})
 # Not "the next preview plans it again": only where a sentence or a clause starts with the word.
@@ -135,6 +147,12 @@ class ToolPageView:
 
     def __init__(self, page: ToolRunPage) -> None:
         self.page = page
+        self._suggestions = TaskRunner(page, asked=False)
+        self._suggestions.succeeded.connect(self._suggested)
+        self.artist_picker: ArtistChoice | None = None
+        self.receipt_picker: Suggestions | None = None
+        self._drafts: dict[str, str] = {}
+        self._receipt_scope = ""
         self.shell = shell = ToolShell(writing=lambda: page.writing, running=lambda: page.busy)
         # Its own name: the tour points at these steps, not at another tool page's.
         shell.steps.setObjectName("toolRunPageSteps")
@@ -262,11 +280,15 @@ class ToolPageView:
         self._undo_read = None
         self.server = str(getattr(adapter, "server_name", "") or "")
         shell.help_topic = adapter.help_topic
-        shell.set_tool(
-            title,
-            description=display.adapter_text(
+        description = header_text(
+            adapter.key,
+            display.adapter_text(
                 adapter, str(getattr(adapter, "subtitle", "") or adapter.description)
             ),
+        )
+        shell.set_tool(
+            title,
+            description=description,
             touches=self.touches,
             server=self.server,
             # What a tool that only reads offers besides: an export, a choice it saves.
@@ -278,7 +300,27 @@ class ToolPageView:
         shell.outcome.show_outcome("")
         shell.outcome.set_log(False)
         shell.set_inspector(self.why)
+        self._suggestions.discard()
+        self.artist_picker = None
+        self.receipt_picker = None
+        self._drafts.clear()
+        self._receipt_scope = ""
         self._build_filters(getattr(adapter, "filters", ()))
+        field = self.scope_row.widgets.get("artists")
+        if adapter.key in {"plex_artists", "album_duplicates"} and isinstance(field, QLineEdit):
+            self.artist_picker = ArtistChoice(field)
+            field.setPlaceholderText(labels.PICK_ARTIST())
+            if adapter.key == "plex_artists":
+                field.setToolTip(labels.PICK_PART())
+            self.refresh_choices()
+        receipt = self.scope_row.widgets.get("scope_value")
+        if (
+            adapter.key == "media_servers"
+            and isinstance(receipt, QLineEdit)
+            and "scope" in self.cards
+        ):
+            self.receipt_picker = Suggestions(receipt)
+            self._choose_receipt()
         self.options_row.build(getattr(adapter, "options", ()), self.page._tool_text)
         shell.scope.setVisible(
             bool(self.cards)
@@ -291,6 +333,60 @@ class ToolPageView:
         shell.refresh_write_access()
         self.read_coverage()
         self.read_undo()
+
+    def _choose_receipt(self) -> None:
+        from beatneat.ui.media_servers_tool import MediaServersTool
+
+        picker = self.receipt_picker
+        if picker is None:
+            return
+        field = picker.edit
+        scope = self.cards["scope"].value()
+        if self._receipt_scope:
+            self._drafts[self._receipt_scope] = field.text()
+        self._receipt_scope = scope
+        picker.enabled = scope == "one"
+        picker.popup.hide()
+        picker.items = ()
+        self._suggestions.discard()
+        parent = field.parentWidget()
+        if parent is not None:
+            browse = parent.findChild(QPushButton, "toolRunBrowse_scope_value")
+            if browse is not None:
+                browse.setVisible(scope == "folder")
+            parent.setVisible(scope in {"one", "folder"})
+        field.setText(self._drafts.get(scope, ""))
+        field.setPlaceholderText(
+            labels.PICK_RECEIPT() if picker.enabled else labels.SERVERS_FOLDER()
+        )
+        if picker.enabled:
+            factory = self.page.service_factory
+            catalog = current_catalog()
+
+            def load(_progress: Progress) -> object:
+                with using_catalog(catalog):
+                    return MediaServersTool.receipt_choices(factory())
+
+            def start() -> None:
+                self._suggestions.start("receipts", load)
+
+            self._suggestions.replace_when_idle(start)
+
+    def refresh_choices(self) -> None:
+        if self.artist_picker is None:
+            return
+        factory = self.page.service_factory
+
+        def start() -> None:
+            self._suggestions.start("artists", lambda _: cached_artists(factory()))
+
+        self._suggestions.replace_when_idle(start)
+
+    def _suggested(self, phase: str, result: Any) -> None:
+        if phase == "artists" and self.artist_picker is not None:
+            self.artist_picker.library, self.artist_picker.items = result
+        if phase == "receipts" and self.receipt_picker and self.receipt_picker.enabled:
+            self.receipt_picker.items = result
 
     def _reveal_log(self, shown: bool) -> None:
         if shown:
@@ -385,6 +481,8 @@ class ToolPageView:
         return self.options_row.boxes
 
     def _scope_chosen(self, key: str) -> None:
+        if key == "scope" and self.receipt_picker:
+            self._choose_receipt()
         self.page._filter_changed(key)
         self.read_coverage()
 
@@ -433,6 +531,7 @@ class ToolPageView:
             self.coverage.show_text(text)
 
     def shutdown(self) -> None:
+        self._suggestions.close()
         self._coverage_runner.discard()
         self._undo_runner.discard()
 

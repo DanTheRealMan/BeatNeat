@@ -148,6 +148,8 @@ class SavedCover:
             provider_name=str(picture.get("provider_name") or ""),
             candidate_id=str(picture.get("image_id") or "0"),
             context_id=self.candidate_id,
+            release_id=self.candidate_id,
+            selection_reason="manual",
             expected_url=image_url,
             final_url=str(picture.get("final_url") or image_url),
             payload_sha256=self.sha256,

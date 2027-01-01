@@ -5,6 +5,7 @@
 | Capability | Current behavior |
 |---|---|
 | Settings | Persisted settings for scanning, fingerprinting, providers, naming, artwork, safety, themes and diagnostics (`settings.get`, `settings.update`); an unknown, retired or invalid setting answers HTTP 400 |
+| Write safety | Writes lists five fixed checks, links to the current settings and offers a safety-only profile preview (`settings.presets`). Full Auto can pause for space, open a cleanup preview or use a checked second folder. Optional desktop questions follow individual settings or one shared choice. Required confirmations remain in every workflow. Other recovery stops, Undo grouping and collision handling still depend on the workflow. |
 | Stored credentials | Settings has an inline, cancellable Test beside stored keys. HTTP, MCP and CLI run the same read-only operation with the saved settings. |
 | Curation rules | Every album-choice, credit, content and artwork rule is a selectable setting with an explanation, a real example and each choice's effect |
 | Informationals | Every setting has generated details (`ui/setting_details`), shown in Settings and in the business logic document |
@@ -15,7 +16,8 @@
 
 The desktop Settings rail has fourteen categories. It counts settings and draft changes in
 each category, and marks values that need correction. Disk and cache information sits under
-Library and scanning.
+Library and scanning. Pins reopen controls by name on this computer. The profile count opens a
+searchable list with saved, profile and pending values. Reset changes the draft for one setting.
 
 <details>
 <summary>Settings, rule conflicts and profiles</summary>

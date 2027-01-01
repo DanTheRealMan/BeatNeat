@@ -93,6 +93,18 @@ def test_lyrics_lookup_is_off_by_default(library: tuple[AutomationService, Path]
     assert source.read_bytes() == before
 
 
+def test_history_undo_only_needs_the_saved_tags(library, monkeypatch):
+    service, path = library
+    _enable(service, monkeypatch)
+    service.update_settings({"backup_strategy": "database_history"})
+    before = path.read_bytes()
+    preview = _preview(service, path)
+    result = _execute(service, path, preview["confirmation_id"])
+    assert not Path(result["backup_path"]).exists()
+    service.invoke("review.undo", {"operation_id": result["operation_id"]})
+    assert path.read_bytes() == before
+
+
 def test_review_and_apply_have_distinct_authority_and_undo_is_exact(
     library: tuple[AutomationService, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:

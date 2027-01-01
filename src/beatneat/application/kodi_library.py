@@ -1061,9 +1061,21 @@ class KodiLibrary:
         events = journal.events(entry.entry_id)
         preview = latest_preview(events)
         details = {} if preview is None else preview.details
-        sent = any(
-            event.event_type == "ENTRY_APPLIED" and event.details.get("n") == 0 for event in events
+        # The request has no remote idempotency key. After a lost reply, Continue
+        # can check the songs but must never send another library-wide Clean.
+        request = next(
+            (
+                event
+                for event in reversed(events)
+                if (event.event_type == "ENTRY_APPLIED" and event.details.get("n") == 0)
+                or (
+                    event.event_type == "ENTRY_BACKUP"
+                    and event.details.get("clean_request") is True
+                )
+            ),
+            None,
         )
+        sent = request is not None
         if not sent and (why := _unconfirmed(details, deleted_folders)):
             return {
                 "server": SERVER,
@@ -1078,7 +1090,7 @@ class KodiLibrary:
             client, support = self._follow_up.connect(view)
             if not support.changes:
                 return {"server": SERVER, "status": "waiting", "reason": "version_not_tested"}
-            if not sent:
+            if request is None:
                 look = self._clean_checks(
                     view, client, is_cancelled=is_cancelled, progress=progress
                 )
@@ -1109,6 +1121,13 @@ class KodiLibrary:
                     listed = self._last_look(
                         view, client, entry, details, lines, is_cancelled, progress
                     )
+                    journal.append(
+                        entry.entry_id,
+                        view.scope,
+                        "ENTRY_BACKUP",
+                        "Kodi may have received the Clean request. Continue checks the result.",
+                        {"n": 0, "songs": [], "clean_request": True, "listed": listed},
+                    )
                     client.clean(support)
 
                 def journal_sent() -> None:
@@ -1123,11 +1142,6 @@ class KodiLibrary:
                 self._follow_up.run_and_wait(client, look_and_send, is_cancelled, sent=journal_sent)
                 sent = True
             else:
-                applied = next(
-                    event
-                    for event in events
-                    if event.event_type == "ENTRY_APPLIED" and event.details.get("n") == 0
-                )
                 # Every song that was sent, from the ratings and plays saved before it.
                 expected = {
                     int(song["songid"]): str(song["file"])
@@ -1135,7 +1149,7 @@ class KodiLibrary:
                     if event.event_type == "ENTRY_BACKUP"
                     for song in event.details.get("songs") or ()
                 }
-                listed = int(applied.details.get("listed") or 0)
+                listed = int(request.details.get("listed") or 0)
                 self._follow_up.wait_until_idle(client, self._follow_up.timing.finish, is_cancelled)
             kept, remaining = self._still_listed(
                 view, client, expected, count=bool(listed), stop=is_cancelled, progress=progress

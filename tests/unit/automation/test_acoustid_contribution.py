@@ -45,6 +45,7 @@ from beatneat.application.settings_profile import (
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
     V0910_PROFILE_FIELDS,
     V09100_PROFILE_FIELDS,
+    V0911_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
@@ -384,7 +385,7 @@ def test_contribution_setting_round_trips_without_creating_consent_for_v84(tmp_p
     profiles = SettingsProfileService()
     profiles.export(UserSettings(acoustid_contributions_enabled=True), target)
     exported = json.loads(target.read_text(encoding="utf-8"))
-    assert exported["schema"] == "mp3-cleaner-settings-profile-v117"
+    assert exported["schema"] == "mp3-cleaner-settings-profile-v118"
     assert profiles.preview_import(target, UserSettings()).settings.acoustid_contributions_enabled
 
     exported["schema"] = "mp3-cleaner-settings-profile-v84"
@@ -422,6 +423,7 @@ def test_contribution_setting_round_trips_without_creating_consent_for_v84(tmp_p
         | V0980_PROFILE_FIELDS
         | V0990_PROFILE_FIELDS
         | V09100_PROFILE_FIELDS
+        | V0911_PROFILE_FIELDS
     ):
         del exported["settings"][field]
     exported["preserved_on_import"] = sorted(

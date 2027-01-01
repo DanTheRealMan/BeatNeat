@@ -125,6 +125,7 @@ from beatneat.ui.action_availability import ask_at_click, report_blocker, set_ac
 from beatneat.ui.action_icons import mark_write_action
 from beatneat.ui.audit_controls import AuditInterrupted, AuditRun
 from beatneat.ui.background_workers import ScanCancellationToken
+from beatneat.ui.external_edits import collect_write_result, display_write_result
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.job_choices import ask_cancel, cancel_question, start_choice
 from beatneat.ui.notices import show_notice
@@ -296,7 +297,7 @@ class _Again:
     """The rows being checked again after a write, and what they become if that does not end."""
 
     written: Written
-    otherwise: Mapping[str, ToolRow | None]
+    otherwise: Mapping[str, ToolRow | None] | None
     undone: bool = False
     # How the Apply ended that took these rows (None: a saved choice, an action or an Undo).
     applied: ApplyOutcome | None = None
@@ -308,7 +309,11 @@ def _as_now(
     """The rows of a write by their keys as they are now (None: that one is done)."""
 
     if rows is None:
-        return dict(again.otherwise)
+        if again.otherwise is not None:
+            return dict(again.otherwise)
+        if again.applied is not None:
+            return left_after(again.written, again.applied)
+        return {row.key: unsure(row, labels.TOOL_PAGE_UNSURE()) for row in again.written.rows}
     # A row that does not come back is done: the tool looked, and it needs nothing more.
     # A tool that answers for every row it can read did not see a missing one.
     now: dict[str, ToolRow | None] = dict.fromkeys(again.written.keys)
@@ -519,6 +524,7 @@ class ToolRunPage(QWidget):
         # Of a check that did not end: how much it had read, of how much, and why it stopped.
         self._stopped: tuple[int, int, str] | None = None
         self._rest_note = ""
+        self._rules_changed_during_check = False
         self._list_outdated = False
         # The focus was on Apply when it was pressed: it goes back there when nothing is written.
         self._focus_on_apply = False
@@ -804,47 +810,7 @@ class ToolRunPage(QWidget):
         self._result_count_known = False
         self._result_cap = False
         self.adapter = adapter
-        self._rows = ()
-        self._facts = facts_of((), adapter)
-        self._visible_kept = (None, Listed(()))
-        self._order, self._sorting = ((), None, ()), None
-        self._preview = None
-        self._preview_service = None
-        self._previewed_keys = ()
-        self._previewed_query = None
-        self._undo_operation = None
-        self._applied = None
-        self._audit_scope = None
-        self._apply_scope = None
-        self._apply_cancelled = False
-        self._audited_at = None
-        self._checks = Ticks()
-        self._next_page = None
-        self._audit_summary = None
-        self._audit_found = 0
-        self._previewed_options = ()
-        self._apply_when_planned = False
-        self._plan_cancelled = False
-        self._audit_read = 0
-        self._audit_total_found = 0
-        self._audit_counts = {}
-        self.check_complete = True
-        self.left_open = LeftOpen()
-        self.named, self.names = False, 0
-        self.checked_whole = False
-        self._checked_scope = None
-        self._checked_query = {}
-        self._written = self._undoable = self._again = None
-        self._action_taken = ()
-        self._chosen_key = ""
-        self._changed_since = set()
-        self._unticked = {}
-        self._read_note = self._rest_note = ""
-        self._stopped = None
-        self._wrote = False
-        self._list_outdated = False
-        self._focus_on_apply = False
-        self.audit_run.reset()
+        self._reset_results(adapter)
         self._show_look(scoped=on_new_page(adapter))
         title = display.tool_title(adapter.key, adapter.name)
         self.title_label.setText(title)
@@ -917,6 +883,50 @@ class ToolRunPage(QWidget):
         self.lower_tabs.setCurrentIndex(0)
         self._fill_table()
         self._update()
+
+    def _reset_results(self, adapter: ToolAdapter) -> None:
+        self._rows = ()
+        self._facts = facts_of((), adapter)
+        self._visible_kept = (None, Listed(()))
+        self._order, self._sorting = ((), None, ()), None
+        self._preview = None
+        self._preview_service = None
+        self._previewed_keys = ()
+        self._previewed_query = None
+        self._undo_operation = None
+        self._applied = None
+        self._audit_scope = None
+        self._apply_scope = None
+        self._apply_cancelled = False
+        self._audited_at = None
+        self._checks = Ticks()
+        self._next_page = None
+        self._audit_summary = None
+        self._audit_found = 0
+        self._previewed_options = ()
+        self._apply_when_planned = False
+        self._plan_cancelled = False
+        self._audit_read = 0
+        self._audit_total_found = 0
+        self._audit_counts = {}
+        self.check_complete = True
+        self.left_open = LeftOpen()
+        self.named, self.names = False, 0
+        self.checked_whole = False
+        self._checked_scope = None
+        self._checked_query = {}
+        self._written = self._undoable = self._again = None
+        self._action_taken = ()
+        self._chosen_key = ""
+        self._changed_since = set()
+        self._unticked = {}
+        self._read_note = self._rest_note = ""
+        self._stopped = None
+        self._wrote = False
+        self._rules_changed_during_check = False
+        self._list_outdated = False
+        self._focus_on_apply = False
+        self.audit_run.reset()
 
     def _build_picture_panel(self, adapter: ToolAdapter) -> None:
         if self.picture_panel is not None:
@@ -1167,6 +1177,13 @@ class ToolRunPage(QWidget):
 
         values: dict[str, Any] = {key: self.filter_value(key) for key in self._filter_widgets}
         values.update({key: box.isChecked() for key, box in self._option_boxes.items()})
+        if (
+            self._scoped
+            and self._view is not None
+            and (picker := self._view.artist_picker)
+            and picker.chosen
+        ):
+            values["artist_choices"] = tuple(picker.chosen.values())
         values["refresh"] = self._refresh
         return values
 
@@ -1174,6 +1191,26 @@ class ToolRunPage(QWidget):
         return tuple(sorted((key, box.isChecked()) for key, box in self._option_boxes.items()))
 
     def _filter_changed(self, key: str) -> None:
+        if key == "recursive" and self._view is not None:
+            self._view.shell.header.refresh_effective()
+        # A new file scope must not inherit the earlier list, ticks or approval.
+        if (
+            key == "target"
+            and self.adapter is not None
+            and bool(getattr(self.adapter, "selected_files", ()))
+            and self.another_scope()
+            and not self.busy
+            and not self.confirming
+            and not self._undo_operation
+        ):
+            self._reset_results(self.adapter)
+            self.headline_label.setText(self._say(labels.TOOL_RUN_NOT_AUDITED)())
+            self.note_label.setText(
+                display.adapter_text(self.adapter, getattr(self.adapter, "start_text", ""))
+            )
+            self.details.clear()
+            self.log.clear()
+            self._fill_table()
         filters: Sequence[ToolFilter] = getattr(self.adapter, "filters", ())
         spec = next((spec for spec in filters if spec.key == key), None)
         if not self._scoped and callable(getattr(self.adapter, "apply_style", None)):
@@ -1265,11 +1302,15 @@ class ToolRunPage(QWidget):
         """0.9.9: why the listed results may not be changed any more ("" while they may): they
         are of another scope, or a change they do not know came after them."""
 
+        if self._rules_changed_during_check:
+            return labels.TOOL_PAGE_STALE_WRITE()
         if self._scoped and self._audit_summary is not None and self._list_outdated:
             return labels.TOOL_PAGE_STALE_WRITE()
         return labels.TOOL_PAGE_STALE_SCOPE() if self.another_scope() else ""
 
     def _option_changed(self, _key: str) -> None:
+        if self._view is not None:
+            self._view.shell.header.refresh_effective()
         adapter = self.adapter
         adjust = getattr(adapter, "adjust_rows", None)
         if callable(adjust) and self._rows:
@@ -1478,6 +1519,7 @@ class ToolRunPage(QWidget):
         stopped = self._cancel.is_set
         self._resuming = keep
         self._continuing = continuing
+        self._rules_changed_during_check = False
         self._refresh = refresh
         if refresh and not keep:
             self._wrote = False
@@ -2555,6 +2597,8 @@ class ToolRunPage(QWidget):
 
             try:
                 with waits.observe():
+                    if phase in {"apply", "action_apply"}:
+                        return collect_write_result(work, update)
                     return work(update)
             finally:
                 try:
@@ -2612,6 +2656,9 @@ class ToolRunPage(QWidget):
 
     def _on_done(self, phase: str, result: object) -> None:
         self._progress_timer.stop()
+        if phase == "audit" and self._rules_changed_during_check:
+            self._on_failed(phase, labels.TOOL_PAGE_STALE_WRITE())
+            return
         if (phase == "preview" and self._plan_cancelled) or (
             phase == "audit"
             and self._cancel.is_set()
@@ -2628,12 +2675,15 @@ class ToolRunPage(QWidget):
         if self._closed or self.adapter is None:
             return
         preview_service = None
+        result = display_write_result(self, result)
         if isinstance(result, _BoundToolPreview):
             preview_service, result = result.service, result.result
         counted = None
         if isinstance(result, _CheckedList):
             counted, result = result, result.outcome
         if phase == "audit" and isinstance(result, AuditOutcome):
+            if self._view is not None and self._scoped:
+                self._view.refresh_choices()
             self._audited_at = datetime.now(UTC)
             self.restore_recent_undo(result.recent_undo)
             appended, before_scope = self._resuming, self._checked_scope
@@ -3069,22 +3119,27 @@ class ToolRunPage(QWidget):
     def _same(self, before: ToolRow | None, now: ToolRow) -> bool:
         return same_proposal(before, now, self._proposal())
 
-    def _untick(self, before: ToolRow | None, now: ToolRow, again: _Again, *, read: bool) -> None:
+    def _untick(
+        self,
+        before: ToolRow | None,
+        now: ToolRow,
+        outcome: ApplyOutcome,
+        *,
+        read: bool,
+        done: bool,
+        untouched: bool,
+    ) -> None:
         """A row that a write took came back. Whatever kept it from being done, a tick would
         change on the next click what nobody confirmed. Only a row that the write never got to
         keeps its tick, while it still proposes the same."""
 
-        outcome = again.applied
-        if outcome is None:
-            return
         same = self._same(before, now)
-        if same and now.key in outcome.not_reached:
+        if same and untouched:
             return
         if now.answer == "right" or not (
             now.selectable or now.left_out or now.key in outcome.left_out
         ):
             return  # nothing is left to change here: the tool lists it as right now
-        done = now.key in finished(again.written, outcome)
         self._checks[now.key] = False
         # A service's reason may still name the Preview of the old pages.
         self._unticked[now.key] = check_again_words(
@@ -3119,7 +3174,7 @@ class ToolRunPage(QWidget):
             # What it changed is not known row by row (an action for the whole tool).
             self._list_outdated = self._audit_summary is not None
             return
-        self._check_written(written, left_after(written, result), applied=result)
+        self._check_written(written, applied=result)
 
     def _check_undone(self, operation: str | None, *, partly: bool) -> None:
         """An Undo ended: its files are as they were before the write, and so are their rows."""
@@ -3153,7 +3208,7 @@ class ToolRunPage(QWidget):
             self._list_outdated = self._audit_summary is not None
             return
         nothing = ApplyOutcome("", None, written=())
-        self._check_written(written, left_after(written, nothing), applied=nothing)
+        self._check_written(written, applied=nothing)
 
     def _check_written(
         self,
@@ -3169,14 +3224,8 @@ class ToolRunPage(QWidget):
         adapter = self.adapter
         if adapter is None or self._audit_summary is None or not written.rows:
             return  # nothing is listed that could be out of date
-        again = _Again(
-            written,
-            otherwise
-            if otherwise is not None
-            else {row.key: unsure(row, labels.TOOL_PAGE_UNSURE()) for row in written.rows},
-            undone,
-            applied,
-        )
+        # Only build the fallback list if there is no completed recheck.
+        again = _Again(written, otherwise, undone, applied)
         if self.audit_run.can_continue or self._next_page is not None or not self.check_complete:
             # Where a stopped check would go on is counted in files that may have moved. The rest
             # was never read, whatever becomes of the rows that were found.
@@ -3197,6 +3246,14 @@ class ToolRunPage(QWidget):
         }
         presentation = _worker_presentation(adapter)
         listed, same_check = self._rows, written.check == self._check_number
+        writes = self._writes
+        found_in = getattr(adapter, "found_in", None)
+
+        def count(part: Sequence[ToolRow]) -> int:
+            checked = [row for row in part if not (row.unread or row.unsolved)]
+            if callable(found_in):
+                return int(found_in(checked))
+            return sum(row.selectable for row in checked) if writes else 0
 
         def work(progress: Progress) -> object:
             service = factory()
@@ -3212,7 +3269,25 @@ class ToolRunPage(QWidget):
                     after = merged(listed, now, written, same_check=same_check)
                     facts = facts_of(after, adapter).prepare()
                     changed = _changed_by(again, now)
-            return CheckedAgain(rows, ListedAgain(listed, now, facts, changed))
+                    previous = [row for row in listed if row.key in now]
+                    returned = tuple(row for row in now.values() if row is not None)
+                    back = {row.key for row in returned}
+                    seen = {row.key: row for row in previous if row.key in back} if back else {}
+                    if back:
+                        seen.update((row.key, row) for row in written.rows if row.key in back)
+                    ready = ListedAgain(
+                        listed,
+                        now,
+                        facts,
+                        changed,
+                        returned,
+                        seen,
+                        count(returned) - count(previous),
+                        sum(row.unread for row in returned) - sum(row.unread for row in previous),
+                        sum(row.unsolved for row in returned)
+                        - sum(row.unsolved for row in previous),
+                    )
+            return CheckedAgain(rows, ready)
 
         self._start("recheck", labels.TOOL_PAGE_RECHECK(n=len(written.rows)), work)
 
@@ -3229,19 +3304,37 @@ class ToolRunPage(QWidget):
         if ready is not None and ready.before is not self._rows:
             ready = None
         now = _as_now(again, rows, self.adapter) if ready is None else ready.now
-        before = [row for row in self._rows if row.key in now]
-        after = [row for row in now.values() if row is not None]
-        back = {row.key for row in after}
-        seen = {row.key: row for row in (*before, *written.rows) if row.key in back}
+        if ready is None:
+            before = [row for row in self._rows if row.key in now]
+            after = tuple(row for row in now.values() if row is not None)
+            back = {row.key for row in after}
+            seen: Mapping[str, ToolRow] = {
+                row.key: row for row in (*before, *written.rows) if row.key in back
+            }
+            delta = self._found(after) - self._found(before)
+            unread = sum(row.unread for row in after) - sum(row.unread for row in before)
+            unsolved = sum(row.unsolved for row in after) - sum(row.unsolved for row in before)
+        else:
+            after, seen = ready.returned, ready.seen
+            delta, unread, unsolved = ready.found_change, ready.unread_change, ready.unsolved_change
         for key in [key for key in self._unticked if key in now]:
             del self._unticked[key]
         if again.applied is None:
             self._keep_ticks(after, seen, new_too=True)
             if self.adapter is not None and self.adapter.key == "repair_files":
                 self._checks.update([(row.key, False) for row in after])
-        else:
+        elif after:
+            done = finished(written, again.applied)
+            untouched = frozenset(again.applied.not_reached)
             for row in after:
-                self._untick(seen.get(row.key), row, again, read=rows is not None)
+                self._untick(
+                    seen.get(row.key),
+                    row,
+                    again.applied,
+                    read=rows is not None,
+                    done=row.key in done,
+                    untouched=row.key in untouched,
+                )
         self._chosen_key = ""
         filters: Sequence[ToolFilter] = getattr(self.adapter, "filters", ())
         if ready is None:
@@ -3257,13 +3350,8 @@ class ToolRunPage(QWidget):
             if value in counts:
                 counts[value] = max(0, counts[value] + change)
         self._audit_counts = counts
-        self._audit_total_found = max(
-            0, self._audit_total_found + self._found(after) - self._found(before)
-        )
-        self.left_open = self.left_open.changed(
-            sum(row.unread for row in after) - sum(row.unread for row in before),
-            sum(row.unsolved for row in after) - sum(row.unsolved for row in before),
-        )
+        self._audit_total_found = max(0, self._audit_total_found + delta)
+        self.left_open = self.left_open.changed(unread, unsolved)
         changed = _changed_by(again, now) if ready is None else ready.changed
         if again.undone:
             self._changed_since.difference_update(changed)

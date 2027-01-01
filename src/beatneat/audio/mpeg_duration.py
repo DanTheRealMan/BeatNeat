@@ -24,6 +24,7 @@ from os import PathLike
 from typing import BinaryIO, Final, Literal
 
 from beatneat.audio import read_failures
+from beatneat.media_reads import read_slot
 
 _CHUNK: Final = 1024 * 1024
 # A constant-bitrate stream is judged on this many frames after the first (the sample a reader
@@ -35,6 +36,7 @@ _RESYNC_CONFIRM: Final = 2
 # stream (a file cut or joined after it was encoded).
 HEADER_BYTES_TOLERANCE: Final = 0.10
 
+_MONO: Final = 3
 _VERSION_MPEG1: Final = 3
 _VERSION_MPEG2: Final = 2
 _VERSION_MPEG25: Final = 0
@@ -171,6 +173,10 @@ class FrameCount:
     audio_bytes: int
     junk_bytes: int
     bitrates: frozenset[int]
+    # Where the first frame starts, which may hold the header of the whole stream.
+    first_frame: int = 0
+    # Some frames hold one channel, others two.
+    changes_channels: bool = False
 
     @property
     def seconds(self) -> float:
@@ -210,6 +216,8 @@ def count_frames(
     signature: tuple[int, int, int] | None = None
     frames = samples = audio_bytes = junk = 0
     bitrates: set[int] = set()
+    mono: set[bool] = set()
+    first_frame = start
     synced = False
     first = True
     sample_rate = 0
@@ -237,6 +245,9 @@ def count_frames(
         header = parse_frame_header(buffer, position)
         if header is not None and (signature is None or header.signature == signature):
             if synced:
+                if first:
+                    first_frame = base + position
+                mono.add(header.channel_mode == _MONO)
                 if not fill(header.length):
                     # A frame cut short at the end of the stream: counted (a decoder plays what
                     # it can), its missing bytes never were audio.
@@ -298,6 +309,8 @@ def count_frames(
         audio_bytes=audio_bytes,
         junk_bytes=junk,
         bitrates=frozenset(bitrates),
+        first_frame=first_frame,
+        changes_channels=len(mono) > 1,
     )
 
 
@@ -349,6 +362,7 @@ WINDOW_SAMPLE_BYTES: Final = 128 * 1024
 FIRST_FRAME_BYTES: Final = 8 * 1024
 
 
+@read_slot()
 def measure_mpeg_duration(
     path: str | PathLike[str],
     *,

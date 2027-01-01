@@ -127,6 +127,14 @@ class PlexFollowUpOperations:
     def get(self, *, limit: int = 500) -> dict[str, Any]:
         if not 1 <= limit <= MAX_FOLLOWUP_PATHS:
             raise ValueError(f"limit must be between 1 and {MAX_FOLLOWUP_PATHS:,}.")
+        from beatneat.automation.plex_preparation import report
+        from beatneat.db.plex_preparation import pending_songs, preparation_profile
+
+        prepared = preparation_profile(self._service._settings())
+        if prepared is not None:
+            pending = pending_songs(self._service.session_factory, prepared)
+            if pending is not None:
+                return report(pending[1], limit)
         profile = self._profile()
         if profile is None:
             return {

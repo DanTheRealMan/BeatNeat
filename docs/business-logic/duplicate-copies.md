@@ -69,7 +69,7 @@ flowchart LR
 | Removal | The preview audits the named files and binds the kept and removed copies, destination per file, recovery folder, carry values and settings. Removed copies go through `library.delete` in chunks of 256. Each copy's Plex playlist successor is the kept copy. The journal records the run, group and kept copy. A group whose carry failed removes nothing | `DuplicateCopyOperations.execute` |
 | Playlists | With Plex on, the preview reads the static playlists once: a removed copy in one refuses its group when playlist carry is off (`playlist_carry_off`), the playlists cannot be read (`playlists_unreadable`) or the kept copy is outside the Plex folder mapping (`kept_copy_outside_plex`). Smart playlists are rules and follow the kept copy by themselves | `_check_playlists` |
 | Plex | After the removals the kept copies are synchronized (`plex.sync`, every field, with retries); a failure leaves the removals and names the exact `plex.sync` retry. That sync scans only folders holding a kept copy (it drops a scan root without one of its files), so each folder a removed copy left that the sync did not scan is rescanned once (the planned batches: once after the last batch; Library Delete and the recovery restore likewise), and Plex is verified to list the removed paths no longer (`plex_rescan`). Without that rescan Plex keeps listing the removed copies, for example as extra album containers | `_synchronize_plex`, `automation/plex_removed_folders.PlexFolderRescan` |
-| Restore | `library.duplicates.restore` restores every managed-recovery copy of a run (`duplicates.restore` per file; a Recycle Bin copy is restored from the Recycle Bin) and undoes the run's carries from their backups (not possible with the "Database history only" backup strategy) | `restore` |
+| Restore | `library.duplicates.restore` restores every managed-recovery copy of a run (`duplicates.restore` per file; a Recycle Bin copy is restored from the Recycle Bin) and restores the old tags with either backup strategy | `restore` |
 
 > [!NOTE]
 > Look-alike groups nothing proves are never removed. Example of the folder fit's use: when a
@@ -320,6 +320,18 @@ past removals and the target of a removed copy's playlist entries.
   a file never beats its own source. `origin.original` comes after `bitrate`: of two equal copies,
   the one not made from another file is kept.
 
+**Copies from the Sound workshop** (0.9.11).
+- The journal says what was done to a copy, and so does the note `BEATNEAT_SOUND` in its tags. The
+  note helps where no journal knows the file, as in a new database. It can only lower a rank.
+- A file made from a lossy one counts as that file, also when it is lossy itself: the lower of the
+  two bit rates counts.
+- A copy with a changed or enhanced sound ranks below every copy with its own sound. This is the
+  step `origin.sound`, right after `origin.source`. An MP3 of a FLAC file is a plain MP3.
+- `duplicate_copies_sound_workshop` = `leave_alone` (the default): a copy that you made of a song
+  takes no part in the ranking and is kept. The group shows it as "Your copy of …", and only you
+  can tick it. This holds while its original, or another copy of the song in the group, is there.
+- `like_any_other`: the steps above decide.
+
 **Held for a person** (0.9.9). A group whose kept copy isn't proven better removes nothing. These
 codes in `not_removable` say why:
 
@@ -330,6 +342,8 @@ codes in `not_removable` say why:
 | `kept_copy_lossy` | A lossless copy would go for a lossy one. When that happens to one song of an album, the whole album stays (`album_removal_blocked`). |
 | `kept_copy_origin_unclear` | The kept lossless copy may come from a lossy file, and a removed copy would win if it did. Either another program changed it since its conversion, or its audio ends early (transcode signs, below) and the removed copy isn't measured to end within 1 kHz of it. Or both copies count as lossy, BeatNeat made one of them, and the removed copy would win by the known bit rates: only a measured cutoff favours the kept one, and the recording itself may end there (*Detailed* only). |
 | `kept_copy_detail_unproven` | The kept copy beats a lossless copy only by a higher bit depth or sample rate, and no decoded profile shows that the detail is real. |
+| `sound_changed_copy` | The Sound workshop changed the sound of one of the two copies, and nothing else says which one is better: the changed one would stay for a file it wasn't made from, or a lossless one would go for a lossy one. |
+| `own_copies` | Nothing else is in the group but copies that you made, and the setting leaves them alone. |
 
 Two copies that hold the same encoded audio (`identical_file` or `identical_audio`: the same
 checksum in both files) are never held. An equal fingerprint, or equal sound after decoding, isn't

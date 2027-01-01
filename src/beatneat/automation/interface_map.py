@@ -285,6 +285,10 @@ GENERIC_ONLY_OPERATIONS: Final[Mapping[str, tuple[frozenset[str], str]]] = {
     "maintenance.database.compress.preview": (frozenset({"mcp", "http"}), _HOST_MAINTENANCE),
     "maintenance.database.compress.execute": (frozenset({"mcp", "http"}), _HOST_MAINTENANCE),
     "maintenance.smb_check": (frozenset({"mcp", "http"}), _HOST_MAINTENANCE),
+    "settings.log_preview": (
+        frozenset({"mcp", "http"}),
+        "reads only fixed summaries from the host log folder through the generic call",
+    ),
     "settings.ai_apps.update": (
         frozenset({"mcp", "http"}),
         "BeatNeat's own Settings window stores the owner's choice through the server; a connected "

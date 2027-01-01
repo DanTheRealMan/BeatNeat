@@ -227,6 +227,12 @@ def test_a_playlist_that_is_taken_during_the_undo_is_no_standing_refusal(
         first = undo(shelf, result)
     if moment == "publish":
         assert (len(first["restored"]), first["failed"]) == (6, [])
+    elif moment == "publish and stay" and undo is _shared:
+        # The batch must stop as soon as a restored song needs startup recovery.
+        assert (len(first["restored"]), len(first["failed"])) == (1, 1)
+        assert first["failed"][0]["recovery_required"] is True
+        assert first["stop_reason"] == "unsafe_backup"
+        assert first["file_counts"] == {"failed": 1, "skipped": 0, "not_started": 4}
     else:
         assert (len(first["restored"]), len(first["failed"])) == (4, 2)
     if moment == "publish and stay":

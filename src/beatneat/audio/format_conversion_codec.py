@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import math
 import re
-from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+import tempfile
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -14,13 +14,11 @@ from typing import Final
 from weakref import WeakKeyDictionary
 
 from beatneat.audio.channel_proof import (
-    MP3_LEAD_BELOW_HZ,
-    MP3_LEAD_SAMPLES,
     ChannelProof,
     extremes,
-    level_fault,
     same_wave,
 )
+from beatneat.audio.channel_proof import level_fault as channel_fault
 from beatneat.audio.decoded_audio import (
     DecodedAudio,
     DecodeUnavailableError,
@@ -28,6 +26,7 @@ from beatneat.audio.decoded_audio import (
     decode_pcm_command,
     decode_timeout,
 )
+from beatneat.audio.ffmpeg_abilities import MOVIE_CLOCK, best_resampler, with_exact_clock
 from beatneat.audio.fingerprint import (
     ChromaprintAdapter,
     FingerprintGenerationError,
@@ -36,6 +35,10 @@ from beatneat.audio.fingerprint import (
 from beatneat.audio.format_conversion_verification import (
     ConversionAudioVerification,
     ConversionVerificationError,
+    refuse_too_large,
+    require_target_shape,
+    run_in_of,
+    run_ins,
     verified_leveling_peak_dbtp,
     verify_converted_audio,
 )
@@ -49,14 +52,20 @@ from beatneat.audio.lossless_codec import (
     run_streaming,
 )
 from beatneat.audio.loudness import INTERPOLATE, PEAK_CLOCK
+from beatneat.audio.odd_mp3 import look_at_mp3
 from beatneat.audio.song_level import (
     AAC_ROOM,
     LOSSLESS_ROOM,
     LOSSY_ROOM,
     POOR_ROOM,
     LevelRoom,
+    SongLevel,
 )
+from beatneat.audio.song_level import level_fault as song_fault
 from beatneat.audio.song_sound import SongDamagedError, read_song
+from beatneat.audio.sound_filters import louder, quantized, resampled, usual_names
+from beatneat.audio.sound_likeness import SoundPicks, refuse_another_sound
+from beatneat.audio.speaker_layouts import speakers
 from beatneat.audio.wavpack_media import wavpack_is_hybrid
 from beatneat.domain.format_conversion import (
     DAMAGED_SONG,
@@ -69,14 +78,24 @@ from beatneat.domain.format_conversion import (
     plan_conversion_audio,
 )
 from beatneat.domain.lossless_conversion import lossless_sample_bits
+from beatneat.domain.sound_plan import Resampler
+from beatneat.media_reads import paired_verification
 
-_INPUT_OPTIONS: Final = (
+INPUT_OPTIONS: Final = (
     "-nostdin",
     "-hide_banner",
     "-v",
     "error",
     "-xerror",
     *LOCAL_AUDIO_INPUT_OPTIONS,
+)
+# The same input gives the same file, byte for byte.
+BIT_EXACT: Final = ("-fflags", "+bitexact", "-flags:a", "+bitexact")
+# FFmpeg writes a page of an Ogg file for every second. A Vorbis song of a single page comes back up
+# to 256 samples too short or 1,000 too long.
+_ONE_PAGE_SECONDS: Final = 2.0
+_NEED_THE_LENGTH: Final = frozenset(
+    {ConversionTarget.OGG_VORBIS, ConversionTarget.WAV, ConversionTarget.AIFF}
 )
 _SHA256: Final = re.compile(r"[0-9a-fA-F]{64}")
 _INTEGER_PCM_CODEC: Final = re.compile(r"pcm_[su](8|16|24|32)(?:le|be)?(?:_planar)?")
@@ -113,6 +132,8 @@ class ConversionEncoding:
     arguments: tuple[str, ...]
     reference_arguments: tuple[str, ...] | None
     gain_db: float | None = None
+    # The same with soxr, where the sample rate changes: for an ffmpeg that has it.
+    with_soxr: ConversionEncoding | None = None
 
     @property
     def louder_db(self) -> float:
@@ -126,7 +147,7 @@ class _Song:
     """The song as it is, without any filter: what the new file is held against."""
 
     pcm: DecodedAudio
-    level: ChannelProof | None
+    level: _Levels | None
 
 
 class FormatConversionCodec:
@@ -240,13 +261,24 @@ class FormatConversionCodec:
     ) -> None:
         """Encode the song, unless a checksum of its own says that it is damaged."""
 
-        self._songs[recipe] = self._read_song(input_path, recipe, is_cancelled)
-        completed = self._runner(
-            [self._ffmpeg(), *recipe.arguments],
-            timeout=decode_timeout(input_path),
-            on_stdout=None,
-            is_cancelled=is_cancelled,
-        )
+        ffmpeg, plan = self._ffmpeg(), recipe.plan
+        *arguments, stage = self._best(recipe, ffmpeg).arguments
+        if plan.target in _NEED_THE_LENGTH:
+            seconds = self._codec.probe(input_path, local_audio_only=True).duration_seconds
+            if seconds is not None:
+                refuse_too_large(plan, seconds * plan.sample_rate_hz)
+                arguments += short_song_options(plan.target, seconds)
+        with steady_song(
+            input_path, plan.channels, ffmpeg=ffmpeg, runner=self._runner, is_cancelled=is_cancelled
+        ) as song:
+            self._songs[recipe] = self._read_song(song, recipe, is_cancelled)
+            command = [ffmpeg, *_reading_from(arguments, input_path, song), stage]
+            completed = self._runner(
+                with_exact_clock(ffmpeg, command, runner=self._runner),
+                timeout=decode_timeout(input_path),
+                on_stdout=None,
+                is_cancelled=is_cancelled,
+            )
         if completed.cancelled:
             raise LosslessCodecCancelled("The conversion was cancelled.")
         if completed.timed_out:
@@ -269,34 +301,34 @@ class FormatConversionCodec:
         """
 
         ffmpeg = self._ffmpeg()
+        read = self._songs.pop(recipe, None)
+        recipe = self._best(recipe, ffmpeg)
         plan = recipe.plan
-        song = self._songs.pop(recipe, None) or self._read_song(source, recipe, is_cancelled)
         probe = self._codec.probe(stage, local_audio_only=True)
-        levels = [] if song.level is None else _levels(plan)
-        reference = song.pcm
-        source_fingerprint = output_fingerprint = None
+        require_target_shape(plan, probe)
+        lossy = plan.verification == "duration_and_fingerprint"
+        sent = SoundPicks(plan.channels, plan.sample_rate_hz, probe.duration_seconds or 0)
+        times = plan.decoded_sample_rate_hz // plan.sample_rate_hz
+        found = {lead: sent.of_the_new_file(times, run_in=lead) for lead in run_ins(plan)}
+        levels = {} if plan.verification == "identical_pcm" else _levels(plan)
+
+        def played(chunk: bytes) -> None:
+            if lossy:
+                for picks in found.values():
+                    picks.feed(chunk)
+            for level in levels.values():
+                level.feed(chunk)
+
         # What the stage is held against is read beside it, so the plain read costs little time.
-        with ThreadPoolExecutor(1, "conversion-proof") as beside:
-            if plan.verification == "identical_transformed_pcm" and recipe.reference_arguments:
-                exact = beside.submit(
-                    decode_pcm_command,
-                    [ffmpeg, *recipe.reference_arguments],
-                    timeout=decode_timeout(source),
-                    sample_format="s32le",
-                    channels=plan.channels,
-                    sample_rate=plan.sample_rate_hz,
-                    runner=self._runner,
-                    is_cancelled=is_cancelled,
-                    needs_md5=False,
-                    # FFmpeg's writers cut a decoded lossy song's 32 bits to those of the file.
-                    dropped_bytes=4 - (plan.encoded_sample_bits or 32) // 8,
-                )
-            else:
-                exact = None
-            prints = (
-                [beside.submit(self._fingerprint, path) for path in (source, stage)]
-                if plan.verification == "duration_and_fingerprint" and reference.clean
-                else []
+        with (
+            steady_song(
+                source, plan.channels, ffmpeg=ffmpeg, runner=self._runner, is_cancelled=is_cancelled
+            ) as steady,
+            paired_verification() as beside,
+        ):
+            song = read or self._read_song(steady, recipe, is_cancelled)
+            wanted = beside.submit(
+                self._reference, source, steady, recipe, ffmpeg, song, sent, is_cancelled
             )
             output = decode_audio(
                 stage,
@@ -307,17 +339,24 @@ class FormatConversionCodec:
                 local_audio_only=True,
                 runner=self._runner,
                 is_cancelled=is_cancelled,
-                listener=levels[0].feed if len(levels) == 1 else _together(levels),
+                listener=played,
                 needs_md5=False,
             )
-            if exact is not None:
-                reference = exact.result()
-            if prints and output.clean:
-                source_fingerprint, output_fingerprint = (each.result() for each in prints)
-        level = levels[0] if levels else None
-        longer = output.sample_frames - song.pcm.seconds * plan.decoded_sample_rate_hz
-        if len(levels) > 1 and longer >= MP3_LEAD_SAMPLES - 1:
-            level = levels[1]
+            reference = wanted.result()
+        source_fingerprint = output_fingerprint = None
+        expected = song.pcm.seconds * plan.decoded_sample_rate_hz
+        run_in = run_in_of(plan, expected, output.sample_frames)
+        if lossy and reference.clean and output.clean:
+            refuse_another_sound(
+                plan,
+                sent,
+                found[run_in],
+                speakers(probe.channel_layout, plan.channels),
+                self.probe(source).speakers if plan.channels > 2 else (),
+            )
+            source_fingerprint = self._fingerprint(source)
+            output_fingerprint = self._fingerprint(stage)
+        level = levels.get(run_in)
         proof = verify_converted_audio(
             plan,
             probe,
@@ -332,18 +371,6 @@ class FormatConversionCodec:
                 else partial(same_wave, song.level, level, _room(plan), codec=plan.target.value)
             ),
         )
-        if song.level is not None and level is not None:
-            bits = plan.pcm_sample_bits if plan.target.lossless else None
-            fault = level_fault(
-                song.level,
-                level,
-                _room(plan),
-                gain_db=recipe.louder_db,
-                bits=bits,
-                codec=plan.target.value,
-            )
-            if fault is not None:
-                raise ConversionVerificationError(fault)
         if recipe.gain_db is not None:
             proof = replace(
                 proof,
@@ -354,7 +381,67 @@ class FormatConversionCodec:
                     is_cancelled=is_cancelled,
                 ),
             )
+        if song.level is not None and level is not None:
+            bits = plan.pcm_sample_bits if plan.target.lossless else None
+            fault = level_fault(
+                song.level,
+                level,
+                _room(plan),
+                gain_db=recipe.louder_db,
+                bits=bits,
+                codec=plan.target.value,
+                song_room=_room(plan, whole_song=True),
+            )
+            if fault is not None:
+                raise ConversionVerificationError(fault)
         return proof
+
+    def _reference(
+        self,
+        source: Path,
+        steady: Path,
+        recipe: ConversionEncoding,
+        ffmpeg: str,
+        song: _Song,
+        sent: SoundPicks,
+        is_cancelled: Callable[[], bool] | None,
+    ) -> DecodedAudio:
+        """What the encoder got. ``sent`` takes its picks, for a lossy file."""
+
+        plan = recipe.plan
+        if plan.verification == "identical_pcm":
+            return song.pcm
+        listener = sent.feed if plan.verification == "duration_and_fingerprint" else None
+        if recipe.reference_arguments:
+            return decode_pcm_command(
+                [ffmpeg, *_reading_from(recipe.reference_arguments, source, steady)],
+                timeout=decode_timeout(source),
+                sample_format="s24le" if plan.encoded_sample_bits == 24 else "s32le",
+                channels=plan.channels,
+                sample_rate=plan.sample_rate_hz,
+                runner=self._runner,
+                is_cancelled=is_cancelled,
+                widened=plan.encoded_sample_bits == 24,
+                listener=listener,
+                needs_md5=False,
+            )
+        return decode_audio(
+            steady,
+            ffmpeg=ffmpeg,
+            sample_format="s32le",
+            channels=plan.channels,
+            sample_rate=plan.source_sample_rate_hz,
+            local_audio_only=True,
+            runner=self._runner,
+            is_cancelled=is_cancelled,
+            listener=listener,
+            needs_md5=False,
+        )
+
+    def _best(self, recipe: ConversionEncoding, ffmpeg: str) -> ConversionEncoding:
+        if recipe.with_soxr is None or best_resampler(ffmpeg, runner=self._runner) != "soxr":
+            return recipe
+        return recipe.with_soxr
 
     def _read_song(
         self, source: Path, recipe: ConversionEncoding, is_cancelled: Callable[[], bool] | None
@@ -398,6 +485,97 @@ class FormatConversionCodec:
         return availability.ffmpeg
 
 
+@contextmanager
+def steady_song(
+    song: Path,
+    channels: int,
+    *,
+    ffmpeg: str,
+    runner: StreamingRunner = run_streaming,
+    is_cancelled: Callable[[], bool] | None = None,
+) -> Iterator[Path]:
+    """The file to read the song from: itself, or for an MP3 that changes between mono and stereo
+    a decoded copy in the temporary folder, removed at once (:mod:`beatneat.audio.odd_mp3`)."""
+
+    odd = look_at_mp3(song)
+    if odd.cut_inside:
+        raise LosslessCodecError(
+            "The MP3's length header doesn't match its audio, so a part inside of the song would "
+            "be left out. Repair the length header first."
+        )
+    if not odd.changes_channels:
+        yield song
+        return
+    with tempfile.TemporaryDirectory(prefix="beatneat-sound-", ignore_cleanup_errors=True) as at:
+        copy, layout = Path(at) / "song.wav", "mono" if channels == 1 else "stereo"
+        completed = runner(
+            [
+                *(ffmpeg, *INPUT_OPTIONS, "-i", str(song), "-map", "0:a:0", "-map_metadata", "-1"),
+                # Two channels become one without getting louder than full scale.
+                *("-af", f"aresample=rematrix_maxval=1,aformat=channel_layouts={layout}"),
+                *("-c:a", "pcm_f32le", "-rf64", "auto", "-f", "wav"),
+                str(copy),
+            ],
+            timeout=decode_timeout(song),
+            on_stdout=None,
+            is_cancelled=is_cancelled,
+        )
+        if completed.cancelled:
+            raise LosslessCodecCancelled("The conversion was cancelled.")
+        if completed.timed_out or completed.returncode or completed.stderr:
+            raise LosslessCodecError("FFmpeg could not read the song.")
+        yield copy
+
+
+def _reading_from(arguments: Sequence[str], song: Path, copy: Path) -> list[str]:
+    return [str(copy) if argument == str(song) else argument for argument in arguments]
+
+
+def short_song_options(target: ConversionTarget, seconds: float) -> tuple[str, ...]:
+    """What a very short song needs, so that its new file has its length."""
+
+    if target is ConversionTarget.OGG_VORBIS and seconds < _ONE_PAGE_SECONDS:
+        return ("-page_duration", "1")
+    return ()
+
+
+class _Levels(ChannelProof):
+    """Feed both comparisons the very same unfiltered samples, including the final piece."""
+
+    def __init__(
+        self, channels: int, rate: int, lowest: int, *, ceiling: float | None, run_in: int = 0
+    ) -> None:
+        super().__init__(channels, rate, lowest, ceiling=ceiling, run_in=run_in)
+        self._song_skip = run_in * channels * 4
+        self.song = SongLevel(channels, rate, lowest, ceiling=ceiling)
+
+    def feed(self, chunk: bytes) -> None:
+        super().feed(chunk)
+        skipped = min(self._song_skip, len(chunk))
+        self._song_skip -= skipped
+        self.song.feed(chunk[skipped:])
+
+    def finish(self) -> _Levels:
+        super().finish()
+        self.song.finish()
+        return self
+
+
+def level_fault(
+    song: _Levels,
+    new: _Levels,
+    room: LevelRoom,
+    *,
+    gain_db: float = 0.0,
+    bits: int | None,
+    codec: str = "",
+    song_room: LevelRoom | None = None,
+) -> str | None:
+    return channel_fault(song, new, room, gain_db=gain_db, bits=bits, codec=codec) or song_fault(
+        song.song, new.song, song_room or room, gain_db=gain_db, bits=bits
+    )
+
+
 class _Peaks:
     """The highest and the lowest sample of a song in 32-bit floats."""
 
@@ -425,39 +603,32 @@ class _Peaks:
 
 def _level(
     plan: ConversionAudioPlan, rate_hz: int, ceiling: float | None = None, *, run_in: int = 0
-) -> ChannelProof:
+) -> _Levels:
     lowest = min(plan.source_sample_rate_hz, plan.sample_rate_hz)
-    return ChannelProof(plan.channels, rate_hz, lowest, ceiling=ceiling, run_in=run_in)
+    return _Levels(plan.channels, rate_hz, lowest, ceiling=ceiling, run_in=run_in)
 
 
-def _levels(plan: ConversionAudioPlan) -> list[ChannelProof]:
+def _levels(plan: ConversionAudioPlan) -> dict[int, _Levels]:
     """What the new file is measured with: a second time without its run-in, when it can have one.
 
     Which of the two counts is known only at the end, by the length."""
 
     rate = plan.decoded_sample_rate_hz
-    levels = [_level(plan, rate)]
-    if plan.target is ConversionTarget.MP3 and rate < MP3_LEAD_BELOW_HZ:
-        levels.append(_level(plan, rate, run_in=MP3_LEAD_SAMPLES))
-    return levels
+    return {lead: _level(plan, rate, run_in=lead) for lead in run_ins(plan)}
 
 
-def _together(levels: list[ChannelProof]) -> Callable[[bytes], None] | None:
-    def feed(chunk: bytes) -> None:
-        for level in levels:
-            level.feed(chunk)
-
-    return feed if levels else None
-
-
-def _room(plan: ConversionAudioPlan) -> LevelRoom:
+def _room(plan: ConversionAudioPlan, *, whole_song: bool = False) -> LevelRoom:
     """How far the new file's level may be from the song's."""
 
     if plan.target.lossless:
         return LOSSLESS_ROOM
     fewest = {ConversionTarget.AAC: 0.2, ConversionTarget.OGG_VORBIS: 0}.get(plan.target)
     poor = (
-        plan.bitrate_kbps <= 32 * plan.channels
+        (
+            plan.bitrate_kbps < 24 * plan.channels
+            if whole_song
+            else plan.bitrate_kbps <= 32 * plan.channels
+        )
         if plan.bitrate_kbps is not None
         else fewest is not None and (plan.quality or 0) < fewest
     )
@@ -499,7 +670,7 @@ def verify_leveling_true_peak(
         run = runner(
             [
                 ffmpeg,
-                *_INPUT_OPTIONS,
+                *INPUT_OPTIONS,
                 "-i",
                 str(path),
                 "-map",
@@ -541,9 +712,10 @@ def conversion_source_audio(
     """Classify source PCM from the codec and the stream's own precision."""
 
     codec = facts.codec_name
+    places = speakers(facts.channel_layout, facts.channels)
     if codec in _LOSSY_CODECS or (codec == "wavpack" and wavpack_lossless is False):
         return ConversionSourceAudio(
-            facts.sample_rate, facts.channels, None, False, facts.channel_layout
+            facts.sample_rate, facts.channels, None, False, places, facts.channel_layout
         )
     integer_pcm = _INTEGER_PCM_CODEC.fullmatch(codec)
     if (
@@ -558,7 +730,7 @@ def conversion_source_audio(
             bits = lossless_sample_bits(codec, sample_format=facts.sample_format)
         if bits is not None and facts.sample_format in _INTEGER_SAMPLE_FORMATS:
             return ConversionSourceAudio(
-                facts.sample_rate, facts.channels, bits, True, facts.channel_layout
+                facts.sample_rate, facts.channels, bits, True, places, facts.channel_layout
             )
         raise ConversionPlanningError("The source's integer PCM precision could not be verified.")
     if codec.startswith(("pcm_", "dsd_")):
@@ -615,55 +787,77 @@ def conversion_encoding(
         raise ConversionPlanningError(
             "Choose a distinct hidden staging path for the target format."
         )
-    louder_db = gain_db or headroom_db
-    filters = _sample_filters(plan, source_sha256=source_sha256, gained=bool(louder_db))
-    if louder_db:
-        gain = f"volume={10 ** (louder_db / 20):.17g}:precision=double"
-        filters = f"{gain},{filters}" if filters is not None else gain
+
+    def encoding(resampler: Resampler) -> ConversionEncoding:
+        return _encoding(
+            source,
+            staging,
+            plan,
+            resampler,
+            source_sha256=source_sha256,
+            gain_db=gain_db,
+            places=source_audio.speakers,
+        )
+
+    if plan.sample_rate_hz == plan.source_sample_rate_hz:
+        return encoding("ffmpeg")
+    return replace(encoding("ffmpeg"), with_soxr=encoding("soxr"))
+
+
+def _encoding(
+    source: Path,
+    staging: Path,
+    plan: ConversionAudioPlan,
+    resampler: Resampler,
+    *,
+    source_sha256: str | None,
+    gain_db: float | None,
+    places: tuple[str, ...],
+) -> ConversionEncoding:
+    chains = _sample_filters(
+        plan,
+        resampler,
+        source_sha256=source_sha256,
+        gain_db=gain_db or plan.headroom_db,
+        speakers=places,
+    )
     if source.suffix.casefold() in {".ogg", ".oga"}:
-        # 0.9.10: FFmpeg 4.4 miscounts the time stamps of some good Vorbis songs, and its writers
-        # then stop. Counted by the samples they are right; no sample changes.
-        filters = f"asetpts=N/SR/TB,{filters}" if filters is not None else "asetpts=N/SR/TB"
+        # Count Vorbis timestamps by samples on FFmpeg 4.4, without altering the audio.
+        if chains is None:
+            chains = ("[0:a:0]asetpts=N/SR/TB[out]",)
+        else:
+            chains = (chains[0].replace("[0:a:0]", "[0:a:0]asetpts=N/SR/TB,", 1), *chains[1:])
+    chosen: tuple[str, ...] = ("-map", "0:a:0")
+    if chains is not None:
+        chosen = ("-filter_complex", ";".join(chains), "-map", "[out]")
     input_args = (
-        *_INPUT_OPTIONS,
+        *INPUT_OPTIONS,
         "-i",
         str(source),
-        "-map",
-        "0:a:0",
+        "-filter_complex_threads",
+        "1",
+        *chosen,
         "-map_metadata",
         "-1",
         "-map_chapters",
         "-1",
     )
-    filter_args = () if filters is None else ("-af", filters, "-filter_threads", "1")
-    arguments = (
-        *input_args,
-        "-n",
-        *filter_args,
-        "-fflags",
-        "+bitexact",
-        "-flags:a",
-        "+bitexact",
-        *_encoder_options(plan),
-        str(staging),
-    )
+    arguments = (*input_args, "-n", *BIT_EXACT, *encoder_options(plan), str(staging))
     reference = None
-    if plan.verification != "duration_and_fingerprint":
-        reference = (
-            *input_args,
-            *filter_args,
-            "-c:a",
-            "pcm_s32le",
-            "-f",
-            "s32le",
-            "pipe:1",
-        )
+    if chains is not None or plan.verification != "duration_and_fingerprint":
+        form = "s24le" if plan.encoded_sample_bits == 24 else "s32le"
+        reference = (*input_args, "-c:a", f"pcm_{form}", "-f", form, "pipe:1")
     return ConversionEncoding(plan, arguments, reference, gain_db)
 
 
-def _encoder_options(plan: ConversionAudioPlan) -> tuple[str, ...]:
+def encoder_options(plan: ConversionAudioPlan) -> tuple[str, ...]:
+    """The encoder and its choices for the new file, up to its name."""
+
     target = plan.target
     bits = plan.encoded_sample_bits
+    # An M4A file says in thousandths of a second where its song ends, unless it gets a finer
+    # clock. Players and ffmpeg would add or lose up to 36 samples, or even the last packet.
+    clock = (MOVIE_CLOCK, str(plan.sample_rate_hz))
     if target is ConversionTarget.FLAC:
         return (
             "-c:a",
@@ -685,6 +879,7 @@ def _encoder_options(plan: ConversionAudioPlan) -> tuple[str, ...]:
             "s16p" if bits == 16 else "s32p",
             "-bits_per_raw_sample",
             str(bits),
+            *clock,
             "-f",
             "ipod",
         )
@@ -706,7 +901,7 @@ def _encoder_options(plan: ConversionAudioPlan) -> tuple[str, ...]:
             if plan.bitrate_kbps is None
             else ("-b:a", f"{plan.bitrate_kbps}k")
         )
-        return ("-c:a", "aac", *quality, "-f", "ipod")
+        return ("-c:a", "aac", *quality, *clock, "-f", "ipod")
     if target is ConversionTarget.OPUS:
         mapping = ("-mapping_family", "1") if plan.channels > 2 else ()
         return ("-c:a", "libopus", *mapping, "-b:a", f"{plan.bitrate_kbps}k", "-f", "opus")
@@ -714,38 +909,39 @@ def _encoder_options(plan: ConversionAudioPlan) -> tuple[str, ...]:
 
 
 def _sample_filters(
-    plan: ConversionAudioPlan, *, source_sha256: str | None, gained: bool
-) -> str | None:
-    resample = plan.sample_rate_hz != plan.source_sample_rate_hz
+    plan: ConversionAudioPlan,
+    resampler: Resampler,
+    *,
+    source_sha256: str | None,
+    gain_db: float | None,
+    speakers: tuple[str, ...],
+) -> tuple[str, ...] | None:
+    """The chains from the song to ``[out]``. None: its own samples go into the encoder."""
+
+    changes = [louder(gain_db)] if gain_db else []
+    if plan.sample_rate_hz != plan.source_sample_rate_hz:
+        changes.append(resampled(plan.sample_rate_hz, resampler))
     bits = plan.pcm_sample_bits
-    if bits is None or not (plan.dither or ((resample or gained) and plan.target.lossless)):
-        return f"aresample={plan.sample_rate_hz}" if resample else None
-    if not plan.dither:
-        # Gain and resampling may produce fractional samples at the original precision.
-        return _quantization_filter(plan.sample_rate_hz, bits, plan.channels, None)
-    if not isinstance(source_sha256, str) or _SHA256.fullmatch(source_sha256) is None:
+    rounded = plan.dither or (bool(changes) and plan.target.lossless)
+    usual = usual_names(plan.target, speakers)
+    if usual:
+        changes.insert(0, usual)
+        speakers = ()
+    if bits is None or not rounded:
+        return (f"[0:a:0]{','.join(changes)}[out]",) if changes else None
+    known = isinstance(source_sha256, str) and _SHA256.fullmatch(source_sha256) is not None
+    if not known and (plan.dither or source_sha256 is not None):
         raise ConversionPlanningError("Dither requires the source's verified SHA-256.")
-    return _quantization_filter(
-        plan.sample_rate_hz,
-        bits,
-        plan.channels,
-        bytes.fromhex(source_sha256),
+    return (
+        f"[0:a:0]{','.join(changes) or 'anull'}[changed]",
+        *quantized(
+            "changed",
+            "out",
+            rate=plan.sample_rate_hz,
+            bits=bits,
+            channels=plan.channels,
+            # A gain or another rate leaves samples between the whole numbers, too.
+            source_sha256=bytes.fromhex(source_sha256) if known and source_sha256 else None,
+            speakers=speakers,
+        ),
     )
-
-
-def _quantization_filter(rate: int, bits: int, channels: int, source_hash: bytes | None) -> str:
-    """Quantize once, with independent, repeatable triangular dither for each channel."""
-
-    scale = 1 << (bits - 1)
-    expressions = []
-    for channel in range(channels):
-        dither = ""
-        if source_hash is not None:
-            seed_bytes = hashlib.sha256(source_hash + channel.to_bytes(2, "big")).digest()[:4]
-            seed = int.from_bytes(seed_bytes, "big") or 1
-            dither = f"if(eq(n,0),st(0,{seed}),0);"
-        noise = "+random(0)-random(0)" if dither else ""
-        scaled = f"val({channel})*{scale}+0.5{noise}"
-        expressions.append(f"{dither}clip(floor({scaled}),-{scale},{scale - 1})/{scale}")
-    # The inner quotes are FFmpeg filter syntax. The entire graph is a single argument.
-    return f"aresample={rate}:osf=dblp,aeval=exprs='{'|'.join(expressions)}':channel_layout=same"

@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Appearance](appearance.md)
 
-New versions, the SQLite engine and the responsiveness monitor. This page explains the 9 settings of **Settings > Updates and diagnostics**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+New versions, the SQLite engine and the responsiveness monitor. This page explains the 10 settings of **Settings > Updates and diagnostics**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 9 Updates and diagnostics settings at a glance</summary>
+<summary>The 10 Updates and diagnostics settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -18,6 +18,7 @@ New versions, the SQLite engine and the responsiveness monitor. This page explai
 | `sqlite_library` | [Updates and diagnostics → Updates → Advanced → SQLite library](#setting-sqlite-library) | Bundled current SQLite | `bundled` · `python` | Choose the SQLite library to use after the next restart. | machine-local |
 | `sqlite_auto_update` | [Updates and diagnostics → Updates → Advanced → SQLite updates](#setting-sqlite-auto-update) | Check and update automatically | `automatic` · `notify` · `off` | Choose whether to announce or install newer bundled SQLite. | yes |
 | `diagnostics_enabled` | [Updates and diagnostics → Diagnostics and maintenance → Advanced → Diagnostics](#setting-diagnostics-enabled) | On | On · Off | Keep a redacted diagnostic log on this computer. | yes |
+| `diagnostics_file_kib` | [Updates and diagnostics → Diagnostics and maintenance → Advanced → Size per log file](#setting-diagnostics-file-kib) | 1024 KiB | 256 to 1023 KiB · 1024 to 8192 KiB | Keep the current file and three older files, each with this size limit. | yes |
 | `responsiveness_monitor_enabled` | [Updates and diagnostics → Diagnostics and maintenance → Advanced → Responsiveness monitor](#setting-responsiveness-monitor-enabled) | Off | On · Off | Record when the desktop window stops responding. | machine-local |
 | `responsiveness_monitor_threshold_ms` | [Updates and diagnostics → Diagnostics and maintenance → Advanced → Responsiveness monitor: log stalls over](#setting-responsiveness-monitor-threshold-ms) | 200 ms | 100-199 ms · 200 ms (default) · 201-5000 ms | Set how long a pause must last before the monitor records it. | machine-local |
 
@@ -203,7 +204,7 @@ A program running under this Windows account can read the Credential Manager ent
 <details>
 <summary><b>Diagnostics</b> · <code>diagnostics_enabled</code> · default: On</summary>
 
-**What it decides.** Whether the desktop keeps a local diagnostic log: structured JSON lines in `beatneat.jsonl` in the application's log folder, rotated at 1 MiB with three older files kept. Only the desktop application configures it, at start and when Settings are saved. It records the desktop's start (version, Safe Mode) and close, every workflow activity Activity records (operation kind, event, file and message, including a recording that failed) and the names of the settings each Save changed.
+**What it decides.** Whether the desktop keeps a local diagnostic log: structured JSON lines in `beatneat.jsonl` in the application's log folder, rotated at 1 MiB by default with three older files kept. Only the desktop app configures it, at start and when Settings are saved. It records the desktop's start (version, Safe Mode) and close, every workflow activity Activity records (operation kind, event, file and message, including a recording that failed) and the names of the settings each Save changed.
 
 **Choices and their effect**
 
@@ -221,6 +222,31 @@ A program running under this Windows account can read the Credential Manager ent
 **What never changes.** The log stays on this computer and is redacted (it names the files an activity concerns, as Activity does); turning it on or off changes no media, tag, decision or other setting.
 
 *Settings → Updates and diagnostics → Diagnostics and maintenance → Advanced → Diagnostics · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-diagnostics-file-kib"></a>
+<details>
+<summary><b>Size per log file</b> · <code>diagnostics_file_kib</code> · default: 1024 KiB</summary>
+
+**What it decides.** How large each local diagnostic file can grow before a new file starts.
+
+**Choices and their effect**
+
+- **256 to 1023 KiB**: Save space by keeping less history.
+- **1024 to 8192 KiB**: Keep more history to help investigate longer jobs.
+
+**Default.** 1024 KiB (1 MiB) per file, with three older files kept.
+
+**Example.** At 512 KiB, four files take about 2 MiB once the older files rotate.
+
+**Works with other settings.** Applies only while Diagnostics is on. Existing files age out as usual.
+
+**When to change it.** Lower the limit to use less space, or raise it to investigate longer jobs.
+
+**What never changes.** Preview log summaries leaves out names, paths, keys and settings. Keep the original files private.
+
+*Settings → Updates and diagnostics → Diagnostics and maintenance → Advanced → Size per log file · exported and imported with settings profiles.*
 
 </details>
 

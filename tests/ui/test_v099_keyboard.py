@@ -35,10 +35,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from tests.ui import mood_library as moods
+from tests.ui import playlists_page_fakes as arranging
 from tests.ui import plex_playlist_page as playlists
 from tests.ui import plex_sidecar_page as sidecars
 from tests.ui import test_audio_trim_page as trim
-from tests.ui import test_format_conversion_page as conversion
 from tests.ui import test_v0910p_integrity_check as integrity
 from tests.ui import test_v0910q_changed_files as changed
 from tests.ui import test_v0910r_measuring_page as measuring
@@ -452,6 +452,23 @@ def _playlists(qtbot: Any, _monkeypatch: pytest.MonkeyPatch) -> ToolShell:
     return page
 
 
+def _arranging(*names: str, view: str = "arrange") -> Callable[..., ToolShell]:
+    """The Playlists page: its list, one or several playlists with the switches, its History."""
+
+    def opened(qtbot: Any, _monkeypatch: pytest.MonkeyPatch) -> ToolShell:
+        page, _service, _asked = arranging.playlists_page(qtbot)
+        if names:
+            arranging.open_named(qtbot, page, *names)
+            page.panel.shuffle.setChecked(True)
+            page.panel.spread.setChecked(True)
+            arranging.ready(qtbot, page)
+        page.show_view(view)
+        arranging.ready(qtbot, page)
+        return page
+
+    return opened
+
+
 def _sidecars(qtbot: Any, _monkeypatch: pytest.MonkeyPatch) -> ToolShell:
     return sidecars.sidecar_page(qtbot, sidecars.SidecarService(existing=sidecars.OLD_XML))[0]
 
@@ -482,15 +499,6 @@ def _mood(view: str) -> Callable[[Any, pytest.MonkeyPatch], ToolShell]:
         return page
 
     return opened
-
-
-def _conversion(qtbot: Any, _monkeypatch: pytest.MonkeyPatch) -> ToolShell:
-    songs = [Path(f"C:/Example/{number} Tape.wav") for number in range(1, 4)]
-    service = conversion._Service([conversion._item(song) for song in songs])
-    page = conversion._page(qtbot, service, *songs)
-    conversion._plan(qtbot, page)
-    page.files.selectRow(0)
-    return page
 
 
 def _trim(view: str) -> Callable[[Any, pytest.MonkeyPatch], ToolShell]:
@@ -536,7 +544,6 @@ _OWN_PAGES: dict[str, Callable[[Any, pytest.MonkeyPatch], ToolShell]] = {
     "changed_files_page": _changed,
     "cover_facts_dialog": _covers,
     "decode_verify_dialog": _decode,
-    "format_conversion_page": _conversion,
     "genres_page": _genres,
     "integrity_check_page": _integrity,
     "look_alikes_page": look_alikes_page,
@@ -544,6 +551,10 @@ _OWN_PAGES: dict[str, Callable[[Any, pytest.MonkeyPatch], ToolShell]] = {
     "mood_page": _mood("map"),
     "mood_page_list": _mood("list"),
     "musicbrainz_recheck_page": _matches,
+    "playlists_page": _arranging("Long drive"),
+    "playlists_page_list": _arranging(),
+    "playlists_page_several": _arranging("Long drive", "Kitchen"),
+    "playlists_page_history": _arranging(view="history"),
     "plex_playlists_dialog": _playlists,
     "plex_sidecars_page": _sidecars,
     "plex_sync_form": _sync,

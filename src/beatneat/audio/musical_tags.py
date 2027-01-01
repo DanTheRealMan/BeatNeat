@@ -28,6 +28,7 @@ from beatneat.audio.id3_writer import (
 )
 from beatneat.audio.tag_preservation import TagSnapshot, WriteScope
 from beatneat.domain.musical_tag_values import Mood, MusicalTagValues
+from beatneat.media_reads import read_slot
 
 _MP4_INITIAL_KEY = "----:com.apple.iTunes:initialkey"
 _MP4_MOOD = "----:com.apple.iTunes:MOOD"
@@ -254,7 +255,7 @@ def stage_musical_tag_copy(
         scope = _musical_scope(before, media_format.key, values)
         digest = payload_digest(source)
         trailer = tag_preservation.id3v1_trailer(source, strict=True) if id3 else None
-        with source.open("rb") as reader, destination.open("xb") as writer:
+        with read_slot(), source.open("rb") as reader, destination.open("xb") as writer:
             created = True
             shutil.copyfileobj(reader, writer)
         shutil.copystat(source, destination)

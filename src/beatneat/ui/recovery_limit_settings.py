@@ -93,6 +93,7 @@ class RecoveryLimitSettingsGroup(QObject):
 
     # Emitted when the sizing or the share changes (the window re-shows the usage).
     changed = Signal()
+    proposal_changed = Signal()
 
     def __init__(
         self,
@@ -210,6 +211,7 @@ class RecoveryLimitSettingsGroup(QObject):
     def show_unavailable(self, reason: str) -> None:
         self._measurement = None
         self.proposal = None
+        self.proposal_changed.emit()
         self.proposal_label.setText(f"No proposed limit: {reason}")
         self.proposal_label.setToolTip("")
         self.use_proposed_button.setEnabled(False)
@@ -222,6 +224,7 @@ class RecoveryLimitSettingsGroup(QObject):
         measurement = self._measurement
         if measurement is None:
             self.proposal = None
+            self.proposal_changed.emit()
             self.proposal_label.setText(
                 "Proposed: measuring the recovery volume in the background…"
             )
@@ -241,6 +244,7 @@ class RecoveryLimitSettingsGroup(QObject):
             volume_kind=measurement.volume_kind,
         )
         self.proposal = proposal
+        self.proposal_changed.emit()
         text = proposal.summary
         if proposal.available and proposal.proposed_file_count is not None:
             text += f" · {proposal.proposed_file_count:,} files"

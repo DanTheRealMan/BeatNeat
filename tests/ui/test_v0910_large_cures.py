@@ -28,6 +28,7 @@ def test_home_uses_review_batch_in_either_refresh_order(qtbot):
     window.writer_lease_controller = Mock()
     window._user_settings = Mock()
     window._has_active_job = Mock(return_value=False)
+    window._review_blocking_job = Mock(return_value=None)
     window.scan_controller._selected_scope_files = ()
     queue = ReviewQueueController(window)
     window.review_queue_controller = queue

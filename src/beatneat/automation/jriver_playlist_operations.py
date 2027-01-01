@@ -53,7 +53,6 @@ from beatneat.application.jriver_follow_up import (
     separator_for,
 )
 from beatneat.application.jriver_playlists import (
-    MAX_CHANGES_PER_PLAYLIST,
     SMARTLIST_NOTE,
     keys_digest,
     plan_changes,
@@ -79,11 +78,9 @@ EXECUTE_OPERATION: Final = "media_servers.jriver.playlists.repair.execute"
 UNDO_OPERATION: Final = "media_servers.jriver.playlists.repair.undo"
 JOURNAL_OPERATION: Final = "media_servers.jriver.playlists.journal"
 KIND: Final = "playlist_repair"
-MAX_LISTED: Final = 5_000
 _CONTINUES: Final = frozenset({"PREVIEWED", *RESUMABLE})
 _UNDOING: Final = frozenset({"UNDONE", "UNDO_STARTED", "ENTRY_UNDONE", "ENTRY_UNDO_SKIPPED"})
-# A repair journals its playlists in follow-ups of at most this many, so each exact preview
-# stays inside one journal event.
+# Group small previews. A single large playlist can span several events.
 PLAYLISTS_PER_FOLLOW_UP: Final = 10
 _LINE_BUDGET: Final = 48_000
 ACTION_MESSAGES: Final[Mapping[str, str]] = {
@@ -94,7 +91,6 @@ ACTION_MESSAGES: Final[Mapping[str, str]] = {
     "folder); nothing changes.",
     "no_retained_copy": "No copy the removal kept is a current Library file any more; nothing "
     "changes.",
-    "too_many_changes": "The playlist needs more changes than one repair takes; nothing changes.",
 }
 UNDO_NOTE: Final = (
     "Undo rebuilds each repaired playlist exactly from the order journaled just before the "
@@ -296,7 +292,6 @@ class JRiverPlaylistRepair:
         ]
         targets = self._targets(client, view.connection.mappings, policy, removals, stale)
         lines: list[dict[str, Any]] = []
-        too_many: list[str] = []
         for playlist_id, found in keys.items():
             items = [item for item in stale if item.playlist.playlist_id == playlist_id]
             if not items:
@@ -316,12 +311,6 @@ class JRiverPlaylistRepair:
                 if change is not None:
                     item.action = "replace" if change[2] is not None else "remove_stale"
             if not changes:
-                continue
-            if len(changes) > MAX_CHANGES_PER_PLAYLIST:
-                too_many.append(by_playlist[playlist_id].name)
-                for item in items:
-                    if item.action in {"replace", "remove_stale"}:
-                        item.action = "too_many_changes"  # 0.9.9: no repair takes them
                 continue
             lines.append(
                 {
@@ -360,15 +349,13 @@ class JRiverPlaylistRepair:
             "lines": lines,
             "smartlists": smartlists,
             "unreadable": unreadable,
-            "too_many": too_many,
             "unfinished": unfinished,
             "confirmation_id": plan_digest(authority)[:32] if lines else None,
             "since": since,
             "through": through,
             # T1018s: whether every place the plan found gets fixed by its lines (none reported:
-            # no kept copy, a kept copy not in JRiver, an unreadable or unfinished playlist, too
-            # many changes).
-            "complete": not (unreadable or too_many or unfinished)
+            # no kept copy, a kept copy not in JRiver, an unreadable or unfinished playlist).
+            "complete": not (unreadable or unfinished)
             and all(item.action in {"replace", "remove_stale"} for item in stale),
             "counts": {
                 "playlists": len(static),
@@ -478,11 +465,11 @@ class JRiverPlaylistRepair:
             "policy": plan["policy"],
             "policy_label": PLAYLIST_TARGET_LABELS[plan["policy"]],
             "counts": plan["counts"],
-            "items": changed[:MAX_LISTED],
+            "items": changed,
             "not_changed": [
                 item.document() for item in stale if item.action not in {"replace", "remove_stale"}
-            ][:MAX_LISTED],
-            "truncated": len(changed) > MAX_LISTED,
+            ],
+            "truncated": False,
             "playlists": [
                 {
                     "playlist_id": line["playlist_id"],
@@ -495,7 +482,7 @@ class JRiverPlaylistRepair:
             "smartlists": [playlist.document() for playlist in plan["smartlists"]],
             "smartlist_note": SMARTLIST_NOTE if plan["smartlists"] else None,
             "unreadable_playlists": plan["unreadable"],
-            "too_many_changes": plan["too_many"],
+            "too_many_changes": [],  # Compatibility with older clients.
             "unfinished_playlists": plan["unfinished"],
             "version": support.document(),
             "edits_verified": verified,
@@ -566,7 +553,7 @@ class JRiverPlaylistRepair:
                 return self._result(sent, repair_id, confirmation_id)
             if continuing:
                 raise ValueError(
-                    "That JRiver playlist repair is not in the journal."
+                    "Check the JRiver address in Settings. This repair is not listed here."
                     if confirmed  # sent under another address of JRiver
                     else "Nothing was changed in JRiver yet. Check the playlists again."
                 )
@@ -603,9 +590,6 @@ class JRiverPlaylistRepair:
                         "repair_id": repair_id,
                         "receipts": [],
                         "changes": [],
-                        # The removed copies these playlists hold: once every playlist that held
-                        # one is repaired, its old entry goes back on the waiting list.
-                        "removed_copies": _removed_copies(plan["stale"], chunk),
                         # The removal journal's position this repair looked at: the next
                         # preview checks only the removals after it (unless all_removals). A
                         # repair of chosen playlists looked at only those (T1018), and one that
@@ -625,6 +609,7 @@ class JRiverPlaylistRepair:
                         "confirmation_id": confirmation_id,
                         "expires_at": expires.isoformat(),
                         "lines": [{**line, "n": number} for number, line in enumerate(chunk)],
+                        "removed_copies": _removed_copies(plan["stale"], chunk),
                         "version": support.document(),
                         "kind": KIND,
                         "policy": plan["policy"],
@@ -663,7 +648,9 @@ class JRiverPlaylistRepair:
             for line in preview.details.get("lines") or ():
                 if line.get("n") in numbers:
                     applied.add(int(line["playlist_id"]))
-            for copy in entry.started.get("removed_copies") or ():
+            for copy in (
+                preview.details.get("removed_copies", entry.started.get("removed_copies")) or ()
+            ):
                 record = copies.setdefault(str(copy["path"]), {**copy, "playlists": []})
                 record["playlists"] = sorted({*record["playlists"], *copy["playlists"]})
         ready = [
@@ -725,7 +712,9 @@ class JRiverPlaylistRepair:
         validate_hex_id(operation_id, "operation_id")
         entries = self._repair_entries(operation_id)
         if not entries:
-            raise ValueError("No JRiver playlist repair has this operation_id.")
+            raise ValueError(
+                "Check the JRiver address in Settings. This repair is not listed here."
+            )
         results = []
         with self.follow_up.saving_state():
             for entry in sorted(entries, key=lambda value: value.sequence, reverse=True):
@@ -836,8 +825,7 @@ class JRiverPlaylistRepair:
 
 
 def _chunks(lines: Sequence[Mapping[str, Any]]) -> list[list[dict[str, Any]]]:
-    """Lines in follow-ups of at most :data:`PLAYLISTS_PER_FOLLOW_UP`, each within a budget so
-    its preview fits one journal event."""
+    """Group small previews and keep a large playlist together under one confirmation."""
 
     import json
 

@@ -32,12 +32,19 @@ def _values(library: _Library, path: Path) -> dict[str, Any]:  # noqa: F811
     return {name: value for name, value in _plex(library).item(path).items() if name != "key"}
 
 
-def _twice(library: _Library) -> tuple[Path, str, str]:  # noqa: F811
+def _twice(
+    library: _Library,  # noqa: F811
+    *,
+    collection: list[str] | None = None,
+) -> tuple[Path, str, str]:
     """The third copy, and the removals of ``removed`` and of ``kept``."""
 
     service, plex = library.service, _plex(library)
     first = library.remove()
-    assert _values(library, library.kept) == OWN
+    expected = (
+        OWN if collection is None else {**OWN, "tags": {**OWN["tags"], "collection": collection}}
+    )
+    assert _values(library, library.kept) == expected
     third = _mp3(library.music / "Main Library" / "Archive" / "High Hopes.mp3")
     service.scan(selected_files=[third])
     plex.add_track("106", Mapper(library.music).to_plex(third))
@@ -51,7 +58,7 @@ def _twice(library: _Library) -> tuple[Path, str, str]:  # noqa: F811
     )
     (second,) = _removed_ids(_remove_all(library, [third, library.kept]))
     plex.read()
-    assert _values(library, third) == OWN
+    assert _values(library, third) == expected
     return third, _operation(first), second
 
 
@@ -105,6 +112,21 @@ def test_two_steps_back_leave_no_value_twice(library: _Library, order: str) -> N
     # And the same step once more.
     _back(library, str(result["undo"]["operation_ids"][0]))
     _all_as_first(library, third)
+
+
+def test_the_return_does_not_take_the_kept_copys_own_tags(
+    library: _Library,  # noqa: F811
+) -> None:
+    plex = _plex(library)
+    plex.set_user("101", collection=["Mine"], locked=["collection"])
+    _third, removed, kept = _twice(library, collection=["Mine", "Road Trip"])
+    _back(library, kept)
+    _back(library, removed)
+
+    # The new item's collection was written as one field. The carry may not
+    # remove that whole field, but the separate label and mood can go back.
+    assert _values(library, library.kept)["tags"] == {"collection": ["Mine", "Road Trip"]}
+    assert _values(library, library.removed) == OWN
 
 
 def test_values_that_still_wait_for_plex_go_only_to_their_own_song(

@@ -23,6 +23,7 @@ from beatneat.application.representative_runtime import build_representative_art
 from beatneat.application.settings_profile import (
     PROFILE_SCHEMA,
     V09100_PROFILE_FIELDS,
+    V0911_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -193,6 +194,25 @@ SETTINGS = UserSettings(online_lookup_enabled=True, musicbrainz_enabled=True)
 OFF = SETTINGS.model_copy(update={"deezer_enabled": False})
 
 
+def test_no_connection_needs_recent_evidence_from_another_service(network: Network) -> None:
+    presence = runtime._deezer_presence(network.factory)
+
+    def offline() -> dict[str, object]:
+        raise CUT_OFF
+
+    runtime._shared_circuit_breaker("Deezer", network.factory).record_success()
+    for day in range(8):
+        network.now = START + timedelta(days=day)
+        for _ in range(4):
+            with pytest.raises(ProviderHttpError):
+                presence.ask(offline, now=network.clock)
+    assert presence._read() is None
+    runtime._shared_circuit_breaker("MusicBrainz", network.factory).record_success()
+    with pytest.raises(ProviderHttpError):
+        presence.ask(offline, now=network.clock)
+    assert presence._read().tries == 1
+
+
 # ---- a short outage: as before -------------------------------------------------------------------
 
 
@@ -325,7 +345,7 @@ def test_ask_deezer_is_on_and_travels_with_a_profile() -> None:
     assert "deezer_enabled" in V09100_PROFILE_FIELDS
     profiles = SettingsProfileService()
     document = profiles.portable_document(OFF)
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v117"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v118"
     preview = profiles.preview_document(document, SETTINGS)
     assert preview.settings == OFF
     assert [change.field for change in preview.changes] == ["deezer_enabled"]
@@ -336,8 +356,8 @@ def test_a_profile_from_099_keeps_the_local_choice(current: UserSettings) -> Non
     profiles = SettingsProfileService()
     document = profiles.portable_document(UserSettings(song_artists_id3v24=True))
     document["schema"] = "mp3-cleaner-settings-profile-v116"
-    for key in V09100_PROFILE_FIELDS:
-        del document["settings"][key]
+    for name in V09100_PROFILE_FIELDS | V0911_PROFILE_FIELDS:
+        del document["settings"][name]
     imported = profiles.preview_document(document, current).settings
     assert imported.deezer_enabled is current.deezer_enabled
     assert imported.song_artists_id3v24 is True

@@ -107,6 +107,7 @@ def audit_origin(
                 measure,
                 [source.path for source in needs_decode],
                 processes=workers,
+                shared_reads=True,
                 window=workers,
                 minimum_items=2,
                 chunk_size=1,

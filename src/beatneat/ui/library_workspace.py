@@ -77,7 +77,6 @@ from PySide6.QtWidgets import (
     QStylePainter,
     QTableView,
     QToolButton,
-    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -111,11 +110,13 @@ from beatneat.ui.pipeline_ribbon import PipelineCounts as PipelineCounts
 from beatneat.ui.pipeline_ribbon import PipelineRibbon as PipelineRibbon
 from beatneat.ui.pipeline_ribbon import PipelineStageCard as PipelineStageCard
 from beatneat.ui.pipeline_ribbon import next_pipeline_action as next_pipeline_action
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.segment_width import keep_room_for_checked_words
 from beatneat.ui.table_fit import TableFit, add_fit_action, fitter_for, show_column
 from beatneat.ui.table_paint import TextItemDelegate, TextTableModel
 from beatneat.ui.table_widgets import (
     CheckableHeaderView,
+    RowHelp,
     ScopeCheckableHeaderView,
     ScopeSelectionCheckBoxTableView,
     SelectionCheckBoxTableView,
@@ -654,6 +655,8 @@ class LibraryTrackTable(SelectionCheckBoxTableView):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.row_checks = RowChecks()
+        self.cell_help = RowHelp(self)
+        self.cell_help.setObjectName("libraryCellHelp")
         # The table stylesheet leaves the viewport marked translucent. Filling the viewport
         # here lets Qt copy pixels on scroll and repaint only the newly exposed rows.
         self.viewport().setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
@@ -684,9 +687,23 @@ class LibraryTrackTable(SelectionCheckBoxTableView):
             # A fit to the old width would briefly require a horizontal scrollbar too.
             fitter.apply(available=viewport.width() - bar.sizeHint().width())
 
+    def setModel(self, model: QAbstractItemModel | None) -> None:
+        self.cell_help.hide()
+        super().setModel(model)
+        if model is not None:
+            model.modelAboutToBeReset.connect(self.cell_help.hide)
+            model.layoutAboutToBeChanged.connect(self.cell_help.hide)
+            model.dataChanged.connect(self.cell_help.hide)
+            model.rowsAboutToBeRemoved.connect(self.cell_help.hide)
+
+    def show_cell_help(self, event: QHelpEvent, text: str, box: QRect) -> None:
+        self.cell_help.show_at(event.pos(), text, box)
+
     def viewportEvent(self, event: QEvent) -> bool:
         if isinstance(event, QHelpEvent) and event.type() == QEvent.Type.ToolTip:
             index = self.indexAt(event.pos())
+            if not index.isValid() or not self.cell_help.target.contains(event.pos()):
+                self.cell_help.hide()
             if index.column() == INVENTORY_NEEDS_COLUMN:
                 for key, _label, box in LibraryNeedsDelegate.chips(
                     self.visualRect(index), self.font(), index
@@ -696,7 +713,7 @@ class LibraryTrackTable(SelectionCheckBoxTableView):
                         hint = help_text() if help_text else str(index.data())
                         if key != "outside":
                             hint += " " + words.LIBRARY_FIX_HINT()
-                        QToolTip.showText(event.globalPos(), hint, self.viewport(), box)
+                        self.show_cell_help(event, hint, box)
                         return True
         return super().viewportEvent(event)
 
@@ -1559,6 +1576,7 @@ class LibraryWorkspace(QWidget):
         self.workspace_splitter.setStretchFactor(0, 0)
         self.workspace_splitter.setStretchFactor(1, 1)
         self.workspace_splitter.setSizes((184, 900))
+        self.folder_button.installEventFilter(self)
         self.scope_toggle_button.clicked.connect(self._toggle_scope_panel)
         # The Tracks page (everything above) and, once installed, the Albums view.
         self.library_view_stack = QStackedWidget(self)
@@ -1700,6 +1718,14 @@ class LibraryWorkspace(QWidget):
         rename.triggered.connect(self.whole_rename_requested.emit)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is getattr(self, "folder_button", None) and event.type() in (
+            QEvent.Type.Show,
+            QEvent.Type.FontChange,
+            QEvent.Type.StyleChange,
+        ):
+            # Allow for the polished font, menu arrow, rail padding and scrollbar.
+            width = self.folder_button.fontMetrics().horizontalAdvance(words.LIBRARY_CHOOSE())
+            self.scope_panel.setMinimumWidth(max(184, width + 76))
         table = getattr(self, "inventory_table", None)
         if (
             watched is table
@@ -1957,7 +1983,7 @@ class LibraryWorkspace(QWidget):
         self.inventory_search_box.setAccessibleName(words.LIBRARY_FILTER_TRACKS())
         self.inventory_search_box.setPlaceholderText(words.LIBRARY_SEARCH())
         self.inventory_search_box.setMinimumWidth(120)
-        self.inventory_search_box.setClearButtonEnabled(True)
+        enable_search_clear(self.inventory_search_box)
         self.inventory_search_box.setToolTip(words.LIBRARY_SEARCH_TIP())
         search_key = QShortcut(QKeySequence("/"), self)
         search_key.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -2797,17 +2823,18 @@ class LibraryWorkspace(QWidget):
         """Every column with a check mark: the Library's columns and the detail columns."""
 
         model = self.inventory_table.model()
-        header = self.inventory_header
         menu = QMenu(self)
         menu.setObjectName("libraryColumnMenu")
+        from beatneat.ui.local_choices import ColumnSearch, column_choice
+
+        ColumnSearch(menu)
         for position, logical in enumerate((*TRACK_COLUMN_ORDER, *range(DETAIL_COLUMN_COUNT))):
             if position == len(TRACK_COLUMNS):
                 menu.addSection(words.LIBRARY_DETAILS())
             title = model.headerData(logical, Qt.Orientation.Horizontal) if model else None
-            action = menu.addAction(str(title or logical))
+            action = column_choice(menu, self.inventory_table, str(title or logical), logical)
             action.setObjectName(f"libraryColumnAction{logical}")
-            action.setCheckable(True)
-            action.setChecked(not header.isSectionHidden(logical))
+
             action.setEnabled(logical not in (INVENTORY_SELECT_COLUMN, INVENTORY_TITLE_COLUMN))
             action.toggled.connect(
                 lambda shown, section=logical: show_column(self.inventory_table, section, shown)

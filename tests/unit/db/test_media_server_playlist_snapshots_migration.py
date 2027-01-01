@@ -65,7 +65,7 @@ def test_a_snapshot_reads_back_in_order_and_is_append_only(tmp_path: Path) -> No
     engine = create_database(tmp_path / "inventory.sqlite3")
     try:
         store = PlaylistSnapshotStore(create_session_factory(engine))
-        keys = [5, 3, 5, *range(100, 1_100)]
+        keys = [5, 3, 5, *range(100, 300_100)]
         snapshot = store.save(FOLLOW_UP, SCOPE, 1001, "Road trip", keys)
         assert snapshot.count == len(keys)
         assert store.load(snapshot.snapshot_id, snapshot.sha256) == keys
@@ -78,6 +78,28 @@ def test_a_snapshot_reads_back_in_order_and_is_append_only(tmp_path: Path) -> No
         with engine.begin() as connection, pytest.raises(DatabaseError, match="append-only"):
             connection.execute(sa.text("DELETE FROM media_server_playlist_snapshots"))
         assert store.load(snapshot.snapshot_id, snapshot.sha256) == keys
+    finally:
+        engine.dispose()
+
+
+def test_long_playlist_preview_refuses_missing_part(tmp_path: Path, monkeypatch) -> None:
+    from beatneat.db.media_server_follow_up import MediaServerFollowUpJournal
+
+    engine = create_database(tmp_path / "inventory.sqlite3")
+    try:
+        journal = MediaServerFollowUpJournal(create_session_factory(engine))
+        key = journal.start(SCOPE, "Start", {"server": "jriver"}).entry_id
+        preview = {
+            "confirmation_id": "b" * 32,
+            "lines": [{"action": "playlist", "changes": [[i, 7, None] for i in range(10_000)]}],
+        }
+        saved = journal.append(key, SCOPE, "PREVIEWED", "Preview", preview)
+        assert saved.details == preview
+        pages = journal.journal.events(key)
+        assert len(pages) > 3
+        monkeypatch.setattr(journal.journal, "events", lambda _: pages[:1] + pages[2:])
+        with pytest.raises(ValueError, match="digest"):
+            journal.events(key)
     finally:
         engine.dispose()
 

@@ -58,7 +58,7 @@ KEYS: Final = {"mark": "T", "keep": "N", "skip": "S", "next": "J", "previous": "
 # What is shown around a cut, and how much of the kept song is played.
 _AROUND_SECONDS: Final = 10.0
 _LEAST_SECONDS: Final = 20.0
-_HEAR_SECONDS: Final = 10.0
+
 _LONGEST_HEARD_SECONDS: Final = 60.0
 
 
@@ -148,6 +148,7 @@ class _Edge(QFrame):
         super().__init__()
         self.setObjectName("toolPageSummary")
         self.side: Side = side
+        self.listening_seconds = 10.0
         self._length = 0.0
         self._reason = ""
         self._own = 0.0
@@ -294,10 +295,10 @@ class _Edge(QFrame):
 
     def _play_kept(self) -> None:
         if self.side == "start":
-            self.play.emit(self.cut or 0.0, _HEAR_SECONDS)
+            self.play.emit(self.cut or 0.0, self.listening_seconds)
         else:
             end = self._length if self.cut is None else self.cut
-            start = max(0.0, end - _HEAR_SECONDS)
+            start = max(0.0, end - self.listening_seconds)
             self.play.emit(start, end - start)
 
 
@@ -390,6 +391,10 @@ class TrimDetail(QWidget):
         self.clear()
 
     # -- building ----------------------------------------------------------------------------
+
+    def set_listening_seconds(self, seconds: int) -> None:
+        for edge in self.edges.values():
+            edge.listening_seconds = float(seconds)
 
     def _build_steps(self) -> WrappingRowLayout:
         """Which song it is, the way to the songs around it, and back to where to look."""

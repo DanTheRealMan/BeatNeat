@@ -30,6 +30,7 @@ from beatneat.config import UserSettings
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.repositories import InventoryRepository
 from beatneat.messages import Message, display_number
+from beatneat.ui import messages_pages as pages
 from beatneat.ui import review_messages as words
 from beatneat.ui import run_capacity
 from beatneat.ui.cover_only_dialog import (
@@ -52,6 +53,7 @@ from beatneat.ui.cover_only_run import (
     plex_changed,
     plex_words,
     refusal_words,
+    start_cover_batch,
     wait_for_cover_run,
 )
 from beatneat.ui.lastfm_cover_credit import preview_source
@@ -69,7 +71,7 @@ from beatneat.ui.tool_run import (
     ToolRow,
     ToolRunPage,
 )
-from beatneat.ui.tool_server_service import ToolServerService, ToolService
+from beatneat.ui.tool_server_service import ToolServerService, ToolService, continue_run
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
 if TYPE_CHECKING:
@@ -199,6 +201,7 @@ def cover_review_row(
     skip_identical: bool,
     policy: str = "propose",
     keeps_backup: bool = True,
+    suggested: bool = False,
 ) -> ToolRow:
     lock = _policy_lock(current, policy)
     larger = bool(
@@ -239,10 +242,8 @@ def cover_review_row(
     if selectable and current.trim:
         result += words.COVERS_WRITE_TRIMMED()
         why += words.COVERS_WRITE_TRIM()
-    # A trim always keeps its original; without it, Settings may keep none.
-    no_undo = selectable and not (keeps_backup or current.trim)
-    if no_undo:
-        why += " " + words.COVER_CARDS_NO_UNDO()
+    if suggested and selectable:
+        why += " " + pages.COVER_SCOPE_ADDED()
     if current.scope_note:
         why += f" {audit_text(current.scope_note)}"
     stopped = lock is not None and not current.problem
@@ -252,7 +253,7 @@ def cover_review_row(
         why,
         needs_choice=not lock and not current.problem and (new is None or larger),
         selectable=selectable,
-        starts_unchecked=no_undo or identical,
+        starts_unchecked=identical or suggested,
         tooltip=why,
         payload=current,
         left_out=why if stopped or current.problem else "",
@@ -477,7 +478,15 @@ class WriteCoverTool:
         self._record_ids = tuple(dict.fromkeys(record_ids))
         self.anchor = anchor
         self.prefill = prefill
-        self.cohort = cohort
+        # Review supplies both the anchor and its selected paths. Library supplies only
+        # paths, so it always starts with the exact selection, even for one song.
+        self._suggest_album = (
+            settings.artwork_scope == "album"
+            and not (self._record_ids or prepared or cohort)
+            and (not self._paths or (anchor is not None and self._paths == (anchor.path,)))
+        )
+        self.cohort = cohort or self._suggest_album
+        self._suggested: set[str] = set()
         self.stand_in = stand_in
         self._blocked = blocked
         self._server_file_only = server_file_only
@@ -522,7 +531,7 @@ class WriteCoverTool:
         )
         # Undo restores files, but it cannot restore a Plex poster.
         self._plex = False
-        # Without backups a cover can't be put back: its row waits for the person's tick.
+        # A promised full copy must be retained even when history could also restore it.
         self.keeps_backup = settings.backup_strategy == "full_file"
         self.options: tuple[ToolOption, ...] = (
             ToolOption(
@@ -566,7 +575,7 @@ class WriteCoverTool:
                     "whole_album",
                     words.COVER_CARDS_READS.text,
                     kind="choice",
-                    choices=choices[::-1] if cohort else choices,
+                    choices=choices[::-1] if self.cohort else choices,
                     tooltip=words.COVER_CARDS_INCLUDE_TIP.text,
                 ),
             )
@@ -575,14 +584,28 @@ class WriteCoverTool:
         return False  # it reads the tracks that were chosen for it
 
     def build_picture_panel(self, page: ToolRunPage) -> ToolPicturePanel:
+        from PySide6.QtWidgets import QLineEdit
+
+        from beatneat.ui.local_choices import Choice, replace_text
+        from beatneat.ui.local_suggestions import inventory_picker
         from beatneat.ui.write_cover_cards import CoverCards
 
+        track = page._filter_widgets.get("path")
+        if isinstance(track, QLineEdit):
+
+            def select_file(option: Choice) -> None:
+                page.set_filter_values({"whole_album": False})
+                replace_text(track, option.value)
+
+            inventory_picker(
+                track, "path", choose=select_file, sessions=lambda: self.service().session_factory
+            )
         return CoverCards(page, self)
 
     # What the page says -------------------------------------------------------------------------
 
     def scope_reason(self, query: Mapping[str, Any]) -> str:
-        if not self._selected_count() and not query.get("path") and self._prepared is None:
+        if not self._selected_count() and not self.selected_songs(query) and self._prepared is None:
             return words.COVER_CARDS_START_EMPTY()
         return ""
 
@@ -591,13 +614,14 @@ class WriteCoverTool:
             return self._paths
         if self.anchor:
             return (self.anchor.path,)
-        return tuple(
+        # Search terms do not identify a file. Browse can still supply several explicit
+        # absolute paths. Refuse the whole list if any entry is incomplete.
+        paths = tuple(
             dict.fromkeys(
-                Path(line).absolute()
-                for line in str(query.get("path") or "").splitlines()
-                if line.strip()
+                Path(line) for line in str(query.get("path") or "").splitlines() if line.strip()
             )
         )
+        return paths if all(path.is_absolute() and path.name for path in paths) else ()
 
     def _selected_count(self) -> int:
         return len(self._record_ids) or len(self._paths) or int(self.anchor is not None)
@@ -690,6 +714,7 @@ class WriteCoverTool:
         return self._server_file_only is not None and self._server_file_only()
 
     def _scope(self, service: AutomationService, query: Mapping[str, Any]) -> tuple[Path, ...]:
+        self._suggested.clear()
         if self._record_ids:
             from beatneat.application.album_index import album_tracks
 
@@ -700,12 +725,16 @@ class WriteCoverTool:
         paths = self.selected_songs(query)
         if len(paths) == 1 and query.get("whole_album", self.cohort):
             context = service._cover_only_context(paths[0], None)
-            return service._cover_only_cohort(paths[0], context, "").paths
+            album = service._cover_only_cohort(paths[0], context, "").paths
+            if self._suggest_album:
+                self._suggested.update(map(normalize_path, album))
+                self._suggested.discard(normalize_path(paths[0]))
+            return album
         return paths
 
     @property
     def touches(self) -> tuple[Touch, ...]:
-        undo: Touch = "can_undo" if self.keeps_backup else "no_undo"
+        undo: Touch = "can_undo"
         return ("files", "plex", undo) if self._plex else ("files", undo)
 
     def _note_plex(self, query: Mapping[str, Any]) -> bool:
@@ -916,6 +945,7 @@ class WriteCoverTool:
                 skip_identical=self.settings.cover_write_skip_identical,
                 policy=self.settings.field_policy_cover,
                 keeps_backup=self.keeps_backup,
+                suggested=bool(self._suggested) and normalize_path(row.path) in self._suggested,
             )
             for row in facts
         )
@@ -1037,12 +1067,13 @@ class WriteCoverTool:
         if later:
             excluded.insert(0, words.COVER_CARDS_BATCH(n=len(later)))
         plex = self._note_plex(query)
-        retained = any(document.get("backup_retained", True) for document in documents)
         if plex:
-            also = words.COVER_PLEX_ALSO if retained else words.COVER_PLEX_ALSO_ONLY
+            also = words.COVER_PLEX_ALSO
             excluded.insert(0, also(n=len(documents)))
         room = run_capacity.cover_allowance(
-            documents, getattr(self.settings, "recovery_limit_mode", "both")
+            documents,
+            getattr(self.settings, "recovery_limit_mode", "both"),
+            getattr(self.settings, "full_auto_recovery_response", "current"),
         )
         spec = run_capacity.recovery_question(
             _confirmation(documents, count, shown), {"raise_limits": room}
@@ -1182,7 +1213,8 @@ class WriteCoverTool:
         return self._wait_for_apply(held, self._submit_part(held), progress)
 
     def _submit_part(self, held: _HeldWrite) -> dict[str, Any]:
-        run = held.service.execute_cover_only_batch(
+        run = start_cover_batch(
+            held.service,
             [
                 {"path": document["source"], "confirmation_id": document["confirmation_id"]}
                 for document in self._parts[self._part]
@@ -1245,7 +1277,7 @@ class WriteCoverTool:
             )
         ):
             raise ValueError(words.COVERS_WRITE_CONTINUE())
-        run = held.service.resume_operation_run(self._run_id)
+        run = continue_run(held.service, self._run_id)
         return self._wait_for_apply(held, run, progress)
 
     def _wait_for_apply(
@@ -1269,13 +1301,20 @@ class WriteCoverTool:
                     raise
                 run = {"status": "failed", "error": {"message": str(error)}}
             result = run.get("result") or {}
+            if result.get("refused") and not isinstance(held.service, ToolServerService):
+                from beatneat.application.external_edits import collect_run_edits
+
+                collect_run_edits(
+                    held.service.session_factory,
+                    result["refused"],
+                    {Path(path) for doc in part for path in doc["cohort_paths"]},
+                )
             receipts = result.get("receipts", ())
             for receipt in receipts:
                 path = Path(receipt["source_path"])
                 self._written_paths.add(path)
-                if receipt.get("backup_retained", True):
-                    operation = str(receipt["operation_id"])
-                    self._pending_undo[operation] = (operation, path)
+                operation = str(receipt["operation_id"])
+                self._pending_undo[operation] = (operation, path)
             if held.synchronize_plex and receipts:
                 self._plex_written |= plex_changed(result)
                 if run["status"] != "paused":
@@ -1465,7 +1504,7 @@ def _confirmation(
     specs = tuple(
         replace(
             spec,
-            no_undo=retained < count,
+            can_undo=True,
             rows=_with_current(document, spec.rows, shown),
             scope=" · ".join(
                 filter(
@@ -1488,13 +1527,8 @@ def _confirmation(
         replace(
             row,
             track=f"{spec.scope} · {row.track}",
-            field=(
-                words.COVERS_WRITE_NO_UNDO(field=row.field)
-                if not document.get("backup_retained", True)
-                else row.field
-            ),
         )
-        for document, spec in zip(documents, specs, strict=True)
+        for spec in specs
         for row in spec.rows
     )
     credit = specs[0].credit

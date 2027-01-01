@@ -1469,7 +1469,9 @@ def test_bulk_apply_refuses_the_same_changed_file_in_both_writer_routes(
     monkeypatch.setattr(review_apply_controller, "confirm_write", confirm)
     monkeypatch.setattr(server_review_apply, "confirm_write", confirm)
 
-    def apply_and_read(window: MainWindow) -> None:
+    def apply_and_read(window: MainWindow, *, server: bool) -> None:
+        from beatneat.application.metadata_mutation import receipt_from_event
+
         file_journal = FileTransactionEventStore(library.sessions)
         batch_journal = BulkFileTransactionEventStore(library.sessions)
         library.select(window)
@@ -1481,17 +1483,31 @@ def test_bulk_apply_refuses_the_same_changed_file_in_both_writer_routes(
             timeout=35_000,
         )
         assert len(confirms) == previous_count + 1
-        assert (first.read_bytes(), other.read_bytes()) == (originals[first], changed)
-        # Both routes recheck the recording and the exact preview before batch intent.
-        # Even matching audio cannot authorize a different file. There is nothing to recover.
-        assert not file_journal.list_recent(limit=50) and not batch_journal.list_recent(limit=50)
+        # Matching audio cannot authorize a different file. The server can keep the
+        # independently verified tag edit. The local two-file plan stops as a whole.
+        assert other.read_bytes() == changed
+        events = file_journal.list_recent(limit=50)
+        if server:
+            assert str(ID3(first)["TIT2"]) == "Synthetic Verified Title"
+            (commit,) = [event for event in events if event.event_type == "COMMITTED"]
+            assert {event.operation_id for event in events} == {commit.operation_id}
+            receipt = receipt_from_event(commit)
+            assert receipt.source_path == receipt.target_path == first
+            assert receipt.backup_path.read_bytes() == originals[first]
+        else:
+            assert first.read_bytes() == originals[first]
+            assert not events
+        assert not batch_journal.list_recent(limit=50)
         assert not file_journal.list_incomplete() and not batch_journal.list_incomplete()
         window.history_controller.reload_recovery_attention_history()
         assert not any(
             row.destination == "recovery_attention" or "bulk apply" in row.label.casefold()
             for row in window.needs_you.rows()
         )
-        if sound != "unknown":
+        if server:
+            # A changed identity alone excludes this song from the narrower plan.
+            assert not compared.exists()
+        elif sound != "unknown":
             assert compared.read_text(encoding="utf-8") == other.name
         label = window.review_page.review_action_status
         detail = f"{label.text()} {label.toolTip()}"
@@ -1507,11 +1523,11 @@ def test_bulk_apply_refuses_the_same_changed_file_in_both_writer_routes(
             library.select(window)
             window.review_page.approve_button.click()
             _wait_for_approval(library, window)
-            apply_and_read(window)
+            apply_and_read(window, server=False)
             assert not _reservations(library.seeded.backup_directory)
         restore()
         with automation_server(library), library.desktop() as window:
-            apply_and_read(window)
+            apply_and_read(window, server=True)
             if sound != "matching":
                 reply = library.client.request(
                     "POST",

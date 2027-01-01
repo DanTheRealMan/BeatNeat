@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Tag and name operations](tag-and-name-operations.md) · Next: [Playback operations](playback-operations.md)
 
-The 46 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 56 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -13,6 +13,16 @@ The 46 operations of this area, generated from the code like the rest of the [op
 | [`library.leveling.preview`](#op-library-leveling-preview) | writes database |  | — | Preview the audio and tag changes for a completed `measurement_run_id` and return one-use `confirmation_id`. |
 | [`library.leveling.execute`](#op-library-leveling-execute) | writes media and database | yes | `preview_id` | Execute one confirmed audio leveling plan by `confirmation_id`. |
 | [`library.leveling.undo`](#op-library-leveling-undo) | writes media and database | yes | `operation_id` | Restore the original bytes from a verified audio leveling write by `operation_id`. |
+| [`library.sound.plan`](#op-library-sound-plan) | read-only |  | — | Count the songs of a scope for a chain of sound steps, and estimate its time and room, without reading audio. |
+| [`library.sound.check`](#op-library-sound-check) | writes database |  | — | Read the songs of a scope and plan the sound steps for each one. |
+| [`library.sound.rows`](#op-library-sound-rows) | read-only |  | — | List the songs of a sound check in the order they were checked, also while it runs. |
+| [`library.sound.preview`](#op-library-sound-preview) | writes database |  | — | Keep the chosen songs of a finished sound check for one confirmed write. |
+| [`library.sound.execute`](#op-library-sound-execute) | writes media and database | yes | `preview_id` | Write the songs of one `library.sound.preview`. |
+| [`library.sound.undo`](#op-library-sound-undo) | writes media and database | yes | `operation_id` | Put the songs of a sound write back, the last one first. |
+| [`library.sound.copies.update`](#op-library-sound-copies-update) | writes media and database | yes | — | Give the copies that the Sound workshop made the tags and the cover that their originals have now. |
+| [`library.sound.recipes`](#op-library-sound-recipes) | read-only |  | — | List the saved recipes of the Sound workshop: `id`, `name`, `chain`, `version`, `changed_at` and `note` (why a recipe can't be read). |
+| [`library.sound.recipes.save`](#op-library-sound-recipes-save) | writes database |  | — | Save a recipe. |
+| [`library.sound.recipes.delete`](#op-library-sound-recipes-delete) | writes database |  | — | Delete a saved recipe. |
 | [`library.convert_formats.plan`](#op-library-convert_formats-plan) | read-only |  | — | Count selected tracks, one album, a folder tree or a filtered Library before conversion. |
 | [`library.convert_formats.preview`](#op-library-convert_formats-preview) | writes database |  | — | Preview format, quality, location and recovery for the counted scope. |
 | [`library.convert_formats.execute`](#op-library-convert_formats-execute) | writes media and database | yes | `preview_id` | Submit the conversion matching `confirmation_id`. |
@@ -129,6 +139,179 @@ The run preserves a verified original, decodes the stage, and supports Pause, Co
   `operation_id`.
 - **Interfaces:** MCP `library_leveling_undo` · HTTP `POST /v1/library/leveling/undo` · terminal
   `automation call library.leveling.undo`.
+
+</details>
+
+<a id="op-library-sound-plan"></a>
+<details>
+<summary><code>library.sound.plan</code>: Count the songs of a scope for a chain of sound steps, and estimate its time and room, without reading audio.</summary>
+
+- **Arguments:** `request`. `request` with `scope` (as in `library.convert_formats.plan`), `chain`
+  (`steps`, `place`, `folder`, `by_album`) and optionally `recipe_id`. Steps: `cut`, `channels`,
+  `rumble`, `tone`, `range`, `loudness`, `limiter` and `save`, always done in this order.
+- **Result:** `writer`, `mark` (`keeps`, `changes` or `adds` sound), `total`, `potential_count`,
+  `out_of_reach_count` and `gone_count` (songs in no other number: never report the scope as done
+  while any can't be reached), `missing_steps`, `too_many_channels_count` (songs with more than two
+  channels, where this FFmpeg needs to know which loudspeakers they belong to for a step; the check
+  refuses those that don't say it), `blocked` (why it can't start), `notice`, `estimate` and
+  `pass_on` (the operation of the tool that does this chain, with its arguments, or null).
+- **Safety:** read-only.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_sound_plan` · HTTP `POST /v1/library/sound/plan` · terminal
+  `automation call library.sound.plan`.
+
+</details>
+
+<a id="op-library-sound-check"></a>
+<details>
+<summary><code>library.sound.check</code>: Read the songs of a scope and plan the sound steps for each one.</summary>
+
+No song is changed.
+
+- **Arguments:** `request`, *`readings_from`*. `request` as in `library.sound.plan`, and
+  `readings_from` (an earlier check whose readings are taken for songs that did not change). An
+  unknown recipe or earlier check is refused. Steps that only change the loudness run as
+  `library.leveling.measure`: the answer's `operation` says so, and `library.leveling.preview` goes
+  on from there. Pause, Continue and Cancel work between folders.
+- **Result:** one count for every status (`ready_count`, `copy_count`, `unneeded_count`,
+  `held_count`, `refused_count`), `source_changed_count` and `unreadable_count` (both inside
+  `refused_count`), `out_of_reach_count`, `gone_count`, `stopped` and the `estimate` of the write.
+  `library.sound.rows` lists the songs.
+- **Safety:** files are only read; it keeps readings and plans.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_sound_check` · HTTP `POST /v1/library/sound/check` · terminal
+  `automation call library.sound.check`.
+
+</details>
+
+<a id="op-library-sound-rows"></a>
+<details>
+<summary><code>library.sound.rows</code>: List the songs of a sound check in the order they were checked, also while it runs.</summary>
+
+- **Arguments:** `check_run_id`, *`after`*, *`limit`*, *`offset`*, *`status`*. `check_run_id`,
+  `offset`, `after`, `limit` (1-1,000, default 100) and `status` (`ready`, `copy`, `unneeded`,
+  `held` or `refused`). For the next page, pass `next_after` as `after` and no `offset`: a song that
+  is written in between moves every offset, and one would be skipped. Each row has `path`, `target`,
+  `status`, `reason`, `steps`, `left_out`, `notes`, `before`, `after` (sizes and bitrates are
+  estimates), `gain_db`, `made_from_lossy`, `album_group` (songs that only go together) and
+  `change`, the key that `library.sound.preview` takes. A song written since the check is no longer
+  ready.
+- **Safety:** read-only.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_sound_rows` · HTTP `POST /v1/library/sound/rows` · terminal
+  `automation call library.sound.rows`.
+
+</details>
+
+<a id="op-library-sound-preview"></a>
+<details>
+<summary><code>library.sound.preview</code>: Keep the chosen songs of a finished sound check for one confirmed write.</summary>
+
+- **Arguments:** `check_run_id`, *`chosen`*. `check_run_id` and `chosen` (the paths, each with its
+  `change`; null takes every song that is ready or copied). Each song is looked at again: one that
+  changed, or whose album isn't complete, is in `left_out` with the reason.
+- **Result:** a one-use `confirmation_id`, `ready_count`, `undo` (`all`, `some` or `none`),
+  `estimate`, `recovery_capacity`, and the playlist entries and problems as in
+  `library.convert_formats.preview`. It is refused when the originals don't fit in managed recovery
+  or the new files on their drive. As a run it has progress and Cancel.
+- **Safety:** reads file states and saves a plan. When mapped songs move, `media_server_warning` and
+  `media_server_risks` report playlist entries at risk in Jellyfin or Emby.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_sound_preview` · HTTP `POST /v1/library/sound/preview` · terminal
+  `automation call library.sound.preview`.
+
+</details>
+
+<a id="op-library-sound-execute"></a>
+<details>
+<summary><code>library.sound.execute</code>: Write the songs of one <code>library.sound.preview</code>.</summary>
+
+- **Arguments:** `confirmation_id`, *`playlist_exception_confirmation_id`*. `confirmation_id`, and
+  `playlist_exception_confirmation_id` when explicitly leaving the listed playlists. The run checks
+  each new file and keeps a verified copy of the original before that leaves its place. The songs of
+  an album that share one gain are written as a whole or not at all. Pause, Continue and Cancel work
+  between songs.
+- **Result:** `items` with `operation_id`, `path`, `target`, `state` (`COMMITTED` is done),
+  `message` and `can_undo`, `counts` and `stopped`.
+- **Safety:** confirmed media writes with verified recovery and Undo.
+- **Effect:** writes media and database; uses the network; an execute echoes its preview's
+  `preview_id`.
+- **Interfaces:** MCP `library_sound_execute` · HTTP `POST /v1/library/sound/execute` · terminal
+  `automation call library.sound.execute`.
+
+</details>
+
+<a id="op-library-sound-undo"></a>
+<details>
+<summary><code>library.sound.undo</code>: Put the songs of a sound write back, the last one first.</summary>
+
+- **Arguments:** *`operation_ids`*, *`run_id`*. `run_id` of the write for everything it wrote, or
+  `operation_ids` of single songs from its result. A whole write or more than 100 songs become an
+  operation run with Pause, Continue and Cancel; fewer songs are answered at once.
+- **Result:** `items` with `state` (`UNDONE`, or `FAILED` with the original at its place when the
+  write had stopped in the middle) and `message`, `undone_count`, `failed_count`, `total` and
+  `stopped`.
+- **Safety:** checks both files and moves the new one to managed recovery.
+- **Effect:** writes media and database; uses the network; an execute echoes its preview's
+  `operation_id`.
+- **Interfaces:** MCP `library_sound_undo` · HTTP `POST /v1/library/sound/undo` · terminal
+  `automation call library.sound.undo`.
+
+</details>
+
+<a id="op-library-sound-copies-update"></a>
+<details>
+<summary><code>library.sound.copies.update</code>: Give the copies that the Sound workshop made the tags and the cover that their originals have now.</summary>
+
+- **Arguments:** *`originals`*. `originals` (paths; without it every copy). Only a copy that is
+  still what BeatNeat last wrote is changed, and never its sound.
+- **Result:** `items` with `path`, `original`, `state` (`updated`, `current`, `edited`, `missing`,
+  `away`, `unsure` or `failed`), `message`, `changed`, `stays` and `operation_id`, `counts`,
+  `checked_count` and `stopped`. BeatNeat does this by itself too, soon after an original was
+  corrected.
+- **Safety:** verified recovery and Undo for each copy (`library.sound.undo`).
+- **Effect:** writes media and database; uses the network.
+- **Interfaces:** MCP `library_sound_copies_update` · HTTP `POST /v1/library/sound/copies/update` ·
+  terminal `automation call library.sound.copies.update`.
+
+</details>
+
+<a id="op-library-sound-recipes"></a>
+<details>
+<summary><code>library.sound.recipes</code>: List the saved recipes of the Sound workshop: <code>id</code>, <code>name</code>, <code>chain</code>, <code>version</code>, <code>changed_at</code> and <code>note</code> (why a recipe can't be read).</summary>
+
+- **Arguments:** none.
+- **Safety:** read-only.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_sound_recipes` · HTTP `GET /v1/library/sound/recipes` · terminal
+  `automation call library.sound.recipes`.
+
+</details>
+
+<a id="op-library-sound-recipes-save"></a>
+<details>
+<summary><code>library.sound.recipes.save</code>: Save a recipe.</summary>
+
+- **Arguments:** `recipe`. `recipe` with `name` and `chain`, and the `id` of a saved one to change
+  it: its `version` counts up.
+- **Result:** `recipe`.
+- **Safety:** saves a setting; no file is read or changed.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_sound_recipes_save` · HTTP `POST /v1/library/sound/recipes/save` ·
+  terminal `automation call library.sound.recipes.save`.
+
+</details>
+
+<a id="op-library-sound-recipes-delete"></a>
+<details>
+<summary><code>library.sound.recipes.delete</code>: Delete a saved recipe.</summary>
+
+- **Arguments:** `recipe_id`. `recipe_id`.
+- **Result:** `deleted`, the recipe as it was. Files that were made with it stay as they are.
+- **Safety:** deletes a setting only.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_sound_recipes_delete` · HTTP `POST /v1/library/sound/recipes/delete`
+  · terminal `automation call library.sound.recipes.delete`.
 
 </details>
 

@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from beatneat.application.settings_profile import (
     PROFILE_SCHEMA,
     V09100_PROFILE_FIELDS,
+    V0911_PROFILE_FIELDS,
     V0990_ID3V24_PROFILE_FIELDS,
     V0990_PROFILE_FIELDS,
     SettingsProfileError,
@@ -21,7 +22,7 @@ def test_the_choice_is_off_until_it_is_made_and_travels_with_a_profile() -> None
     profiles = SettingsProfileService()
     enabled = settings.model_copy(update={"song_artists_id3v24": True})
     document = profiles.portable_document(enabled)
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v117"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v118"
     preview = profiles.preview_document(document, settings)
     assert preview.settings == enabled
     assert [change.field for change in preview.changes] == ["song_artists_id3v24"]
@@ -32,7 +33,7 @@ def test_a_profile_from_098_keeps_the_local_choice(selected: bool) -> None:
     profiles = SettingsProfileService()
     document = profiles.portable_document(UserSettings(fill_missing_song_artists=True))
     document["schema"] = "mp3-cleaner-settings-profile-v115"
-    for field in V0990_PROFILE_FIELDS | V09100_PROFILE_FIELDS:
+    for field in V0990_PROFILE_FIELDS | V09100_PROFILE_FIELDS | V0911_PROFILE_FIELDS:
         del document["settings"][field]
     current = UserSettings(song_artists_id3v24=selected)
     imported = profiles.preview_document(document, current).settings

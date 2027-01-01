@@ -37,6 +37,7 @@ from beatneat.application.file_recovery import (
     IntentStageEvidence,
     file_apply_write_is_complete,
     intent_stage_not_promoted,
+    left_undo_stage,
     recheck_intent_stage_apply,
     recheck_stopped_apply,
     roll_forward_file_apply,
@@ -75,6 +76,7 @@ from beatneat.db.filename_rename_repository import (
 )
 from beatneat.db.pending_file_recovery import marked_changes
 from beatneat.db.recovery_resolution_fields import MARKED_RESOLVED, is_closed
+from beatneat.media_reads import read_slot
 
 if TYPE_CHECKING:
     from beatneat.application.filename_recovery import _Move
@@ -130,7 +132,15 @@ class RecoveryAttention:
     def journal_settles(self) -> bool:
         """0.9.10: a journal of its own owns recovery, as for an album move. File checks can't
         settle it: ``detail`` says what a person can do."""
-        return self.album_move or self.transaction_kind in _CONVERSION_KINDS
+        return (
+            self.album_move
+            or self.transaction_kind in _CONVERSION_KINDS
+            or (
+                self.transaction_kind == "file_undo"
+                and not _needs_attention(self.event_type)
+                and self.interrupted_stage_path is not None
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -444,6 +454,31 @@ def _judge_rename(stopped: StoppedRename) -> RecoveryAttention:
     return _marked_resolved(item) if stopped.marked_resolved else item
 
 
+def _copy_warning(path: Path) -> str:
+    from beatneat.ui.messages_pages import ACTIVITY_UNDO_COPY
+
+    return ACTIVITY_UNDO_COPY(path=str(path))
+
+
+def _undo_copy_notice(event: FileTransactionEvent) -> RecoveryAttention | None:
+    path = left_undo_stage(event)
+    if path is None:
+        return None
+    return RecoveryAttention(
+        category="file",
+        operation_id=event.operation_id,
+        transaction_kind=event.transaction_kind,
+        event_type=event.event_type,
+        stage="Recovery required",
+        severity="failure",
+        occurred_at=event.occurred_at,
+        path=str(path),
+        detail=_copy_warning(path),
+        affected_paths=(str(path),),
+        interrupted_stage_path=str(path),
+    )
+
+
 class RecoveryAttentionService:
     """Inspect current append-only transaction heads without retrying or changing files."""
 
@@ -471,6 +506,9 @@ class RecoveryAttentionService:
         if self._factory is not None:
             items.extend(album_move_notices(self._factory, limit=limit))
             items.extend(conversion_notices(self._factory, limit=limit))
+            for undo in self._file_store.stopped_undos():
+                if not _needs_attention(undo.event_type) and (notice := _undo_copy_notice(undo)):
+                    items.append(notice)
         if self._renames is not None:
             items.extend(
                 _waiting_rename(event)
@@ -503,6 +541,16 @@ class RecoveryAttentionService:
         file_events = self._file_store.load_transaction(operation_id)
         if file_events and _needs_attention(file_events[-1].event_type):
             return self._judge("file", file_events[-1])
+        if (
+            file_events
+            and any(
+                event.event_type
+                in {"ABORTED", "ROLLED_BACK", "RECOVERED_NOT_PROMOTED", "RECOVERY_REQUIRED"}
+                for event in file_events
+            )
+            and (notice := _undo_copy_notice(file_events[-1]))
+        ):
+            return notice
         artwork_events = self._artwork_store.list_events(operation_id)
         if artwork_events and _needs_attention(artwork_events[-1].event_type):
             return self._judge("artwork", artwork_events[-1])
@@ -595,7 +643,7 @@ class RecoveryAttentionService:
             or later is not None
             or _managed_duplicate_resolution(file_event, self._duplicate_recovery_store) is not None
         )
-        return _from_file(
+        item = _from_file(
             file_event,
             can_reconcile_required=can_reconcile,
             write_complete=write_complete,
@@ -604,6 +652,14 @@ class RecoveryAttentionService:
             superseding=superseding,
             later=later,
         )
+        if not_promoted is None and (path := left_undo_stage(file_event)) is not None:
+            return replace(
+                item,
+                detail=f"{item.detail} {_copy_warning(path)}",
+                interrupted_stage_path=str(path),
+                affected_paths=(*item.affected_paths, str(path)),
+            )
+        return item
 
     def _judge_bulk(self, bulk_event: BulkFileTransactionEvent) -> RecoveryAttention | None:
         if bulk_event.payload.get("recovery_resolution") == MARKED_RESOLVED:
@@ -905,18 +961,31 @@ class RecoveryAttentionService:
                     )
                 )
             else:
-                results.append(
-                    RecoveryReconciliationItem(
-                        operation_id=operation_id,
-                        category=attention.category,
-                        outcome="reconciled",
-                        detail="The durable file state was reconciled into Library and Review.",
-                        resolution="projected",
-                    )
-                )
+                results.append(self._recorded_item(operation_id, attention.category))
         by_operation = {item.operation_id: item for item in results}
         return RecoveryReconciliationResult(
             tuple(by_operation[operation_id] for operation_id in requested)
+        )
+
+    def _recorded_item(
+        self, operation_id: str, category: RecoveryCategory
+    ) -> RecoveryReconciliationItem:
+        """What recording a finished write came to (0.9.11: its song may have changed since)."""
+
+        events = self._file_store.load_transaction(operation_id) if category == "file" else ()
+        closed = bool(events) and is_closed(events[-1].payload)
+        return RecoveryReconciliationItem(
+            operation_id=operation_id,
+            category=category,
+            outcome="reconciled",
+            detail=(
+                "Something else changed the file after BeatNeat wrote it. The Library shows the "
+                "file as it is now, so this change was closed and has no Undo; no media file was "
+                "written."
+                if closed
+                else "The durable file state was reconciled into Library and Review."
+            ),
+            resolution="superseded" if closed else "projected",
         )
 
     def _file_write_is_complete(self, event: FileTransactionEvent) -> bool:
@@ -1763,6 +1832,7 @@ def _managed_duplicate_resolution(
     return None
 
 
+@read_slot()
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:

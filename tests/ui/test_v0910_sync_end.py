@@ -77,7 +77,8 @@ def test_omit_unticked_fields_even_when_their_song_is_sent(
     [spec] = opened.specs
     assert spec.title == "Update Plex for 3 tracks"
     assert [row.field for row in spec.rows] == ["Title"] * 3
-    assert "merge" not in spec.reversibility.lower() and not spec.problems
+    assert "undo verified fields" in spec.reversibility and not spec.problems
+    assert "merges stay as they are" in spec.reversibility
     assert left[desk._path("Cinder")] == ["album_merge"]
     assert left[desk._path("Pier")] == ["album_merge"]
     assert left[desk._path(desk._NAMES[0])] == ["date"]

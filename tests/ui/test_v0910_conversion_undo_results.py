@@ -18,42 +18,8 @@ from tests.ui.test_v0859_activity_conversion_undo import session_factory as sess
 from beatneat.application.format_conversion_transactions import INTERRUPTED, was_interrupted
 from beatneat.automation import format_conversion_operations as ops
 from beatneat.db.plex_repair_journal import NewJournalEvent
-from beatneat.ui import format_conversion_page as ui
 from beatneat.ui.activity_wiring import ActivityController
 from beatneat.ui.home_activity import row_detail, state_word, verified
-
-
-@pytest.mark.parametrize("state", ["UNDONE", "FAILED", "lost"])
-def test_cancel_between_files_reports_only_real_undos(state):
-    rows = [
-        ui.FileRow(f"{i}.flac", f"{i}.mp3", "done", operation=str(i), item={"retire_source": True})
-        for i in range(3)
-    ]
-    page = Mock(_closed=False, _rows=rows, _work=Mock(busy=False))
-    page._runs_now.return_value = page._paused.return_value = False
-    page._confirm.return_value = True
-    ui.FormatConversionPage._undo(page, rows)
-    service = Mock()
-    message = "BeatNeat did not change the original."
-    page._journal.return_value = {
-        "files": [{"scope": "2.flac", "id": "2", "state": "FAILED", "message": message}]
-    }
-
-    def request(*args):
-        page._step.asked = lambda: True
-        if state == "lost":
-            raise ValueError("Stopped")
-        return {"state": state, "message": message}
-
-    service.invoke = request
-    result = page._followed.call_args.args[1](service, lambda *_: None)
-    ui.FormatConversionPage._undone(page, result)
-    said, tone, _ = page.say.call_args.args
-    assert tone != "ok"
-    assert "2 files are still converted" in said
-    assert ("1 conversion undone" in said) == (state == "UNDONE")
-    assert page._rows[-1].state == ("undone" if state == "UNDONE" else "failed")
-    assert [row.operation for row in page._rows] == ["0", "1", ""]
 
 
 def test_home_and_activity_report_a_partial_conversion_undo(session_factory):

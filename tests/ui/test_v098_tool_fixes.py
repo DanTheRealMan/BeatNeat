@@ -83,19 +83,6 @@ def test_the_musicbrainz_check_says_its_first_step_and_where_it_runs(qtbot: Any)
     page.shutdown()
 
 
-def test_the_conversion_quality_starts_at_the_format_s_default(qtbot: Any) -> None:
-    from beatneat.ui.format_conversion_page import FormatConversionPage
-
-    page = FormatConversionPage(lambda: None, confirm=lambda _parent, _spec: False)
-    qtbot.addWidget(page)
-    page.target.setCurrentIndex(page.target.findData("flac"))
-    # FLAC takes 0 to 8: the lowest value is "Default quality", never a level of -1.
-    assert page.quality.minimum() == -1 and page.quality.value() == -1
-    assert "quality" not in page._request()
-    page.quality.setValue(5)
-    assert page._request()["quality"] == 5
-
-
 def test_missing_albums_export_before_any_run_says_to_run_the_check() -> None:
     from beatneat.ui.missing_albums_tool import EXPORT_CSV, MissingAlbumsTool
 

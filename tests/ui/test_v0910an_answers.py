@@ -16,11 +16,9 @@ from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QWidget
 from sqlalchemy.exc import OperationalError
 from tests.ui import test_audio_trim_page as trim
-from tests.ui import test_format_conversion_page as conversion
 from tests.ui import test_v0910r_measuring_honest as measuring
 from tests.ui.test_audio_trim_page import open_page
 from tests.ui.test_v0910r_measuring_honest import _quick, opened
-from tests.ui.test_v0910v_conversion_ends import _converting, _known, _said, _songs
 from tests.ui.test_v0910v_trim_goes_on import _paused
 
 import beatneat.ui
@@ -329,14 +327,10 @@ _OLDER_PAGES = {
     "cover_only_run.py",
     "interrupted_stage_dialog.py",
     "jriver_playlists_tool.py",
-    "jriver_settings.py",
-    "kodi_album_cover_tool.py",
     "kodi_library_tool.py",
-    "kodi_settings.py",
     "lossy_origin_dialog.py",
     "loudness_dialog.py",
     "media_server_settings.py",
-    "release_fill_dialog.py",
     "saved_view_export_job.py",
     "tool_adapters_folder_art.py",
     "write_cover_page.py",
@@ -530,28 +524,6 @@ def test_a_trim_that_ended_elsewhere_shows_its_songs_and_undo(
     assert not page.continue_button.isVisible()
 
 
-@pytest.mark.parametrize("press", ["_pause", "_send_cancel"])
-def test_a_conversion_that_ended_elsewhere_shows_its_files_and_undo(
-    qtbot: Any, tmp_path: Path, press: str
-) -> None:
-    songs = _songs(tmp_path, 2)
-    service: Any = conversion._Service([conversion._item(song) for song in songs])
-    service.runs = [conversion._run("paused")]
-    service.known = _known((songs[0], "COMMITTED"))
-    page, _wrote = _converting(qtbot, service, songs)
-    assert conversion._cells(page, 3) == ["Converted", "Waits for its turn"]
-    service.runs = [conversion._run("completed", result=conversion._converted(*songs))]
-    service.known = _known((songs[0], "COMMITTED"), (songs[1], "COMMITTED"))
-    service.pause_operation_run = _ended_elsewhere(conversion.RUN)
-    service.cancel_operation_run = _ended_elsewhere(conversion.RUN)
-    getattr(page, press)()
-    conversion._idle(qtbot, page)
-    assert conversion._cells(page, 3) == ["Converted", "Converted"]
-    assert page.undo_button.isVisible() and conversion.RUN not in _said(page)
-    assert not page.continue_button.isVisible()
-    page.shutdown()
-
-
 # The run jobs -------------------------------------------------------------------------------------
 
 
@@ -679,3 +651,37 @@ def test_a_removal_that_ended_elsewhere_shows_its_result(qtbot: Any, press: str)
         getattr(job, press)()
     assert done.args == [{"files_removed": 2}] and failed == []
     job.shutdown()
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "saved_view_export_job",
+        "loudness_dialog",
+        "lossy_origin_dialog",
+        "interrupted_stage_dialog",
+        "release_fill_dialog",
+        "tool_adapters_folder_art",
+        "write_cover_page",
+        "kodi_album_cover_tool",
+        "jriver_settings",
+        "kodi_settings",
+    ],
+)
+def test_pages_follow_unanswered_starts_and_continues(page: str) -> None:
+    tree = ast.parse((UI / f"{page}.py").read_text(encoding="utf8"))
+    assert not _asks(tree) & {"submit_operation_run", "resume_operation_run"}
+
+
+def test_cover_start_without_an_answer_does_not_claim_failure_or_retry() -> None:
+    from beatneat.ui import cover_only_run
+
+    attempts = []
+
+    def start(*args: Any, **kwargs: Any) -> None:
+        attempts.append(args)
+        raise DesktopServerDisconnected(NO_ANSWER)
+
+    with pytest.raises(RuntimeError, match="may still be written"):
+        cover_only_run.start_cover_batch(SimpleNamespace(execute_cover_only_batch=start), [])
+    assert len(attempts) == 1

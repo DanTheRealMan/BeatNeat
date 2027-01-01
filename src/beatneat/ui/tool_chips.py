@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
 from beatneat.messages import display_number
 from beatneat.ui import review_messages as labels
 from beatneat.ui.focus_order import one_tab_stop
+from beatneat.ui.search_clear import enable_search_clear
+from beatneat.ui.tool_choices import ResponsiveChoice
 from beatneat.ui.tool_model import ToolFilter, ToolOption
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 from beatneat.ui.wrapping_row import WrappingRowLayout
@@ -102,7 +104,7 @@ class FilterRow(QWidget):
             else:
                 edit = QLineEdit()
                 edit.setPlaceholderText(text(spec.placeholder))
-                edit.setClearButtonEnabled(True)
+                enable_search_clear(edit)
                 edit.textChanged.connect(lambda _text, key=spec.key: self.changed.emit(key))
                 if not spec.live:
                     # Enter audits with the filter.
@@ -179,7 +181,7 @@ class CountChip:
     tooltip: str = ""
 
 
-class CountChips(QWidget):
+class CountChips(ResponsiveChoice):
     """Filter chips with the number of results in each. Exactly one is chosen.
 
     The counts are for the whole result, never for the page that is loaded; a chip whose count
@@ -187,8 +189,10 @@ class CountChips(QWidget):
 
     chosen = Signal(str)
 
-    def __init__(self, chips: Sequence[CountChip] = ()) -> None:
-        super().__init__()
+    def __init__(
+        self, chips: Sequence[CountChip] = (), *, lines: int = 2, caption: str = ""
+    ) -> None:
+        super().__init__(caption or labels.TOOL_PAGE_CHIPS(), lines=lines)
         self.setObjectName("toolPageChips")
         self.setAccessibleName(labels.TOOL_PAGE_CHIPS())
         self.chips: tuple[CountChip, ...] = ()
@@ -202,9 +206,7 @@ class CountChips(QWidget):
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         self._group.buttonToggled.connect(lambda _button, _on: self._show_offered())
-        self._row = WrappingRowLayout(self)
-        self._row.setContentsMargins(0, 0, 0, 0)
-        self._row.setSpacing(6)
+        self._row = self.row_layout
         self.set_chips(chips)
 
     def set_chips(self, chips: Sequence[CountChip]) -> None:
@@ -263,6 +265,7 @@ class CountChips(QWidget):
             empty = bool(self._keeps) and value != self._keeps and self._counts.get(value) == 0
             button.setVisible(value not in self._not_offered and (not empty or button.isChecked()))
         one_tab_stop(self.buttons.values())
+        self.adapt()
 
     def set_counts(self, counts: Mapping[str, int]) -> None:
         """How many results each chip holds; a value left out shows no number."""

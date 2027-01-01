@@ -14,6 +14,7 @@ from beatneat.application.plex_integration import PlexPathMapper, PlexTrack
 from beatneat.automation import plex_playlist_recipes
 from beatneat.automation.desktop_server import DesktopServer, DesktopServerDisconnected
 from beatneat.domain.library import InventoryFilter
+from beatneat.ui.playlists_page import PlaylistsPage
 from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
 
 full_auto_signals = _menu.full_auto_signals
@@ -33,6 +34,9 @@ def _open(
     plex: Any,
     path: Path,
 ) -> PlexPlaylistsDialog:
+    # The surrounding Playlists page lists all playlists when first shown.
+    # This synthetic server has only static audio playlists.
+    monkeypatch.setattr(plex, "list_playlists", plex.list_static_audio_playlists, raising=False)
     mapper = PlexPathMapper(str(path.parent), "/synthetic/music")
     for key, track in enumerate(sorted(path.parent.glob("*.mp3")), start=200):
         plex.by_path.setdefault(
@@ -68,7 +72,9 @@ def _open(
     action = _menu.menu_action(menu, "plex_playlists")
     assert action is not None and action.isEnabled()
     action.trigger()
-    page = window.tools_workspace.pages.currentWidget()
+    shown = window.tools_workspace.pages.currentWidget()
+    assert isinstance(shown, PlaylistsPage)
+    page = shown.builder  # 0.9.11: Build on the Playlists page
     assert isinstance(page, PlexPlaylistsDialog)
     _settled(qtbot, page)
     return page
@@ -130,8 +136,13 @@ def test_create_undo_and_delete_from_a_read_only_desktop(
         dialog.recipe.setCurrentIndex(0)
     window.show()  # the deletion is confirmed only on a visible page
     qtbot.waitUntil(dialog.isVisible)
+    # Showing Build reads the saved recipes again. Don't click a disabled button.
+    _settled(qtbot, dialog)
+    assert dialog.delete_button.isVisible() and dialog.delete_button.isEnabled()
+    assert dialog.recipe.currentText() == "Synthetic evening"
     dialog.delete_button.click()
     qtbot.waitUntil(lambda: dialog.recipe.count() == 0 and dialog.available, timeout=20_000)
+    assert not plex.lists
 
 
 def _slow_selection(monkeypatch: pytest.MonkeyPatch, seconds: float) -> list[float]:

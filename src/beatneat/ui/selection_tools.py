@@ -8,11 +8,19 @@ from beatneat.ui import messages_pages as msg
 from beatneat.ui.tool_model import ToolFilter
 
 FILE_AUDITS: Final = frozenset(
-    {"release_ids", "comment_frames", "credits", "content_mismatch", "rolled_back_approvals"}
+    {
+        "release_ids",
+        "comment_frames",
+        "credits",
+        "content_mismatch",
+        "rolled_back_approvals",
+        "backup_compare",
+    }
 )
 SONG_TOOLS: Final = FILE_AUDITS | {
     "plex_sync",
-    "plex_playlists",
+    "playlists",
+    "sound_workshop",
     "plex_sidecars",
     "research",
     "cover_only",
@@ -20,6 +28,7 @@ SONG_TOOLS: Final = FILE_AUDITS | {
     "musicbrainz_recheck",
     "genres",
     "look_alikes",
+    "changed_files",
     "integrity",
     "decode_verify",
     "audio_leveling",
@@ -30,15 +39,12 @@ SONG_TOOLS: Final = FILE_AUDITS | {
     "lossless",
 }
 EXCEPTIONS: Final = {
-    "plex_artists": "Merges artists across the server.",
-    "album_duplicates": "Compares whole albums on the server.",
-    "plex_playlist_repeats": "Operates on a saved playlist.",
-    "media_servers": "Server configuration and library maintenance.",
-    "artist_names": "Changes an artist across recordings.",
-    "missing_albums": "Searches an artist's catalog.",
-    "folder_art": "Writes a shared folder picture.",
-    "changed_files": "The saved scan compares folders.",
-    "backup_compare": "The comparison indexes complete backup roots.",
+    "plex_artists": msg.LIBRARY_SERVER_SCOPE,
+    "album_duplicates": msg.LIBRARY_ARTIST_HINT,
+    "media_servers": msg.LIBRARY_SERVER_SCOPE,
+    "artist_names": msg.LIBRARY_ARTIST_HINT,
+    "missing_albums": msg.LIBRARY_ARTIST_HINT,
+    "folder_art": msg.LIBRARY_FOLDER_HINT,
 }
 
 
@@ -63,6 +69,17 @@ class FileSelection:
 def for_tracks(template: Any, paths: tuple[Path, ...]) -> Any:
     adapter = type(template)()
     adapter.selected_files = paths
+    other = msg.LIBRARY_SCOPE_OTHER()
+    notes: tuple[str, ...] = ()
+    if adapter.key == "backup_compare":
+        from beatneat.ui import messages_tools_audio as audio
+
+        # Both commands operate on the whole Library or the last restore.
+        adapter.options = ()
+        adapter.actions = ()
+        other = audio.BACKUPS_SCOPE()
+        notes = (audio.BACKUPS_SELECTED(), audio.BACKUPS_HELP_SCOPE())
+        adapter.start_text = ""
     adapter.filters = (
         ToolFilter(
             "target",
@@ -70,9 +87,10 @@ def for_tracks(template: Any, paths: tuple[Path, ...]) -> Any:
             "cards",
             choices=(
                 (msg.LIBRARY_SCOPE_NAMED(count=len(paths)), "selected"),
-                (msg.LIBRARY_SCOPE_OTHER(), "all"),
+                (other, "all"),
             ),
             choices_are_data=True,
+            notes=notes,
         ),
         *adapter.filters,
     )

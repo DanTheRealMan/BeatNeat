@@ -18,6 +18,7 @@ from tests.ui.tool_pages import idle, open_page
 from tests.unit.automation.cover_facts_support import track
 from tests.unit.automation.test_v08xd_audio_repairs import _store_audit
 
+from beatneat.automation.repair_files import RepairFiles
 from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths
 from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON, UNREACHABLE_AT_SCAN_REASON
@@ -62,17 +63,16 @@ class Look:
         self.read: list[str] = []
         look = self
 
-        def preview(self: Any, paths: Any, **_more: Any) -> dict[str, Any]:
-            (path,) = paths
+        def read(self: Any, path: Path, *_args: Any, **_more: Any) -> dict[str, Any]:
             look.read.append(path.stem)
             look.at.get(path.stem, lambda: None)()
             status, reason = look.says.get(path.stem, ("not_needed", "header_matches_audio"))
             step = {"kind": "duration_header", "status": status, "reason": reason}
             skipped = status == "skipped"
             item = {"path": str(path), "status": status, "reason": reason}
-            return {"items": [{**item, "repairs": [] if skipped else [step]}]}
+            return {**item, "repairs": [] if skipped else [step]}
 
-        monkeypatch.setattr(AutomationService, "preview_repair_files", preview)
+        monkeypatch.setattr(RepairFiles, "_file", read)
 
 
 @pytest.fixture

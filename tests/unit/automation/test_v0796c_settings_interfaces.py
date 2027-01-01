@@ -130,7 +130,7 @@ def test_the_new_operations_answer_on_every_interface(service: AutomationService
     )
     assert generic["subject"]["setting"] == "artist_name_release_billing"
     assert "ruling" not in generic["subject"]
-    with pytest.raises(ValueError, match="Name one of setting, question or decided_by"):
+    with pytest.raises(ValueError, match='There is no argument "ruling"'):
         service.invoke("library.ruling_impact.preview", {"ruling": "(cg)"})
     with pytest.raises(ValueError):
         service.invoke("library.tranche.accuracy", {"tranche_id": "0" * 32})

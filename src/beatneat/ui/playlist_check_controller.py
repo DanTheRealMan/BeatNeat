@@ -88,6 +88,14 @@ class _CheckWorker(QObject):
     """One whole check on the job's thread."""
 
     progress = Signal(int, int)
+    file_started = Signal(str)
+
+    def checking_file(self, name: str) -> None:
+        self.file_started.emit(name)
+
+    def __call__(self, done: int, total: int | None) -> None:
+        self.progress.emit(done, -1 if total is None else total)
+
     # (CheckOutcome, whether it stepped aside for another job or an Apply)
     finished = Signal(object)
 
@@ -120,7 +128,7 @@ class _CheckWorker(QObject):
             self._settings,
             cancelled=lambda: self._token.discard_requested,
             paused=self._paused,
-            progress=lambda done, total: self.progress.emit(done, -1 if total is None else total),
+            progress=self,
         )
         # A pause the person did not ask for: another job or an Apply came first.
         stepped_aside = outcome.state == "paused" and not self._token.is_cancelled()
@@ -297,6 +305,7 @@ class PlaylistCheckController(JobController):
         )
         self.job.worker.moveToThread(self.job.thread)
         self.job.worker.progress.connect(self._on_progress)
+        self.job.worker.file_started.connect(self._checking_file)
         self.job.worker.finished.connect(self._on_finished)
         self.job.worker.finished.connect(self.job.thread.quit)
         self.job.worker.finished.connect(self.job.worker.deleteLater)
@@ -316,7 +325,24 @@ class PlaylistCheckController(JobController):
 
     @Slot(int, int)
     def _on_progress(self, done: int, total: int) -> None:
-        self.job.advance(done, None if total < 0 else total)
+        from beatneat.ui.messages_tools_plex import LISTS_CHECK_FINISH
+
+        self.job.advance(
+            done,
+            max(done + 1, total)
+            if total >= 0
+            else max(self.job.total, done + 1)
+            if self.job.total
+            else None,
+        )
+        if total == done:
+            self._status(LISTS_CHECK_FINISH())
+
+    @Slot(str)
+    def _checking_file(self, name: str) -> None:
+        from beatneat.ui.messages_tools_plex import LISTS_CHECK_FILE
+
+        self._status(LISTS_CHECK_FILE(name=name))
 
     @Slot(object)
     def _on_finished(self, result: object) -> None:
@@ -332,6 +358,8 @@ class PlaylistCheckController(JobController):
             self.job.state = "running"
             self._status("The check for new playlists waits for the running work to finish.")
             return
+        if outcome.state == "done" and self.job.total:
+            self.job.advance(self.job.total, self.job.total)
         self.schedule.finished(outcome.state, now=time.monotonic())
         self._status(outcome.message)
         if self._reason in {"asked", "continued"}:

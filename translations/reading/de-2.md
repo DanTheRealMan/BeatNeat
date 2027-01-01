@@ -4,9 +4,9 @@
 
 Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor den Varianten zeigen, welche Form bei welcher Anzahl erscheint.
 
-## 1. Warnungen und Bestätigungen (1274)
+## 1. Warnungen und Bestätigungen (1217)
 
-### Zuerst prüfen · mögliche Datenverluste (524)
+### Zuerst prüfen · mögliche Datenverluste (486)
 
 #### Werkzeuge
 
@@ -35,14 +35,6 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 218 | Each file's repair is one step with a backup and a check of the new file: it can't pause or be cancelled part-way, and Undo in Activity takes it back. | Die Reparatur jeder Datei ist ein einziger Schritt mit einer Sicherung und einer Prüfung der neuen Datei. Sie lässt sich nicht mittendrin anhalten oder abbrechen. „Rückgängig“ unter „Aktivität“ nimmt sie zurück. |
 | 219 | 1 · The incomplete final MP3 frame of {n} file is trimmed: at most about 26 ms that cannot be decoded. Every complete frame and the tags stay byte for byte. {undo}<br>2 · The incomplete final MP3 frame of {n} files is trimmed: at most about 26 ms that cannot be decoded. Every complete frame and the tags stay byte for byte. {undo} | 1 · Bei {n} Datei wird der unvollständige letzte MP3-Frame entfernt, also höchstens etwa 26 ms, die sich nicht dekodieren lassen. Alle vollständigen Frames und Tags bleiben Byte für Byte erhalten. {undo}<br>2 · Bei {n} Dateien wird der unvollständige letzte MP3-Frame entfernt, also jeweils höchstens etwa 26 ms, die sich nicht dekodieren lassen. Alle vollständigen Frames und Tags bleiben Byte für Byte erhalten. {undo} |
 | 220 | Back up each file and verify the copy. | Jede Datei sichern und die Kopie prüfen. |
-| 221 | Keep a verified copy of the original. | Geprüfte Kopie des Originals behalten. |
-| 224 | Replaces this file in place. The original is kept in recovery and can be restored. | Ersetzt diese Datei am selben Ort. Das Original bleibt im Wiederherstellungsordner und kann wiederhergestellt werden. |
-| 225 | Converting between lossy formats re-encodes the sound, so quality is lost. | Beim Konvertieren zwischen verlustbehafteten Formaten wird das Audio erneut kodiert. Dadurch sinkt die Qualität. |
-| 226 | 1 · Undo moves the new file to recovery. The original stays in place.<br>2 · Undo moves the new files to recovery. The originals stay in place. | 1 · Beim Rückgängigmachen wird die neue Datei in den Wiederherstellungsordner verschoben. Das Original bleibt an seinem Speicherort.<br>2 · Beim Rückgängigmachen werden die neuen Dateien in den Wiederherstellungsordner verschoben. Die Originale bleiben an ihren Speicherorten. |
-| 227 | The new file will have no tags. | Die neue Datei enthält keine Tags. |
-| 228 | 1 · The original goes to the recovery folder.<br>2 · The originals go to the recovery folder. | 1 · Das Original wird in den Wiederherstellungsordner verschoben.<br>2 · Die Originale werden in den Wiederherstellungsordner verschoben. |
-| 229 | 1 · Undo brings it back and moves the new file to recovery.<br>2 · Undo brings them back and moves the new files to recovery. | 1 · Beim Rückgängigmachen wird das Original zurückgeholt und die neue Datei in den Wiederherstellungsordner verschoben.<br>2 · Beim Rückgängigmachen werden die Originale zurückgeholt und die neuen Dateien in den Wiederherstellungsordner verschoben. |
-| 230 | 1 · Convert {n} track using the reviewed format. {effect}<br>2 · Convert {n} tracks using the reviewed format. {effect} | 1 · {n} Titel ins geprüfte Format konvertieren. {effect}<br>2 · {n} Titel ins geprüfte Format konvertieren. {effect} |
 | 234 | Another copy is in your library: {name}. It is shorter at this place, and BeatNeat can't tell which of the two is complete. Compare them before you trim. | Die Bibliothek enthält eine weitere Kopie: {name}. Sie ist an dieser Stelle kürzer. BeatNeat kann nicht feststellen, welche Kopie vollständig ist. Vergleichen Sie beide vor dem Kürzen. |
 | 235 | Near silence, with faint noise in it. Listen before you trim. | Fast still, mit leisen Geräuschen. Hören Sie vor dem Kürzen hinein. |
 | 236 | {side}: {seconds} s removed, maybe of the next song | {side}: {seconds} s entfernt, vielleicht vom nächsten Lied |
@@ -156,9 +148,6 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 377 | A Plex merge has no automatic Undo. | Eine Zusammenführung in Plex lässt sich nicht automatisch rückgängig machen. |
 | 378 | Undo puts the earlier title, sort title and locks back. When a repair removed the match with an artist, Undo matches the item to that artist again. An item whose title changed since then needs a look first. Tracks that moved to another artist stay where their tags place them. | „Rückgängig“ stellt den früheren Titel, den Sortiertitel und die Sperren wieder her. Hat eine Reparatur die Zuordnung zu einem Interpreten entfernt, ordnet „Rückgängig“ den Eintrag diesem Interpreten wieder zu. Einen Eintrag, dessen Titel sich seitdem geändert hat, müssen Sie zuerst ansehen. Musiktitel, die zu einem anderen Interpreten gewechselt sind, bleiben dort, wo ihre Tags sie einordnen. |
 | 379 | Every item of this repair gets its previous title, lock and agent match back. Re-filed tracks stay where their tags file them. | Jeder reparierte Eintrag erhält seinen vorherigen Titel, seine Sperre und seine Agentenzuordnung zurück. Neu zugeordnete Titel bleiben bei dem durch ihre Tags bestimmten Interpreten. |
-| 380 | Remove {position} | Entfernen: {position} |
-| 381 | Remove the selected occurrences from {title}. | Die ausgewählten Vorkommen aus „{title}“ entfernen. |
-| 382 | Verify the current order and remove the exact reviewed Plex entries. | Die aktuelle Reihenfolge prüfen und genau die geprüften Plex-Einträge entfernen. |
 | 383 | The files already written stay written. Check Activity for available Undo actions. | Gespeicherte Änderungen bleiben erhalten. Unter „Aktivität“ sehen Sie, welche Änderungen Sie rückgängig machen können. |
 | 384 | The files already written stay written. | Die bereits geschriebenen Dateien bleiben geändert. |
 | 385 | No more files are written. {note} | Es werden keine weiteren Dateien geschrieben. {note} |
@@ -189,7 +178,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 2755 | 1 · {n} track has loudness tags already. They get new values.<br>2 · {n} tracks have loudness tags already. They get new values. | 1 · {n} Titel hat schon Lautstärke-Tags. Sie erhalten neue Werte.<br>2 · {n} Titel haben schon Lautstärke-Tags. Sie erhalten neue Werte. |
 | 2759 | Verified backups kept. | Geprüfte Sicherungen wurden aufbewahrt. |
 | 2763 | The background server may have gone on. Look in Activity. | Der Hintergrundserver hat vielleicht weitergemacht. Sehen Sie unter „Aktivität“ nach. |
-| 2775 | Look at the result in a few songs before you change the others. They stay ticked. | Sehen Sie sich das Ergebnis bei wenigen Titeln an, bevor Sie die übrigen ändern. Diese bleiben angekreuzt. |
+| 2775 | Each group of changes needs its own preview and confirmation. | Jede Gruppe von Änderungen erfordert eine eigene Vorschau und Bestätigung. |
 | 2778 | Not known if it was changed. Look in Activity. | Es ist nicht bekannt, ob dieser Titel geändert wurde. Sehen Sie unter „Aktivität“ nach. |
 | 2779 | 1 · {n} file stays as it is: {detail}<br>2 · {n} files stay as they are. The first one: {detail} | 1 · {n} Datei bleibt, wie sie ist: {detail}<br>2 · {n} Dateien bleiben, wie sie sind. Die erste: {detail} |
 | 2780 | 1 · Cancelled. {n} change stays. Undo goes on with it.<br>2 · Cancelled. {n} changes stay. Undo goes on with them. | 1 · Abgebrochen. {n} Änderung bleibt bestehen. „Rückgängig machen“ macht damit weiter.<br>2 · Abgebrochen. {n} Änderungen bleiben bestehen. „Rückgängig machen“ macht damit weiter. |
@@ -304,7 +293,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 3066 | Check compares the genres of every track with your genre rules. No file changes. | „Prüfen“ vergleicht die Genres aller Titel mit Ihren Genreregeln. Keine Datei ändert sich. |
 | 3068 | 1 · {n} track holds a genre that can't be written, so it is left out.<br>2 · {n} tracks hold a genre that can't be written, so they are left out. | 1 · {n} Titel enthält ein Genre, das sich nicht schreiben lässt, und wird deshalb ausgelassen.<br>2 · {n} Titel enthalten ein Genre, das sich nicht schreiben lässt, und werden deshalb ausgelassen. |
 | 3069 | Repair reads these tracks again and shows the changes before anything is written. | Die Korrektur liest diese Titel erneut und zeigt die Änderungen, bevor etwas geschrieben wird. |
-| 3071 | A sync has no Undo. | Eine Synchronisierung lässt sich nicht rückgängig machen. |
+| 3071 | Activity can undo verified fields. | In Aktivität lassen sich geprüfte Felder zurücksetzen. |
 | 3072 | Album and date are cleared | Album und Datum werden geleert |
 | 3074 | Ends after the current request to Plex. It asks first. | Endet nach der laufenden Anfrage an Plex. Sie werden vorher gefragt. |
 | 3075 | Cancelled. Nothing was sent to Plex. | Abgebrochen. Es wurde nichts an Plex gesendet. |
@@ -315,7 +304,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 3080 | 1 · {n} track is not in Plex yet: BeatNeat asks Plex to scan its folder, waits, then updates it.<br>2 · {n} tracks are not in Plex yet: BeatNeat asks Plex to scan their folders, waits, then updates them. | 1 · {n} Titel ist noch nicht in Plex: BeatNeat lässt Plex seinen Ordner scannen, wartet und aktualisiert ihn dann.<br>2 · {n} Titel sind noch nicht in Plex: BeatNeat lässt Plex ihre Ordner scannen, wartet und aktualisiert sie dann. |
 | 3081 | Only Plex changes. Your music files and Plex's own library settings stay as they are. | Nur Plex ändert sich. Ihre Musikdateien und die Bibliothekseinstellungen von Plex bleiben, wie sie sind. |
 | 3082 | 1 · {n} request to Plex failed.<br>2 · {n} requests to Plex failed. | 1 · {n} Anfrage an Plex ist fehlgeschlagen.<br>2 · {n} Anfragen an Plex sind fehlgeschlagen. |
-| 3083 | Activity keeps this run. A sync has no Undo. | „Aktivität“ protokolliert diesen Durchlauf. Eine Synchronisierung lässt sich nicht rückgängig machen. |
+| 3083 | Activity shows which fields you can undo. | Aktivität zeigt, welche Felder Sie zurücksetzen können. |
 | 3085 | The update leaves these as they are. | Die Aktualisierung lässt diese, wie sie sind. |
 | 3086 | 1 · {n} split album is left out: it changed since the comparison.<br>2 · {n} split albums are left out: they changed since the comparison. | 1 · {n} aufgeteiltes Album ausgelassen: Es hat sich seit dem Vergleich geändert.<br>2 · {n} aufgeteilte Alben ausgelassen: Sie haben sich seit dem Vergleich geändert. |
 | 3087 | Nothing was sent to Plex. | Es wurde nichts an Plex gesendet. |
@@ -326,7 +315,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 3092 | 1 · Merges {n} split album. Plex has no Undo for a merge.<br>2 · Merges {n} split albums. Plex has no Undo for a merge. | 1 · Führt {n} aufgeteiltes Album zusammen. In Plex lässt sich eine Zusammenführung nicht rückgängig machen.<br>2 · Führt {n} aufgeteilte Alben zusammen. In Plex lässt sich eine Zusammenführung nicht rückgängig machen. |
 | 3093 | 1 · {n} split album is not ticked: Plex has no Undo for a merge.<br>2 · {n} split albums are not ticked: Plex has no Undo for a merge. | 1 · {n} aufgeteiltes Album ist nicht angekreuzt: In Plex lässt sich eine Zusammenführung nicht rückgängig machen.<br>2 · {n} aufgeteilte Alben sind nicht angekreuzt: In Plex lässt sich eine Zusammenführung nicht rückgängig machen. |
 | 3094 | Nothing was sent to Plex. This list is new: something changed since the last comparison. | Es wurde nichts an Plex gesendet. Diese Liste ist neu: Seit dem letzten Vergleich hat sich etwas geändert. |
-| 3095 | No Undo: to change Plex back, change the tags and sync again. | Kein Rückgängig: Um Plex zurückzuändern, ändern Sie die Tags und synchronisieren Sie erneut. |
+| 3095 | Activity can undo verified fields and their locks. Covers and merges stay as they are. | In Aktivität lassen sich geprüfte Felder und ihre Sperren zurücksetzen. Cover und Zusammenführungen bleiben erhalten. |
 | 3097 | 1 · Only some tracks of {n} album get another album or album artist, so Plex shows it apart.<br>2 · Only some tracks of {n} albums get another album or album artist, so Plex shows them apart. | 1 · Nur einige Titel von {n} Album erhalten ein anderes Album oder einen anderen Albuminterpreten. Plex zeigt es deshalb aufgeteilt.<br>2 · Nur einige Titel von {n} Alben erhalten ein anderes Album oder einen anderen Albuminterpreten. Plex zeigt sie deshalb aufgeteilt. |
 | 3098 | Ends after the current request to Plex. Continue goes on with what is left. | Endet nach der laufenden Anfrage an Plex. „Fortsetzen“ macht mit dem Rest weiter. |
 | 3100 | 1 · An automatic update of Plex is paused with {n} file left. Continue it, or only compare: nothing is sent then.<br>2 · An automatic update of Plex is paused with {n} files left. Continue it, or only compare: nothing is sent then. | 1 · Eine automatische Aktualisierung von Plex ist pausiert, {n} Datei steht noch aus. Setzen Sie sie fort oder vergleichen Sie nur: Dann wird nichts gesendet.<br>2 · Eine automatische Aktualisierung von Plex ist pausiert, {n} Dateien stehen noch aus. Setzen Sie sie fort oder vergleichen Sie nur: Dann wird nichts gesendet. |
@@ -447,32 +436,6 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 3317 | The file was saved after its record was made, and the record has no sound to compare with. BeatNeat can't tell a normal save from damage. | Die Datei wurde nach ihrem Eintrag gespeichert, und der Eintrag enthält keinen Ton zum Vergleichen. BeatNeat kann ein normales Speichern nicht von einem Schaden unterscheiden. |
 | 3318 | Saved after the record was made, and the record has no sound to compare with. Damage would not be noticed. | Nach dem Eintrag gespeichert, und der Eintrag enthält keinen Ton zum Vergleichen. Ein Schaden würde nicht bemerkt. |
 | 3319 | No record was replaced. | Es wurde kein Eintrag ersetzt. |
-| 3320 | 1 · {n} better original leaves its folder. Its copy in the recovery folder keeps the full quality.<br>2 · {n} better originals leave their folders. Their copies in the recovery folder keep the full quality. | 1 · {n} besseres Original verlässt seinen Ordner. Seine Kopie im Wiederherstellungsordner behält die volle Qualität.<br>2 · {n} bessere Originale verlassen ihre Ordner. Ihre Kopien im Wiederherstellungsordner behalten die volle Qualität. |
-| 3321 | 1 · {n} lossless file becomes lossy. Quality is lost for good.<br>2 · {n} lossless files become lossy. Quality is lost for good. | 1 · {n} verlustfreie Datei wird verlustbehaftet. Qualität geht für immer verloren.<br>2 · {n} verlustfreie Dateien werden verlustbehaftet. Qualität geht für immer verloren. |
-| 3322 | 1 · {n} file is lossy already. Converting it again loses more quality for good.<br>2 · {n} files are lossy already. Converting them again loses more quality for good. | 1 · {n} Datei ist schon verlustbehaftet. Beim erneuten Konvertieren geht weitere Qualität für immer verloren.<br>2 · {n} Dateien sind schon verlustbehaftet. Beim erneuten Konvertieren geht weitere Qualität für immer verloren. |
-| 3323 | 1 · {n} file is reduced to fewer bits or a lower sample rate for good.<br>2 · {n} files are reduced to fewer bits or a lower sample rate for good. | 1 · {n} Datei wird für immer auf weniger Bit oder eine niedrigere Abtastrate verringert.<br>2 · {n} Dateien werden für immer auf weniger Bit oder eine niedrigere Abtastrate verringert. |
-| 3324 | Stopped part-way. The next start of BeatNeat puts it right. | Mittendrin angehalten. BeatNeat bringt das beim nächsten Start in Ordnung. |
-| 3325 | Quality is lost for good | Qualität geht für immer verloren |
-| 3326 | More quality is lost for good | Weitere Qualität geht für immer verloren |
-| 3327 | {loss}. The original leaves this folder. | {loss}. Das Original verlässt diesen Ordner. |
-| 3328 | Reduced to {bits} bit, {rate} kHz for good | Für immer auf {bits} Bit, {rate} kHz verringert |
-| 3329 | Some of the chosen files are lossy already. Converting them again loses more quality. | Einige der gewählten Dateien sind schon verlustbehaftet. Beim erneuten Konvertieren verlieren sie weitere Qualität. |
-| 3330 | The originals stay as they are, and playlists keep naming them. | Die Originale bleiben, wie sie sind, und Wiedergabelisten nennen weiterhin sie. |
-| 3331 | The originals go to the recovery folder. Undo brings them back. | Die Originale kommen in den Wiederherstellungsordner. „Rückgängig“ holt sie zurück. |
-| 3332 | goes to the recovery folder | kommt in den Wiederherstellungsordner |
-| 3333 | Not finished: Activity says what to do | Nicht fertig: „Aktivität“ sagt, was zu tun ist |
-| 3334 | 1 · {n} stopped part-way. The next start of BeatNeat puts it right.<br>2 · {n} stopped part-way. The next start of BeatNeat puts them right. | 1 · {n} wurde mittendrin angehalten. BeatNeat bringt sie beim nächsten Start in Ordnung.<br>2 · {n} wurden mittendrin angehalten. BeatNeat bringt sie beim nächsten Start in Ordnung. |
-| 3335 | 1 · {n} is not finished. Activity says what to do.<br>2 · {n} are not finished. Activity says what to do. | 1 · {n} ist nicht fertig. „Aktivität“ sagt, was zu tun ist.<br>2 · {n} sind nicht fertig. „Aktivität“ sagt, was zu tun ist. |
-| 3336 | Smaller files. Quality is lost for good, so keep a lossless original if you have one. | Kleinere Dateien. Qualität geht für immer verloren. Bewahren Sie deshalb ein verlustfreies Original auf, wenn Sie eines haben. |
-| 3337 | 1 · {n} new file goes to the recovery folder. The original stays where it is.<br>2 · {n} new files go to the recovery folder. The originals stay where they are. | 1 · {n} neue Datei kommt in den Wiederherstellungsordner. Das Original bleibt, wo es ist.<br>2 · {n} neue Dateien kommen in den Wiederherstellungsordner. Die Originale bleiben, wo sie sind. |
-| 3338 | 1 · {n} original comes back to its place, and the new file goes to the recovery folder.<br>2 · {n} originals come back to their places, and the new files go to the recovery folder. | 1 · {n} Original kommt an seinen Platz zurück, und die neue Datei kommt in den Wiederherstellungsordner.<br>2 · {n} Originale kommen an ihre Plätze zurück, und die neuen Dateien kommen in den Wiederherstellungsordner. |
-| 3339 | 1 · {n} could not be undone: {why}<br>2 · {n} could not be undone. The first one: {why} | 1 · {n} ließ sich nicht rückgängig machen: {why}<br>2 · {n} ließen sich nicht rückgängig machen. Die erste: {why} |
-| 3340 | The Undo stopped: {why} Activity shows which files are undone. | Das Rückgängigmachen wurde angehalten: {why} „Aktivität“ zeigt, welche Dateien schon rückgängig gemacht sind. |
-| 3341 | 1 · Undo {n} conversion?<br>2 · Undo {n} conversions? | 1 · {n} Konvertierung rückgängig machen?<br>2 · {n} Konvertierungen rückgängig machen? |
-| 3342 | Cancel stops after the file it is at. What is undone stays undone. | „Abbrechen“ hält nach der aktuellen Datei an. Was rückgängig gemacht ist, bleibt es. |
-| 3343 | BeatNeat did not change the original. | BeatNeat hat das Original nicht geändert. |
-| 3344 | Not finished. BeatNeat did not change the original, "{path}". | Nicht fertig. BeatNeat hat das Original „{path}“ nicht geändert. |
-| 3345 | Not finished: BeatNeat stopped, or a drive doesn't answer. The original is at "{path}". Connect the drive, then choose Undo or start BeatNeat again. | Nicht fertig: BeatNeat wurde angehalten, oder ein Laufwerk antwortet nicht. Das Original liegt unter „{path}“. Schließen Sie das Laufwerk an. Machen Sie die Konvertierung dann rückgängig, oder starten Sie BeatNeat neu. |
 | 3346 | Puts back the original of each file from the recovery folder. | Legt das Original jeder Datei aus dem Wiederherstellungsordner zurück. |
 | 3347 | Check only reads. It compares the fingerprints and marks nothing for removal. | „Prüfen“ liest nur. Es vergleicht die Fingerabdrücke und markiert nichts zum Entfernen. |
 | 3348 | Groups you decided. Nothing moves until you press Remove and confirm. | Gruppen, über die Sie entschieden haben. Nichts wird verschoben, bevor Sie „Entfernen“ wählen und bestätigen. |
@@ -482,7 +445,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 3352 | 1 · {n} more copy loses something too.<br>2 · {n} more copies lose something too. | 1 · Auch bei {n} weiteren Kopie geht etwas verloren.<br>2 · Auch bei {n} weiteren Kopien geht etwas verloren. |
 | 3353 | Ratings, plays and labels of the copies that go are lost: Settings does not pass them on. | Bewertungen, Wiedergaben und Labels der entfernten Kopien gehen verloren: Nach den Einstellungen werden sie nicht übertragen. |
 | 3354 | Decided: keep {stay}, remove {n}. Nothing moves until you confirm. | Entschieden: {stay} behalten, {n} entfernen. Nichts wird verschoben, bevor Sie bestätigen. |
-| 3355 | Measure the sound of these copies first. BeatNeat needs it to suggest which one to keep. | Messen Sie zuerst den Ton dieser Kopien. BeatNeat braucht das, um vorzuschlagen, welche bleibt. |
+| 3355 | Measure the sound of these copies first. BeatNeat needs it to suggest which one to keep. | Messen Sie zuerst den Ton dieser Kopien. Erst dann kann BeatNeat vorschlagen, welche Kopie bleiben soll. |
 | 3356 | Nothing was moved: the recovery settings changed meanwhile. Press Remove again. | Es wurde nichts verschoben: Die Einstellungen für die Wiederherstellung haben sich inzwischen geändert. Wählen Sie „Entfernen“ noch einmal. |
 | 3357 | The paused removal can't go on after the update. The groups left were not touched. Check again to remove their copies. | Das pausierte Entfernen kann nach dem Update nicht weitergehen. Die übrigen Gruppen wurden nicht angetastet. Prüfen Sie erneut, um ihre Kopien zu entfernen. |
 | 3358 | The removal could not be planned: {detail} Nothing was moved. | Das Entfernen konnte nicht geplant werden: {detail} Es wurde nichts verschoben. |
@@ -514,7 +477,6 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 3384 | Not finished yet | Noch nicht fertig |
 | 3516 | A file is still at this place, so nothing is restored over it. | An dieser Stelle liegt noch eine Datei. Sie wird nicht überschrieben. |
 | 3517 | The copy you kept may still have ratings or tags of the restored one. | Die behaltene Kopie hat vielleicht noch Bewertungen oder Tags der wiederhergestellten. |
-| 3518 | your own playlists and your files | Ihre eigenen Wiedergabelisten und Dateien |
 | 3546 | Check {artist} ({fields}) in Plex. | Prüfen Sie {artist} ({fields}) in Plex. |
 | 3547 | The list kept changing. BeatNeat skipped the remaining changes. Compare again. | Die Liste hat sich mehrmals geändert. BeatNeat hat die übrigen Änderungen übersprungen. Vergleichen Sie erneut. |
 | 3548 | Skipped | Übersprungen |
@@ -552,7 +514,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 397 | If the sound differs or cannot be compared after an outside edit, listen to the song and approve it again if the proposal fits. | Wenn der Titel nach einer externen Änderung anders klingt oder sich der Ton nicht vergleichen lässt, hören Sie ihn an. Geben Sie ihn erneut frei, wenn der Vorschlag passt. |
 | 2102 | This library was last used by a newer BeatNeat. Open it with that version, or go back with the backup from before the update. | Diese Bibliothek wurde zuletzt mit einer neueren Version von BeatNeat verwendet. Öffnen Sie die Bibliothek mit dieser Version oder nutzen Sie für die Rückkehr die Sicherung, die Sie vor dem Update erstellt haben. |
 
-### Weitere Warnungen und Bestätigungen (750)
+### Weitere Warnungen und Bestätigungen (731)
 
 #### Werkzeuge
 
@@ -610,7 +572,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1005 | Continue the paused Plex update before synchronizing. | Setzen Sie vor der Synchronisierung die pausierte Plex-Aktualisierung fort. |
 | 1006 | Select one or more tracks in Library for Plex Sync | Wählen Sie in „Bibliothek“ mindestens einen Titel für die Plex-Synchronisierung |
 | 1007 | Choose a saved Scan Scope folder for Plex Folder Sync | Wählen Sie für die Plex-Ordnersynchronisierung einen gespeicherten Ordner im Scanbereich aus |
-| 1009 | The recipe matches more than 500 tracks. | Mehr als 500 Titel entsprechen den Regeln. |
+| 1009 | The recipe matches more than 1,000,000 songs. | Mehr als 1.000.000 Lieder entsprechen den Regeln. |
 | 1010 | The update stopped before it finished. Plex may have received a part of it. Compare again to see what is left. | Die Aktualisierung wurde vorzeitig beendet. Plex hat möglicherweise einen Teil davon erhalten. Vergleichen Sie erneut, um zu sehen, was noch fehlt. |
 | 1011 | Plex lists each spelling of an artist separately. This tool finds artists spelled more than one way and gives each one spelling, in your files and in Plex. Only the artist and album artist tags change; files are renamed by your template. | Plex führt jede Schreibweise eines Interpretennamens getrennt auf. Dieses Werkzeug vereinheitlicht die Namen in Ihren Dateien und in Plex. Nur die Tags für Interpret und Albuminterpret ändern sich. Die Dateien werden nach Ihrer Vorlage umbenannt. |
 | 1012 | A unification names at most {limit} artists: the first {first} of the {selected} checked are planned; preview again for the rest. | Pro Durchlauf sind höchstens {limit} Interpreten möglich. Berücksichtigt werden die ersten {first} der {selected} ausgewählten Interpreten. Rufen Sie für die übrigen die Vorschau erneut auf. |
@@ -670,19 +632,6 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1073 | Repair result unavailable · check Activity | Reparaturergebnis nicht verfügbar · Sehen Sie unter „Aktivität“ nach |
 | 1074 | The write access changed meanwhile. Open a fresh preview. | Der Schreibzugriff hat inzwischen gewechselt. Öffnen Sie eine neue Vorschau. |
 | 1075 | The write access changed meanwhile. Preview again. | Der Schreibzugriff hat inzwischen gewechselt. Zeigen Sie die Vorschau erneut an. |
-| 1077 | The audio changed during preview. | Das Audio hat sich während der Vorschau geändert. |
-| 1078 | Copies {tags}. | Kopiert {tags}. |
-| 1079 | Another selected track uses this path. | Ein anderer ausgewählter Titel verwendet diesen Pfad. |
-| 1080 | The destination already exists. | Das Ziel ist bereits vorhanden. |
-| 1081 | Same audio, bigger file. | Gleiches Audio, größere Datei. |
-| 1082 | 1 · Select at most {n} tracks or choose a different scope.<br>2 · Select at most {n} tracks or choose a different scope. | 1 · Wählen Sie höchstens {n} Titel oder einen anderen Bereich aus.<br>2 · Wählen Sie höchstens {n} Titel oder einen anderen Bereich aus. |
-| 1083 | Preview and confirm the pilot first. The remaining tracks use a separate preview. | Prüfen und bestätigen Sie zuerst die Probekonvertierung. Die übrigen Titel erhalten eine eigene Vorschau. |
-| 1085 | The destination is the source file. | Die Zieldatei ist die Quelldatei. |
-| 1086 | 1 · The original stays where it is.<br>2 · The originals stay where they are. | 1 · Das Original bleibt an seinem Speicherort.<br>2 · Die Originale bleiben an ihren Speicherorten. |
-| 1087 | 1 · The original stays beside the new file.<br>2 · The originals stay beside the new files. | 1 · Das Original bleibt neben der neuen Datei erhalten.<br>2 · Die Originale bleiben neben den neuen Dateien erhalten. |
-| 1089 | Unchanged files are required before Undo can finish. | Rückgängig ist nur möglich, wenn die Dateien unverändert sind. |
-| 1090 | Decode and verify each converted file. | Jede konvertierte Datei dekodieren und prüfen. |
-| 1091 | BeatNeat can't write to the library now. Try again in a moment. | BeatNeat kann zurzeit nicht in die Bibliothek schreiben. Versuchen Sie es gleich noch einmal. |
 | 1092 | Another copy is in your library: {name}. | Die Bibliothek enthält eine weitere Kopie: {name}. |
 | 1093 | Select every track in the album to write its album gain. | Wählen Sie alle Titel des Albums aus, um die Albumverstärkung zu schreiben. |
 | 1094 | Enable loudness tag writes in Settings to preview changes. | Aktivieren Sie in den Einstellungen das Schreiben von Lautstärke-Tags, um die Vorschau zu sehen. |
@@ -981,13 +930,8 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1471 | 1 · Left out {n} change outside the server mappings.<br>2 · Left out {n} changes outside the server mappings. | 1 · {n} Änderung ohne Serverzuordnung ausgelassen.<br>2 · {n} Änderungen ohne Serverzuordnung ausgelassen. |
 | 1472 | 1 · Ready to send {n} refresh request to {targets}.<br>2 · Ready to send {n} refresh requests to {targets}. | 1 · {n} Aktualisierungsanfrage an {targets} ist versandbereit.<br>2 · {n} Aktualisierungsanfragen an {targets} sind versandbereit. |
 | 1473 | 1 · {count} of {total} changes match a server mapping across {n} local folder in the selected receipts. Music files stay as they are.<br>2 · {count} of {total} changes match a server mapping across {n} local folders in the selected receipts. Music files stay as they are. | 1 · Ausgewählte Belege für {n} lokalen Ordner. Änderungen mit Serverzuordnung: {count} von {total}. Musikdateien bleiben unverändert.<br>2 · Ausgewählte Belege für {n} lokale Ordner. Änderungen mit Serverzuordnung: {count} von {total}. Musikdateien bleiben unverändert. |
-| 1474 | Keep {position} | Beibehalten: {position} |
 | 1475 | Re-add the removed tracks at their original playlist positions. | Die entfernten Titel an ihren ursprünglichen Positionen in der Wiedergabeliste wieder einfügen. |
 | 1476 | Check the last recorded order and verify each restored position. | Die zuletzt protokollierte Reihenfolge und jede wiederhergestellte Position prüfen. |
-| 1477 | Undo can re-add them at their original positions. | Mit „Rückgängig“ können Sie sie an ihren ursprünglichen Positionen wieder einfügen. |
-| 1478 | Review the exact positions before removing repeats. | Prüfen Sie die genauen Positionen, bevor Sie Wiederholungen entfernen. |
-| 1479 | Review the scratch playlist check before starting. | Prüfen Sie vor dem Start, wie die temporäre Wiedergabeliste getestet wird. |
-| 1480 | Create a scratch music playlist, test exact repeat restoration and delete it. | Eine temporäre Musikwiedergabeliste erstellen, die genaue Wiederherstellung von Wiederholungen testen und die Liste löschen. |
 | 1482 | Choose the value this row uses. Your choice is saved at once; files change only after Preview and Apply. | Wählen Sie den Wert für diese Zeile. Ihre Wahl wird sofort gespeichert; Dateien ändern sich erst nach „Vorschau“ und „Anwenden“. |
 | 1483 | Apply cancelled · nothing was written. | Anwenden abgebrochen · es wurde nichts geschrieben. |
 | 1484 | Preview the chosen changes before applying them. | Sehen Sie sich die gewählten Änderungen vor dem Anwenden in der Vorschau an. |
@@ -1070,7 +1014,6 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1707 | Continue or cancel the earlier check first. | Setzen Sie zuerst die frühere Prüfung fort oder brechen Sie sie ab. |
 | 1708 | The page is still reading the saved results. | Die Seite liest noch die gespeicherten Ergebnisse. |
 | 2100 | Add your music folder first. | Fügen Sie zuerst Ihren Musikordner hinzu. |
-| 2142 | The converted file will leave out the separate artist list (ARTISTS). | Die neue Datei enthält die separate Liste der Interpreten (ARTISTS) nicht. |
 | 2234 | Stop asking about this song while Plex lists it under this artist. No file and nothing in Plex changes. | Fragt nicht mehr nach diesem Titel, solange Plex ihn unter diesem Interpreten führt. Keine Datei und nichts in Plex ändert sich. |
 | 2235 | Keeping Plex's artist needs write access to the library. | Um den Interpreten aus Plex beizubehalten, ist Schreibzugriff auf die Bibliothek nötig. |
 | 2237 | Not started · this song no longer needs you | Nicht gestartet · dieser Titel braucht Sie nicht mehr |

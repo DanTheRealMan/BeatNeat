@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 from PySide6.QtWidgets import QPushButton
+from tests.sound_workshop import open_workshop
 from tests.ui.test_tool_effects import _SEPARATE, ADAPTER_TYPES
 from tests.unit.application.batch_runs import batch_library
 from tests.unit.application.lossless_conversion_support import write_wav
@@ -264,11 +265,31 @@ def converted(case: Case) -> Change:
         "target": "flac",
         "location": "replace",
     }
-    return Change(
-        service,
-        _files(seeded.media_directory),
-        lambda: _confirmed(service, "library.convert_formats", {"request": request}),
-    )
+
+    def write() -> None:
+        ready = service.invoke("library.convert_formats.preview", {"request": request})
+        service.invoke(
+            "library.convert_formats.execute", {"confirmation_id": ready["confirmation_id"]}
+        )
+
+    return Change(service, _files(seeded.media_directory), write)
+
+
+def sounded(case: Case) -> Change:
+    """Two songs in place of their originals, by the Sound workshop."""
+
+    opened = open_workshop(case.folder, case.patch)
+    shop = opened.__enter__()
+    case.at_end(lambda: opened.__exit__(None, None, None))
+    for name in ("One.wav", "Two.wav"):
+        shop.song(name)
+    shop.scan()
+
+    def write() -> None:
+        louder = {"step": "loudness", "target_lufs": -18}
+        shop.write(shop.check(louder, {"step": "limiter"}, place="replace")["run_id"])
+
+    return Change(shop.service, _files(shop.folder), write)
 
 
 def trimmed(case: Case) -> Change:
@@ -545,14 +566,16 @@ CHANGES: dict[str, tuple[Callable[[Case], Change], ...]] = {
     "kodi_playlists": (kodi_playlist,),
     "jriver_playlists": (jriver_playlists,),
     "plex_artists": (plex_artists,),
-    "plex_playlists": (plex_recipe, m3u_import, removed_copies),
-    "plex_playlist_repeats": (playlist_repeats,),
+    # test_v0911_playlist_activity.py takes a shuffled playlist back in Activity.
+    "playlists": (plex_recipe, m3u_import, removed_copies, playlist_repeats),
     "rolled_back_approvals": (lost_approvals,),
     # 0.9.10
     "repair_files": (repaired,),
     "audio_leveling": (leveled,),
     "tempo_key": (tempos,),
     "mood": (moods,),
+    # 0.9.11
+    "sound_workshop": (sounded,),
     "lossless": (converted,),
     "audio_trim": (trimmed,),
 }
@@ -562,9 +585,9 @@ NO_BADGE: tuple[Callable[[Case], Change], ...] = (tempo_tags, loudness_tags, edi
 OWN_PAGES = {
     "genres_page": {"genres"},
     "plex_sidecars_page": {"plex_sidecars"},
-    "plex_playlists_dialog": {"plex_playlists"},
-    "measuring_page": {"audio_leveling", "tempo_key", "mood"},
-    "format_conversion_page": {"lossless"},
+    "plex_playlists_dialog": {"playlists"},
+    "playlists_page": {"playlists"},
+    "measuring_page": {"audio_leveling", "tempo_key", "mood", "sound_workshop", "lossless"},
     "audio_trim_page": {"audio_trim"},
     "look_alikes_page": {"look_alikes"},
     "decode_verify_dialog": {"decode_verify"},
@@ -620,6 +643,7 @@ OTHER_WAYS = {
     "library.rename.undo": "its row says whole_rename",
     "library.duplicates.restore": "the window's own route, for each removal",
     "library.recovery.restore": "the window's own route, for each removal",
+    "library.sound.undo": "Activity takes back each song by itself, as after a conversion",
     # These find what they can take back when they open, also after a restart.
     "library.recovery.restore.undo": "Compare with a backup finds its latest restore",
     "audio.repair_files.undo": "Activity takes back each repair of the song by its own operation",

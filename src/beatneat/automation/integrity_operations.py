@@ -48,6 +48,7 @@ from beatneat.application.backup_comparison import (
 from beatneat.application.gui_yield import pause_for_gui
 from beatneat.application.library_history import LibraryHistory, load_history, path_key
 from beatneat.audio.fingerprint import ChromaprintAdapter, FingerprintGenerationError
+from beatneat.db.file_comparisons import selected_paths
 from beatneat.db.library_checkup_repository import CheckupRepository
 from beatneat.domain.genre_restore import MirrorRoot, parse_mirror_root
 
@@ -253,6 +254,7 @@ class IntegrityOperations:
     def backup_compare_audit(
         self,
         *,
+        paths: Sequence[Path] | None = None,
         mirror_roots: Sequence[str] | None = None,
         report_id: str | None = None,
         classes: Sequence[str] | None = None,
@@ -273,6 +275,13 @@ class IntegrityOperations:
         unknown += sorted(set(kinds or ()) - set(backup_comparison.KINDS))
         if unknown:
             raise ValueError("Unknown classes or kinds: " + ", ".join(unknown))
+        named = selected_paths([str(path) for path in paths]) if paths is not None else ()
+        if named and (
+            report_id is not None or manifest_check_first or checkpoint_namespace is not None
+        ):
+            raise ValueError(
+                "Compare selected files separately from a saved report or a Library check."
+            )
         if report_id is not None:
             document = self._read(f"report-{_hex(report_id, 'report_id')}")
             if document is None:
@@ -308,6 +317,8 @@ class IntegrityOperations:
                 }
         # "rules": what a comparison counted under older ones is never gone on with.
         scope = _digest({"pairs": [pair.text for pair in pairs], "depth": depth, "rules": 2})[:32]
+        if named:
+            scope = _digest([scope, *map(str, named)])[:32]
         partial_name = f"partial-{scope}"
         checkpoint_scope: dict[str, str | int] | None = None
         if checkpoint_namespace is not None:
@@ -324,19 +335,31 @@ class IntegrityOperations:
         if partial is not None and partial.get("checkpoint_scope") != checkpoint_scope:
             partial = None
         start = int(partial.get("next_offset") or 0) if partial else 0
-        history = load_history(service.session_factory)
-        comparison = backup_comparison.compare(
-            pairs,
-            history,
-            depth="hashes" if depth == "hashes" else "sizes",
-            library_roots=service._library_root_paths(),
-            start=start,
-            # 0.9.10: files that came or went since the stop move the place it stopped at: a
-            # changed listing is compared from its start, never from the middle.
-            previous_listing_revision=str((partial or {}).get("listing_revision") or ""),
-            fingerprint=self._fingerprints(),
-            is_cancelled=is_cancelled,
-            progress=progress,
+        history = LibraryHistory() if named else load_history(service.session_factory)
+        comparison = (
+            backup_comparison.compare_selected(
+                pairs,
+                named,
+                depth="hashes" if depth == "hashes" else "sizes",
+                start=start,
+                previous_listing_revision=str((partial or {}).get("listing_revision") or ""),
+                is_cancelled=is_cancelled,
+                progress=progress,
+            )
+            if named
+            else backup_comparison.compare(
+                pairs,
+                history,
+                depth="hashes" if depth == "hashes" else "sizes",
+                library_roots=service._library_root_paths(),
+                start=start,
+                # 0.9.10: files that came or went since the stop move the place it stopped at: a
+                # changed listing is compared from its start, never from the middle.
+                previous_listing_revision=str((partial or {}).get("listing_revision") or ""),
+                fingerprint=self._fingerprints(),
+                is_cancelled=is_cancelled,
+                progress=progress,
+            )
         )
         if comparison.start_offset != start:
             partial = None
@@ -372,6 +395,7 @@ class IntegrityOperations:
                 "stopped": True,
                 "next_offset": comparison.next_offset,
                 "listed": comparison.listed,
+                **({"selected_count": len(named)} if named else {}),
                 "depth": depth,
                 "counts": _counted(counts, songs),
                 "by_class": _by_class(songs),
@@ -387,13 +411,17 @@ class IntegrityOperations:
             return stopped
         (self._folder() / f"{partial_name}.json.gz").unlink(missing_ok=True)
         # The kept report (a check run here returned only its first findings).
-        latest = manifest_check.latest_report(Path(service.paths.data_dir))
-        joined = _join_check(
-            findings,
-            latest,
-            pairs,
-            history,
-            start=comparison.listed + comparison.unread_places,
+        latest = None if named else manifest_check.latest_report(Path(service.paths.data_dir))
+        joined = (
+            0
+            if named
+            else _join_check(
+                findings,
+                latest,
+                pairs,
+                history,
+                start=comparison.listed + comparison.unread_places,
+            )
         )
         let_go(*history.holders())
         songs = backup_comparison.one_per_song(findings)
@@ -404,6 +432,7 @@ class IntegrityOperations:
             "schema": SCHEMA,
             "pairs": [pair.text for pair in pairs],
             "pairs_from": origin,
+            **({"selection": scope, "selected_count": len(named)} if named else {}),
             "depth": depth,
             "mirrors": comparison.mirrors,
             "listed": comparison.listed,
@@ -488,6 +517,11 @@ class IntegrityOperations:
             "created_at": document.get("created_at"),
             "pairs": document.get("pairs"),
             "pairs_from": document.get("pairs_from"),
+            **(
+                {"selected_count": document["selected_count"]}
+                if "selected_count" in document
+                else {}
+            ),
             "depth": document.get("depth"),
             "mirrors": document.get("mirrors"),
             "listed": document.get("listed"),

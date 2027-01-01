@@ -11,7 +11,7 @@ import hashlib
 import json
 import os
 import re
-from dataclasses import asdict, dataclass, fields, replace
+from dataclasses import dataclass, fields, replace
 from functools import lru_cache
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -1498,7 +1498,7 @@ def _artwork_document(artwork: ManifestArtwork) -> dict[str, object]:
         "byte_count": artwork.byte_count,
         "mime_type": artwork.mime_type,
         "description": artwork.description,
-        "provenance": asdict(artwork.provenance),
+        "provenance": artwork.provenance.document(),
     }
 
 
@@ -1508,9 +1508,11 @@ def _artwork_from_document(value: object) -> ManifestArtwork:
     document = _require_exact_dict(
         value, {"payload_sha256", "byte_count", "mime_type", "description", "provenance"}
     )
-    provenance = _require_exact_dict(
-        document["provenance"], {field.name for field in fields(ArtworkProvenance)}
-    )
+    keys = {field.name for field in fields(ArtworkProvenance)}
+    raw = document["provenance"]
+    if isinstance(raw, dict) and "selection_reason" not in raw:
+        keys -= {"selection_reason", "release_id"}
+    provenance = _require_exact_dict(raw, keys)
     return ManifestArtwork(
         payload_sha256=_require_text(document["payload_sha256"]),
         byte_count=_require_int(document["byte_count"]),

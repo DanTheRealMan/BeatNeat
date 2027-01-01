@@ -30,7 +30,7 @@ from __future__ import annotations
 from typing import Final
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QFont, QFontMetrics
+from PySide6.QtGui import QAction, QFont, QFontMetrics, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
@@ -359,10 +359,17 @@ class ReviewWorkspace(QWidget):
         # 0.8.58: the keys are in the tooltips and the activity strip (Help lists every key).
         title.setToolTip("Press ? for every key of Review.")
         title_row.addWidget(title)
+        self.filters_button = QPushButton(words.QUEUE_FILTERS())
+        self.filters_button.setObjectName("reviewShowFilters")
+        self.filters_button.setCheckable(True)
+        self.filters_button.hide()
+        self.filters_button.toggled.connect(self._toggle_filters)
+        title_row.addWidget(self.filters_button)
         self.filter_chips = ReviewStateSegment()
         self.state_segment = self.filter_chips
         title_row.addWidget(self.filter_chips)
         title_row.let_move_down(self.filter_chips)
+        title_row.let_shrink(self.filter_chips)
         title_row.addStretch(1)
         self.progress = ReviewDecidedProgress()
         title_row.addWidget(self.progress)
@@ -396,7 +403,9 @@ class ReviewWorkspace(QWidget):
         body.setSpacing(12)
         # 0.8.58: the filters rail (saved queues, issues, what changes, evidence).
         self.filters_rail = ReviewFiltersRail()
-        body.addWidget(self.filters_rail)
+        body.addWidget(self.filters_rail, 0, Qt.AlignmentFlag.AlignLeft)
+        self.filters_rail.restore_button.clicked.connect(self._open_recovery)
+        self.filters_rail.list_requested.connect(self._leave_filters)
         self.workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.workspace_splitter.setObjectName("reviewWorkspaceSplitter")
         self.workspace_splitter.setChildrenCollapsible(True)
@@ -577,6 +586,8 @@ class ReviewWorkspace(QWidget):
         self._evidence_restore_width = EVIDENCE_WIDTH
         # The queue steps aside while the evidence is open in a window too narrow for all three
         # panes (as in the evidence wireframe), and comes back when the evidence closes.
+        self._queue_hidden_for_space = False
+        self._queue_only = False
         self._queue_hidden_for_evidence = False
         # A dragged queue share overrides the default.
         self._user_queue_share: float | None = None
@@ -665,6 +676,7 @@ class ReviewWorkspace(QWidget):
 
     def reveal_proposals(self) -> None:
         """A jump from a result must leave the proposal list in view at any width."""
+        self._leave_filters()
         self.set_evidence_visible(False)
         if self.queue_panel.isHidden() or self._queue_dragged_shut:
             self._toggle_queue()
@@ -683,7 +695,11 @@ class ReviewWorkspace(QWidget):
         closes_on_focus = focused is not None and self.evidence_drawer.isAncestorOf(focused)
         list_was_hidden = self._queue_hidden_for_evidence
         if not visible:
-            if len(sizes) > 2 and sizes[2] > 0:
+            if (
+                self.workspace_splitter.orientation() == Qt.Orientation.Horizontal
+                and len(sizes) > 2
+                and sizes[2] > 0
+            ):
                 self._evidence_restore_width = max(320, sizes[2])
             self.evidence_drawer.hide()
             if self._queue_hidden_for_evidence:
@@ -753,13 +769,18 @@ class ReviewWorkspace(QWidget):
     def _toggle_queue(self) -> None:
         """Collapse or restore the Review queue while preserving selection."""
 
+        self._queue_hidden_for_space = False
         self._queue_hidden_for_evidence = False
+        self._queue_only = self.queue_panel.isHidden() or self._queue_dragged_shut
+        if self._queue_only and self.evidence_visible:
+            self.set_evidence_visible(False)
         if self._queue_dragged_shut and not self.queue_panel.isHidden():
             # Dragged shut: the button brings it back at its share.
             self._queue_dragged_shut = False
         elif not self.queue_panel.isHidden():
             self.queue_panel.hide()
             # 0.8.58: the filters rail goes with the list it filters.
+            self._leave_filters()
             self.filters_rail.hide()
             self.queue_toggle_button.setText(words.SHOW_QUEUE())
         else:
@@ -803,9 +824,58 @@ class ReviewWorkspace(QWidget):
             return
         queue_open = not self.queue_panel.isHidden()
         drawer_open = not self.evidence_drawer.isHidden()
+        bar = self.proposal_scroll.verticalScrollBar().sizeHint().width()
+        fields = self.proposal_content.minimumSizeHint().width()
+        minimum = max(PROPOSAL_MIN_WIDTH, fields + bar + 2 * self.proposal_scroll.frameWidth())
+        if (
+            self._queue_hidden_for_space
+            and not drawer_open
+            and (splitter.width() >= minimum + QUEUE_WIDTH + splitter.handleWidth())
+        ):
+            self._toggle_queue()
+            return
+        # In one column the toggle switches panes. Keep the splitter preference intact.
+        if (
+            queue_open
+            and not drawer_open
+            and splitter.width() < minimum + 240 + splitter.handleWidth()
+        ):
+            if self._queue_only:
+                self.inspector_panel.hide()
+                splitter.setSizes((splitter.width(), 0, 0))
+                return
+            self._toggle_queue()
+            self._queue_hidden_for_space = True
+            return
+        self._queue_only = False
+        self.inspector_panel.show()
+        # With Help beside Review there may be room for just one readable column.
+        # Do not save a vertical drag as a preference for the horizontal layout.
+        if (
+            drawer_open
+            and queue_open
+            and splitter.width() < minimum + 560 + 2 * splitter.handleWidth()
+        ):
+            self._toggle_queue()
+            self._queue_hidden_for_evidence = True
+            return
+        if drawer_open and splitter.width() < minimum + 320 + splitter.handleWidth():
+            splitter.setOrientation(Qt.Orientation.Vertical)
+            # The splitter uses the one-line minimum when dragged. Reserve the
+            # wrapped instructions and the whole decision row above Evidence.
+            self.decision_bar.setMinimumHeight(
+                max(0, self.decision_bar.heightForWidth(splitter.width()))
+            )
+            height = max(0, splitter.height() - splitter.handleWidth())
+            splitter.setSizes((0, height * 3 // 5, height * 2 // 5))
+            return
+        self.decision_bar.setMinimumHeight(0)
+        splitter.setOrientation(Qt.Orientation.Horizontal)
         panes = 1 + int(queue_open) + int(drawer_open)
         available = splitter.width() - splitter.handleWidth() * (panes - 1)
-        drawer = self._evidence_restore_width if drawer_open else 0
+        drawer = (
+            min(self._evidence_restore_width, max(0, available - minimum)) if drawer_open else 0
+        )
         rest = max(0, available - drawer)
         if queue_open and not self._queue_dragged_shut:
             queue = round(rest * self.queue_share)
@@ -815,9 +885,7 @@ class ReviewWorkspace(QWidget):
             if self._user_queue_share is None:
                 # 0.9.10: what the proposal's fields need (they were cut at 1080 px and at
                 # Text size Large); it has no scroll bar for its width.
-                bar = self.proposal_scroll.verticalScrollBar().sizeHint().width()
-                fields = self.proposal_content.minimumSizeHint().width()
-                least = max(least, fields + bar + 2 * self.proposal_scroll.frameWidth())
+                least = minimum
             queue = min(queue, max(0, rest - least))
         else:
             queue = 0
@@ -832,6 +900,8 @@ class ReviewWorkspace(QWidget):
         if self._why_fold_save_timer.isActive():
             self._why_fold_save_timer.stop()
             self._emit_why_expanded_changed()
+        # Saved only if a group or an entry differs from what is remembered.
+        self.filters_rail.layout_kept.emit(True)
 
     # -- Why this proposal's fold (0.8.25, part W; 0.8.65: inside the top card) ----------------
 
@@ -853,19 +923,63 @@ class ReviewWorkspace(QWidget):
             self.apply_split()
         return super().eventFilter(watched, event)
 
+    def _open_recovery(self) -> None:
+        from beatneat.ui.main_window import MainWindow
+
+        window = self.window()
+        if isinstance(window, MainWindow):
+            self._leave_filters()
+            window.tools_wiring.open_tool("rolled_back_approvals")
+
+    def _leave_filters(self) -> None:
+        self.filters_button.setChecked(False)
+
+    def _toggle_filters(self, opened: bool) -> None:
+        self._show_rail()
+        if opened:
+            self.filters_rail.focus_first()
+        elif self.filters_button.isVisible():
+            self.filters_button.setFocus()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._show_rail()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not event.spontaneous():  # not only back from the taskbar
+            self.filters_rail.open_again()
+
     def _show_rail(self) -> None:
         """The filters rail goes with the list. 0.9.10: with Help open in a narrow window it
         leaves its room to the list, which had none."""
 
         wide = self.width() >= RAIL_PAGE_WIDTH
-        self.filters_rail.setVisible(wide and not self.queue_panel.isHidden())
+        focused = self.focusWidget()
+        if wide and self.filters_button.isChecked():
+            self.filters_button.blockSignals(True)
+            self.filters_button.setChecked(False)
+            self.filters_button.blockSignals(False)
+            if self.queue_panel.isHidden():
+                self.reveal_proposals()
+            if focused is not None and self.filters_rail.isAncestorOf(focused):
+                focused.setFocus()
+        narrow = self.filters_button.isChecked()
+        self.filters_button.setVisible(not wide)
+        self.workspace_splitter.setVisible(not narrow)
+        self.filters_rail.fit_width(alone=narrow)
+        self.filters_rail.setVisible(narrow or (wide and not self.queue_panel.isHidden()))
+        if focused and not wide and not narrow and self.filters_rail.isAncestorOf(focused):
+            self.filters_button.setFocus()
+        elif wide and focused is self.filters_button:
+            self.filters_rail.focus_first()
 
     def _on_splitter_moved(self, _position: int, index: int) -> None:
         """The user dragged a divider: between the queue and the proposal (1) its share is
         remembered; beside the evidence (2) the drawer's width is, and the shares hold."""
 
         sizes = self.workspace_splitter.sizes()
-        if len(sizes) < 3:
+        if len(sizes) < 3 or self.workspace_splitter.orientation() == Qt.Orientation.Vertical:
             return
         queue, proposal, drawer = sizes[:3]
         if index == 1:

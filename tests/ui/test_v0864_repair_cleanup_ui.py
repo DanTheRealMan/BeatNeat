@@ -333,6 +333,7 @@ def test_a_full_auto_run_reads_the_waiting_cleanups(qtbot: Any) -> None:
         _full_auto_paths=frozenset(),
         _full_auto_current_path=None,
         _full_auto_server=None,
+        _preview_cleanup=False,
     )
     FullAutoController._on_full_auto_thread_finished(controller)  # type: ignore[arg-type]
     window.repair_cleanup_controller.check.assert_called_once_with()
@@ -362,6 +363,7 @@ def test_an_apply_that_repaired_a_final_frame_reads_the_waiting_cleanups(
         _kept_backups=[],
         _last_apply_repairs=(repaired,),
         _apply_frame_repairs_planned=False,
+        _undo_after_apply=None,
     )
     ReviewApplyController._on_file_mutation_thread_finished(controller)  # type: ignore[arg-type]
     checked = window.repair_cleanup_controller.check.call_count
@@ -384,6 +386,7 @@ def test_an_apply_that_put_its_trim_back_reads_the_waiting_cleanups(qtbot: Any) 
         _kept_backups=[],
         _last_apply_repairs=(),
         _apply_frame_repairs_planned=True,
+        _undo_after_apply=None,
     )
     ReviewApplyController._on_file_mutation_thread_finished(controller)  # type: ignore[arg-type]
     window.repair_cleanup_controller.check.assert_called_once_with()

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.tray_report import save_report
+from beatneat.ui import messages_pages as words
 
 
 def _choose(parent: QWidget) -> Path | None:
@@ -50,6 +51,59 @@ def _note(text: str) -> QLabel:
     return label
 
 
+def preview_summaries(parent: QWidget, folder: Path) -> None:
+    """Read only the bounded, allow-listed summaries. Closing discards even a late reply."""
+    from threading import Event
+
+    from beatneat.application.tray_logs import LogTail, read_logs
+
+    dialog = QDialog(parent)
+    dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    dialog.setWindowTitle(words.LOG_PREVIEW())
+    dialog.setAccessibleName(dialog.windowTitle())
+    dialog.resize(650, 440)
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(_note(words.LOG_SAFE()))
+    preview = QPlainTextEdit()
+    preview.setObjectName("diagnosticsPreviewText")
+    preview.setAccessibleName(dialog.windowTitle())
+    preview.setReadOnly(True)
+    preview.setTabChangesFocus(True)
+    preview.setPlainText(words.LOG_READ())
+    layout.addWidget(preview)
+    replies: SimpleQueue[LogTail | None] = SimpleQueue()
+    cancelled = Event()
+    poll = QTimer(dialog)
+
+    def read() -> None:
+        try:
+            replies.put(read_logs(folder, cancelled))
+        except Exception:
+            replies.put(None)
+
+    def receive() -> None:
+        try:
+            tail = replies.get_nowait()
+        except Empty:
+            return
+        poll.stop()
+        if cancelled.is_set():
+            return
+        if tail is None:
+            preview.setPlainText(words.LOG_ERROR())
+            return
+        lines = [line.text for line in tail.lines]
+        if tail.incomplete:
+            lines.insert(0, words.LOG_INCOMPLETE())
+        preview.setPlainText("\n".join(lines) or words.LOG_EMPTY())
+
+    poll.timeout.connect(receive)
+    dialog.finished.connect(lambda: cancelled.set())
+    dialog.open()
+    poll.start(40)
+    Thread(target=read, daemon=True, name="log-summaries").start()
+
+
 class ReportDialog(QDialog):
     """Save exactly the text on view, even if Health or Logs has since changed."""
 
@@ -67,12 +121,7 @@ class ReportDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 14, 18, 12)
         layout.setSpacing(10)
-        layout.addWidget(
-            _note(
-                "Read it first. This file includes versions, available health checks, backup "
-                "and disk settings, and up to 500 log summaries before filtering."
-            )
-        )
+        layout.addWidget(_note(words.LOG_REPORT()))
         self.preview = QPlainTextEdit()
         self.preview.setAccessibleName("Full report preview")
         self.preview.setReadOnly(True)

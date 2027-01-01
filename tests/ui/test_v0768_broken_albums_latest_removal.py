@@ -5,11 +5,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from tests.ui.legacy_duplicate_tool import DuplicateCopiesTool
 from tests.ui.test_v0766_duplicate_albums_dialog import ALBUM, ARCHIVE, AlbumsService
 from tests.ui.test_v0767_broken_albums_view import _removal
 from tests.ui.tool_pages import idle, log, open_page, run_menu_action
-
-from beatneat.ui.tool_adapters_duplicates import DuplicateCopiesTool
 
 POLICE = "C:/Music/Shared Archive/The Police - Studio Discography - 320 kbps/Synchronicity"
 

@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Albums and releases, continued](albums-compilations.md) · Next: [Covers and art](covers.md)
 
-What can change in tags, file and folder names, credits and genres. This page explains the 87 settings of **Settings > Tags and names**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+What can change in tags, file and folder names, credits and genres. This page explains the 90 settings of **Settings > Tags and names**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 87 Tags and names settings at a glance</summary>
+<summary>The 90 Tags and names settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -16,6 +16,7 @@ What can change in tags, file and folder names, credits and genres. This page ex
 | `field_policy_album` | [Tags and names → Field write policies → Field policy: Album](#setting-field-policy-album) | Propose changes | `propose` · `fill_if_empty` · `strong_evidence_only` · `never_change` | Choose when a proposal may write the album title. | yes |
 | `field_policy_date` | [Tags and names → Field write policies → Field policy: Date](#setting-field-policy-date) | Propose changes | `propose` · `fill_if_empty` · `strong_evidence_only` · `never_change` | Choose when a proposal may write the release date. | yes |
 | `field_policy_genre` | [Tags and names → Field write policies → Field policy: Genre](#setting-field-policy-genre) | Propose changes | `propose` · `fill_if_empty` · `strong_evidence_only` · `never_change` | Choose when a proposal may write the genre. | yes |
+| `tag_editor_enabled` | [Tags and names → Tag editor → Tag editor](#setting-tag-editor-enabled) | Off | On · Off | Edit tags in Library. Full Auto keeps the title and year you enter by hand. | yes |
 | `path_update_mode` | [Tags and names → File and folder names → Advanced mode](#setting-path-update-mode) | Standardized | `standardized` · `keep_current` | Standardized renames from the template; Keep current path writes tags only. | yes |
 | `naming_template` | [Tags and names → File and folder names → Path template](#setting-naming-template) | Album Artist/Album/Disc-Track - Title | A preset template · A custom template · Text between \< and \> · Edition and release type in folders · The year, the genre and the first letter · An album that has a folder already · Another template later · A flat template (file name only) · A folder template | Choose the pattern for file names and, optionally, their folders. | yes |
 | `include_disc_when_single` | [Tags and names → File and folder names → Single-disc numbering](#setting-include-disc-when-single) | On | On · Off | Render 01-03 instead of 03 on single-disc releases. | yes |
@@ -34,6 +35,8 @@ What can change in tags, file and folder names, credits and genres. This page ex
 | `field_policy_bpm` | [Tags and names → Field write policies → Advanced → Field policy: BPM](#setting-field-policy-bpm) | Fill only if empty | `propose` · `fill_if_empty` · `strong_evidence_only` · `never_change` | Which measured tempo values may be written after an audio-analysis preview. | yes |
 | `field_policy_initial_key` | [Tags and names → Field write policies → Advanced → Field policy: Initial key](#setting-field-policy-initial-key) | Fill only if empty | `propose` · `fill_if_empty` · `strong_evidence_only` · `never_change` | Which measured initial key values may be written after an audio-analysis preview. | yes |
 | `field_policy_reviewer_values` | [Tags and names → Field write policies → Advanced → Field policies: values you type](#setting-field-policy-reviewer-values) | Write the values I type | `exempt` · `apply` | Choose whether field limits also apply to values you enter in Review. | yes |
+| `tag_editor_batch_size` | [Tags and names → Tag editor → Advanced → Maximum tracks per tag edit](#setting-tag-editor-batch-size) | 50 | 50 tracks · Recommended · 100 or 256 tracks · 500 or 1,000 tracks · Unlimited · Another number | Limit the tracks in one reviewed tag edit, up to Unlimited; large edits run in chunks. | yes |
+| `tag_editor_custom_fields` | [Tags and names → Tag editor → Advanced → Custom fields BeatNeat can write](#setting-tag-editor-custom-fields) | Empty list | Empty list · Comma-separated names | Choose the custom text fields that explicit tag edits and CSV imports can write. | yes |
 | `playlist_index_enabled` | [Tags and names → File and folder names → Advanced → Use the playlist index](#setting-playlist-index-enabled) | On | On · Off | Find the playlists that name a moving file by checking only the folders that changed. | yes |
 | `playlist_index_full_listing_days` | [Tags and names → File and folder names → Advanced → List every folder again after](#setting-playlist-index-full-listing-days) | 7 days | 1-90 days · 7 days (default) | List every library folder and read every playlist again after this many days. | yes |
 | `playlist_index_check_mode` | [Tags and names → File and folder names → Advanced → Check for new playlists](#setting-playlist-index-check-mode) | In the background | `background` · `each_apply` · `app_open` · `manual` | When every library folder is checked for new playlists; Apply checks its songs' folders. | yes |
@@ -42,7 +45,7 @@ What can change in tags, file and folder names, credits and genres. This page ex
 | `path_length_limit` | [Tags and names → File and folder names → Advanced → Full path limit](#setting-path-length-limit) | Automatic | `auto` · `windows_max_path` · `long_paths` | Choose the full-path limit that naming and write checks use. | yes |
 | `over_long_paths` | [Tags and names → File and folder names → Advanced → Paths too long to write](#setting-over-long-paths) | Shorten the name to fit | `shorten` · `skip` | Choose whether a write shortens a path that is too long to keep or skips that file. | yes |
 | `hidden_folders` | [Tags and names → File and folder names → Advanced → Hidden folders](#setting-hidden-folders) | Keep them | `keep` · `make_visible` | Choose whether writes move tracks from hidden folders to a visible spelling. | yes |
-| `tranche_filename_collisions` | [Tags and names → File and folder names → Advanced → Taken file names](#setting-tranche-filename-collisions) | Duplicates lane or a numbered name | `report_duplicates` · `attention_only` | Choose how a batch handles a generated file name already in use. | yes |
+| `tranche_filename_collisions` | [Tags and names → File and folder names → Advanced → Taken file names](#setting-tranche-filename-collisions) | Keep each tool's usual choice | `report_duplicates` · `attention_only` · `skip` · `number` · `compare` · `ask` | Choose what to do when another song already has the proposed file name. | yes |
 | `fill_missing_sort_names` | [Tags and names → Artist names → Advanced → Fill missing sort names](#setting-fill-missing-sort-names) | Off | On · Off | Fill empty artist and album artist sort names from the approved release. | yes |
 | `fill_missing_song_artists` | [Tags and names → Artist names → Advanced → Save each song artist separately](#setting-fill-missing-song-artists) | Off | On · Off | Save the names on a collaboration as a list alongside the usual Artist tag. | yes |
 | `song_artists_id3v24` | [Tags and names → Artist names → Advanced → Change older MP3 tags for the list](#setting-song-artists-id3v24) | Off | On · Off | Move an ID3v2.3 tag to ID3v2.4 when it gets the list of separate artists. | yes |
@@ -246,6 +249,31 @@ The automatic rewrites (the genre repair, the artist-name unification, the credi
 
 </details>
 
+<a id="setting-tag-editor-enabled"></a>
+<details>
+<summary><b>Tag editor</b> · <code>tag_editor_enabled</code> · default: Off</summary>
+
+**What it decides.** When on, four selected tracks can get one exact write that replaces 'Vol.' with 'Volume' in their album tag, within Maximum tracks per tag edit; when off, Library explains how to turn the editor on. It covers direct values and ordered actions such as replacing text or changing case.
+
+**Choices and their effect**
+
+- **On**: Library can preview edits and confirm an exact tag write.
+- **Off**: Library shows how to enable the tag editor.
+
+**Default.** Off. Turn it on when you want to edit tags from Library.
+
+**Example.** With the editor on, select four tracks in Library and preview replacing 'Vol.' with 'Volume' in the album tag.
+
+**Works with other settings.** Maximum tracks per tag edit bounds one selection. Field write policies still apply, and writes need a recovery folder.
+
+**When to change it.** Enable it when you want to correct selected tags in one reviewed batch.
+
+**What never changes.** Enabling the setting changes no files. Preview and Apply are separate actions.
+
+*Settings → Tags and names → Tag editor → Tag editor · exported and imported with settings profiles.*
+
+</details>
+
 <a id="setting-path-update-mode"></a>
 <details>
 <summary><b>Advanced mode</b> · <code>path_update_mode</code> · default: Standardized</summary>
@@ -265,7 +293,7 @@ The automatic rewrites (the genre repair, the artist-name unification, the credi
 
 **When to change it.** Choose Keep current path when your folders and names are curated by hand or by another tool and only the tags should change; choose a preset when BeatNeat should keep names in step with the corrected tags.
 
-**What never changes.** Whatever the mode, a rename is part of the write's exact preview and confirmation, with a verified backup, the write transaction and Undo, which restores the previous path. An occupied destination is never overwritten: the rename is skipped (`skipped_occupied_destination`) and the tags are still written at the current path.
+**What never changes.** Whatever the mode, a rename is part of the write's exact preview and confirmation, with a verified backup, the write transaction and Undo, which restores the previous path. The other file stays untouched. If the new name is taken after preview, preview again.
 
 *Settings → Tags and names → File and folder names → Advanced mode · exported and imported with settings profiles.*
 
@@ -742,6 +770,59 @@ The automatic rewrites (the genre repair, the artist-name unification, the credi
 
 </details>
 
+<a id="setting-tag-editor-batch-size"></a>
+<details>
+<summary><b>Maximum tracks per tag edit</b> · <code>tag_editor_batch_size</code> · default: 50</summary>
+
+**What it decides.** The most selected tracks one tag edit can preview. An edit of up to 256 tracks is one batch. A larger edit is previewed and written in chunks of 256 on the job runner, with a percentage, an estimated time left, and Pause, Continue and Cancel. It still has one preview, one confirmation and one Undo for the whole edit.
+
+**Choices and their effect**
+
+- **50 tracks · Recommended**: A selection you can read through before applying it, in one batch.
+- **100 or 256 tracks**: A larger known edit, still in one batch.
+- **500 or 1,000 tracks**: Larger edits, previewed and written in chunks. The preview shows its changes a page at a time.
+- **Unlimited**: Any selection, the whole Library included. A very large edit can take hours to preview and write; pause it and continue later.
+- **Another number**: changing Settings accepts any whole number from 1 to 1,000,000, or null for Unlimited; Settings lists such a value as an extra choice.
+
+**Default.** 50 tracks. Start with a selection you can review before applying the edits.
+
+**Example.** With the limit at 50, Edit tags asks you to narrow a selection of 62 tracks. With Unlimited, a selection of 300,000 tracks previews in chunks; you page through the changes, confirm once, and Activity shows one row with one Undo.
+
+**Works with other settings.** Tag editor must be on to edit selected tracks. In a chunked edit a track a check refuses is left out with its reason and the rest go ahead. The confirmation of a chunked edit lasts as long as Run retention keeps its run. CSV import follows its own limit of 256 rows.
+
+**When to change it.** Use a smaller limit while you learn an edit, or a larger one, up to Unlimited, for edits you know.
+
+**What never changes.** Apply checks the current limit again. Every track is checked again right before its chunk is written, and every changed file gets a verified backup first.
+
+*Settings → Tags and names → Tag editor → Advanced → Maximum tracks per tag edit · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-tag-editor-custom-fields"></a>
+<details>
+<summary><b>Custom fields BeatNeat can write</b> · <code>tag_editor_custom_fields</code> · default: Empty list</summary>
+
+**What it decides.** Each listed name, compared without regard to case, becomes a Set and Clear choice in the Tag editor, and a CSV row that maps a value to an unlisted name is refused.
+
+**Choices and their effect**
+
+- **Empty list**: Read existing custom text tags without writing them.
+- **Comma-separated names**: Offer those fields for explicit edits. Compare names without regard to case.
+
+**Default.** Empty. No custom field is writable until you list it.
+
+**Example.** Enter ShelfCode, CollectionNote to allow edits to two named fields.
+
+**Works with other settings.** Enable Tag editor to offer these names for Set and Clear. CSV import refuses a row that maps a value to an unlisted field. Built-in field policies still apply to built-in tags in the same edit.
+
+**When to change it.** Add a field when you want to manage it in your own music tags.
+
+**What never changes.** Reserved tag names and non-text values cannot be changed through this setting. Each custom write needs an exact preview, confirmation and verified recovery copy. Identification and Full Auto do not use these fields.
+
+*Settings → Tags and names → Tag editor → Advanced → Custom fields BeatNeat can write · exported and imported with settings profiles.*
+
+</details>
+
 <a id="setting-playlist-index-enabled"></a>
 <details>
 <summary><b>Use the playlist index</b> · <code>playlist_index_enabled</code> · default: On</summary>
@@ -951,24 +1032,26 @@ The desktop and the background server follow the same choice, and only one of th
 
 <a id="setting-tranche-filename-collisions"></a>
 <details>
-<summary><b>Taken file names</b> · <code>tranche_filename_collisions</code> · default: Duplicates lane or a numbered name</summary>
+<summary><b>Taken file names</b> · <code>tranche_filename_collisions</code> · default: Keep each tool's usual choice</summary>
 
-**What it decides.** What a write does when its standardized file name is taken by another file (Full Auto and Apply through the automation service).
+**What it decides.** Choose what to do when another song already has the proposed file name.
 
 **Choices and their effect**
 
-- **Duplicates lane or a numbered name · Recommended** (`report_duplicates`): The holder is compared with the duplicate model: the same audio keeps the file's name and the receipt names a follow-up duplicates preview; other audio takes the first free numbered name ("Artist - Title (2).mp3"), reported (`filename_numbered`).
-- **Attention only** (`attention_only`): The file keeps its current name and the item asks for attention ("the standardized file name is taken").
+- **Keep each tool's usual choice** (`report_duplicates`): Automated tag changes can number different songs. Desktop Review and Rename leave taken names alone.
+- **Flag for review** (`attention_only`): Keep the previous review flags and the separate choice for repeated titles.
+- **Skip the rename** (`skip`): Keep the current path. Approved tags can still change there.
+- **Number the new name** (`number`): Preview the first free number from 2 to 99, even for a copy.
+- **Compare duplicates and number different songs** (`compare`): Number only songs that sound different. Copies and uncertain matches keep their names.
+- **Ask before numbering** (`ask`): Check the proposed name before confirming. Full Auto leaves the rename for you.
 
-**Default.** Duplicates lane or a numbered name: a copy of the same audio belongs in the duplicates lane and a different recording can take a numbered name, so no taken name waits for a person.
+**Default.** Your saved choice stays in effect until you change it.
 
-**Example.** "Grateful Dead - Sugaree.mp3" holds a Steal Your Face copy; a Reckoning copy of other audio is written "Grateful Dead - Sugaree (2).mp3"; a byte-identical copy keeps its name for the duplicates lane.
+**Example.** If Song.mp3 and Song (2).mp3 are taken, Number shows Song (3).mp3 before you confirm.
 
-**Works with other settings.** The repeated-titles rule (Repeated titles) numbers a distinct track of the same show with its title too; the desktop's own Review Apply keeps the current name and shows the collision.
+**When to change it.** Choose Skip to keep both names or Ask to check each new name first.
 
-**When to change it.** Choose Attention only to decide every taken name by hand.
-
-**What never changes.** The file holding the name is only read, never moved, renamed or deleted. Every write still goes through the Apply preview, a verified backup, a staged copy, the write rehearsal, verification and the journal; nothing is ever deleted.
+**What never changes.** The other file stays untouched. If the new name is taken after preview, preview again.
 
 *Settings → Tags and names → File and folder names → Advanced → Taken file names · exported and imported with settings profiles.*
 
@@ -997,7 +1080,7 @@ Automatic processing uses the saved page. MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis a
 
 **What never changes.** A change of artist can remove that artist's old sort name, including one you entered. A spelling change keeps it. The preview shows the replacement or an empty field.
 
-Fill only adds missing names. Undo requires a retained backup. Database history alone cannot restore the file.
+Fill only adds missing names. Undo works with either backup setting.
 
 *Settings → Tags and names → Artist names → Advanced → Fill missing sort names · exported and imported with settings profiles.*
 
@@ -1028,7 +1111,7 @@ With ID3v2.3, Apply can remove an outdated list but cannot add a new one, unless
 
 **What never changes.** When artists change, Apply and Full Auto can replace or remove a list that exactly matches the names and IDs you applied earlier to that song. BeatNeat keeps the original for Undo even with Database history only. Personal lists stay in place without holding up Full Auto.
 
-A new list follows your backup setting. Choose full backups for Undo.
+A new list follows your backup setting. Undo works with either choice.
 
 *Settings → Tags and names → Artist names → Advanced → Save each song artist separately · exported and imported with settings profiles.*
 
@@ -1959,7 +2042,7 @@ Select Only songs I approved myself to exclude Full Auto approvals in Fill. Appl
 
 **When to change it.** Turn this on if names look garbled after moving music between programs.
 
-**What never changes.** One confirmation and one Undo. BeatNeat keeps the originals even with Database history only. Full Auto and bulk approvals never run this repair.
+**What never changes.** One confirmation and one Undo with either backup setting. Full Auto and bulk approvals never run this repair.
 
 *Settings → Tags and names → Values you enter → Advanced → Garbled letters · exported and imported with settings profiles.*
 

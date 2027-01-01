@@ -125,6 +125,87 @@ def test_review_apply_reports_the_file_that_holds_the_standardized_name(tmp_path
     assert occupant.read_bytes() == occupant_bytes  # never touched
 
 
+@pytest.mark.parametrize("policy", ["skip", "number", "ask", "compare"])
+def test_explicit_policy_in_review_preview_never_reuses_an_old_plan(
+    tmp_path: Path, policy: str
+) -> None:
+    seeded, service = _seed(tmp_path, "choice")
+    try:
+        service.update_settings({"tranche_filename_collisions": policy})
+        source = seeded.source_path
+        occupant = _occupant(service, seeded)
+        original = source.read_bytes()
+        service.approve(source, seeded.candidate_id)
+        preview = service.preview_review_apply(source, seeded.candidate_id)
+        if policy in ("skip", "compare"):
+            assert preview["skipped_occupied_destination"] == str(occupant)
+            assert not preview["requires_source_removal"]
+            return
+        target = occupant.with_stem(occupant.stem + " (2)")
+        assert preview["filename_numbered"]["written"] == str(target)
+        assert preview["filename_numbered"]["occupied"] == str(occupant)
+        assert preview["filename_numbered"]["ask"] == (policy == "ask")
+        target.write_bytes(b"arrived later")
+        with pytest.raises(ValueError):
+            service.execute_review_apply(
+                source, seeded.candidate_id, confirmation_id=preview["confirmation_id"]
+            )
+        assert target.read_bytes() == b"arrived later" and source.read_bytes() == original
+        assert occupant.read_bytes() == original
+        assert not occupant.with_stem(occupant.stem + " (3)").exists()
+    finally:
+        service.close()
+
+
+@pytest.mark.parametrize("suffix", [".mp2", ".flac"])
+def test_extension_changes_only_take_the_numbered_path_in_the_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    from beatneat.audio import mp2_conversion
+    from beatneat.audio.synthetic_media import write_flac
+
+    monkeypatch.setattr(mp2_conversion, "encoder_available", lambda *_: False)
+    seeded, service = _seed(tmp_path, "extension")
+    try:
+        service.update_settings(
+            {"tranche_filename_collisions": "number", "mp2_in_mp3_container": "rename_to_mp2"}
+        )
+        source = seeded.source_path.with_name("Sample.mp3")
+        if suffix == ".mp2":
+            source.write_bytes((b"\xff\xfd\xa4\x04" + bytes(572)) * 40)
+        else:
+            write_flac(source, comments={"TITLE": "Sample"})
+        taken = source.with_suffix(suffix)
+        taken.write_bytes(b"occupied")
+        service.scan(selected_files=[source])
+        original = source.read_bytes()
+        expected = taken.with_stem("Sample (2)")
+        if suffix == ".mp2":
+            plan = service.preview_mp2_in_mp3([source])
+            assert plan["items"][0]["rename_target"] == str(expected)
+            result = service.execute_mp2_in_mp3([source], confirmation_id=plan["confirmation_id"])
+            assert expected.read_bytes() == original
+            service.invoke("library.mp2_in_mp3.undo", {"run_id": result["run_id"]})
+        else:
+            audit = service.invoke("library.content_mismatch.audit", {"paths": [str(source)]})
+            [entry] = audit["items"]
+            assert entry["suggested_path"] == str(expected)
+            assert not entry["suggested_path_exists"] and "next_step" in entry
+            plan = service.preview_content_mismatch_rename([source])
+            assert plan["items"][0]["target_path"] == str(expected)
+            result = service.execute_content_mismatch_rename(
+                [source], confirmation_id=plan["confirmation_id"]
+            )
+            assert expected.read_bytes() == original
+            service.invoke(
+                "library.content_mismatch.rename.undo", {"operation_id": result["operation_id"]}
+            )
+        assert source.read_bytes() == original and not expected.exists()
+        assert taken.read_bytes() == b"occupied"
+    finally:
+        service.close()
+
+
 def test_review_apply_without_a_collision_says_so(tmp_path: Path) -> None:
     seeded, service = _seed(tmp_path, "apply-free")
     try:
@@ -308,6 +389,63 @@ def test_full_auto_reports_a_written_track_whose_standard_name_is_taken(
     assert result["filename_collision_count"] == 1
     assert occupant.read_bytes() == occupant_bytes
     assert seeded.source_path.exists()
+
+
+def test_full_auto_numbered_path_is_visible_and_bound_before_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeded, service = _seed(tmp_path, "numbers")
+    try:
+        service.update_settings(
+            {
+                "tranche_filename_collisions": "number",
+                "full_auto_processing_enabled": True,
+                "online_lookup_enabled": True,
+            }
+        )
+        monkeypatch.setattr(service, "process_library", lambda *_a, **_k: {})
+        monkeypatch.setattr(
+            automation_module, "create_artwork_discovery_service", lambda *_a, **_k: _Artwork()
+        )
+        occupant = _occupant(service, seeded)
+        source = seeded.source_path
+        service.approve(source, seeded.candidate_id)
+        choices = {str(source): {"keep_current": True}}
+        preview = service.preview_full_auto([source], artwork_choices=choices)
+        numbered = occupant.with_stem(occupant.stem + " (2)")
+        assert {
+            "path": str(source),
+            "occupied": str(occupant),
+            "target_path": str(numbered),
+        } in preview["preview"]["numbered_names"]
+        numbered.write_bytes(b"arrived later")
+        with pytest.raises(ValueError):
+            service.execute_full_auto(
+                [source], artwork_choices=choices, confirmation_id=preview["confirmation_id"]
+            )
+        assert source.exists() and numbered.read_bytes() == b"arrived later"
+        assert not occupant.with_stem(occupant.stem + " (3)").exists()
+        _full_auto(service, seeded, {"keep_current": True}, monkeypatch)
+        assert occupant.with_stem(occupant.stem + " (3)").exists()
+        assert occupant.exists() and numbered.read_bytes() == b"arrived later"
+    finally:
+        service.close()
+
+
+def test_full_auto_cannot_answer_ask_for_a_numbered_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeded, service = _seed(tmp_path, "ask")
+    try:
+        service.update_settings({"tranche_filename_collisions": "ask"})
+        occupant = _occupant(service, seeded)
+        service.approve(seeded.source_path, seeded.candidate_id)
+        result = _full_auto(service, seeded, {"keep_current": True}, monkeypatch)
+        assert seeded.source_path.exists()
+        assert not occupant.with_stem(occupant.stem + " (2)").exists()
+        assert result["filename_collision_count"] == 1
+    finally:
+        service.close()
 
 
 def test_full_auto_reports_a_rename_only_collision(

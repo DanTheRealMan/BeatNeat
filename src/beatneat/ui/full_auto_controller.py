@@ -43,11 +43,12 @@ from beatneat.automation.desktop_server import (
     DesktopServer,
     DesktopServerUnavailable,
 )
+from beatneat.automation.full_auto_recovery import pause_text, unwritten
 from beatneat.automation.full_auto_selection import PAGE, Space
 from beatneat.ui import messages_full_auto as auto
 from beatneat.ui import messages_review as review
 from beatneat.ui import review_messages as words
-from beatneat.ui import thread_lifetime
+from beatneat.ui import thread_lifetime, write_questions
 from beatneat.ui.album_notes import full_auto_album_notes
 from beatneat.ui.background_workers import (
     FilePreflightWorker,
@@ -57,6 +58,7 @@ from beatneat.ui.background_workers import (
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
 from beatneat.ui.home_workspace import plural
 from beatneat.ui.job_choices import confirm_cancel, confirm_job_cancel, guard_start
+from beatneat.ui.messages_write_safety import NAMES_QUESTION
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.notices import show_notice
 from beatneat.ui.repair_cleanup_controller import check_repair_cleanups
@@ -87,6 +89,8 @@ def space_summary(space: Space) -> str:
     ]
     if space.history:
         lines.extend((review.RUN_HISTORY_UNDO(), auto.EXTRA(covers=f"{space.covers:,}")))
+    if space.second:
+        lines.append(space.second.notice)
     if space.conversions:
         names = ", ".join(Path(path).name for path in space.examples)
         if space.conversions > len(space.examples):
@@ -172,6 +176,7 @@ class FullAutoController(JobController):
         self.panel_run: str | None = None
         self._full_auto_batch: tuple[Path, ...] = ()
         self._continuing_local = False
+        self._preview_cleanup = False
         self._part_offset = 0
         self._full_auto_done: set[Path] = set()
         self._full_auto_left: tuple[Path, ...] = ()
@@ -225,7 +230,7 @@ class FullAutoController(JobController):
                 ],
             )
         )
-        panel.summary_label.setText(auto.UNDO_INFO())
+        panel.summary_label.setText(auto.AUTO_UNDO_INFO())
         panel.state_badge.setText(auto.WRITTEN())
         self.saved_paths = ()
 
@@ -481,7 +486,7 @@ class FullAutoController(JobController):
                 "The changes are decided while it runs; a failing file stops alone and the rest "
                 "go on.",
             ),
-            reversibility=auto.UNDO_INFO(),
+            reversibility=auto.AUTO_UNDO_INFO(),
             confirm_label=auto.GO() if done is None else title,
         )
 
@@ -489,7 +494,7 @@ class FullAutoController(JobController):
         """0.8.62: Continue's new confirmation of exactly the tracks left (when Settings asks
         for confirmations before Full Auto writes)."""
 
-        if not self._window._user_settings.confirm_full_auto_processing:
+        if not write_questions.ask_about_resume(self._window._user_settings):
             return True
         progress = self.job.progress
         return confirm_write(
@@ -580,10 +585,7 @@ class FullAutoController(JobController):
             self._window.status_label.setText(
                 f"Full Auto Process overlaps Process to approval on {plural(len(overlap), 'track')}"
             )
-            self._window.status_label.setToolTip(
-                "Choose a disjoint selection; automatic writes cannot race a read/research batch "
-                "that owns the same track."
-            )
+            self._window.status_label.setToolTip(words.WRITE_BUSY())
             self._window.library_page.full_auto_decision_panel.show_blocked(
                 self._window.status_label.text()
             )
@@ -620,6 +622,7 @@ class FullAutoController(JobController):
         self._full_auto_server = server
         self._full_auto_resuming = resuming
         self._continuing_local = carried and server is None
+        self._preview_cleanup = False
         self._part_offset = 0
         self.job.cancellation = ScanCancellationToken()
         if not resuming:
@@ -639,14 +642,20 @@ class FullAutoController(JobController):
             self.job.cancellation,
         )
         self.job.worker.confirm_selection = not carried or (
-            server is None and self._window._user_settings.confirm_full_auto_processing
+            server is None and write_questions.ask_about_resume(self._window._user_settings)
         )
+        if server is None and self._window._user_settings.full_auto_recovery_response != "current":
+            self.job.worker.capacity_store = self.durable.store
+            self.job.worker.capacity_total = self.job.progress.total
+            # An earlier space check may have paused before the first question.
+            self.job.worker.confirm_selection = True
         if server is not None:
             self.job.abandon_before_confirmation = self.job.worker.abandon_server_preview
         self.job.worker.moveToThread(self.job.thread)
         delivery = _FullAutoDelivery(self.job)
         self.job.worker.progress.connect(delivery.report)
         self.job.worker.activity_event.connect(delivery.event_received)
+        self.job.worker.external_edits.connect(self._show_external_edits)
         self.job.worker.companion_preview.connect(delivery.ask)
         delivery.progress.connect(self._on_full_auto_progress)
         delivery.activity.connect(self._on_full_auto_event)
@@ -707,6 +716,13 @@ class FullAutoController(JobController):
 
         field = next(iter(missing(self._window._user_settings)), "full_auto_processing_enabled")
         self._window.navigation_controller.setup_open_settings(field)
+
+    @Slot(object)
+    def _show_external_edits(self, edits: list[Any]) -> None:
+        from beatneat.ui.external_edits import show_external_edits
+
+        if self.sender() is self.job.worker and not self.job.preview_abandoned:
+            show_external_edits(self._window, edits)
 
     @Slot(object)
     def _on_full_auto_event(self, event: object) -> None:
@@ -930,8 +946,11 @@ class FullAutoController(JobController):
 
     @Slot(str)
     def undo_full_auto_album(self, group_id: str) -> None:
-        if self._window._safe_mode or self._window._has_active_job(ignore_cover_discovery=True):
-            self._window.status_label.setText("Album Undo is waiting for the active task to finish")
+        if self._window._safe_mode:
+            self._window.status_label.setText(words.SAFE_MODE())
+            return
+        if blocker := self._window._blocking_job_key(ignore_cover_discovery=True):
+            self._window.status_label.setText(self._window._retry_after_job(blocker))
             return
 
         server = self._full_auto_server
@@ -1084,6 +1103,7 @@ class FullAutoController(JobController):
                 else f" {version_note}"
             )
         companion_groups = cast(list[dict[str, Any]], companions)
+        numbered = any(group.get("occupied") for group in companion_groups)
         rows = tuple(
             ChangeRow(Path(track).name, action, source, target)
             for track, action, source, target in dict.fromkeys(
@@ -1114,7 +1134,9 @@ class FullAutoController(JobController):
             for source, target in dict.fromkeys(
                 (group["path"], group["target_path"])
                 for group in companion_groups
-                if group.get("companions") or group.get("retains_album_companions")
+                if group.get("companions")
+                or group.get("retains_album_companions")
+                or group.get("occupied")
             )
             if (source, target) not in album_paths
         )
@@ -1122,7 +1144,7 @@ class FullAutoController(JobController):
         spec = WriteConfirmationSpec(
             title=(
                 "Review Full Auto paths"
-                if playlist_holds or cue_holds
+                if playlist_holds or cue_holds or numbered
                 else "Review Full Auto album moves"
                 if albums
                 else "Review Full Auto companion moves"
@@ -1132,6 +1154,8 @@ class FullAutoController(JobController):
                 if cue_holds
                 else auto.LIST()
                 if playlist_holds
+                else NAMES_QUESTION()
+                if numbered
                 else "Review the exact whole-album and companion paths before the move."
                 if albums
                 else "Review the companion moves and copies Full Auto can make in this run."
@@ -1198,6 +1222,8 @@ class FullAutoController(JobController):
             )
         space = preview.get("space") if isinstance(preview, dict) else None
         alternate = preview.get("alternate_space") if isinstance(preview, dict) else None
+        if not space and isinstance(preview, dict) and preview.get("recovery_notice"):
+            spec = replace(spec, summary=spec.summary + " " + preview["recovery_notice"])
         if space:
             details = space_summary(space)
             if alternate and alternate != space:
@@ -1249,9 +1275,9 @@ class FullAutoController(JobController):
             if cancelled:
                 self._window.shell.announce(
                     auto.UNDO_RUN(),
-                    auto.UNDO_INFO(),
+                    auto.AUTO_UNDO_INFO(),
                     view=lambda: self._window.review_apply_controller.preview_last_change(str(run)),
-                    view_label=auto.UNDO(),
+                    view_label=auto.AUTO_UNDO(),
                     job=self.job.thread,
                 )
         if result.get("companion_confirmation_cancelled"):
@@ -1302,16 +1328,44 @@ class FullAutoController(JobController):
             return
         if cancelled:
             # 0.8.22: the confirmed tracks a Pause left; Continue processes them.
-            self._full_auto_left = tuple(
-                path
-                for index, path in enumerate(self._full_auto_batch)
-                if index >= self._part_offset and path.absolute() not in self._full_auto_done
-            )
-            # 0.8.62: on disk, so a Pause (or closing the window) survives a restart.
-            self.durable.keep(self._full_auto_left, total=self.job.progress.total)
+            block = result.get("recovery_capacity_block")
+            response = self._window._user_settings.full_auto_recovery_response
+            if isinstance(saved := result.get("capacity_checkpoint"), JobCheckpoint):
+                self._full_auto_left = result["capacity_left"]
+                self.durable.saved = saved
+                self.durable._note_write(result["capacity_saved"])
+            else:
+                if block and response != "current":
+                    for row in result.get("capacity_items") or result.get("items") or ():
+                        if unwritten(row):
+                            self._full_auto_done.discard(Path(row["path"]).absolute())
+                self._full_auto_left = tuple(
+                    path
+                    for index, path in enumerate(self._full_auto_batch)
+                    if index >= self._part_offset and path.absolute() not in self._full_auto_done
+                )
+                self.durable.keep(self._full_auto_left, total=self.job.progress.total)
             left = len(self._full_auto_left)
             if left:
                 self._window.library_page.full_auto_decision_panel.set_paused()
+                if block and response != "current":
+                    # The last progress event included the refused song. Release must
+                    # leave Continue available even if that was the final song.
+                    total = self.job.progress.total or len(self._full_auto_batch)
+                    self.job.progress.start(
+                        total,
+                        done=max(0, total - left),
+                        carried_seconds=self.job.progress.elapsed_seconds(),
+                    )
+                    self.job.state = "paused"
+                    message = result.get("recovery_message") or pause_text(block)
+                    panel.summary_label.setText(message + " " + panel.summary_label.text())
+                    self._window.status_label.setText(message)
+                    self._window.status_label.setToolTip(message)
+                    self._preview_cleanup = response == "cleanup" and result.get(
+                        "cleanup_preview", True
+                    )
+                    return
             self._window.status_label.setText(
                 f"Full Auto Process paused · {applied:,} applied"
                 + (f" · {left:,} left · Continue processes them" if left else "")
@@ -1369,7 +1423,7 @@ class FullAutoController(JobController):
                 if attention or not applied
                 else self._window.shell.view_history("file")
             ),
-            view_label=auto.UNDO() if run else auto.VIEW(),
+            view_label=auto.AUTO_UNDO() if run else auto.VIEW(),
             job=self.job.thread,
         )
         if failed:
@@ -1441,3 +1495,8 @@ class FullAutoController(JobController):
         # 0.8.64: Full Auto trims a final frame before it writes; a cleanup that waits shows in
         # Needs you.
         check_repair_cleanups(self._window)
+        if self._preview_cleanup:
+            self._preview_cleanup = False
+            saved = self._window._user_settings
+            if saved.full_auto_recovery_response == "cleanup" and saved.backup_directory:
+                self._window.backup_controls.free_recovery_space(for_paused_run=True)

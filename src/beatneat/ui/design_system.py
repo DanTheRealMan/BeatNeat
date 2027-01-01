@@ -1149,7 +1149,8 @@ class TopBar(QFrame):
         history.addWidget(self.forward_button)
         layout.addLayout(history)
 
-        icon_path = Path(__file__).resolve().parents[1] / "assets" / "beatneat-icon-small.svg"
+        # The smallest drawing's outline would look heavy at this size.
+        icon_path = Path(__file__).resolve().parents[1] / "assets" / "beatneat-icon-medium.svg"
         icon = QLabel()
         icon.setObjectName("topBarIcon")
         icon.setPixmap(QIcon(str(icon_path)).pixmap(self.ICON_SIZE, self.ICON_SIZE))

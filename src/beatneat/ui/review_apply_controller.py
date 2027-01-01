@@ -91,6 +91,7 @@ from beatneat.application.classical_work_tags import plan_classical_work_tags
 from beatneat.application.companion_creation import CompanionCreationService
 from beatneat.application.conductor import manual_conductor, recheck_manual_conductor
 from beatneat.application.disc_titles import apply_disc_title_plan
+from beatneat.application.external_edits import ExternalEdit, collect_external_edits
 from beatneat.application.field_policies import manifest_refusal
 from beatneat.application.file_projection import FileProjectionService
 from beatneat.application.filename_rename import FilenameRenameReceipt
@@ -185,6 +186,7 @@ from beatneat.application.stopped_review_apply import (
     release_temporary_kept_backups,
     repair_paths_to_put_back,
 )
+from beatneat.application.taken_names import TakenNames
 from beatneat.application.write_readiness import (
     MEMBER_BUILD_ERRORS,
     WriteRefusedError,
@@ -249,7 +251,7 @@ from beatneat.domain.review_release_fields import keep_approved_positions
 from beatneat.filesystem.path_identity import absolute_path_spelling
 from beatneat.messages import Message, display_number, inline_field
 from beatneat.ui import messages_review as run_words
-from beatneat.ui import plex_undo, thread_lifetime
+from beatneat.ui import plex_undo, thread_lifetime, write_questions
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.album_notes import year_document_note, year_note
@@ -269,8 +271,10 @@ from beatneat.ui.classical_credits import credit_details, credit_summary, has_cr
 from beatneat.ui.conductor import conductor_details, conductor_summary
 from beatneat.ui.desktop_writer import WriteRefused, refusing_lease, review_status_words
 from beatneat.ui.disc_titles import changes_disc_title, disc_title_details, disc_title_summary
+from beatneat.ui.external_edits import show_external_edits
 from beatneat.ui.home_workspace import plural
 from beatneat.ui.join_status import display_status, left_out, not_approved_lines
+from beatneat.ui.messages_write_safety import NAMES_QUESTION
 from beatneat.ui.navidrome_moves import NavidromeMoves
 from beatneat.ui.navidrome_undo import UndoPreflight, confirm_apply_undo, waiting_for_navidrome
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
@@ -530,6 +534,7 @@ class _RecordingBlocked:
     workflow: str | None
     request: threading.Event
     message: str
+    external_edits: tuple[ExternalEdit, ...] = ()
 
 
 class _RecordingRefused(RecoveryRecheckRefused):
@@ -653,6 +658,7 @@ class ReviewApplyController(JobController):
         self._presenting_apply_preflight = False
         self._closing_review_actions = False
         self._last_change = TaskRunner(self)
+        self._undo_after_apply: str | None = None
         self._last_change.succeeded.connect(self._show_last_change)
         self._last_change.failed.connect(self._last_change_error)
         self._queued_preview_runner = TaskRunner(self)
@@ -1122,14 +1128,17 @@ class ReviewApplyController(JobController):
             self.steps.emit_cancellable(True)
             try:
                 try:
-                    recheck_confirmed_recordings(session_factory, settings, manifests)
+                    with collect_external_edits() as edits:
+                        recheck_confirmed_recordings(session_factory, settings, manifests)
                 except (MetadataMutationError, OSError, ValueError) as exc:
                     if (
                         isinstance(exc, WriteRefusedError)
                         and exc.refusal.reason == "source_changed"
                     ) or (isinstance(exc, MetadataMutationError) and exc.kind == "source_changed"):
                         raise _RecordingRefused(
-                            _RecordingBlocked(workflow, cancel, f"Nothing was written. {exc}")
+                            _RecordingBlocked(
+                                workflow, cancel, f"Nothing was written. {exc}", tuple(edits)
+                            )
                         ) from exc
                     raise RecoveryRecheckRefused(f"Nothing was written. {exc}") from exc
                 if navidrome.enabled or accepted_moves:
@@ -1558,21 +1567,6 @@ class ReviewApplyController(JobController):
             self._record_apply_activity(bulk=bulk, event_type="BLOCKED", message=message)
             self._window._show_operation_warning("Recovery location limit reached", message)
         elif (
-            isinstance(result, (FileApplyPreflight, BulkApplyPreflight))
-            # 0.8.5: the one confirmation lists low backup space as a problem; only an Apply
-            # that skips the confirmation (the immediate-Apply preference) asks separately.
-            and self._window._user_settings.apply_changes_immediately
-            and result.confirmed_backup_retained is None
-            and not self._window.backup_controls.confirm_low_disk_warning(result.recovery_capacity)
-        ):
-            self._window.review_queue_controller.clear_review_continuation()
-            page.review_action_status.setText("Apply cancelled after disk-space warning")
-            self._record_apply_activity(
-                bulk=bulk,
-                event_type="CANCELLED",
-                message="Apply was cancelled at the low-disk warning; sources unchanged.",
-            )
-        elif (
             action == "apply"
             and isinstance(result, FileApplyPreflight)
             and result.write_refusal is not None
@@ -1717,6 +1711,7 @@ class ReviewApplyController(JobController):
     def _build_safe_manifest(
         self,
         *,
+        names_policy: TakenNames | None = None,
         path: Path,
         candidate_id: str,
         lock_title: bool,
@@ -1984,6 +1979,7 @@ class ReviewApplyController(JobController):
                     album_frames=album_frames,
                 )
         collision_safe = build_collision_safe_mutation_manifest(
+            taken_names=names_policy or TakenNames(self._window._session_factory, settings),
             decision_id=approved_decision.id,
             source=identity,
             managed_values=ManagedID3Values(
@@ -2210,6 +2206,61 @@ class ReviewApplyController(JobController):
             return
         self.apply_selected_file_changes(not_approved=not_approved)
 
+    def _end_discovery_for_apply(
+        self, *, bulk: bool, not_approved: tuple[tuple[Path, str], ...]
+    ) -> bool:
+        """Yield once for Close or a change of selection. Never wait for a provider."""
+        window = self._window
+        cancellation = window._cover_art_cancellation
+        if (
+            window._cover_art_thread is None
+            or window._cover_art_operation != "discovery"
+            or cancellation is None
+        ):
+            return False
+        if window._queued_file_apply_after_artwork_discovery is not None:
+            return True
+        if window._cover_art_cancel_reason == "apply":
+            return False
+        items = window._review_items
+        click = window.review_selection_controller.selection_click()
+        generation = window.review_selection.artwork_generation
+        page = window.navigation.currentRow()
+        deadline = time.monotonic() + 10
+
+        def resume() -> None:
+            if window._queued_file_apply_after_artwork_discovery is not resume:
+                return
+            many = window._queued_bulk_apply_after_artwork_discovery
+            window._queued_file_apply_after_artwork_discovery = None
+            window._queued_bulk_apply_after_artwork_discovery = False
+            if (
+                self._closing_review_actions
+                or window._close_committed
+                or window._safe_mode
+                or window.database_writer_state != "ready"
+                or window.navigation.currentRow() != page
+                or window._review_items is not items
+                or window.review_queue_controller._review_rows_predate_write
+                or window.review_selection.artwork_generation != generation
+                or click is None
+                or window.review_selection_controller.selection_click() != click
+                or time.monotonic() > deadline
+            ):
+                return
+            apply = (
+                self.bulk_apply_selected_file_changes if many else self.apply_selected_file_changes
+            )
+            apply(not_approved=not_approved)
+
+        window._queued_file_apply_after_artwork_discovery = resume
+        window._queued_bulk_apply_after_artwork_discovery = bulk
+        window._cover_art_cancel_reason = "apply"
+        cancellation.request_cancel()
+        QTimer.singleShot(0, self, resume)
+        window.review_page.review_action_status.setText(run_words.ENDING_SEARCH())
+        return True
+
     @Slot()
     def apply_selected_file_changes(
         self, *, not_approved: tuple[tuple[Path, str], ...] = ()
@@ -2239,22 +2290,8 @@ class ReviewApplyController(JobController):
             if len(targets) != 1 or not self.queue_review_action(targets, "apply"):
                 page.review_action_status.setText("A confirmed cover is waiting to be written")
             return
-        if (
-            self._window._cover_art_thread is not None
-            and self._window._cover_art_operation == "discovery"
-            and self._window._cover_art_cancellation is not None
-            and self._window.review_selection.review_path is not None
-            and self._window.review_selection.candidate_id is not None
-        ):
-            self._window._queued_file_apply_after_artwork_discovery = (
-                self._window.review_selection.review_path,
-                self._window.review_selection.candidate_id,
-            )
-            self._window._cover_art_cancel_reason = "apply"
-            self._window._cover_art_cancellation.request_cancel()
-            page.review_action_status.setText(
-                "Ending the artwork search · approved Apply will start automatically…"
-            )
+        blocker = self._window._review_blocking_job()
+        if not blocker and self._end_discovery_for_apply(bulk=False, not_approved=not_approved):
             return
         selected = page.review_table.selectionModel().selectedRows()
         selected_paths = tuple(
@@ -2262,11 +2299,7 @@ class ReviewApplyController(JobController):
             for index in selected
             if 0 <= index.row() < len(self._window._review_items)
         )
-        if self._window._has_active_job(
-            ignore_identification=True,
-            ignore_library_processing=True,
-            ignore_automatic_plex=True,
-        ):
+        if blocker:
             if (
                 self._window._cover_art_thread is not None
                 and self._window._cover_art_operation == "bundle"
@@ -2283,7 +2316,7 @@ class ReviewApplyController(JobController):
                     self._window._file_mutation_thread is not None
                     or self._window._artwork_mutation_thread is not None
                 )
-                and self._window._user_settings.apply_changes_immediately
+                and write_questions.immediate_apply(self._window._user_settings)
                 and not self._window._user_settings.fill_missing_disc_titles
                 and not self._window._user_settings.classical_work_tags
                 and not self._window._user_settings.fill_missing_conductor
@@ -2313,7 +2346,7 @@ class ReviewApplyController(JobController):
             targets = self._window.review_approvals_controller.selected_review_targets()
             if len(targets) == 1 and self.queue_review_action(targets, "apply"):
                 return
-            page.review_action_status.setText("Apply is waiting for the active task to finish")
+            page.review_action_status.setText(self._window._retry_after_job(blocker))
             return
         if self._window._background_processing_conflicts(selected_paths):
             targets = self._window.review_approvals_controller.selected_review_targets()
@@ -2410,7 +2443,7 @@ class ReviewApplyController(JobController):
         artwork = self._bundled_artwork_intent(candidate_id)
         authority_renewed = False
 
-        def renew_authority() -> None:
+        def renew_authority() -> str | None:
             """The approval as fresh execution-time authority (on the preflight's worker, 0.8.20:
             the spelling convergence reads the Library's spellings)."""
 
@@ -2422,7 +2455,7 @@ class ReviewApplyController(JobController):
                     )
                 if current is None or current.id != decision_id:
                     raise MetadataMutationError(_QUEUED_REVIEW_CHANGED)
-                return
+                return None
 
             converged_artist, converged_album = (
                 self._window.review_fields_controller.converged_approval_values(
@@ -2452,6 +2485,15 @@ class ReviewApplyController(JobController):
                         current = repository.get_approved_decision(path, candidate_id)
                         if current is None or current.id != decision_id:
                             raise MetadataMutationError(_QUEUED_REVIEW_CHANGED)
+                    # Compare the manifest with the approval from before renewal. A changed
+                    # value or a previously bound snapshot always gets a different id.
+                    previous = None
+                    if (
+                        self._window._user_settings.write_confirmation_policy
+                        in ("approved", "significant")
+                        and preview_entry is None
+                    ):
+                        previous = repository.get_approved_decision(path, candidate_id)
                     repository.renew_approved_candidates(
                         (ReviewDecisionTarget(path=path, candidate_id=candidate_id),),
                         values_by_candidate=values_by_candidate,
@@ -2463,6 +2505,7 @@ class ReviewApplyController(JobController):
                             raise MetadataMutationError(_QUEUED_REVIEW_CHANGED)
                         decision_id = current.id
                 authority_renewed = preview_entry is not None
+                return previous.id if previous and previous.origin == "manual" else None
             except ValueError as exc:
                 raise MetadataMutationError(
                     "The approved proposal changed during preparation: "
@@ -2490,7 +2533,7 @@ class ReviewApplyController(JobController):
         *,
         locks: tuple[bool, bool, bool, bool],
         artwork: tuple[BundledArtworkIntent | None, bool],
-        renew_authority: Callable[[], None] | None = None,
+        renew_authority: Callable[[], str | None] | None = None,
         queued: QueuedReviewApproval | None = None,
         load_artwork: Callable[[], BundledArtworkIntent] | None = None,
         preview_entry: _QueuedReviewAction | None = None,
@@ -2510,6 +2553,7 @@ class ReviewApplyController(JobController):
         moves_after: Path | None = None
         album_year: AlbumYear | None = None
         last_song: LastSong | None = None
+        numbered_choice = ""
 
         def build() -> tuple[
             MutationManifest,
@@ -2518,7 +2562,7 @@ class ReviewApplyController(JobController):
             str | None,
             tuple[PlaylistProblem, ...],
         ]:
-            nonlocal moves_after, album_year, last_song
+            nonlocal moves_after, album_year, last_song, numbered_choice
             built, target = self._build_safe_manifest(
                 path=path,
                 candidate_id=candidate_id,
@@ -2526,6 +2570,9 @@ class ReviewApplyController(JobController):
                 lock_title=lock_title,
                 lock_artist=lock_artist,
                 lock_album=lock_album,
+            )
+            numbered_choice = (
+                settings.tranche_filename_collisions if built.numbered_for is not None else ""
             )
             last_song = bind_last_song(built.manifest, session_factory, settings)
             manifest, moves_after = last_song.manifest, built.moves_after_navidrome
@@ -2559,8 +2606,7 @@ class ReviewApplyController(JobController):
 
         def prepare() -> FileApplyPreflight:
             nonlocal artwork_intent
-            if renew_authority is not None:
-                renew_authority()
+            previous = renew_authority() if renew_authority is not None else None
             if queued is not None:
                 self._require_queued_approvals((queued,))
             manifest, target, skipped_destination, path_change_hold, playlist_problems = build()
@@ -2646,12 +2692,14 @@ class ReviewApplyController(JobController):
             return FileApplyPreflight(
                 manifest=manifest,
                 unread_moves=self._unread_moves((manifest,)),
+                unchanged_approval=previous == manifest.decision_id,
                 reduced_group=isinstance(candidate, str) and queued is None,
                 not_approved=not_approved,
                 target=target,
                 current=current,
                 recovery_capacity=capacity,
                 skipped_occupied_destination=skipped_destination,
+                numbered_choice=numbered_choice,
                 path_change_hold=path_change_hold,
                 artwork_intent=intent,
                 artwork_cohort=cohort,
@@ -2830,6 +2878,7 @@ class ReviewApplyController(JobController):
             text
             for text in (
                 *tag_version_warnings((manifest,)),
+                NAMES_QUESTION() if preflight.numbered_choice == "ask" else "",
                 *warning_lines(history),
                 *self._move_note(preflight),
                 navidrome_apply_warning(
@@ -2892,8 +2941,22 @@ class ReviewApplyController(JobController):
             or bool(preflight.unread_moves)
             or preflight.reduced_group
             or self.history_notices.needs_confirmation(history)
-            or (queued and preflight.recovery_capacity.low_disk_warning)
-            or not self._window._user_settings.apply_changes_immediately
+            or preflight.recovery_capacity.low_disk_warning
+            or preflight.numbered_choice
+            or write_questions.ask_about_apply(
+                self._window._user_settings,
+                unchanged=preflight.unchanged_approval,
+                bulk=False,
+                retained=retain_backup,
+                changed_scope=bool(
+                    path_change_kind != "none"
+                    or manifest.companions
+                    or manifest.playlist_edits
+                    or preflight.moving_along
+                    or preflight.not_approved
+                ),
+                warnings=bool(problems or preflight.playlist_problems),
+            )
         )
         if not asks and not queued:
             self._notice_unasked_playlists(
@@ -3364,26 +3427,10 @@ class ReviewApplyController(JobController):
         if self._window._safe_mode:
             page.review_action_status.setText(words.SAFE_MODE())
             return
-        if (
-            self._window._cover_art_thread is not None
-            and self._window._cover_art_operation == "discovery"
-            and self._window._cover_art_cancellation is not None
-        ):
-            self._window._queued_bulk_apply_after_artwork_discovery = True
-            self._window._cover_art_cancel_reason = "apply"
-            self._window._cover_art_cancellation.request_cancel()
-            page.review_action_status.setText(
-                "Ending the artwork search · Bulk Apply will start automatically…"
-            )
+        if blocker := self._window._review_blocking_job():
+            page.review_action_status.setText(self._window._retry_after_job(blocker))
             return
-        if self._window._has_active_job(
-            ignore_identification=True,
-            ignore_library_processing=True,
-            ignore_automatic_plex=True,
-        ):
-            page.review_action_status.setText(
-                "Bulk Apply refused · another task is active. Retry when it finishes."
-            )
+        if self._end_discovery_for_apply(bulk=True, not_approved=not_approved):
             return
         spans = self._window.review_selection_controller.selection_spans()
         if spans.count > 256 and not self._window.writer_lease_controller.tool_server_connected():
@@ -3696,6 +3743,7 @@ class ReviewApplyController(JobController):
         visible = dict(visible_approvals)
         records = dict(zip(requested, visible_inventory, strict=True)) if visible_inventory else {}
         chosen: dict[Path, str] = {}
+        previous_ids: dict[Path, str] = {}
         renewed: dict[str, str] = {}
 
         def renew_authority() -> tuple[tuple[Path, ...], list[tuple[Path, str]]]:
@@ -3758,6 +3806,8 @@ class ReviewApplyController(JobController):
                         if artist_reapproval is not None:
                             left_out.append((path, artist_reapproval))
                             continue
+                        if approval.origin == "manual":
+                            previous_ids[path] = approval.id
                         targets.append(
                             ReviewDecisionTarget(path=path, candidate_id=selected_candidate.id)
                         )
@@ -3785,6 +3835,7 @@ class ReviewApplyController(JobController):
         # 0.8.64: the playlist review's plain notes, shown with the confirmation.
         bulk_notes: list[PlaylistProblem] = []
         image_notes: list[str] = []
+        numbered: set[Path] = set()
 
         @album_names_plan()
         def assemble(
@@ -3801,6 +3852,8 @@ class ReviewApplyController(JobController):
         ]:
             bulk_notes.clear()
             image_notes.clear()
+            numbered.clear()
+            names_policy = TakenNames(self._window._session_factory, self._window._user_settings)
             members: list[BulkMutationMember] = []
             recordings: list[dict[str, Any]] = []
             currents: list[ID3Metadata] = []
@@ -3827,6 +3880,7 @@ class ReviewApplyController(JobController):
                     raise MetadataMutationError(changed)
                 try:
                     built, target = self._build_safe_manifest(
+                        names_policy=names_policy,
                         path=path,
                         candidate_id=selected_candidate.id,
                         lock_filename=False,
@@ -3883,6 +3937,9 @@ class ReviewApplyController(JobController):
                     )
                 )
                 currents.append(current)
+                names_policy.reserve(manifest.source.path, manifest.target_path, built.numbered_for)
+                if built.numbered_for is not None:
+                    numbered.add(manifest.source.path)
                 if skipped_destination is not None:
                     skipped_destinations.append(skipped_destination)
                 if path_change_hold is not None:
@@ -4079,11 +4136,26 @@ class ReviewApplyController(JobController):
             )
             return BulkApplyPreflight(
                 plan=BulkMutationPlan.build(members),
+                unchanged_approval=(
+                    direct
+                    and scope == "selected"
+                    and len(members) == len(requested)
+                    and dict(visible_approvals) == chosen
+                    and all(
+                        previous_ids.get(member.manifest.source.path) == member.manifest.decision_id
+                        for member in members
+                    )
+                ),
                 unread_moves=self._unread_moves(tuple(m.manifest for m in members)),
                 reduced_group=reduced_group,
                 not_approved=not_approved,
                 recovery_capacity=capacity,
                 skipped_occupied_destinations=tuple(skipped_destinations),
+                numbered_choice=(
+                    self._window._user_settings.tranche_filename_collisions
+                    if any(m.manifest.source.path in numbered for m in members)
+                    else ""
+                ),
                 path_change_holds=tuple(path_holds),
                 playlist_problems=playlist_problems,
                 playlist_notes=tuple(bulk_notes),
@@ -4235,6 +4307,7 @@ class ReviewApplyController(JobController):
                 for path, reason in preflight.left_out
             ),
             *not_approved_lines(preflight.not_approved),
+            *((NAMES_QUESTION(),) if preflight.numbered_choice == "ask" else ()),
             *(
                 f"A file name stays: {path} already exists and is never replaced."
                 for path in preflight.skipped_occupied_destinations
@@ -4276,8 +4349,18 @@ class ReviewApplyController(JobController):
             or bool(preflight.unread_moves)
             or preflight.reduced_group
             or self.history_notices.needs_confirmation(history)
-            or (queued and preflight.recovery_capacity.low_disk_warning)
-            or not self._window._user_settings.apply_changes_immediately
+            or preflight.recovery_capacity.low_disk_warning
+            or preflight.numbered_choice
+            or write_questions.ask_about_apply(
+                self._window._user_settings,
+                unchanged=preflight.unchanged_approval,
+                bulk=True,
+                retained=retain_backup,
+                changed_scope=bool(
+                    removals or waiting or preflight.not_approved or preflight.left_out
+                ),
+                warnings=bool(problems or preflight.playlist_problems),
+            )
         )
         if not asks and not queued:
             self._notice_unasked_playlists(
@@ -4911,6 +4994,10 @@ class ReviewApplyController(JobController):
         if blocking := self._window._blocking_job_key(
             ignore_identification=True, ignore_cover_discovery=True
         ):
+            if blocking == "file_mutation" and apply_id and self._file_mutation_action == "apply":
+                receipt = self._window._last_file_receipt
+                if receipt is not None and receipt.operation_id == apply_id:
+                    self._undo_after_apply = apply_id
             job = waits_for(blocking).removeprefix("Available when ")
             self._window.review_page.review_action_status.setText(f"Undo waits until {job}")
             return
@@ -5168,6 +5255,7 @@ class ReviewApplyController(JobController):
         job.worker = FileMutationWorker(refusing_lease(worker_action), accepts_progress=True)
         job.worker.moveToThread(job.thread)
         job.worker.progress.connect(self._on_file_mutation_progress)
+        job.worker.external_edits.connect(self._show_external_edits)
         job.worker.finished.connect(self._on_file_mutation_finished)
         job.worker.failed.connect(self._on_file_mutation_failed)
         job.worker.finished.connect(job.thread.quit)
@@ -5229,6 +5317,11 @@ class ReviewApplyController(JobController):
             self._window.artwork_lookup_controller.update_artwork_write_actions()
 
     @Slot(object)
+    def _show_external_edits(self, edits: list[ExternalEdit]) -> None:
+        if self.sender() is self.mutation_job.worker and not self.mutation_job.preview_abandoned:
+            show_external_edits(self._window, edits)
+
+    @Slot(object)
     def _on_file_mutation_finished(self, result: object) -> None:
         page = self._window.review_page
         if isinstance(result, dict) and result.get("chunk_run_id") and "written" in result:
@@ -5259,6 +5352,8 @@ class ReviewApplyController(JobController):
             self._window._pending_bundled_artwork = None
             self._window._pending_bundled_artwork_source = None
             self._failed_apply_paths = ()
+            if result.external_edits:
+                show_external_edits(self._window, result.external_edits)
             detail = safe_status_error(result.message, limit=1200)
             shown = display_status(detail)
             page.review_action_status.setText(shown)
@@ -5311,6 +5406,7 @@ class ReviewApplyController(JobController):
             self._window._last_file_receipt = result
             self._window.plex_sync_controller.queue_automatic_plex_sync(
                 (result.target_path,),
+                apply_ids={result.target_path: result.operation_id},
                 scan_required=result.source_path != result.target_path,
                 pending_discovery=(
                     (result.target_path,) if result.source_path != result.target_path else ()
@@ -5447,6 +5543,7 @@ class ReviewApplyController(JobController):
             self._window._last_bulk_file_receipt = result
             self._window.plex_sync_controller.queue_automatic_plex_sync(
                 tuple(receipt.target_path for receipt in result.member_receipts),
+                apply_ids={r.target_path: r.operation_id for r in result.member_receipts},
                 scan_required=any(
                     receipt.source_path != receipt.target_path for receipt in result.member_receipts
                 ),
@@ -5573,8 +5670,10 @@ class ReviewApplyController(JobController):
                     isinstance(source_value, str)
                     and Path(source_value).absolute() != target.absolute()
                 )
+                operation = result.result.get("operation_id")
                 self._window.plex_sync_controller.queue_automatic_plex_sync(
                     (target,),
+                    apply_ids={target: operation} if isinstance(operation, str) else None,
                     scan_required=moved,
                     pending_discovery=(target,) if moved else (),
                     former_paths=(
@@ -5642,6 +5741,7 @@ class ReviewApplyController(JobController):
         moved = stopped.kept_moves
         window.plex_sync_controller.queue_automatic_plex_sync(
             tuple(receipt.target_path for receipt in stopped.kept),
+            apply_ids={r.target_path: r.operation_id for r in stopped.kept},
             scan_required=bool(moved),
             former_paths=_former_paths(moved),
             pending_discovery=tuple(target for _source, target in moved),
@@ -5755,6 +5855,7 @@ class ReviewApplyController(JobController):
 
     @Slot()
     def _on_file_mutation_thread_finished(self) -> None:
+        undo, self._undo_after_apply = self._undo_after_apply, None
         self._undo_preflight = None
         close_after_transaction = self._window._close_after_scan
         continue_artwork = bool(
@@ -5792,6 +5893,8 @@ class ReviewApplyController(JobController):
             # its write failed: a cleanup that waits shows in Needs you.
             check_repair_cleanups(self._window)
         self._window.review_selection_controller.update_file_write_actions()
+        if undo and not self._window._safe_mode:
+            self.preview_last_change(apply_id=undo)
         if continue_artwork:
             QTimer.singleShot(0, self._window.artwork_apply_controller.start_bundled_artwork_apply)
         elif self._queued_review_applies:
@@ -6068,6 +6171,10 @@ class ReviewApplyController(JobController):
                     provider_name=image.provider_name,
                     candidate_id=str(image.image_id),
                     context_id=discovery.identity,
+                    release_id=discovery.release.release_id
+                    if discovery.release
+                    else discovery.identity,
+                    selection_reason="manual",
                     expected_url=image.image_url,
                     final_url=result.final_url,
                     payload_sha256=hashlib.sha256(result.data).hexdigest(),

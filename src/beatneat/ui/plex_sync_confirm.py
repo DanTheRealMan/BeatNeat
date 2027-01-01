@@ -90,7 +90,7 @@ def sync_confirmation(
         reversibility=" ".join(
             (msg.PLEX_SYNC_NO_UNDO(), *((msg.SCOPE_MERGES(),) if counts["split"] else ()))
         ),
-        no_undo=True,
+        no_undo=bool(counts["split"] or counts["artwork"] or only_scans),
         item_heading=msg.PLEX_SYNC_TRACK_OR_ALBUM() if counts["split"] else "",
         eyebrow=msg.TOOL_PAGE_PLEX(),
         kind="change",

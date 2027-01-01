@@ -510,6 +510,41 @@ def test_clean_never_runs_when_set_to_never(tmp_path: Path, fake: FakeKodi) -> N
         setup.engine.dispose()
 
 
+@pytest.mark.parametrize("received", [True, False])
+def test_an_interrupted_clean_never_sends_the_request_twice(
+    setup: Setup, fake: FakeKodi, monkeypatch: pytest.MonkeyPatch, received: bool
+) -> None:
+    from beatneat.application.activity_feed import read_activity
+    from beatneat.providers.media_server_kodi import KodiClient
+
+    class Interrupted(BaseException):
+        pass
+
+    setup.inventory(("A", "01.mp3"))
+    fake.library.add(setup.server_path("A", "01.mp3"))
+    gone = setup.server_path("B", "gone.mp3")
+    fake.library.add(gone)
+    del fake.library.disk[gone]
+    confirmed = setup.library.preview_clean()["confirmation_id"]
+    clean = KodiClient.clean
+
+    def stop(client: KodiClient, support: Any) -> None:
+        if received:
+            clean(client, support)
+        raise Interrupted
+
+    with monkeypatch.context() as patch:
+        patch.setattr(KodiClient, "clean", stop)
+        with pytest.raises(Interrupted):
+            setup.library.clean(confirmed)
+    rows = read_activity(setup.library._factory).entries
+    assert any("Kodi may have received" in row.detail for row in rows)
+    checked = setup.library.clean(confirmed)
+    assert checked["removed"] == int(received)
+    assert checked["kept"] == int(not received)
+    assert fake.cleans == int(received)
+
+
 def test_clean_previews_the_exact_songs_and_removes_only_them(setup: Setup, fake: FakeKodi) -> None:
     setup.inventory(("A", "01.mp3"))
     fake.library.add(setup.server_path("A", "01.mp3"), playcount=4)
@@ -534,6 +569,7 @@ def test_clean_previews_the_exact_songs_and_removes_only_them(setup: Setup, fake
         "STARTED",
         "PREVIEWED",
         "ENTRY_BACKUP",
+        "ENTRY_BACKUP",  # request recorded before the call, separate from the answer
         "ENTRY_APPLIED",
         "ENTRY_APPLIED",
         "COMPLETED",

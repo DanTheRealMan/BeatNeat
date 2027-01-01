@@ -87,6 +87,10 @@
   (`album_overlap_kept`); an album with a non-removable group is kept whole
   (`album_removal_blocked`); inside the kept album a second copy follows the per-track rule. Off:
   the per-track rule only.
+- **Desktop choices.** A pattern leaves out groups with a changed tick or saved keeper and
+  their whole albums before counting the pilot. Step through checks the collected plans again.
+  Continue refuses a choice that conflicts with the original batches. The window's choices
+  do not change the automation commands.
 - **Album-aware removal.** `group_ids` naming some of a losing album's groups take its others within
   the named files (`album_extended`); a partly named album is refused `album_split_selection`, so
   callers batch by `album_cluster_id` (the desktop and the planned batches do). Kept copies,

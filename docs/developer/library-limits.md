@@ -62,8 +62,8 @@ to it. An HTTP request check can still fail before the shared operation starts.
 | Duplicate albums and Various Artists splits | Group requests stopped at 256. The split repair could omit paths after 100,000 and folders after 1,000. | Partial list or refusal | Bind every selected group, folder and path. Read group tags in parts and keep the existing server write steps. A Plex merge still has no Undo. |
 | Tranche receipts and duplicate user data | A receipt named only 1,000 Undo IDs. Restore took 2,000 targets and searched 5,000 recent entries. | Partial scope | Keep all IDs through bulk Undo. Page through prior carries and journal each group of frame writes before accepting cancellation. One run ID covers all targets. |
 | `plex_scan_sweep_operations` | 20,000 tracks per sweep. Repair and regroup paths shown up to 5,000, ignored tags up to 500. | Counts available | Open. Verify watermark and execution across pages. |
-| `plex_integration`, Plex artist tools and repairs | One million tracks, albums or artists, 200,000 memberships, 100,000 playlist items, 10,000 tracks per album and two pages for some folder queries. | Varies by request | Separate for artist and Sync behavior. Audit other server readers for missing continuation. |
-| Kodi and JRiver providers | Song or entry reads at 100,000 and playlist key guards at 200,000 can leave more on the server. | Depends on response | Open. Page against the server while retaining response size and transport checks. |
+| `plex_integration`, Plex artist tools and repairs | One million tracks, albums or artists, 200,000 memberships, 1,000,000 playlist items, 10,000 tracks per album and two pages for some folder queries. | Varies by request | Separate for artist and Sync behavior. Audit other server readers for missing continuation. |
+| Kodi and JRiver providers | Song or entry reads at 100,000 can leave more on the server. JRiver playlist orders use parts of 200,000 keys for recovery. | Depends on response | Open. Page against the server while retaining response size and transport checks. |
 | `recovery_copy_search`, backup retention | Search index walk stops at 400,000 or a time budget. Retention has a 100,000-file guard. | Bounded search or error | Open. Resume a search before drawing conclusions about missing copies. |
 | `assistant_tools` | Paged queries bound their offset to ten million. Some answers only give examples. | Depends on answer | Keep short answers with continuation. Open for the offset ceiling and samples without a next step. |
 
@@ -95,7 +95,7 @@ MCP were not driven end to end at these sizes.
 | Trim MP3 byte budget | Trimming has to hold and verify the frames of one file. An oversized file can still be refused. |
 | Shared gain for an album | The existing leveling writer requires one complete album of up to 256 tracks. This is an outstanding write limit, separate from measuring. |
 | Rename whole albums | The rename journal can commit and roll back up to 256 songs together. Keep a larger album on hold. Library Rename can act on separately selected parts. |
-| Playlist recipes | Check the 500-song file and million-song recipe limits before starting a selection. Show the limit while editing rules. Narrow the rules or make smaller lists. |
+| Playlist recipes | Check the million-song recipe limit and 8 MB file size. Long Plex orders and JRiver repairs are saved in parts. Sparse selections must still fit the saved recipe document. |
 | Single repair, Apply and recovery transactions | Their single-use authority, verified copies and Undo cover the transaction. Larger work still needs orchestration where listed above. |
 
 ## Regression coverage

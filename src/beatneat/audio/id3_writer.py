@@ -95,6 +95,7 @@ from beatneat.domain.song_artists import SongArtistPlan
 from beatneat.domain.sort_names import SortNamePlan, SortNames
 from beatneat.domain.tag_editor import TagPatch, validate_tag_date
 from beatneat.domain.user_frames import UserFramePlan
+from beatneat.media_reads import read_slot
 
 if TYPE_CHECKING:
     from beatneat.audio.formats import MediaFormat
@@ -1177,7 +1178,8 @@ def stage_id3_copy(
             else tag_preservation.PreservationCheck(source_path.suffix, scope, source_snapshot)
         )
         source_v1_comment = _v1_comment_to_write(source_path, values)
-        shutil.copy2(source_path, destination_path)
+        with read_slot():
+            shutil.copy2(source_path, destination_path)
         tags = _load_tags_for_rewrite(destination_path)
         _discard_unserializable_legacy_frames(tags)
         # 0.7.60: frames Mutagen cannot read are written back exactly instead of dropped.
@@ -1486,7 +1488,8 @@ def stage_artwork_copy(
         if not destination_path.parent.is_dir():
             raise ID3WriteError("The staged destination directory does not exist.")
         try:
-            shutil.copy2(source_path, destination_path)
+            with read_slot():
+                shutil.copy2(source_path, destination_path)
             from beatneat.audio.formats import media_backend
 
             return media_backend(backend_format).replace_artwork_in_staged_copy(
@@ -1507,7 +1510,8 @@ def stage_artwork_copy(
 
     try:
         _require_mpeg_payload(source_path, layers)
-        shutil.copy2(source_path, destination_path)
+        with read_slot():
+            shutil.copy2(source_path, destination_path)
         replace_artwork_in_staged_copy(
             destination_path,
             artwork,
@@ -2568,6 +2572,7 @@ def _audio_payload_span(path: Path) -> tuple[int, int]:
     return start, max(start, end)
 
 
+@read_slot()
 def _audio_payload_digest(path: Path) -> bytes:
     start, end = _audio_payload_span(path)
     digest = hashlib.sha256()

@@ -540,7 +540,7 @@ class PipelineRibbon(QFrame):
 def next_pipeline_action(counts: PipelineCounts) -> tuple[str, str, str]:
     """The one next best action: its key, the ribbon's button label and the reason (0.8.4).
 
-    The pipeline ribbons and Home's next step card share this rule, so both name one action.
+    A new library's first step on Home (``home_workspace.first_step_for``) follows this rule.
     """
 
     return PipelineRibbon._next_action(counts)

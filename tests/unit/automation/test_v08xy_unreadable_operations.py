@@ -16,6 +16,8 @@ from typing import Any
 
 import pytest
 from sqlalchemy import update
+from tests.lossy_made_fixtures import journal_conversion
+from tests.unit.application.test_v0911_sound_origins import record
 from tests.unit.automation.test_v0766_duplicate_whole_albums import _track as _rush_track
 
 from beatneat.application import companion_removal, duplicate_recycle
@@ -574,3 +576,26 @@ def test_damaged_sources_lists_a_copy_protected_wma(tmp_path: Path) -> None:
         assert "Copy-protected (DRM)" in " ".join(str(value) for value in item.values())
     finally:
         service.close()
+
+
+def test_a_copy_with_changed_sound_takes_no_songs_place_by_itself(library: Any) -> None:
+    """0.9.11: the Sound workshop changed the only readable copy."""
+
+    service, _music, files = library
+    journal_conversion(
+        service.session_factory,
+        files["unreadable"],
+        files["copy"],
+        sound=record("tone", codec="mp3"),
+        kept=True,
+    )
+    (item,) = service.invoke("library.unreadable.list", {"kinds": ["drm_protected"]})["items"][1:]
+    assert item["path"] == str(files["unreadable"])
+    assert (item["status"], item["copy"]) == ("only_changed_copy", None)
+    (refused,) = service.preview_unreadable_recycle([files["unreadable"]])["items"]
+    assert (refused["status"], refused["reason"]) == ("refused", "only_changed_copy")
+    chosen = service.preview_unreadable_recycle(
+        [files["unreadable"]], copies={str(files["unreadable"]): str(files["copy"])}
+    )
+    assert chosen["items"][0]["status"] == "ready"
+    assert chosen["items"][0]["copy_chosen_by"] == "you"

@@ -7,7 +7,7 @@ import gc
 import json
 import sys
 from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager, suppress
+from contextlib import AbstractContextManager, ExitStack, suppress
 from functools import partial
 from pathlib import Path
 from threading import Event, Lock, Thread
@@ -38,6 +38,14 @@ from beatneat.application.upgrade_reservation import (
     UpdatePendingError,
     UpgradeReservationStore,
 )
+from beatneat.automation.end_writing import (
+    SIGNAL_WAIT_SECONDS,
+    begin_to_end,
+    end_with_the_role,
+    finish_writes,
+    time_left,
+)
+from beatneat.automation.stop_signal import ends_in_time, ends_on_stop_signal
 from beatneat.config import AppPaths
 from beatneat.installation_guard import (
     check_installation_admission,
@@ -1160,6 +1168,8 @@ def _run_automation(args: argparse.Namespace) -> int:
         return 2
     service.startup_restore = startup_restore
     call_writer: WriterLease | None = None
+    server_writer: WriterLease | None = None
+    signals = ExitStack()
     try:
         if args.automation_command == "acoustid-link":
             from beatneat.cli_acoustid_link import run_acoustid_link
@@ -1193,9 +1203,11 @@ def _run_automation(args: argparse.Namespace) -> int:
                         )
                     csv_data = read_tag_import_file(args.csv_file)
                     arguments["csv_base64"] = b64encode(csv_data).decode("ascii")
+                from beatneat.automation.argument_rules import check_arguments
                 from beatneat.automation.call_client import call_server
                 from beatneat.automation.service import changes_library
 
+                check_arguments(args.operation, arguments)
                 if changes_library(args.operation):
                     call_writer = WriterLease(
                         service.engine, kind="automation call", acquire_in_background=False
@@ -1253,7 +1265,8 @@ def _run_automation(args: argparse.Namespace) -> int:
                 return 2
             for warning in tokens.warnings:
                 print(f"automation api: {warning}", file=sys.stderr)
-            lease = _start_writer_lease(service, API_SERVER_KIND, "automation api")
+            asked_to_stop = signals.enter_context(ends_in_time(service))
+            server_writer = _start_writer_lease(service, API_SERVER_KIND, "automation api")
             # 0.7.78: operation runs execute in the background (their flusher and retention).
             # 0.7.92 (finding 7): the API server resumes the runs a drain paused once it accepts
             # writes (operation_runs_resume_after_restart).
@@ -1330,6 +1343,14 @@ def _run_automation(args: argparse.Namespace) -> int:
                     service, settings.browser_review_port if review_bound is not None else None
                 )
 
+                def end_requests() -> None:
+                    begin_to_end(service, SIGNAL_WAIT_SECONDS)
+                    # uvicorn may not listen for the signal yet, or Review's server hears it first.
+                    http_server.config.timeout_graceful_shutdown = min(
+                        API_SHUTDOWN_GRACE_SECONDS, int(SIGNAL_WAIT_SECONDS) - 1
+                    )
+                    http_server.should_exit = True
+
                 def listening() -> bool:
                     return bool(getattr(http_server, "started", False))
 
@@ -1346,7 +1367,10 @@ def _run_automation(args: argparse.Namespace) -> int:
                             on_change=lambda: _restart_changed_server(service, api_readiness)
                         ),
                         tray_server.watch_session(service),
+                        ends_on_stop_signal(end_requests),
                     ):
+                        if asked_to_stop():
+                            return 0
                         record_home_api_server(service.paths.data_dir)
                         # 0.8.65: the first request doesn't wait for a walk of every module.
                         freeze_start_up_objects()
@@ -1363,6 +1387,7 @@ def _run_automation(args: argparse.Namespace) -> int:
                     restore_lock()
                     gc.unfreeze()
             finally:
+                _finish_server_writes(service, "automation api")  # 0.9.11: before anything ends
                 service.stop_update_scheduler()
                 service.stop_review_index_maintenance()
                 _stop_library_statistics(service)
@@ -1372,8 +1397,6 @@ def _run_automation(args: argparse.Namespace) -> int:
                 _flush_recovery_figures()  # 0.9.7: while this server still writes
                 # 0.8.35 (part QD): the worker processes end with the server.
                 shutdown_worker_pool()
-                lease.stop()
-                _stop_keeping_recovery_figures()
             return 0
         if args.automation_command == "mcp":
             from beatneat.automation.mcp_server import create_mcp_server
@@ -1383,7 +1406,8 @@ def _run_automation(args: argparse.Namespace) -> int:
             if args.transport != "stdio" and args.host not in {"127.0.0.1", "::1", "localhost"}:
                 print("automation mcp: only loopback hosts are permitted", file=sys.stderr)
                 return 2
-            lease = _start_writer_lease(service, MCP_SERVER_KIND, "automation mcp")
+            asked_to_stop = signals.enter_context(ends_in_time(service))
+            server_writer = _start_writer_lease(service, MCP_SERVER_KIND, "automation mcp")
             _keep_recovery_figures(service, "mcp")  # 0.9.7
             # 0.7.78: operation runs execute in the background (their flusher and retention).
             # 0.7.92: it never resumes the runs a drain paused on its own (a stdio MCP server
@@ -1400,13 +1424,23 @@ def _run_automation(args: argparse.Namespace) -> int:
             # 0.7.69: system.drain ends the process once no write is in flight (an MCP transport
             # has no graceful stop of its own): the lease is released and the database closed.
             mcp_readiness: Any = service.writer_readiness
-            mcp_readiness.exit_hook = lambda: _exit_drained_process(lease, service)
+            mcp_readiness.exit_hook = lambda: _exit_drained_process(server_writer, service)
             # 0.8.35 (part QD): requests are answered while operations run Python.
             restore_lock = answer_while_working()
             try:
-                with monitor_installation(
-                    on_change=lambda: _restart_changed_server(service, mcp_readiness)
+                with (
+                    monitor_installation(
+                        on_change=lambda: _restart_changed_server(service, mcp_readiness)
+                    ),
+                    # Its transport does not end while the app keeps it open.
+                    ends_on_stop_signal(
+                        lambda: _exit_drained_process(
+                            server_writer, service, wait_seconds=SIGNAL_WAIT_SECONDS
+                        )
+                    ),
                 ):
+                    if asked_to_stop():
+                        return 0
                     freeze_start_up_objects()
                     if args.transport == "stdio":
                         server.run(transport="stdio")
@@ -1415,24 +1449,23 @@ def _run_automation(args: argparse.Namespace) -> int:
             finally:
                 restore_lock()
                 gc.unfreeze()
+                _finish_server_writes(service, "automation mcp")  # 0.9.11: before anything ends
                 service.stop_review_index_maintenance()
                 _stop_library_statistics(service)
                 _flush_recovery_figures()  # 0.9.7: while this server still writes
                 shutdown_worker_pool()
-                lease.stop()
-                _stop_keeping_recovery_figures()
             return 0
     finally:
-        _flush_recovery_figures()  # 0.9.7: while a call's writer still holds the lease
+        if server_writer is not None:  # also after a start that failed half way
+            _finish_server_writes(service, f"automation {args.automation_command}")
+        _flush_recovery_figures()  # 0.9.7: while this writer still holds the lease
         try:
             service.close()
         finally:
-            if call_writer is not None:
-                # Keep the lease through the final flush. Releasing after close briefly
-                # reopens the engine, so close its last connection as well.
-                call_writer.stop()
-                service.engine.dispose()
+            # Keep the lease through the final flush (0.9.11: a server's too).
+            _give_writing_back(call_writer or server_writer, service)
             _stop_keeping_recovery_figures()
+            signals.close()
         # 0.7.47: stop the playback engine (and delete its Qt objects) before Python exits.
         from beatneat.audio.playback import close_shared_engine
 
@@ -1820,6 +1853,12 @@ def _run_runs(args: argparse.Namespace) -> int:
     command = {"stop": "pause", "continue": "resume"}.get(args.runs_command, args.runs_command)
     followed = False
     try:
+        submitted: dict[str, Any] = {}
+        if command == "submit":
+            from beatneat.automation.argument_rules import check_arguments
+
+            submitted = _runs_input(args) or {}
+            check_arguments(args.operation, submitted)
         target = resolve_target(
             url=args.url, token=args.token, connection_file=args.connection_file
         )
@@ -1827,7 +1866,7 @@ def _run_runs(args: argparse.Namespace) -> int:
         if getattr(args, "wait_seconds", 0.0) < 0:
             raise ValueError("--wait must not be negative.")
         if command == "submit":
-            document = client.submit(args.operation, _runs_input(args) or {})
+            document = client.submit(args.operation, submitted)
             say(f"submitted run {document.get('run_id')} ({document.get('status')})")
             if args.wait_seconds > 0 and isinstance(document.get("run_id"), str):
                 document = client.wait_for(
@@ -1863,24 +1902,56 @@ def _run_runs(args: argparse.Namespace) -> int:
     return 0
 
 
-def _exit_drained_process(lease: Any, service: Any) -> None:
-    """End a drained MCP server: release the lease, close the database, exit (0.7.69)."""
+def _finish_server_writes(service: Any, label: str) -> None:
+    """0.9.11: this server's running changes end at their next safe point, or the process ends
+    here with the writer's role still in its name (``automation/end_writing``)."""
+
+    try:
+        finished = finish_writes(service, label=label)
+    except KeyboardInterrupt:  # Ctrl+C once more: end now, whatever still runs
+        finished = False
+    if not finished:
+        end_with_the_role()
+
+
+def _give_writing_back(lease: Any, service: Any) -> None:
+    """The last step of a program that wrote: nothing of it writes any more (0.9.11).
+
+    Releasing after the close briefly reopens the engine, so its last connection is closed too.
+    A role that could not be given back stays in this process's name, which ends now: the next
+    program takes it as from one that died.
+    """
+
+    if lease is None:
+        return
+    lease.stop(wait_seconds=time_left(service))
+    service.engine.dispose()
+
+
+def _exit_drained_process(lease: Any, service: Any, *, wait_seconds: float | None = None) -> None:
+    """End a drained MCP server: close the database, release the lease, exit (0.7.69).
+    0.9.11: a stop signal too, with less time (``wait_seconds``)."""
 
     import os
 
     try:
+        if service is not None:
+            if wait_seconds is not None:
+                begin_to_end(service, wait_seconds)
+            # A repair of interrupted work can have begun after the drain had counted.
+            _finish_server_writes(service, "automation mcp")
         _flush_recovery_figures()
-        if lease is not None:
-            lease.stop()
-        _stop_keeping_recovery_figures()
-    finally:
         try:
             if service is not None:
                 service.close()
         finally:
-            sys.stdout.flush()
-            sys.stderr.flush()
-            os._exit(0)
+            if lease is not None:
+                lease.stop(wait_seconds=time_left(service))
+            _stop_keeping_recovery_figures()
+    finally:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
 
 
 def _run_playback_mcp(args: argparse.Namespace) -> int:

@@ -166,22 +166,22 @@ def test_cover_keeps_only_a_length_already_known_at_approval(
                 "evidence_note": "Listened",
             },
         )
-        for seconds in (150, 145):
-            if seconds == 145:
-                path.write_bytes(support.tagged(fx.mp3("-q:a", "2", seconds=145)))
-            _outside_edit(path)
-            reads = _sound(monkeypatch, _PRINT, seconds)
-            for colour in ("green", "blue"):
-                _legacy_cover(service, path, tmp_path, colour)
-            assert _row(service, path).duration_seconds == pytest.approx(seconds, abs=0.1)
-            if seconds == 150:
-                with _writing(service):
+        with _writing(service):  # one role for all: nothing may write after it was given back
+            for seconds in (150, 145):
+                if seconds == 145:
+                    path.write_bytes(support.tagged(fx.mp3("-q:a", "2", seconds=145)))
+                _outside_edit(path)
+                reads = _sound(monkeypatch, _PRINT, seconds)
+                for colour in ("green", "blue"):
+                    _legacy_cover(service, path, tmp_path, colour)
+                assert _row(service, path).duration_seconds == pytest.approx(seconds, abs=0.1)
+                if seconds == 150:
                     for _ in range(2):
                         service.preview_review_apply(path, approval["candidate_id"])
-                assert reads == [path]
-            else:
-                with pytest.raises(WriteRefusedError, match="sounds different"):
-                    service.preview_review_apply(path, approval["candidate_id"])
+                    assert reads == [path]
+                else:
+                    with pytest.raises(WriteRefusedError, match="sounds different"):
+                        service.preview_review_apply(path, approval["candidate_id"])
 
 
 def test_rename_moves_the_row_without_adopting_an_outside_change(approved: Approval) -> None:
@@ -352,11 +352,12 @@ def test_repair_after_an_outside_edit_never_writes_an_approval_to_another_record
         result = bench.repair()
         assert result["state"] in {"REPAIRED", "CONVERTED"}, result
         row = _row(service, path)
-        # The legacy cover recorded the edit. Even a matching scan after a Layer II
-        # conversion leaves that warning in place until Apply checks the sound.
-        waits = cover and not replaced
-        if kind == "mp2" and waits:
+        # Standalone Layer II conversion reopens an approval across the
+        # recording gap, even if the scan finds a matching fingerprint.
+        waits = cover and not replaced and kind != "mp2"
+        if kind == "mp2" and cover and not replaced:
             assert path in reads and row.fingerprint == _PRINT
+            assert row.review_state == "required"
         assert (row.review_state == "approved") == waits
         assert row.recording_check_pending == (cover or replaced)
         assert row.modified_time_ns == path.stat().st_mtime_ns

@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Media server operations](media-server-operations.md) · Next: [Maintenance operations](maintenance-operations.md)
 
-The 17 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 19 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -15,6 +15,8 @@ The 17 operations of this area, generated from the code like the rest of the [op
 | [`settings.get`](#op-settings-get) | read-only |  | — | Read every credential-free setting. |
 | [`settings.update`](#op-settings-update) | writes database |  | — | Update validated settings. |
 | [`settings.ai_apps.update`](#op-settings-ai_apps-update) | writes database |  | — | Choose whether connected AI apps may apply changes or only look and prepare them (Settings > AI providers > AI apps). |
+| [`settings.try_rules`](#op-settings-try_rules) | read-only |  | — | Compare saved and draft rules on 1 to 24 selected Library tracks. |
+| [`settings.log_preview`](#op-settings-log_preview) | preview |  | — | Preview up to 500 recent local diagnostic summaries without names, paths, keys or setting values. |
 | [`settings.conflicts`](#op-settings-conflicts) | read-only |  | — | Find the rule conflicts the settings allow, so the logic cannot be configured to contradict itself. |
 | [`settings.presets`](#op-settings-presets) | read-only |  | — | List the starting profiles settings start from and what differs from the chosen one. |
 | [`settings.recovery_limit`](#op-settings-recovery_limit) | read-only |  | — | Measure the recovery folder and its volume and propose a recovery limit. |
@@ -92,11 +94,13 @@ AcoustID tests use the built-in application key if available and no override is 
 <summary><code>settings.get</code>: Read every credential-free setting.</summary>
 
 - **Arguments:** none.
-- **Result:** the settings document: immediate Apply, the retained-file or database-history backup
-  strategy, the recovery capacity policy (`recovery_limit_mode`, `recovery_max_file_count`,
-  `recovery_max_bytes`, `recovery_min_free_percent`), naming, providers and every rule setting,
-  grouped here by topic: the album-choice rules: `album_choice_*`,
-  `full_auto_single_only_automatic_last_year`, `album_choice_earliest_release`,
+- **Result:** the settings document: desktop prompts (`write_confirmation_policy`: `current`,
+  `always`, `significant`, `approved`; automation confirmation is still mandatory), immediate Apply,
+  the retained-file or database-history backup strategy, the recovery capacity policy
+  (`recovery_limit_mode`, `recovery_max_file_count`, `recovery_max_bytes`,
+  `recovery_min_free_percent`, `full_auto_recovery_response`, `secondary_recovery_directory`),
+  naming, providers and every rule setting, grouped here by topic: the album-choice rules:
+  `album_choice_*`, `full_auto_single_only_automatic_last_year`, `album_choice_earliest_release`,
   `album_choice_earliest_release_lookups`, `album_choice_earliest_release_lead`,
   `album_choice_negative_marker_routing`, `album_choice_version_identity`,
   `album_choice_version_tolerance_seconds`, `album_choice_fingerprint_identity`,
@@ -182,9 +186,12 @@ AcoustID tests use the built-in application key if available and no override is 
   `operation_runs_resume_after_outage`, `tranche_gate_counts`, `tranche_pilot_auto_continue`,
   `tranche_plex_outage`, `tranche_post_write_audits`, `tranche_retry_round`, `full_auto_plex_tail`,
   `full_auto_preview_identity_reuse`, `tranche_plex_rechecks`, `tranche_source_checks`,
-  `tranche_damaged_source_report`, `tranche_filename_collisions`; rule conflicts and the bundled
-  SQLite: `rule_conflict_updates`, `rule_conflict_evidence`, `sqlite_library`, `sqlite_auto_update`;
-  Plex: `plex_various_artists_split_repair_scope`, `plex_various_artists_convention_albums`,
+  `tranche_damaged_source_report`, `tranche_filename_collisions` (skip, number, compare or ask for
+  taken names, with report_duplicates and attention_only preserving earlier choices).
+  `external_edit_response` (skip, rescan or ask) controls comparisons of files left out after an
+  outside edit. Every such file needs a fresh preview. Rule conflicts and the bundled SQLite:
+  `rule_conflict_updates`, `rule_conflict_evidence`, `sqlite_library`, `sqlite_auto_update`; Plex:
+  `plex_various_artists_split_repair_scope`, `plex_various_artists_convention_albums`,
   `plex_regroup_after_write`, `plex_regroup_missing_album`, `plex_regroup_scope`,
   `plex_regroup_ignored_tags`, `plex_post_scan_sweep`, `plex_recheck_delay_seconds`,
   `plex_artist_wait`, `plex_retry_kept_differences`, `plex_poster_upload`,
@@ -230,7 +237,15 @@ AcoustID tests use the built-in application key if available and no override is 
   (files the Read cover facts job reads at once, 1-4), `cover_facts_at_scan` (`record` or `off`) and
   `cover_facts_at_write` (`record` or `skip`: whether the cover facts a write left stale are read
   again right after it); Write a cover: `cover_write_skip_identical` and
-  `cover_write_keep_larger_existing` (both on by default); the desktop's Assistant:
+  `cover_write_keep_larger_existing` (both on by default). `full_auto_reviewed_metadata` controls
+  fresh proposals after a manual Apply (`protect` by default, `suggest` for a comparison in Review,
+  `automatic` for eligible unlocked tags after the usual checks). `artwork_selection` (`ranked`,
+  `manual`, `high_confidence`) controls who chooses a cover. `artwork_replacement`
+  (`higher_confidence`, `better_quality`) sets the proof needed for an automatic replacement with
+  high confidence. `artwork_scope` (`ask`, `selected`, `album`) suggests tracks for manual previews
+  without authorizing more files. Full Auto uses `full_auto_moderate_evidence`
+  (`apply_confident_fields`, `hold_track`, `skip`). Skip leaves partially verified songs untouched
+  and reports `moderate_evidence_skipped` with the reason. the desktop's Assistant:
   `assistant_enabled`, `assistant_provider` (`none`, `claude`, `openai`, `xai`, `gemini`,
   `lm_studio`, `openai_compatible`, `ollama`), `assistant_claude_model`, `assistant_privacy` (`tags`
   or `tags_and_paths` for file and folder names), `assistant_send_full_folder_paths` (off by
@@ -287,8 +302,9 @@ refused with the name of its replacement.
   `sqlite.pending_restart` when `sqlite_library` changed (written beside the database for the next
   start).
 - **Safety:** writes the database (settings).
-- **Settings:** `rule_conflict_updates`. The AudD pilot has three machine-local settings,
-  `commercial_recognition`, `commercial_recognition_invoice_microunits` and
+- **Settings:** `rule_conflict_updates`. Use `trusted_tag_folders` for up to 64 local folder paths.
+  Prefix a path with ! for normal research. The closest folder wins. The AudD pilot has three
+  machine-local settings, `commercial_recognition`, `commercial_recognition_invoice_microunits` and
   `commercial_recognition_spending_limit_microunits`. The amounts are integer millionths of one US
   dollar. Use desktop Settings to change these choices and confirm the shown quote and limit.
   Sending requires separate approval after completed playback. Only desktop Settings can turn on
@@ -314,6 +330,36 @@ BeatNeat's own window calls this while the automation server holds writing.
 - **Effect:** writes database.
 - **Interfaces:** MCP `operation_call` only · HTTP `POST /v1/operations/settings.ai_apps.update`
   only · terminal `automation call settings.ai_apps.update`.
+
+</details>
+
+<a id="op-settings-try_rules"></a>
+<details>
+<summary><code>settings.try_rules</code>: Compare saved and draft rules on 1 to 24 selected Library tracks.</summary>
+
+- **Arguments:** `record_ids`, *`changes`*. `record_ids` (distinct inventory IDs), `changes`
+  (optional settings).
+- **Result:** `tracks` with saved and draft album, artist, cover check, file name and local Plex
+  group, and `keepers` for one proven duplicate group, with the deciding rule. Null means unknown.
+- **Safety:** read-only, saved evidence only, no file checks or online requests.
+- **Limits:** ranking only, before whole-album decisions and Review.
+- **Effect:** read-only.
+- **Interfaces:** MCP `settings_try_rules` · HTTP `POST /v1/settings/try-rules` · terminal
+  `automation call settings.try_rules`.
+
+</details>
+
+<a id="op-settings-log_preview"></a>
+<details>
+<summary><code>settings.log_preview</code>: Preview up to 500 recent local diagnostic summaries without names, paths, keys or setting values.</summary>
+
+- **Arguments:** none. none.
+- **Result:** `lines` and `incomplete`.
+- **Safety:** read-only, no uploads.
+- **Settings:** `diagnostics_file_kib` (256 to 8192 per file, default 1024).
+- **Effect:** preview.
+- **Interfaces:** MCP `operation_call` only · HTTP `POST /v1/operations/settings.log_preview` only ·
+  terminal `automation call settings.log_preview`.
 
 </details>
 
@@ -348,9 +394,13 @@ notifications, update checks) are never part of one.
 
 - **Arguments:** none. none.
 - **Result:** `chosen` (`settings_starting_profile`), `presets` (each one's `key`, `label`,
-  `summary` and the `values` that differ from the defaults), `changed_from_profile` (each setting
-  whose saved value differs from the chosen profile's: `setting`, `value`, `profile_value`) and
-  `profile_fields` (how many settings a profile holds). Choosing a profile is `settings.update` with
+  `summary`, the `values` that differ from the defaults and a `write_safety` preview of protective
+  changes only, each with `setting`, `value` and `profile_value`). To use only those changes, send
+  the chosen settings and their `profile_value` in `settings.update` without changing the profile
+  key. Also returns `changed_from_profile` (each setting whose saved value differs from the chosen
+  profile's: `setting`, `value`, `profile_value`) and `profile_fields` (how many settings a profile
+  holds). The `workload` section compares `own` values with `quiet`, `balanced` and `fast`. Pass one
+  set of limits to `settings.update` as `changes`. Choosing a profile is `settings.update` with
   `settings_starting_profile` and, to take its values, those values.
 - **Safety:** read-only.
 - **Settings:** `settings_starting_profile`.

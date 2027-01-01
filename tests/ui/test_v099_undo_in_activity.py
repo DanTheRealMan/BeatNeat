@@ -34,8 +34,6 @@ from beatneat.automation.folder_art_operations import FolderArtOperations
 from beatneat.automation.service import AutomationService
 from beatneat.ui import activity_wiring
 from beatneat.ui.change_undo import images_back, undo_covers
-from beatneat.ui.format_conversion_files import FileRow
-from beatneat.ui.format_conversion_page import FormatConversionPage
 from beatneat.ui.home_activity import row_detail, series_words
 from beatneat.ui.leveling_workbench import LevelingWorkbench
 from beatneat.ui.main_window import MainWindow
@@ -171,6 +169,25 @@ def test_a_song_that_changed_since_is_named_and_the_others_are_back(
     [shown] = [entry for entry in home.entries if entry.key == row.key]
     assert shown.undo_parts == row.undo_parts and "already put back" in shown.title
     assert row_detail(shown).count("already put back") == 0  # the title has it
+
+
+def test_a_released_cover_is_named_and_excluded_before_confirmation(three: stays.Change) -> None:
+    from beatneat.db.activity_repository import ActivityRepository
+    from beatneat.ui.change_undo import change_undo_question
+
+    factory = three.service.session_factory
+    initial = _row(three)
+    missing = initial.operation_ids[1]
+    with factory() as session:
+        path, backup = ActivityRepository(session).cover_writes([missing])[missing]
+        Path(backup).unlink()
+    row = _row(three)
+    assert row.undo_count == 2
+    assert missing not in {part.operation_id for part in row.undo_parts}
+    assert path in " ".join(change_undo_question(row, row.title).problems)
+    detail = three.service.activity_row_detail(row.key)
+    assert path in detail["undo_unavailable"]
+    assert all(not item["undone"] for item in detail["undo_items"])
 
 
 def test_covers_without_a_backup_offer_nothing_and_say_why(three: stays.Change) -> None:
@@ -523,37 +540,22 @@ def test_the_page_does_not_offer_what_activity_took_back(
 
 
 def test_no_other_page_offers_what_activity_took_back(qtbot: Any) -> None:
-    """0.9.10: Audio leveling and Convert audio formats have an Undo for each file."""
+    """0.9.10: Audio leveling has an Undo for each file, as the Sound workshop has."""
 
     runs = FakeRuns()
     leveling = LevelingWorkbench(lambda: runs)  # type: ignore[arg-type, return-value]
-    conversion = FormatConversionPage(lambda: runs)  # type: ignore[arg-type, return-value]
-    for page in (leveling, conversion):
-        qtbot.addWidget(page)
-        page.show()
-    songs = {"Low Lamp.mp3": "one", "Paper Boats.mp3": "two"}
-    leveling.changes = dict(songs)
-    conversion._rows = tuple(
-        FileRow(f"{song}.wav", song, "done", operation=operation)
-        for song, operation in songs.items()
-    )
-    conversion._converted = True
-    tools: Any = SimpleNamespace(_run_page=None, _tool_forms=[leveling, conversion])
+    qtbot.addWidget(leveling)
+    leveling.show()
+    leveling.changes = {"Low Lamp.mp3": "one", "Paper Boats.mp3": "two"}
+    tools: Any = SimpleNamespace(_run_page=None, _tool_forms=[leveling])
 
-    def offered() -> list[str]:
-        bars = [page.bar for page in (leveling, conversion)]
-        return ["" if bar.done.isHidden() else bar.undo_button.text() for bar in bars]
+    def offered() -> str:
+        bar = leveling.bar
+        return "" if bar.done.isHidden() else bar.undo_button.text()
 
     leveling._update()
-    conversion._update()
-    assert offered() == ["Undo 2 changes…", "Undo 2 conversions…"]
-    for taken_back, left in (
-        ("other", ["Undo 2 changes…", "Undo 2 conversions…"]),
-        ("one", ["Undo 1 change…", "Undo 1 conversion…"]),
-        ("two", ["", ""]),
-    ):
+    assert offered() == "Undo 2 changes…"
+    for taken_back, left in (("other", "Undo 2 changes…"), ("one", "Undo 1 change…"), ("two", "")):
         ToolsWorkspace.undone_elsewhere(tools, (taken_back,))
         assert offered() == left
-    assert [row.state for row in conversion._rows] == ["undone", "undone"]
     leveling.shutdown()
-    conversion.shutdown()

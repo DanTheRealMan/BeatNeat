@@ -74,6 +74,21 @@ summarized in [Privacy](privacy.md).
 
 ### Its own state
 
+Activity shows a warning in place of an unreadable repair, picture or server entry.
+A warning cannot authorize Undo. Other readable entries keep their own actions.
+
+If Undo of a restore stops while returning ratings, Activity warns that the kept copy
+may still have the other song's ratings or tags. It checks the recorded attempt for
+that restore and song without contacting a server.
+
+Just before sending a confirmed Clean to Kodi, BeatNeat records the request separately
+from the reply. If the reply was lost, Continue checks which songs remain without
+sending Clean again.
+
+When the playlist index is busy, BeatNeat can keep change notices in a separate
+`.playlist-index.pending.sqlite3` cache beside it. Other windows use these notices to
+read the changed playlists again. The notices contain path keys and change markers.
+
 Application-owned state lives in versioned user application directories, never in music folders.
 The [data model and data dictionary](data-model.md) describes every table and column:
 
@@ -369,6 +384,14 @@ with where its files are and what you can do.
 Anything else that can't be proven stays open, for example a changed recovery copy. The result and
 the next review then say where the song's recovery copy is.
 
+The same goes for a Rename, a change of tags and a conversion, and for their Undo:
+
+- The songs end on one side, with their new names or with the old ones, and the other playlists
+  follow them.
+- The saved playlist stays. **Activity** names it, with BeatNeat's copy of the old version.
+- A change of the playlist's own order ends too, and you can arrange the playlist again.
+- Entries that BeatNeat 0.9.9 or 0.9.10 left open for this reason end at the next start.
+
 So a rating, a play or a tag is never taken from the only copy that can still hold it. After a
 power cut, each song is either in the Library or in recovery, and its journal says which. A new
 preview continues with the songs left and never gives a rating or play twice. If the power went
@@ -505,7 +528,10 @@ A recovery copy can be the last full original. So BeatNeat removes it only if a 
 number proves, right before that, that the restored file is still there. This applies to:
 
 - the restore of a removed song or folder picture;
-- Undo of a lossless conversion;
+- Undo of a removal waits before restoring any song if a playlist it needs is read-only.
+- Undo of a lossless conversion. If its FLAC was already missing, Undo records that fact
+  before restoring the verified original and its playlist entries. A FLAC moved to recovery
+  by Undo still needs its verified copy on restart.
 - a final frame repair and its Undo.
 
 Otherwise the copy stays, also with **Database history only**. The result, Activity and the
@@ -526,6 +552,9 @@ the file is back. Otherwise Activity says what to do. The recovery copy stays in
 - If the recovery copy is missing or damaged, the text says where a whole hidden copy still is.
 
 ### When another program saves the file
+
+If you copy a verified conversion into place yourself, BeatNeat identifies it as a copy.
+It leaves the copy in place. Matching contents alone do not give BeatNeat ownership of it.
 
 Finish saving in other editors before you start a change. This is what can still happen:
 
@@ -564,7 +593,8 @@ be lost, even on Windows. Finish saving in other editors before starting Apply o
 
 If another file appears immediately after replacement, BeatNeat reports the conflict.
 Check the song and its backup before trying again. On Windows, BeatNeat keeps the
-creation date when the drive allows it. The new file can inherit the folder's access rules.
+creation date and the Hidden mark when the drive allows it. The new file can inherit the
+folder's access rules.
 Extra data streams, including a download mark, may be lost.
 
 ### Format-specific verification
@@ -731,6 +761,10 @@ is not modified.
   Show in Review selects exactly the files the sentence names.
 
 ### Paths a write creates
+
+Undo checks the whole Rename together. If a file or backup changed, or the old name is
+already in use, the refusal names the affected file. Other members of the same Rename
+keep their current names.
 
 Every path a write creates is bounded and checked before the write starts.
 
@@ -1237,9 +1271,13 @@ The same rules, with the same evidence standard, cover:
   manifest reuses the backup slot).
 
 Each moved copy gets a `receipt.json` naming its kind (staged copy, partial backup, partial Undo
-safety copy); nothing is deleted. Startup recovery and **Activity > All journal entries > Reconcile inventory** apply these
+safety copy). Startup recovery and **Activity > All journal entries > Reconcile inventory** apply these
 rules, reading the evidence again after the durable `RECOVERY_INTENT`; anything that changed in
 between leaves the record recovery-required. No media file is written, and no backup is deleted.
+
+At startup, BeatNeat also checks the hidden copy left by a stopped tag Undo, even if the song
+is already back. It removes only the recorded temporary file while holding an identical song
+or the verified original backup open. If the copy stays, Recovery names it for inspection.
 
 ### The recovery memo
 

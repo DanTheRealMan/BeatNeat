@@ -1,5 +1,4 @@
-"""Settings > Library and scanning > Folders and scanning: the cover facts (below the statistics
-history).
+"""Settings > Covers and art > Cover checks.
 
 The cover facts (``application/cover_fact_reader.py``) say what each track's embedded picture is,
 for the Albums view's Small cover and Mixed covers. The rows:
@@ -9,7 +8,7 @@ for the Albums view's Small cover and Mixed covers. The rows:
 * Cover facts: files read at once (``cover_facts_read_workers``): the Read cover facts job's
   parallel reads;
 * Cover facts after writes (``cover_facts_at_write``, 0.8.15): whether the facts a write left
-  stale are read again right after it (Settings places it under Covers > Albums view, advanced).
+  stale are read again right after it.
 
 The rows' info buttons and search text come from their settings-reference rows and their
 informationals (``ui/setting_details/cover_facts.py``).

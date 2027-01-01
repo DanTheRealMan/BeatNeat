@@ -110,12 +110,14 @@ class ProviderPresence:
         provider: str,
         *,
         cache: ProviderCache,
+        other_service_reached: Callable[[], bool],
         refuses: Callable[[Mapping[str, object]], bool] = lambda _payload: False,
     ) -> None:
         self.provider = " ".join(provider.split())
         self._key = _CACHE_KEY_PREFIX + self.provider.casefold()
         self._cache = cache
         self._refuses = refuses
+        self._other_service_reached = other_service_reached
         self._lock = threading.Lock()
         # The last try of this process: a window that may only read can't record its own.
         self._last_try: datetime | None = None
@@ -189,7 +191,10 @@ class ProviderPresence:
         try:
             payload = send()
         except (ProviderHttpError, ProviderResponseError) as error:
-            if isinstance(error, ProviderHttpError) and error.failure_kind in _NOT_SENT:
+            if isinstance(error, ProviderHttpError) and (
+                error.failure_kind in _NOT_SENT
+                or (error.failure_kind == "network" and not self._other_service_reached())
+            ):
                 self._give_back(before, _utc(now()))
                 if before is not None and error.failure_kind == "circuit_breaker":
                     raise ProviderAwayError(self.provider, before) from error

@@ -473,8 +473,8 @@ both counts and identities, including parameter sets, and require empty intersec
    `trg_cover_facts_stale_identity`.
 6. Exercise repositories and direct malformed SQL for every safety invariant.
 7. Update the bookkeeping:
-   - the schema head and revision count in the guides and `AGENTS.md` (170 revisions to
-     `0203_proven_flac_decodes`), plus `packaged_revision()` in `installer/native_backup.py`;
+   - the schema head and revision count in the guides and `AGENTS.md` (173 revisions to
+     `0206_plex_field_locks`), plus `packaged_revision()` in `installer/native_backup.py`;
    - `_SUPPORTED_SCHEMA_REVISIONS` in `src/beatneat/application/diagnostics.py`;
    - `_REAL_MIGRATION_MODULES` in `tests/conftest.py` for the new migration test module;
    - `REQUIRED_TRIGGERS` in `src/beatneat/db/required_triggers.py` for a trigger added,

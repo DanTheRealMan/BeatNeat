@@ -186,11 +186,9 @@ def test_fill_only_adds_the_list_and_respects_the_original_backup_choice(
         tags = ID3(path, translate=False)
         assert tags.version[1] == 4 and tags["TXXX:ARTISTS"].text == list(NAMES)
         assert preview(service, whole_library=True)["write_count"] == 0
-        if retained:
-            service.invoke(batches.TAG_UNDO, {"operation_id": result["operation_id"]})
-            assert path.read_bytes() == before
-        else:
-            assert result["undo_operation"] is None
+        assert result["undo_operation"] == batches.TAG_UNDO
+        service.invoke(batches.TAG_UNDO, {"operation_id": result["operation_id"]})
+        assert path.read_bytes() == before
 
 
 def test_confirmation_rechecks_even_a_change_to_ids_that_keeps_the_same_names(

@@ -11,7 +11,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from beatneat.db.required_triggers import REQUIRED_TRIGGERS
-from beatneat.db.writer_lease import started_lease
+from beatneat.db.writer_lease import started_lease, writing_has_ended
 from beatneat.logging import diagnostic_event
 
 TRIGGER_QUERY = "SELECT tbl_name, name FROM sqlite_schema WHERE type = 'trigger'"
@@ -112,7 +112,7 @@ def repair_release_triggers(engine: Engine, *, retry_busy: bool = False) -> tupl
     """
     missing = _MISSING.get(engine, frozenset())
     derived = _RELEASE_TRIGGERS.intersection(missing)
-    if not derived or engine in _REPAIR_FAILED:
+    if not derived or engine in _REPAIR_FAILED or writing_has_ended(engine):
         return ()
     lease = started_lease(engine)
     own_holder = lease.holder if lease is not None and lease.held else None

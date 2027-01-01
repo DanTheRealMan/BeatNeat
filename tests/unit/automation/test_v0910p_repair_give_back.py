@@ -40,11 +40,11 @@ def _changed_while_it_waits(bench: Bench, monkeypatch: pytest.MonkeyPatch, held:
         bench.song.write_bytes(other)
         take_off(swap)
 
-    def publishing(hidden: Path, place: Path) -> None:
+    def publishing(hidden: Path, place: Path, *more: Any) -> None:
         if ".original" in hidden.name and left[0] > 0:
             left[0] -= 1
             raise PermissionError(13, "Permission denied", str(hidden))
-        real(hidden, place)
+        real(hidden, place, *more)
 
     monkeypatch.setattr(bench.module, "take_off", taking)
     monkeypatch.setattr(publish, "_publish_without_replace", publishing)

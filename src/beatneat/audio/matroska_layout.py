@@ -36,6 +36,7 @@ from typing import BinaryIO, Final
 
 from beatneat.audio import ebml
 from beatneat.audio.ebml import CRC32_ID, VOID_ID, EbmlError, Element
+from beatneat.media_reads import read_slot
 
 # -- element IDs (RFC 9559) ----------------------------------------------------------------------
 
@@ -851,6 +852,7 @@ def audio_digest(path: Path) -> bytes:
     return audio_state(path)[0]
 
 
+@read_slot()
 def audio_state(path: Path) -> tuple[bytes, tuple[bool | None, ...]]:
     """The audio digest and, for each Cluster in order, whether its stored Position (an old
     muxer's record of the Cluster's own place) names where it is: ``None`` without one."""
@@ -933,6 +935,7 @@ def _digest_cluster(
     return holds
 
 
+@read_slot()
 def kept_digest(path: Path) -> bytes:
     """SHA-256 of the EBML header and every top-level element a tag write never changes
     (Chapters and elements BeatNeat does not know)."""
@@ -1354,6 +1357,7 @@ def _cluster_patches(
     return [(new_start + offset - cluster.start, data) for offset, data in changes]
 
 
+@read_slot()
 def _crc_range(stream: BinaryIO, start: int, end: int, value: int) -> int:
     stream.seek(start)
     remaining = end - start
@@ -1366,6 +1370,7 @@ def _crc_range(stream: BinaryIO, start: int, end: int, value: int) -> int:
     return value
 
 
+@read_slot()
 def apply_plan(path: Path, plan: Plan) -> None:
     """Rewrite ``path`` (a staged copy) into the planned layout, in place.
 

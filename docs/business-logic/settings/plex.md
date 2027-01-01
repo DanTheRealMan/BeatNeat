@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Audio and formats](audio.md) · Next: [AI providers](ai.md)
 
-Connections to Plex and other media servers, and what a sync changes there. This page explains the 110 settings of **Settings > Plex and media servers**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+Connections to Plex and other media servers, and what a sync changes there. This page explains the 111 settings of **Settings > Plex and media servers**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 110 Plex and media servers settings at a glance</summary>
+<summary>The 111 Plex and media servers settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -17,7 +17,8 @@ Connections to Plex and other media servers, and what a sync changes there. This
 | `plex_library_key` | [Plex and media servers → Connection → Music library](#setting-plex-library-key) | None | Empty · A library key | Music library discovered by Test & Discover. | machine-local |
 | `plex_windows_root` | [Plex and media servers → Connection → Windows music root](#setting-plex-windows-root) | None | Empty · An absolute folder | Choose the Windows folder that maps to the library folder Plex sees. | machine-local |
 | `plex_server_root` | [Plex and media servers → Connection → Plex server root](#setting-plex-server-root) | None | Empty · An absolute server path | Plex-host side of the path mapping. | machine-local |
-| `plex_sync_mode` | [Plex and media servers → Sync → Update mode](#setting-plex-sync-mode) | Manual | `manual` · `automatic` | Manual preview and confirm, or automatic after every committed Apply. | yes |
+| `plex_sync_mode` | [Plex and media servers → Sync → Update mode](#setting-plex-sync-mode) | Manual | `manual` · `prepare` · `automatic` | Manual preview and confirm, or automatic after every committed Apply. | yes |
+| `tool_sync_compare` | [Plex and media servers → Sync → Compare for Sync to Plex](#setting-tool-sync-compare) | Both | `covers` · `tags` · `both` · `custom` | Both includes tags and covers. | yes |
 | `plex_refresh_metadata` | [Plex and media servers → Sync → Reconciliation](#setting-plex-refresh-metadata) | On | On · Off | Choose whether sync edits Plex fields and artwork directly or uses a folder scan. | yes |
 | `plex_empty_field_policy` | [Plex and media servers → Sync → When media is blank](#setting-plex-empty-field-policy) | Preserve Plex value | `preserve_plex` · `review_plex` · `clear_plex` | Preserve, flag for review, or clear only Album/Date when the file field is blank. | yes |
 | `plex_playlist_carry` | [Plex and media servers → Sync → Playlists](#setting-plex-playlist-carry) | On | On · Off | A renamed, replaced or removed file's static playlist entries go to its successor. | yes |
@@ -25,6 +26,7 @@ Connections to Plex and other media servers, and what a sync changes there. This
 | `plex_music_nfo_enabled` | [Plex and media servers → Sync → Plex music sidecars](#setting-plex-music-nfo-enabled) | Off | On · Off | Offers a reviewed write of local artist and album NFO files. | yes |
 | `plex_playlist_repeat_write_enabled` | [Plex and media servers → Sync → Allow removing repeats from Plex playlists](#setting-plex-playlist-repeat-write-enabled) | Off | On · Off | Allows a supervised scratch check and confirmed removal of repeated playlist entries. | yes |
 | `plex_playlist_repeat_keep` | [Plex and media servers → Sync → Which occurrence to keep](#setting-plex-playlist-repeat-keep) | First | `first` · `last` | Keep the first or last occurrence of each repeated track in a Plex playlist. | yes |
+| `tool_playlist_order` | [Plex and media servers → Playlist defaults → New playlist order](#setting-tool-playlist-order) | As listed | `as_listed` · `random` · `field` · `key_and_energy` | New playlists start as listed. | yes |
 | `media_server_jellyfin` | [Plex and media servers → Other media servers → Jellyfin](#setting-media-server-jellyfin) | Off | On · Off | Updates Jellyfin from the mapped paths after a committed file change. | machine-local |
 | `media_server_emby` | [Plex and media servers → Other media servers → Emby](#setting-media-server-emby) | Off | On · Off | Updates Emby from the mapped paths after a committed file change. | machine-local |
 | `media_server_navidrome` | [Plex and media servers → Other media servers → Navidrome](#setting-media-server-navidrome) | Off | On · Off | Requests a scoped incremental Navidrome scan after a committed file change. | machine-local |
@@ -106,7 +108,6 @@ Connections to Plex and other media servers, and what a sync changes there. This
 | `plex_poster_upload_jpeg_quality` | [Plex and media servers → Posters → Advanced → Plex poster copy: JPEG quality](#setting-plex-poster-upload-jpeg-quality) | 90 | 50-89 · 90 (default) · 91-100 | Set the JPEG quality when a cover needs a smaller copy for Plex. | yes |
 | `plex_poster_audit_workers` | [Plex and media servers → Posters → Advanced → Plex poster audit: fetches at once](#setting-plex-poster-audit-workers) | 4 | 1 · 4 (default) · 5-16 | Choose how many album posters to fetch at once during a Plex audit. | yes |
 | `plex_poster_misidentified_check` | [Plex and media servers → Posters → Advanced → Plex poster audit: misidentified albums](#setting-plex-poster-misidentified-check) | Folder and placeholder tags | `folder_and_placeholders` · `placeholders_only` · `off` | Flag albums without art for research when the artist tags look wrong or incomplete. | yes |
-| `library_container_folders` | [Plex and media servers → Posters → Advanced → Library container folders](#setting-library-container-folders) | Music, My Music, Unsorted, Downloads, Backups | Music, My Music, Unsorted, Downloads, Backups (default) · One folder name per line · Empty | Folder names that hold part of a library and never name an artist or an album. | yes |
 | `plex_poster_repair_cover_choice` | [Plex and media servers → Posters → Advanced → Plex poster repair: cover choice](#setting-plex-poster-repair-cover-choice) | Strict majority | `strict_majority` · `plurality` | Choose whether Plex poster repair uses a majority cover or the most common cover. | yes |
 | `plex_database_folder` | [Plex and media servers → Health and database backups → Advanced → Plex database folder](#setting-plex-database-folder) | Not set | Empty (default) · A folder | Choose the Plex database folder to check for scheduled backups. | machine-local |
 | `plex_database_backup_check` | [Plex and media servers → Health and database backups → Advanced → Plex database backups](#setting-plex-database-backup-check) | When the folder is reachable | `when_reachable` · `off` | Report failed, stale or missing Plex database backups. | yes |
@@ -283,24 +284,54 @@ Choose Test beside the stored token to check it. Like Test & Discover, it runs w
 <details>
 <summary><b>Update mode</b> · <code>plex_sync_mode</code> · default: Manual</summary>
 
-**What it decides.** Under Manual, Review writes and Full Auto send nothing to Plex until you run and confirm a Plex sync; under Automatic, each write syncs without a dialog and Full Auto runs its Plex stage. The writes that sync are Review's Apply and Bulk Apply, artwork writes, cover retries and desktop filename renames. The desktop, CLI, HTTP API and MCP read the same saved value.
+**What it decides.** Choose when to compare changed songs with Plex and whether to ask before sending. Prepare and show me keeps the list on Home even if you close BeatNeat.
 
 **Choices and their effect**
 
 - **Manual · Recommended while testing** (`manual`): Nothing is sent to Plex after a write. You select tracks (Sync Plex, the Plex sync preview) or saved roots (Sync Plex Folder, `plex.folder_sync`), review the comparison and confirm. Full Auto writes the files and leaves Plex for a later sync.
+- **Prepare and show me** (`prepare`): BeatNeat compares the songs it changed and waits for you to confirm in Sync to Plex.
 - **Automatic after a committed Apply** (`automatic`): After each committed write the written paths are compared and synchronized without a confirmation dialog (renamed files with a scan of their folders). Full Auto runs its Plex stage: safe Plex repairs before research, background waves of path-stable tracks while later tracks are written, the renamed-track lane with one scan per folder, the re-grouping repair, and the delayed metadata and poster re-checks.
 
 **Default.** Manual: every Plex change is seen and confirmed while you test the integration, as the setting's own label recommends; switch to Automatic once Plex syncs look right.
 
 **Example.** Choose Manual when you want to preview each Plex sync yourself after applying changes to a file.
 
-**Works with other settings.** Needs Plex integration and a complete connection. The value is bound into the Full Auto preview, so changing it invalidates a pending Full Auto confirmation ID; a Plex sync preview binds it too. Automatic syncs follow Reconciliation, When media is blank and the scan settings, and Check posters twice matters only in Automatic. The artist-name unification and the duplicates removal synchronize their own files in either mode.
+**Works with other settings.** Needs Plex integration and a complete connection. The value is bound into the Full Auto preview, so changing it invalidates a pending Full Auto confirmation ID; a Plex sync preview binds it too. Automatic syncs follow Reconciliation, When media is blank and the scan settings, and Check posters twice matters only in Automatic.
+
+Prepare and show me also holds back updates after Artist names and duplicate removal. Ratings and playlist transfers have their own choices.
 
 **When to change it.** Choose Automatic for unattended Full Auto batches, so Plex shows each batch's tags, posters and album grouping without a separate sync; keep Manual to inspect every Plex change first.
 
-**What never changes.** Either way Plex is updated from the files and never the files from Plex, and an automatic sync is best effort: a Plex failure is recorded separately and never rolls back the committed write.
+**What never changes.** Plex is updated from the files and never the files from Plex, and an automatic sync is best effort: a Plex failure is recorded separately and never rolls back the committed write.
 
 *Settings → Plex and media servers → Sync → Update mode · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-tool-sync-compare"></a>
+<details>
+<summary><b>Compare for Sync to Plex</b> · <code>tool_sync_compare</code> · default: Both</summary>
+
+**What it decides.** Pick which changes start ticked in a manual comparison.
+
+**Choices and their effect**
+
+- **Covers only** (`covers`): Only covers start ticked. Titles, artists and other tags stay out.
+- **Tags only** (`tags`): Only tags start ticked. Covers stay out.
+- **Both** (`both`): Tags and covers both start ticked.
+- **Custom fields** (`custom`): Nothing starts ticked. You pick the fields each time.
+
+**Default.** Both keeps the usual comparison of tags and album covers.
+
+**Example.** To update pictures, start with Covers only and check the albums that share a cover.
+
+**Works with other settings.** Custom fields starts with nothing selected. A Plex refresh can still affect other fields.
+
+**When to change it.** Change this if you often make the same choice when opening the tool. For example, try a different choice for one preview. The next time you open the tool, your saved choice still applies.
+
+**What never changes.** A starting choice never gives permission to change files or update a server. Check the preview before you decide.
+
+*Settings → Plex and media servers → Sync → Compare for Sync to Plex · exported and imported with settings profiles.*
 
 </details>
 
@@ -449,7 +480,7 @@ Removals are not renames: the duplicate-copies removal carries a removed copy's 
 
 **Works with other settings.** Desktop, CLI, HTTP and MCP all read this setting. Which occurrence to keep chooses the proposed position. A Plex version change requires a fresh check.
 
-**When to change it.** Enable this for a supervised first check on the connected Plex server. Run Verify repeat restoration under Tools \> Plex \> Plex playlist repeats.
+**When to change it.** Enable this for a script or an assistant that removes repeats with the plex.playlists.repeats operations. The Playlists page in Tools doesn't need it.
 
 **What never changes.** Each removal requires a current preview and its single-use confirmation. The tool records each edit and can restore it from its journal after verification.
 
@@ -479,6 +510,33 @@ Removals are not renames: the duplicate-copies removal carries a removed copy's 
 **What never changes.** Changing the setting only changes the proposal. Playlist edits require a current preview and verification of exact restoration on the connected Plex server.
 
 *Settings → Plex and media servers → Sync → Which occurrence to keep · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-tool-playlist-order"></a>
+<details>
+<summary><b>New playlist order</b> · <code>tool_playlist_order</code> · default: As listed</summary>
+
+**What it decides.** Choose a starting order for a new playlist recipe.
+
+**Choices and their effect**
+
+- **As listed** (`as_listed`): Songs stay in the order they come in.
+- **Shuffled** (`random`): Songs are mixed in a random order.
+- **By field** (`field`): Songs are sorted by a field you pick, such as the year.
+- **Smooth transitions** (`key_and_energy`): Each next song fits the one before by key, energy and tempo.
+
+**Default.** As listed keeps the starting sequence without sorting or shuffling the songs.
+
+**Example.** To put lively songs first within each key, choose By field and sort by musical key, then by energy from high to low.
+
+**Works with other settings.** Saved recipes keep their order. Smooth transitions chooses the next song using key, energy and tempo.
+
+**When to change it.** Change this if you often make the same choice when opening the tool. For example, try a different choice for one preview. The next time you open the tool, your saved choice still applies.
+
+**What never changes.** A starting choice never gives permission to change files or update a server. Check the preview before you decide.
+
+*Settings → Plex and media servers → Playlist defaults → New playlist order · exported and imported with settings profiles.*
 
 </details>
 
@@ -2551,32 +2609,6 @@ An album-artist tag that names an act (a composer's soundtrack under the one-com
 **What never changes.** Read-only: nothing is retagged, moved or uploaded; research proposes and a reviewer approves.
 
 *Settings → Plex and media servers → Posters → Advanced → Plex poster audit: misidentified albums · exported and imported with settings profiles.*
-
-</details>
-
-<a id="setting-library-container-folders"></a>
-<details>
-<summary><b>Library container folders</b> · <code>library_container_folders</code> · default: Music, My Music, Unsorted, Downloads, Backups</summary>
-
-**What it decides.** With Inbox listed, the misidentified-album check no longer reads Inbox as the artist of X:\\Audio\\Inbox\\Glasshouse, so an album tagged Juniper Vale is not reported for a folder artist its tags do not name. The misidentified-album check takes the folder above an album folder as the album's artist; a container folder ends that search, so an album sitting directly in one is not compared with a folder artist. Deep Research's live-show evidence takes a show's act from its folders the same way.
-
-**Choices and their effect**
-
-- **Music, My Music, Unsorted, Downloads, Backups (default)**: Five generic names for the folders many libraries keep above their artists.
-- **One folder name per line**: Never a path, 1-120 characters each, each named once, at most 32; compared ignoring case, accents and punctuation.
-- **Empty**: No listed container: only a personal collection folder such as 'Alex's Music' (one person's copy of a library), which always counts, ends the search.
-
-**Default.** Music, My Music, Unsorted, Downloads, Backups: generic names many libraries use for the folders above their artists. Add your own bucket folders, such as the folder your downloads or device backups land in.
-
-**Example.** A library keeps loose albums in X:\\Audio\\Inbox\\Glasshouse. With Inbox not listed, the check reads Inbox as the album's artist, and an album tagged Juniper Vale is reported as a folder artist the tags do not name. With Inbox added, the album is compared with nothing above it, and only its placeholder tags, if any, make it misidentified.
-
-**Works with other settings.** Read by Plex poster audit: misidentified albums (Plex poster audit: misidentified albums, under its folder rule only) and by the live-show evidence of Deep Research (Live Music Archive). An album folder named 'Artist - Album' still names its artist inside a container folder.
-
-**When to change it.** Add a folder when the poster audit names it as an artist, for example a Downloads, Inbox or device-backup folder that holds albums directly.
-
-**What never changes.** Read-only: it only decides which folders are compared with tags. Nothing is retagged, moved or uploaded, and research still proposes and a reviewer approves.
-
-*Settings → Plex and media servers → Posters → Advanced → Library container folders · exported and imported with settings profiles.*
 
 </details>
 

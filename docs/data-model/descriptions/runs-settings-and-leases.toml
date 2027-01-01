@@ -306,7 +306,7 @@ heartbeat_at = "When the holder last renewed it, as UTC text."
 
 [tables.app_settings]
 purpose = """
-A small store of named documents: the settings, the named settings profiles, saved views, and the interface's remembered state (column widths, dividers, the guided tour). Each row is one key and its value, most of them JSON.
+A small store of named documents: the settings, the named settings profiles, saved views, the recipes of the Sound workshop, and the interface's remembered state (column widths, dividers, the guided tour). Each row is one key and its value, most of them JSON.
 """
 details = [
     "The settings document holds no key or token value: credentials live in the operating system's credential store, and the settings hold only a reference to each, such as `keyring:beatneat/plex`.",
@@ -349,6 +349,7 @@ ui-albums-view-v1 = "The Albums view's choices: tracks or albums, grid or list, 
 ui-review-split-v1 = "Review's divider between the queue and the proposal, as the queue's share of the width."
 ui-review-why-v1 = "Whether Review's Why this proposal panel is open."
 ui-review-columns-v1 = "The columns hidden in Review's queue."
+ui-review-rail-v1 = "The groups you folded in Review's list on the left, the entries it showed with the room of their numbers, and whether you ticked Show all filters."
 ui-settings-columns-v1 = "Settings' divider between the names and the controls, as the names column's share."
 ui-activity-journal-v1 = "Activity's Always show every step choice."
 ui-help-panel-v1 = "Help's width once you dragged its edge."

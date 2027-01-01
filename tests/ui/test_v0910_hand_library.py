@@ -27,7 +27,7 @@ def test_back_after_conversion_and_undo_keeps_only_surviving_songs(qtbot, tmp_pa
     gone, stays = chosen()
     window.tools_wiring.open_format_conversion_from_library()
     page = window.tools_workspace.pages.currentWidget()
-    assert page._selected == (gone, stays)
+    assert page.tracks.scope() == {"paths": [str(gone), str(stays)]}
 
     # Only the inventory changes here. Exercise both notifications from the real page.
     with window._session_factory.begin() as session:
@@ -109,7 +109,7 @@ def test_one_box_keeps_every_other_song_through_conversion_and_back(qtbot, tmp_p
     assert tuple(path for _, path in actions.selected_tag_editor_tracks()) == chosen
     window.tools_wiring.open_format_conversion_from_library()
     page = window.tools_workspace.pages.currentWidget()
-    assert page._selected == chosen
+    assert page.tracks.scope() == {"paths": [str(path) for path in chosen]}
     page.wrote.emit()
     page.header.back_button.click()
     qtbot.waitUntil(lambda: not window._inventory_select_all_pending)
@@ -169,7 +169,7 @@ def test_back_keeps_the_whole_selection_without_loading_the_other_pages(qtbot, t
     before = actions.selected_inventory_paths()
     window.tools_wiring.open_format_conversion_from_library()
     page = window.tools_workspace.pages.currentWidget()
-    assert page._selected == before
+    assert page.tracks.scope() == {"paths": [str(path) for path in before]}
     page.wrote.emit()
     page.header.back_button.click()
     qtbot.waitUntil(lambda: not window._inventory_select_all_pending)

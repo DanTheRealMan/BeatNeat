@@ -18,7 +18,10 @@ from dataclasses import field as dataclass_field
 from datetime import date
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from threading import Lock
-from typing import Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
+
+if TYPE_CHECKING:
+    from beatneat.application.plex_fields import Recorder
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urljoin, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -32,6 +35,7 @@ from beatneat.providers.credential_health import CREDENTIALS
 from beatneat.providers.server_endpoint import parse_server_endpoint, resolves_to_private_network
 
 _MAX_RESPONSE_BYTES: Final = 16 * 1024 * 1024
+_RESPONSE_TOO_LARGE: Final = "Plex response exceeded the safe size limit."
 # What Plex shows for BeatNeat in its list of devices. The identifier keeps its first value: a new
 # one would add a second device, and the old one would stay in that list.
 _CLIENT_HEADERS: Final[Mapping[str, str]] = {
@@ -108,6 +112,7 @@ _PLAYLIST_PAGE_SIZE: Final = 500
 # Even a page of 20-digit keys fits a short, URL-encoded Plex command.
 PLAYLIST_APPEND_PAGE: Final = 250
 _MAX_PLAYLIST_ITEMS: Final = _MAX_TRACKS
+MAX_PLEX_PLAYLIST_ITEMS: Final = _MAX_PLAYLIST_ITEMS
 _EDITABLE_TRACK_FIELDS: Final = frozenset({"title", "artist", "album_artist", "album", "date"})
 # 0.7.98 part A: a listener's user data on a track.
 _LIBRARY_IDENTIFIER: Final = "com.plexapp.plugins.library"
@@ -158,6 +163,9 @@ _PLEX_PATH_PUNCTUATION: Final = str.maketrans(
 
 class PlexIntegrationError(RuntimeError):
     """A Plex request or mapping failed without exposing credentials."""
+
+    # The HTTP status that Plex answered with. None: it was no such answer.
+    status: int | None = None
 
 
 type PlexUnavailableCause = Literal[
@@ -227,11 +235,10 @@ def _http_error(code: int) -> PlexIntegrationError:
         return PlexUnavailableError(message, cause=cast("PlexUnavailableCause", f"http_{code}"))
     if code in {401, 403}:
         return PlexAccessRefusedError(message, status=code)
-    if code == 404:
-        return PlexNotFoundError(message)
-    if code == 410:
-        return PlexGoneError(message)
-    return PlexIntegrationError(message)
+    kind = {404: PlexNotFoundError, 410: PlexGoneError}.get(code, PlexIntegrationError)
+    error = kind(message)
+    error.status = code
+    return error
 
 
 class PlexNotFoundError(PlexIntegrationError):
@@ -775,6 +782,10 @@ class PlexPlaylistItem:
     title: str | None
     artist: str | None
     file_paths: tuple[str, ...]
+    # 0.9.11: shown for a song the Library doesn't hold. They say nothing about the entry.
+    album: str | None = dataclass_field(default=None, compare=False)
+    album_artist: str | None = dataclass_field(default=None, compare=False)
+    seconds: float | None = dataclass_field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1005,6 +1016,7 @@ class PlexClient:
         self._upload_transport = upload_transport or _urllib_upload_transport
         self._read_retry = read_retry
         self._cancel_requested: Callable[[], bool] | None = None
+        self.field_recorder: Recorder | None = None
         self._request_lock = Lock()
 
     def with_request_guard(self, cancelled: Callable[[], bool]) -> PlexClient:
@@ -1922,12 +1934,15 @@ class PlexClient:
         self,
         library_key: str,
         *,
+        folder: str | None = None,
         page_size: int = _MEMBERSHIP_PAGE_SIZE,
         require_complete: bool = False,
         is_cancelled: Callable[[], bool] | None = None,
         progress: LookupProgress | None = None,
     ) -> tuple[PlexTrackMembership, ...]:
         """Every track of a music library with the artist and album that hold it (0.7.62).
+
+        ``folder`` (0.9.11): only the tracks of files with this folder in their path.
 
         Read-only, one page at a time (never in parallel), only the rating keys and file paths;
         a page shorter than requested ends the listing (PMS omits the sizes when fields are
@@ -1940,7 +1955,12 @@ class PlexClient:
                 f"A Plex track membership page holds between 1 and {_MEMBERSHIP_PAGE_SIZE} tracks."
             )
         query = urlencode(
-            {"type": 10, "includeFields": _MEMBERSHIP_FIELDS, "includeElements": "Media,Part"}
+            {
+                "type": 10,
+                "includeFields": _MEMBERSHIP_FIELDS,
+                "includeElements": "Media,Part",
+                **({} if folder is None else {"file": folder.rstrip("/") + "/"}),
+            }
         )
         found: list[PlexTrackMembership] = []
         seen: set[str] = set()
@@ -2295,6 +2315,12 @@ class PlexClient:
                 return tuple(found)
             offset += _MEMBERSHIP_PAGE_SIZE
 
+    def _field_edit(self, section: str, query: list[tuple[str, str | int]]) -> None:
+        if self.field_recorder is not None:
+            self.field_recorder.send(self, section, query)
+        else:
+            self._command("PUT", f"/library/sections/{section}/all?{urlencode(query)}")
+
     def edit_artist_title(
         self,
         library_key: str,
@@ -2335,7 +2361,7 @@ class PlexClient:
             )
         elif title_sort_lock is not None:
             query.append(("titleSort.locked", 1 if title_sort_lock else 0))
-        self._command("PUT", f"/library/sections/{section}/all?{urlencode(query)}")
+        self._field_edit(section, query)
 
     def match_item(self, rating_key: str, *, guid: str, name: str) -> None:
         """Match an item to an exact agent guid (Plex Web's Fix Match; 0.7.62, Undo only).
@@ -2837,7 +2863,7 @@ class PlexClient:
                     ("originallyAvailableAt.locked", 1),
                 )
             )
-        self._command("PUT", f"/library/sections/{section}/all?{urlencode(query)}")
+        self._field_edit(section, query)
 
     def clear_track_metadata(
         self,
@@ -2858,7 +2884,7 @@ class PlexClient:
             query.append(("album.title.value", ""))
         if "date" in selected:
             query.extend((("originallyAvailableAt.value", ""), ("originallyAvailableAt.locked", 1)))
-        self._command("PUT", f"/library/sections/{section}/all?{urlencode(query)}")
+        self._field_edit(section, query)
 
     def artwork_bytes(self, artwork_path: str, *, maximum_bytes: int) -> bytes:
         """Fetch one same-origin Plex metadata image with a strict byte bound."""
@@ -3194,7 +3220,7 @@ class PlexClient:
         query: list[tuple[str, str | int]] = [("type", 10), ("id", item)]
         query.extend((f"{kind}[{index}].tag.tag", value) for index, value in enumerate(unique))
         query.append((f"{kind}.locked", 1))
-        self._command("PUT", f"/library/sections/{section}/all?{urlencode(query)}")
+        self._field_edit(section, query)
 
     def remove_item_tags(
         self,
@@ -3220,7 +3246,7 @@ class PlexClient:
             (f"{kind}[].tag.tag-", ",".join(quote(value, safe="") for value in removed)),
             (f"{kind}.locked", 1 if locked else 0),
         ]
-        self._command("PUT", f"/library/sections/{section}/all?{urlencode(query)}")
+        self._field_edit(section, query)
 
     def list_playlists(self) -> tuple[PlexPlaylist, ...]:
         """Every audio playlist of the server (0.7.45), read-only."""
@@ -3387,18 +3413,31 @@ class PlexClient:
         key = _safe_identifier(playlist_rating_key, "playlist rating key")
         return self._playlist_order(key, _PLAYLIST_PAGE_SIZE)
 
-    def read_after_playlist_page(self, playlist_rating_key: str) -> tuple[PlexPlaylistItem, ...]:
+    def read_after_playlist_page(
+        self, playlist_rating_key: str, *, expected: int | None = None
+    ) -> tuple[PlexPlaylistItem, ...]:
         """Verify the complete prefix in wider windows under the same response byte limit."""
         key = _safe_identifier(playlist_rating_key, "playlist rating key")
-        return self._playlist_order(key, 5_000)
+        return self._playlist_order(key, 5_000, expected=expected)
 
-    def _playlist_order(self, key: str, window: int) -> tuple[PlexPlaylistItem, ...]:
+    def _playlist_order(
+        self, key: str, window: int, *, expected: int | None = None
+    ) -> tuple[PlexPlaylistItem, ...]:
         items: list[PlexPlaylistItem] = []
         seen: set[int] = set()
         offset = 0
         declared_total = None
         while offset < _MAX_PLAYLIST_ITEMS:
-            rows, total = self._playlist_window(key, offset, window)
+            try:
+                rows, total = self._playlist_window(key, offset, window)
+            except PlexIntegrationError as error:
+                # Long tags can overflow a wide verification GET. Keep the verified prefix
+                # and read from the same offset. Only the transport's exact size refusal
+                # permits a retry. The preceding PUT must never be repeated.
+                if window == 1 or error.args != (_RESPONSE_TOO_LARGE,):
+                    raise
+                window //= 2
+                continue
             for entry in rows:
                 if entry.playlist_item_id in seen:
                     raise PlexIntegrationError("Plex repeated a paginated playlist response.")
@@ -3414,8 +3453,11 @@ class PlexClient:
                     return tuple(items)
                 if offset > declared_total or not rows:
                     raise PlexIntegrationError("Plex returned an incomplete playlist order.")
-            elif len(rows) < window:
-                return tuple(items)
+            if len(rows) < window:
+                # A short page need not be the end, even when totalSize was omitted.
+                if declared_total is None and (not rows or expected is None or offset >= expected):
+                    return tuple(items)
+                window = max(1, window // 2)
         raise PlexIntegrationError("The playlist exceeded the bounded entry count.")
 
     def add_playlist_item(
@@ -3462,6 +3504,14 @@ class PlexClient:
         key = _safe_identifier(playlist_rating_key, "playlist rating key")
         entry = _positive_entry_id(playlist_item_id)
         self._command("DELETE", f"/playlists/{key}/items/{entry}")
+
+    def clear_playlist_items(self, playlist_rating_key: str) -> None:
+        """Take every entry out of a static playlist; the playlist itself stays (0.9.11). The
+        caller holds a copy of the entries it has read back. A long playlist takes Plex longer than
+        other commands, and an answer that comes too late helps nobody."""
+
+        key = _safe_identifier(playlist_rating_key, "playlist rating key")
+        self._request_bytes("DELETE", f"/playlists/{key}/items", timeout=max(self._timeout, 60.0))
 
     def _whole_listing(self, path: str, *, limit: int, kind: str, incomplete: str) -> list[object]:
         """Every entry of one listing, in pages that Plex accepts, or an error.
@@ -3543,6 +3593,7 @@ class PlexClient:
         path: str,
         *,
         request_headers: Mapping[str, str] | None = None,
+        timeout: float | None = None,
     ) -> bytes:
         headers = {
             "Accept": "application/json",
@@ -3555,7 +3606,9 @@ class PlexClient:
             headers.update(request_headers)
         url = urljoin(f"{self.server_url}/", path.lstrip("/"))
         return self._send(
-            lambda: self._transport(method, url, headers, self._timeout, _MAX_RESPONSE_BYTES)
+            lambda: self._transport(
+                method, url, headers, timeout or self._timeout, _MAX_RESPONSE_BYTES
+            )
         )
 
 
@@ -3639,7 +3692,7 @@ def _urllib_transport(
                 )
             length = response.headers.get("Content-Length")
             if length is not None and int(length) > max_bytes:
-                raise PlexIntegrationError("Plex response exceeded the safe size limit.")
+                raise PlexIntegrationError(_RESPONSE_TOO_LARGE)
             payload = cast("bytes", response.read(max_bytes + 1))
             # A reply that names no status (not urllib's) is not a proven HTTP 200.
             status = getattr(response, "status", None)
@@ -3650,7 +3703,7 @@ def _urllib_transport(
     except (URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
         raise _unavailable_error(exc, timeout) from exc
     if len(payload) > max_bytes:
-        raise PlexIntegrationError("Plex response exceeded the safe size limit.")
+        raise PlexIntegrationError(_RESPONSE_TOO_LARGE)
     if _ADMIN_PROBE.get() and status != 200:
         # 0.8.64 (review T1011e): the admin check counts HTTP 200 only.
         raise PlexIntegrationError(f"Plex answered the admin check with HTTP {status}.")
@@ -3990,6 +4043,9 @@ def _parse_playlist_item(item: Mapping[str, Any]) -> PlexPlaylistItem | None:
         title=_text(item.get("title")),
         artist=_text(item.get("originalTitle")) or _text(item.get("grandparentTitle")),
         file_paths=tuple(dict.fromkeys(paths)),
+        album=_text(item.get("parentTitle")),
+        album_artist=_text(item.get("grandparentTitle")),
+        seconds=None if not (length := _optional_integer(item.get("duration"))) else length / 1000,
     )
 
 

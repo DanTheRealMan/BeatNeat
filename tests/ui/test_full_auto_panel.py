@@ -15,6 +15,40 @@ from beatneat.ui.messages_full_auto import SAMPLE
 from beatneat.ui.write_confirmation import StructuredWriteDialog
 
 
+def test_full_auto_shows_a_numbered_song_without_companions(qtbot, tmp_path, monkeypatch):
+    source = tmp_path / "Recording.mp3"
+    target = tmp_path / "Sample (2).mp3"
+    service = SimpleNamespace(
+        preview_full_auto=lambda _paths: {
+            "confirmation_id": "exact",
+            "preview": {
+                "numbered_names": [
+                    {
+                        "path": str(source),
+                        "target_path": str(target),
+                        "occupied": str(tmp_path / "Sample.mp3"),
+                    }
+                ]
+            },
+        },
+    )
+    window = QWidget()
+    qtbot.addWidget(window)
+    controller = FullAutoController(window)
+    worker = FullAutoWorker(service, (source,), ScanCancellationToken())
+    controller.job.worker = worker
+    worker.companion_preview.connect(controller._on_companion_preview)
+    shown = []
+    monkeypatch.setattr(
+        full_auto_controller,
+        "confirm_write",
+        lambda parent, spec, **kw: shown.append(spec) or False,
+    )
+    worker.run()
+    assert len(shown) == 1
+    assert [(row.before, row.after) for row in shown[0].rows] == [(str(source), str(target))]
+
+
 @pytest.mark.parametrize("accept", [False, True])
 def test_desktop_full_auto_companion_confirmation_shows_both_exact_paths(
     qtbot, tmp_path, monkeypatch, accept
@@ -346,6 +380,9 @@ def test_full_auto_panel_shows_decisions_then_enables_paused_undo(
     panel.apply_event({"event": "batch_paused"})
 
     assert panel.state_badge.text() == "Paused"
+    assert panel.pause_button.isHidden()
+    assert panel.continue_button.isVisible()
+    assert panel.continue_button.x() < panel.rewind_button.x() < panel.undo_button.x()
     assert panel._chosen_labels["title"].property("decisionState") == "approved"
     assert panel.undo_button.isEnabled()
     assert panel.continue_button.isEnabled()

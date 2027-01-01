@@ -546,9 +546,8 @@ refusals and reasons, of every item's whole document and of the summary). Tests:
 - Operations `plex.playlists.duplicate_removals.audit`, `.repair.preview`, `.repair.execute`,
   `.repair.undo`, `.journal`; journal `RepairJournal` over `PLAYLIST_REPAIR_SPEC` (see [Database,
   migrations and retention](database.md)).
-- Desktop: the duplicate-copies tool's More > Repair playlists… (a write action of
-  `DuplicateCopiesTool`, `ui/tool_adapters_duplicates.py`: `run_action` previews,
-  `apply_action` executes after the confirmation).
+- Desktop **Duplicates** opens `DuplicateMaintenanceDialog`. Its preview lists the playlist
+  changes before confirmation. The dialog offers Undo when the repair has a receipt.
 - Test: `tests/unit/automation/test_v0789_playlist_repair.py` (the playlist-carry `FakePlex`).
 
 </details>
@@ -683,6 +682,11 @@ refusals and reasons, of every item's whole document and of the summary). Tests:
   (`domain/duplicate_copies.unproven_replacement`), so a new reason there holds here too. It adds a
   damaged keeper, and a lossless keeper beside a lossy copy when its origin isn't known: one
   fingerprint for both means that it can have been made from the lossy one.
+- `sound_marks.own_copies(sounds)` says which files of a group are copies that a person made of
+  its song (0.9.11). With `duplicate_copies_sound_workshop` = `leave_alone`, `keep_order` puts them
+  last, `LookAlike.own` names them, and `goes_for_suggested` never marks them. The Duplicates audit
+  does the same in `DuplicateCopiesAuditor._own_copies` and `_keep_own` (`Member.own_copy_of`);
+  `remove_own` holds the ones a person ticked.
 - An `.m4a`, `.wma`, `.wv` or `.mka` file doesn't say by its ending whether it is lossless.
   `_read_codecs` asks `duplicate_copies.FileReader.codec_is_lossless`, the reader of Duplicates, for
   each such member whose codec no analysis stored. `DuplicateCandidateMember.codec` is `unread` when

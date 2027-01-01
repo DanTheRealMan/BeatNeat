@@ -25,6 +25,8 @@ _REASONS = {
     "kept_copy_detail_unproven": msg.DUP_REFUSAL_KEPT_COPY_DETAIL_UNPROVEN,
     "kept_copy_flawed": msg.DUP_REFUSAL_KEPT_COPY_FLAWED,
     "kept_copy_unmeasured": msg.DUP_REFUSAL_KEPT_COPY_UNMEASURED,
+    "sound_changed_copy": msg.DUP_REFUSAL_SOUND_CHANGED_COPY,
+    "own_copies": msg.DUP_REFUSAL_OWN_COPIES,
     "fingerprint_differs": msg.DUP_REFUSAL_FINGERPRINT_DIFFERS,
     "other_mix": msg.DUP_REFUSAL_OTHER_MIX,
     "recording_unconfirmed": msg.DUP_REFUSAL_RECORDING_UNCONFIRMED,

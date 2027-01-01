@@ -87,6 +87,7 @@ from beatneat.application.library_boundaries import containing_mutation_root
 from beatneat.application.mutation_plan import keep_artist_list_version
 from beatneat.application.over_long_paths import held_path_refusal
 from beatneat.application.path_readiness import settings_backup_root, settings_max_path
+from beatneat.application.plex_fields import recording, undo_fields
 from beatneat.application.plex_integration import (
     PlexClient,
     PlexIntegrationError,
@@ -950,7 +951,9 @@ class DuplicateUserDataOperations:
                 continue
             try:
                 run(
-                    client.add_item_tags,
+                    recording(
+                        client, self._service.session_factory, str(carry.carry_id)
+                    ).add_item_tags,
                     library_key,
                     key,
                     kind,
@@ -1000,7 +1003,15 @@ class DuplicateUserDataOperations:
         key = applied.get("target_rating_key")
         plex_work = bool(applied.get("rating") or applied.get("plays_added") or applied.get("tags"))
         if plex_work and isinstance(key, str):
-            self._undo_plex(key, applied, undone, failures, notes, kept_path=entry.scope)
+            self._undo_plex(
+                key,
+                applied,
+                undone,
+                failures,
+                notes,
+                kept_path=entry.scope,
+                operation=entry.entry_id,
+            )
         started = entry.started
         operation = started.get("write_operation_id")
         if (
@@ -1059,6 +1070,8 @@ class DuplicateUserDataOperations:
         failures: list[str],
         notes: list[str],
         kept_path: str | None = None,
+        *,
+        operation: str,
     ) -> None:
         """``kept_path``: the kept copy, which can have left Plex and come back since (0.9.10)."""
 
@@ -1079,6 +1092,8 @@ class DuplicateUserDataOperations:
                 found = [item for item in client.read_user_data([key]) if item.rating_key == key]
                 if found:
                     applied = back.on(found[0], applied)
+                    if back.field_operation:
+                        operation = back.field_operation
                     undone["target_rating_key"] = key
         except (PlexIntegrationError, ValueError) as exc:
             failures.append(f"plex_unreadable: {str(exc)[:200]}")
@@ -1146,14 +1161,31 @@ class DuplicateUserDataOperations:
                 if not present:
                     continue
                 try:
-                    run(
-                        client.remove_item_tags,
+                    fields = run(
+                        undo_fields,
+                        self._service.session_factory,
+                        client,
                         library_key,
-                        key,
-                        str(kind),
-                        present,
-                        locked=bool(info.get("was_locked")),
+                        operation,
+                        only_item=key,
+                        only_fields={str(kind)},
+                        only_added_tags=present,
                     )
+                    if fields["unknown"] or fields["left"]:
+                        from beatneat.ui.messages_tools_plex import (
+                            PLEX_LOCK_LEFT,
+                            PLEX_LOCK_UNKNOWN,
+                        )
+
+                        failures.append(
+                            f"{kind}: "
+                            + (
+                                PLEX_LOCK_UNKNOWN()
+                                if fields["unknown"]
+                                else PLEX_LOCK_LEFT(fields=str(kind))
+                            )
+                        )
+                        continue
                     undone.setdefault("tags_taken_back", {})[str(kind)] = present
                 except (PlexIntegrationError, ValueError) as exc:
                     failures.append(f"{kind}: {str(exc)[:200]}")

@@ -22,6 +22,8 @@ from beatneat.ui.write_confirmation import WriteConfirmationSpec
 
 SONGS = 60
 LIVE = {"status": 1, "playlists": 1}
+# Explicit checks and reopening also refresh destinations and outstanding changes.
+REFRESH = {"status": 2, "playlists": 3}
 
 
 @pytest.fixture
@@ -91,7 +93,7 @@ def test_an_edit_asks_plex_once_for_each_song_and_a_name_asks_nothing(
     # The person asks: Plex answers for each song again.
     page.summary.check_button.click()
     settle(qtbot, page)
-    assert plex.taken() == {**LIVE, "paths": 31}
+    assert plex.taken() == {**REFRESH, "paths": 31}
     page.shutdown()
 
 
@@ -123,7 +125,7 @@ def test_an_outdated_preview_sends_nothing_more(
         # Back on the page: it goes on with the songs that have no answer yet.
         page.show()
         settle(qtbot, page)
-        assert plex.taken() == {**LIVE, "paths": SONGS - 20}
+        assert plex.taken() == {**REFRESH, "paths": SONGS - 20}
         assert page.summary.headline_label.text().startswith("60 tracks match")
     page.shutdown()
 
@@ -150,7 +152,7 @@ def test_many_folders_wait_for_a_longer_pause_and_the_page_says_so(
     plex.taken()
     page.summary.check_button.click()
     settle(qtbot, page)
-    assert plex.taken() == {**LIVE, "paths": SONGS}
+    assert plex.taken() == {**REFRESH, "paths": SONGS}
     page.shutdown()
 
 
@@ -170,9 +172,11 @@ def test_a_song_plex_does_not_have_is_asked_about_again_later(
     assert plex.taken() == LIVE
     page.hide()
     page.show()
+    settle(qtbot, page)
+    assert plex.taken() == {**REFRESH, "paths": 1}
     page.order.direction.setCurrentIndex(1)
     settle(qtbot, page)
-    assert plex.taken() == {**LIVE, "paths": 1}
+    assert plex.taken() == LIVE
     page.shutdown()
     service.close()
 

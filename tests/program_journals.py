@@ -104,6 +104,7 @@ def kodi_clean(factory: Factory, *, removed: int = 3, device: str = "Living room
         [
             check,
             ("ENTRY_BACKUP", {"n": 0, "songs": songs}),
+            ("ENTRY_BACKUP", {"n": 0, "songs": [], "clean_request": True, "listed": removed + 1}),
             ("ENTRY_APPLIED", {"n": 0, "count": removed, "listed": removed + 1}),
             ("ENTRY_APPLIED", {"n": 1, "removed": removed, "kept": 0, "beyond": 0}),
             ("COMPLETED", {"applied": 1, "refused": 0, "failed": 0}),
@@ -192,6 +193,26 @@ def plex_playlist(
         },
     )
     append(("EDITED", {"playlist_key": "700"}))
+    return append
+
+
+def plex_arranged(factory: Factory, title: str = "Late Shift") -> Callable[..., str]:
+    """A new order from the Playlists page."""
+
+    append = _entry(
+        factory,
+        PLAYLIST_RECIPE_SPEC,
+        SCOPE,
+        {
+            "source": "arrange",
+            "title": title,
+            "playlist_key": "703",
+            "copy_name": None,
+            "songs_before": 9,
+            "tracks": 8,
+        },
+    )
+    append(("EDIT_STEP", {"phase": "moves"}), ("EDITED", {"phase": "done", "tracks": 8}))
     return append
 
 

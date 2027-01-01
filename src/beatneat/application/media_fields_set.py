@@ -20,7 +20,8 @@ The contract:
   of a receipt. A path the receipt names without a record is **unknown**: a server reports that
   change in plain words and never reads the file again or puts anything back. That is the
   default for every writer that doesn't record yet (artwork, conversions, repairs and
-  leveling in 0.8.64), and for any writer added later. Renames and managed restores record
+  leveling in 0.8.64), and for any writer added later. 0.9.11: the update of a copy from the
+  Sound workshop records its fields in its start entry. Renames and managed restores record
   the empty set: a rename moves the bytes unchanged, a restore puts the original back byte
   for byte. A conversion's extension change is a conversion, never a rename.
 
@@ -142,6 +143,14 @@ def fields_set_by(values: ManagedID3Values) -> frozenset[str]:
     return frozenset(found)
 
 
+def fields_of_names(names: Iterable[str]) -> frozenset[str]:
+    """0.9.11: the fields a copy of the Sound workshop took over from its original, by the plain
+    names of ``audio/followed_tags``."""
+
+    found = {name.replace(" ", "_") for name in names}
+    return frozenset(name if name in NAMES else OTHER for name in found)
+
+
 def document(fields: Iterable[str]) -> dict[str, Any]:
     """The journal form of a write's fields."""
 
@@ -169,6 +178,7 @@ __all__ = [
     "NAMES",
     "OTHER",
     "document",
+    "fields_of_names",
     "fields_set_by",
     "from_document",
 ]

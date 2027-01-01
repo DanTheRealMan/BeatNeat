@@ -424,6 +424,32 @@ def _on_original_edition(
     return False if found_anywhere else None
 
 
+def saved_recording_releases(
+    document: str, recording_id: str, release_id: str
+) -> tuple[str, tuple[MusicBrainzRelease, ...]] | None:
+    """Decode a complete set of release contexts from the matching saved recording."""
+    payload = _payload(document)
+    if not payload or payload.get("recording_id") != recording_id:
+        return None
+    artist = _text(payload.get("artist_credit"))
+    entries = payload.get("releases")
+    if not artist or not isinstance(entries, list) or not entries:
+        return None
+    releases = []
+    for entry in entries:
+        if (
+            not isinstance(entry, Mapping)
+            or not _text(entry.get("title"))
+            or not _text(entry.get("release_id"))
+            or not isinstance(entry.get("secondary_types") or [], list)
+        ):
+            return None
+        releases.append(_release(entry))
+    if _entry(payload, release_id) is None:
+        return None
+    return artist, tuple(releases)
+
+
 def _payload(value: object) -> dict[str, Any] | None:
     if isinstance(value, dict):
         return value

@@ -50,6 +50,7 @@ from beatneat.automation.desktop_server import (
     DesktopServerDisconnected,
     DesktopServerUnavailable,
     DesktopVersionMismatch,
+    DesktopWriterChanged,
     local_api_holder,
 )
 from beatneat.automation.server_restart import (
@@ -69,6 +70,7 @@ from beatneat.installation_guard import (
     installation_changed,
 )
 from beatneat.logging import diagnostic_event
+from beatneat.ui import desktop_end
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import WriterOffer, read_only_reason
 from beatneat.ui.desktop_writer import (
@@ -1362,7 +1364,7 @@ class WriterLeaseController(WindowController):
 
         holder = self.tool_server_holder()
         if expected_holder is not None and holder != expected_holder:
-            raise DesktopServerUnavailable("The database writer changed. Review the action again.")
+            raise DesktopWriterChanged("The database writer changed. Review the action again.")
         if holder is None:
             return None
         database = database_path_of(self._window._session_factory)
@@ -2122,6 +2124,13 @@ class WriterLeaseController(WindowController):
             )
         if pausing:
             work.append(_BACKGROUND_READ_PAUSING)
+        if not work:
+            # 0.9.11: every other change of this window too, a run of its own services or a
+            # dialog's: the server would repair the song it is at as interrupted.
+            managers = self._window.local_run_managers().managers()
+            writer = self._database_writer
+            if words := desktop_end.waiting_words(self._window, managers, writer):
+                work.append(words)
         return work
 
     def _show_handover_wait(self, work: list[str]) -> None:

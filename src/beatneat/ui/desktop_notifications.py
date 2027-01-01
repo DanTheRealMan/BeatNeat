@@ -64,7 +64,7 @@ def should_notify(
 
 
 def _default_tray(parent: QObject) -> QSystemTrayIcon:
-    icon_path = Path(__file__).resolve().parents[1] / "assets" / "beatneat-icon-small.svg"
+    icon_path = Path(__file__).resolve().parents[1] / "assets" / "beatneat.ico"
     tray = QSystemTrayIcon(QIcon(str(icon_path)), parent)
     tray.setToolTip("BeatNeat")
     return tray

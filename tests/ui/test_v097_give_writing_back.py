@@ -332,6 +332,6 @@ def test_the_closed_desktop_waits_for_the_start_after_the_lease() -> None:
 
     assert app_module.SERVER_RESTART_WAIT_SECONDS >= 2.0
     source = Path(app_module.__file__).read_text(encoding="utf-8")
-    stop = source.index("writer.stop(after_release=dispose)")
+    stop = source.index("end_window_writing(window, writer, after_release=dispose)")
     wait = source.index('getattr(window, "wait_for_server_restart", None)')
     assert stop < wait, "the lease goes first, so the started server can take it sooner"

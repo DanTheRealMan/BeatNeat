@@ -9,8 +9,7 @@ BeatNeat finds out what each song is, shows every change before it writes, and k
 backup, so that a change can be undone. It would rather leave a song alone than guess.
 
 > [!NOTE]
-> This is the state of 31 December 2026. **Available** means BeatNeat 0.9.10. **In the next version**
-> means 0.9.11, which is built and in its last tests, but not released. **Planned** has no date.
+> This is the state of 31 December 2026. **Available** means BeatNeat 0.9.11. **Planned** has no date.
 
 Claims about other tools come from their own sites, documentation and release lists, named under
 [Sources](#sources). [Versions checked](#versions-checked) gives the date of the last look at each
@@ -35,10 +34,10 @@ tool. Where a fact was not found, this page says so.
 
 | Leads | Matching areas | Gaps |
 |:-:|:-:|:-:|
-| 11 | 30 | 18 |
+| 11 | 32 | 16 |
 
-In the [feature table](#feature-table) BeatNeat has a full mark in 65 of 81 rows, a partial mark in
-13 and none in 3. In 13 rows another tool in the table has a full mark where BeatNeat has not.
+In the [feature table](#feature-table) BeatNeat has a full mark in 68 of 81 rows, a partial mark in
+10 and none in 3. In 11 rows another tool in the table has a full mark where BeatNeat has not.
 
 Which tool suits which job:
 
@@ -46,12 +45,12 @@ Which tool suits which job:
 |---|---|---|
 | Clean up a large library that Plex serves | BeatNeat, SongKong | BeatNeat shows each change, and playlists, ratings and plays follow. SongKong also keeps a lasting Undo, and runs on Windows, macOS and Linux |
 | Tag new albums by hand | Picard, Mp3tag, Kid3 | Picard matches whole albums and knows songs by their sound. Mp3tag and Kid3 are made for editing tags by hand |
-| Write your own scripts | beets, Picard, Mp3tag | BeatNeat has settings and fixed parts, not scripts |
+| Write your own scripts | beets, Picard, Mp3tag | BeatNeat has settings and fixed parts. Scripts are planned |
 | Clean up and listen from a home server, also on a phone | Codetta | A web app that is also the player |
 | Clean up and play in one program | Helium, MediaMonkey, MusicBee, JRiver | BeatNeat plays a song only to check it |
 | Have new music filed by itself | Codetta, SongKong, beets-flask | They tag new albums and move them to their place. BeatNeat prepares new files for Review; Inbox folders are planned |
-| Put playlists in order | Helium, foobar2000, MediaMonkey, JRiver | BeatNeat removes repeats from Plex playlists. The rest comes in the next version |
-| Change the sound of many files | dBpoweramp, foobar2000 | BeatNeat converts, levels and trims. More steps come in the next version |
+| Put playlists in order | BeatNeat, Helium, foobar2000, MediaMonkey, JRiver | BeatNeat does it for Plex playlists and playlist files, with Undo. The others also play them |
+| Change the sound of many files | BeatNeat, dBpoweramp, foobar2000 | BeatNeat checks every new file and has Undo. The others have more effects |
 | Edit one recording by hand | Audacity | BeatNeat doesn't edit inside a song |
 | Look after audiobooks and podcasts | Audiobookshelf | Planned in BeatNeat |
 | Work on a Mac or on Linux | Picard, beets, Kid3, SongKong | BeatNeat is tested by hand on Windows only |
@@ -60,10 +59,9 @@ Which tool suits which job:
 
 | Status | Meaning |
 |---|---|
-| Available | Implemented in 0.9.10 and covered by tests. |
+| Available | Implemented in 0.9.11 and covered by tests. |
 | Available, with Undo | The same, with a verified backup, recovery and Undo where files change. |
 | Available, off at first | You turn it on in Settings. |
-| In the next version | Built for 0.9.11 and in its last tests; not released. |
 | Planned | On the [roadmap](#on-the-roadmap), with no date. |
 | Prohibited | Deliberately never done. |
 
@@ -72,7 +70,7 @@ Which tool suits which job:
 | Capability | Status | Notes |
 |---|---|---|
 | Folders and selected files | Available | The list of files is fixed when a scan starts. Hidden folders can be scanned, off by default. |
-| A searchable library | Available; more in the next version | Filters, sorting, saved views, custom text fields and CSV exports that pause and continue. A selection stays across pages. Next: names from your own collection as you type. Plex ratings, plays and playlists are not columns yet. |
+| A searchable library | Available | Filters, sorting, saved views, custom text fields and CSV exports that pause and continue. A selection stays across pages. Names from your own collection appear as you type. Plex ratings, plays and playlists are not columns yet. |
 | Library and Albums views | Available | Counted views such as Needs attention and No cover, filter chips, covers, album cards and keyboard shortcuts. |
 | Formats | Available | Verified tag and cover writes for MP3 and MP2, M4A and audio-only MP4, FLAC, Ogg Vorbis, Opus, Monkey's Audio, WavPack, Musepack, AIFF, DSF, DSDIFF, WAV, WMA, and Matroska and WebM audio. Raw AAC and SHN are not tagged; SHN converts to FLAC. |
 | Platforms | Available; Linux and macOS with automated checks only | Windows is tested by hand. A Docker image without a window runs on x86-64 Linux. GitHub builds the unsigned Windows installer, with a build record for each file. [Platform support and limits](automation.md#platform-support-and-limits) |
@@ -92,7 +90,7 @@ Which tool suits which job:
 | MusicBrainz round trip | Available | On request, matched tracks are compared with MusicBrainz's current data. Missing albums of an artist can be listed, and an unknown album opens MusicBrainz's form with its fields filled in. |
 | Contributing to AcoustID | Available, off at first | Approved, strong links only, with a preview of exactly what is sent. |
 | Measured confidence | Available | Song, album and date have their own confidence, checked against a threshold you set. A monthly report shows how often confident proposals were right. |
-| Further evidence | Available, off at first | Wikidata, Last.fm tags, a paid AudD recognition of one short excerpt, speech recognition on your own computer, and AI research and cover reading that count as evidence only. Next version: one monthly limit for all paid lookups. |
+| Further evidence | Available, off at first | Wikidata, Last.fm tags, a paid AudD recognition of one short excerpt, speech recognition on your own computer, and AI research and cover reading that count as evidence only. One monthly limit can cover all paid lookups. |
 
 **Review, rules and automation**
 
@@ -100,17 +98,17 @@ Which tool suits which job:
 |---|---|---|
 | Review | Available | Keep, Now and Proposed side by side for each field, down to capitals and look-alike characters. A song can be approved as it is, alone or many at once. |
 | Review in a browser | Available, off at first | On this computer only. Applying from the browser has its own setting and is confirmed in BeatNeat. |
-| Rules and field policies | Available; more in the next version | Each rule for albums, releases and credits is a setting with an example. Each field can be locked, filled only when empty, or changed only on strong evidence. Next: try rules on up to 24 songs before you save, and keep the tags of chosen folders. |
-| Safety choices | In the next version | You decide what happens when another program changed a file, when recovery space runs out, or when one song of a batch fails. Five core protections always stay on. |
+| Rules and field policies | Available | Each rule for albums, releases and credits is a setting with an example. Each field can be locked, filled only when empty, or changed only on strong evidence. You can try rules on up to 24 songs before you save, and keep the tags of chosen folders. |
+| Safety choices | Available | You decide what happens when another program changed a file, when Full Auto runs out of recovery space, or when one song of a planned run fails. Five core protections always stay on. |
 | Tag editor and imports | Available, off at first | Set, clear, replace, split, join and change case for many songs, tags from file names, and CSV import. Each batch has one Undo. |
 | Track lists and album details | Available | For an album no database knows, paste a track list or copy the details from one song to others. |
 | Artist names in your own alphabet | Available, off at first | The artist's main MusicBrainz name in your language, for every song of that artist. Your own spellings come first. |
-| Naming patterns | Available | Keep-current, six Windows-safe naming presets, three more ready-made patterns and your own pattern of fixed parts, such as the year, genre, edition and disc. No functions. |
+| Naming patterns | Available | Keep-current, six Windows-safe naming presets, three more ready-made patterns and your own pattern of fixed parts, such as the year, genre, edition and disc. Functions and conditions are planned. |
 | Rename the whole library | Available, with Undo | One preview for every saved folder, one confirmation, and Undo by album. |
 | Companion files | Available, with Undo | Lyrics, pictures, scans, logs, cue sheets and playlists follow their song or album. Local M3U and M3U8 files are updated. |
 | Unattended processing | Available, off at first; more planned | Full Auto writes only what the evidence proves and leaves the rest for Review; you confirm each run. An inbox checks chosen folders on a schedule and prepares new files for Review, without changing them. Planned: Inbox folders that process new songs by themselves. |
-| History and Undo | Available; more in the next version | One Undo for a whole Apply, an album or a song, also after a restart. Changes in Kodi, JRiver and Plex playlists are listed too. Next: Undo for a sync to Plex. |
-| Tools | Available; more in the next version | One list. Most tools share one page: it checks, shows every change and asks once. Open in Tool takes chosen songs from the Library to a tool. Next: six groups with a search. |
+| History and Undo | Available | One Undo for a whole Apply, an album or a song, also after a restart. Changes in Kodi, JRiver and Plex playlists are listed too. A sync to Plex has an Undo for its tags. |
+| Tools | Available | One list in six groups, with a search. Most tools share one page: it checks, shows every change and asks once. Open in Tool takes chosen songs from the Library to a tool. |
 | Command line, API and MCP | Available | A command line, a local HTTP API and an MCP server share more than 600 operations, with a preview and a confirmation for each write. A connected AI app may only look and prepare changes until you allow more. |
 | Assistant in the app | Available, off at first | Answers questions about the library with the model you choose, and prepares changes that only the window can confirm. |
 | Plugins | Available, off at first | Reviewed plugins run in a sandbox and propose into Review. They never write. See [Plugins](plugins.md). |
@@ -135,13 +133,13 @@ Which tool suits which job:
 | Audio checks | Available | One Integrity check, with a full decode when you want it, finds damage and MP3s that play with glitches. An origin check finds lossless files made from lossy ones, with a spectrogram. A comparison finds files that changed by themselves. |
 | Repairs | Available, with Undo | One Repair files tool for broken frames, wrong durations, stray bytes and wrong headers. Each repair is proven by decoding. |
 | Trimming | Available, with Undo | Long silence, and pieces of the previous or next song. You see and hear each cut. An MP3 is never encoded again. |
-| Conversion | Available, with Undo; more in the next version | FLAC, ALAC, WAV, AIFF, MP3, AAC, Opus and Ogg Vorbis, each result checked by decoding. Recipes keep your choices, and the plan names what is lost. Next: chapters, sort names, BPM, key and mood go along. |
-| Sound workshop | In the next version | Cut silence, fewer channels, rumble, tone, quiet parts, equal loudness, a peak limit and another format, in one run. You can listen first, and undo the run or single songs. |
-| Playlists from rules | Available, with Undo; more in the next version | A Plex playlist, or a file for Navidrome, from genre, decade, tempo, key, mood and other fields. An M3U file becomes a Plex playlist. Next: sorting by several fields. |
-| Playlists page | In the next version | Remove repeats, shuffle and spread, for Plex playlists and M3U files, with a picture of now and after. Save as M3U8, M3U, PLS, XSPF or CSV, or copy to Kodi or Navidrome. Today a tool removes repeats from Plex playlists. |
+| Conversion | Available, with Undo | FLAC, ALAC, WAV, AIFF, MP3, AAC, Opus and Ogg Vorbis, each result checked by decoding. Recipes keep your choices, and the plan names what is lost. Chapters, sort names, BPM, key and mood go along where the new format can hold them. |
+| Sound workshop | Available, with Undo | Cut silence, fewer channels, rumble, tone, quiet parts, equal loudness, a peak limit and another format, in one run. You can listen first, and undo the run or single songs. |
+| Playlists from rules | Available, with Undo | A Plex playlist, or a file for Navidrome, from genre, decade, tempo, key, mood and other fields. Songs are sorted by one field and then by a second. An M3U file becomes a Plex playlist. |
+| Playlists page | Available, with Undo | Remove repeats, shuffle and spread, for Plex playlists and M3U files, with a picture of now and after. Save as M3U8, M3U, PLS, XSPF or CSV, or copy to Kodi or Navidrome. |
 | Duplicates | Available, with Undo | Copies are matched by sound and ranked by measured quality; albums stay whole. Each copy says why it stays or goes. Playlists, ratings and plays move to the kept copy in Plex, JRiver and Kodi. A lossless copy never goes for a lossy one without your choice. |
 | Missing songs and albums | Available | Missing tracks and discs of an edition, and missing albums of an artist. Read-only. |
-| Plex | Available, off at first; more in the next version | Tags and posters by exact path, with a check. Repairs and merges of artists and split albums. Playlist places, ratings and plays follow a moved file. Never writes Plex's database. Next: Undo for a sync. |
+| Plex | Available, off at first | Tags and posters by exact path, with a check. Repairs and merges of artists and split albums. Playlist places, ratings and plays follow a moved file. A sync has an Undo for tags and their locks; covers and merges stay. Never writes Plex's database. |
 | Jellyfin, Emby and Navidrome | Available, off at first; more planned | A refresh after each write. Navidrome reads new tags before a song moves, which helps it keep plays and ratings. For Jellyfin and Emby a preview warns before a change could cost playlist places, plays or favourites. |
 | JRiver Media Center and Kodi | Available, off at first | Ratings, plays and playlists follow a rename, a move and a removed duplicate, with Undo. Kodi's own clean-up has no Undo. Changes are sent on request by default. |
 | Permanent or unconfirmed deletion of duplicates | Prohibited | A removed copy goes to a recovery folder or the Recycle Bin, after you confirm it. |
@@ -160,8 +158,8 @@ tool's own documentation. A **?** means that no official source was found, not t
 | – | Not applicable |
 
 Helium's column covers two programs, Helium 18 and Helium Light. A mark is partial where only one of
-them has the feature. In BeatNeat's column the mark stands for 0.9.10. "Next version" and "planned"
-say what comes later.
+them has the feature. In BeatNeat's column the mark stands for 0.9.11. "Planned" says what comes
+later.
 
 **Identification and metadata sources**
 
@@ -226,7 +224,7 @@ say what comes later.
 | Missing tracks of an album | ✓ | ◐ | ✓ | ? | ? | ✓ | ? |
 | Missing albums of an artist | ✓ | ? | ✓ | ? | ? | ? | ? |
 | Rename from tags by a pattern | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Functions or scripting in naming patterns | ✗ (not planned) | ✓ | ✓ | ✓ | ? | ✓ | ? |
+| Functions or scripting in naming patterns | ✗ (planned) | ✓ | ✓ | ✓ | ? | ✓ | ? |
 | Companion files follow a move | ✓ | ✓ | ✓ | ◐ | ✓ | ? | ✓ |
 | Playlist files follow a move | ✓ | ? | ✓ | ? | ? | ? | ? |
 | Batch tag editing | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -238,9 +236,9 @@ say what comes later.
 | Feature | BeatNeat | Picard | beets | Mp3tag | foobar2000 | SongKong | Helium |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
 | Playlists from rules | ✓ | ? | ✓ | ? | ✓ | ? | ✓ |
-| Playlists put in order: repeats out, shuffle, artists apart | ◐ (more in the next version) | ? | ? | ? | ◐ | ? | ◐ |
-| Playlists saved as files | ◐ (more in the next version) | ✓ | ✓ | ✓ | ✓ | ? | ✓ |
-| New files with changed sound: silence, tone, loudness, peaks | ◐ (more in the next version) | ? | ? | ? | ✓ | ? | ? |
+| Playlists put in order: repeats out, shuffle, artists apart | ✓ | ? | ? | ? | ◐ | ? | ◐ |
+| Playlists saved as files | ✓ | ✓ | ✓ | ✓ | ✓ | ? | ✓ |
+| New files with changed sound: silence, tone, loudness, peaks | ✓ | ? | ? | ? | ✓ | ? | ? |
 
 **Review, safety, media servers and automation**
 
@@ -291,12 +289,12 @@ Notes:
   documentation says that this can fail when the tags change in the same step.
 - **JRiver and Kodi:** partial, because changes are sent on request by default and only checked
   builds get them with each Apply. beets' kodiupdate plugin only asks Kodi to update its library.
-- **Playlists:** BeatNeat's rules fill a playlist in Plex, or a file for Navidrome with up to 500
-  songs. No tool in this table was found to keep artists apart in an existing playlist; foobar2000 and
-  Helium take repeats out and shuffle. Picard saves playlist files with a plugin.
-- **Sound:** BeatNeat trims silence and changes loudness today. foobar2000 can use its sound effects
-  while it converts. Helium has an equalizer, but whether it can change files is not
-  stated.
+- **Playlists:** BeatNeat's rules fill a playlist in Plex, or a file for Navidrome. No other tool in
+  this table was found to keep artists apart in an existing playlist; foobar2000 and Helium take
+  repeats out and shuffle. Picard saves playlist files with a plugin.
+- **Sound:** BeatNeat's Sound workshop cuts silence, changes tone and loudness, and limits peaks in one
+  run. foobar2000 can use its sound effects while it converts. Helium has an equalizer, but whether it
+  can change files is not stated.
 - **Browser:** partial, because Review in a browser answers this computer only. SongKong's web
   interface has the same functions as its window.
 - **Plugins and own sources:** partial, because BeatNeat's plugins must be reviewed and can only
@@ -326,15 +324,15 @@ Notes:
 
 ## Playlists, sound and audiobooks
 
-BeatNeat is adding functions in these three areas. The tables show what works today, what the next
-version brings, and what other tools offer now. "Not stated" means that the pages read don't say it.
+The Playlists page and the Sound workshop came with BeatNeat 0.9.11. Audiobooks and podcasts are
+planned. The tables show what each tool offers now. "Not stated" means that the pages read don't say
+it.
 
 **Playlists**
 
 | Tool | From rules | Repeats | Order | Files |
 |---|---|---|---|---|
-| BeatNeat, available | Plex playlists, or a file for Navidrome | Removed from Plex playlists, with Undo | In a playlist from rules: a random order that stays, by key and energy, or by one field | Reads M3U and M3U8 into Plex; writes `.m3u` for Navidrome |
-| BeatNeat, next version | Sorted by several fields | Removed from playlist files too | Shuffle, and spread by artist, album, genre, decade or mood; single songs can hold their place; Undo | Writes M3U8, M3U, PLS, XSPF and CSV, and copies for Kodi and Navidrome |
+| BeatNeat | Plex playlists, or a file for Navidrome | Removed from Plex playlists and M3U files, with Undo | Shuffle, and spread by artist, album, genre, decade or mood, with Undo; single songs can hold their place. From rules: a random order that stays, by key and energy, or by one field and then a second | Reads M3U and M3U8 into Plex; writes M3U8, M3U, PLS, XSPF and CSV, and copies for Kodi and Navidrome |
 | Helium 18 | Smart playlists, with a limit | Removed | Shuffle, by tempo, or a mix by key | M3U, M3U8, PLS and iTunes; Spotify with Premium |
 | foobar2000 | Autoplaylists | Removed | Sorted or random | M3U, M3U8, PLS and its own format |
 | MediaMonkey | AutoPlaylists, with limits | Removed when the path is the same | By several fields, or random in an AutoPlaylist | M3U, M3U8, XSPF, ASX and PLS |
@@ -350,8 +348,7 @@ with the community plugin beets-plexsync.
 
 | Tool | Silence and tone | Loudness and peaks | Many files | Good to know |
 |---|---|---|---|---|
-| BeatNeat, available | Trims silence at the start and end, without encoding an MP3 again | ReplayGain tags, a lossless gain, or new encoding | A whole library, with a backup and Undo | Converts to eight formats; no tone control |
-| BeatNeat, next version | Also rumble, tone and fewer channels | Also quiet parts lifted, and a peak limit that is checked between the samples too | The same, and recipes for new songs | 30 seconds to compare before saving. No effects from other makers |
+| BeatNeat | Cuts silence at the start and end; as the only step, it doesn't encode an MP3 again. Also rumble, tone and fewer channels | ReplayGain tags, a lossless gain, or new encoding; quiet parts lifted, and a peak limit that is checked between the samples too | A whole library, with Undo. A recipe can also run on new songs, off at first | 30 seconds to compare before saving. Converts to eight formats. No effects from other makers |
 | dBpoweramp | Trims silence; equalizer, high-pass and low-pass | Volume Normalize, compression, ReplayGain; a limiter is not described | Batch conversion | More effects: fades, speed, resampling, and VST or DirectX effects. A 21-day trial; paid after that |
 | foobar2000 | Skips silence; equalizer | ReplayGain, Advanced Limiter | Its converter uses the same effects | Free, with more effects as components |
 | Audacity | Truncate Silence, equalizers, high-pass | Loudness Normalization, Limiter, Compressor | Macros; its manual advises 500 files at most at a time | Free and open source. Edits inside a recording, which BeatNeat doesn't |
@@ -411,8 +408,8 @@ Each lead names the closest competitor, so the claim can be checked. There are 1
 - **Write safety and Undo.** Before each write BeatNeat checks the file again and verifies a backup.
   It never overwrites another file, checks the result, and can undo it after a restart. One Undo
   covers a whole Apply, with its tags, names and covers. SongKong's lasting Undo is the closest;
-  Codetta also keeps its Undo across restarts, for its last 1,000 changes. A sync to Plex gets its
-  Undo in the next version.
+  Codetta also keeps its Undo across restarts, for its last 1,000 changes. A sync to Plex has an
+  Undo for its tags.
 - **Never deletes.** A removed file goes to a recovery folder or, if you choose, to the Recycle Bin.
   BeatNeat never empties either by itself. Codetta keeps deleted files for 30 days and then erases
   them. Lidarr and Roon can delete for good.
@@ -450,7 +447,7 @@ Each lead names the closest competitor, so the claim can be checked. There are 1
 
 ## Where BeatNeat matches
 
-BeatNeat does what the leading tools do here, with its own preview. There are 30 areas, all
+BeatNeat does what the leading tools do here, with its own preview. There are 32 areas, all
 available today.
 
 | Area | In BeatNeat | Comparable tools |
@@ -480,6 +477,8 @@ available today.
 | Listening statistics | Plex, JRiver and Kodi plays by genre and year | Helium (Premium), Codetta |
 | Album at a time | Album mode in Review with one Undo | Picard, beets, Codetta |
 | Rule-based playlists | Plex playlists from rules, also by tempo, key and mood; a random order that stays | MediaMonkey, MusicBee, foobar2000, Helium, JRiver, beets, Navidrome, Codetta |
+| Playlists in order and as files | Repeats out, shuffle and spread, for Plex playlists and M3U files; saved as M3U8, M3U, PLS, XSPF or CSV | Helium, foobar2000, MediaMonkey, JRiver, Codetta (by hand) |
+| Changed sound | Silence, rumble, tone, quiet parts, loudness and a peak limit in one run | dBpoweramp, foobar2000, Audacity |
 | Artist pictures | Licensed photos for the folder, Plex, Kodi or Navidrome | SongKong, Emby, Jellyfin, Lidarr, Yate, MediaMonkey |
 | Platforms | Windows by hand; Linux, macOS and Docker with automated checks | Picard, beets, Kid3, SongKong |
 | Track lists and album details | Paste a track list, or copy an album's details to other songs | Mp3tag, Codetta |
@@ -488,13 +487,11 @@ available today.
 
 ## Where BeatNeat trails
 
-There are 18 gaps. Two close in the next version, ten are [planned](#on-the-roadmap), two are partly
-closed and four are not planned.
+There are 16 gaps. Eleven are [planned](#on-the-roadmap), two are partly closed and three are not
+planned.
 
 | Gap | Who does it | Status |
 |---|---|---|
-| An existing playlist put in order and saved as a file | Helium, foobar2000, MediaMonkey, JRiver, Codetta (by hand) | In the next version: the Playlists page. Today repeats can be removed from Plex playlists |
-| Tone, rumble, quiet parts and a peak limit | dBpoweramp, foobar2000, Audacity | In the next version: the Sound workshop. Today BeatNeat trims silence and changes loudness |
 | New music cleaned up, checked for copies, put in a playlist and moved to its place by itself | Parts of it: Codetta, SongKong, beets with beets-flask, bliss and MediaMonkey, as described [below](#new-music-by-itself) | Planned for 0.9.13: Inbox folders with a setting for every step. Today the inbox prepares new files on a schedule and changes none |
 | Audiobooks and podcasts | Audiobookshelf, MediaMonkey, beets with beets-audible | Planned: a shelf in the Library first, a chapter editor later |
 | Playlists and plays that follow moves in Jellyfin and Emby | Not found in any tool; Navidrome recognises moved files itself | Planned, for Jellyfin first. Today a preview warns before such a loss, and Full Auto leaves those songs for Review |
@@ -506,8 +503,8 @@ closed and four are not planned.
 | Other languages | Mp3tag (34 on Windows), SongKong (20), Lexicon (14), Picard, Helium, Meta, Codetta (Spanish and Arabic) | Planned: German, French and Spanish first, each after native speakers have checked it |
 | Signed installers and app stores | Picard, Mp3tag | Planned. Today the Windows installer is unsigned, with checksums and build records. See the draft [code signing policy](code-signing-policy.md) |
 | Kodi updated after every change, without asking | beets (kodiupdate) | Partly closed: possible with each Apply on the checked Kodi 22 release candidate. On request stays the default |
-| Rule-based playlists outside Plex | Navidrome, MediaMonkey, MusicBee, Codetta | Partly closed: a saved recipe writes an `.m3u` file for Navidrome. In the next version you can save any playlist as a file, or copy it to Kodi |
-| Functions and conditions in naming patterns | Picard, beets, Mp3tag, SongKong, Codetta (more than 80) | Not planned. BeatNeat's patterns use fixed parts, with the year, genre, edition and more |
+| Rule-based playlists outside Plex | Navidrome, MediaMonkey, MusicBee, Codetta | Partly closed: a saved recipe writes an `.m3u` file for Navidrome, and any playlist can be saved as a file or copied to Kodi. Copies that renew themselves are planned for 0.9.12 |
+| Functions and conditions in naming patterns | Picard, beets, Mp3tag, SongKong, Codetta (more than 80) | Planned, with live examples and a test of the whole library before you save. Today's patterns use fixed parts, with the year, genre, edition and more |
 | Store catalogs (Tidal, Bandcamp) | SongKong and Jaikoz (Bandcamp), beets (Tidal), OneTagger, Lexicon, Mp3tag web sources | Not planned: their terms rule them out |
 | Editing raw tag frames | Kid3, puddletag, Mp3tag | Not planned. Frames that BeatNeat doesn't manage stay as they are |
 | Mobile apps | foobar2000, MediaMonkey, Kid3 | Not planned |
@@ -543,15 +540,17 @@ This section follows the [roadmap in project status](project-status.md#the-roadm
 
 **In this order**
 
-1. **0.9.11, in its last tests:** the Playlists page, the Sound workshop, safety choices, a Tools page
-   in six groups, names as you type, and Undo for a sync to Plex.
-2. **0.9.12:** copies of a playlist for JRiver, copies that renew themselves at night, chapter marks
+1. **0.9.12:** copies of a playlist for JRiver, copies that renew themselves at night, chapter marks
    that move with the music when silence is cut, and clearer reasons when an Undo can't go on.
-3. **0.9.13:** Inbox folders, any songs added to a playlist, albums in one file split by their cue
+2. **0.9.13:** Inbox folders, any songs added to a playlist, albums in one file split by their cue
    sheet, a music folder that has moved, and why a player shows one album twice. BeatNeat will check
    Inbox folders at an interval you set, and process each new song as far as it safely can. Copies,
-   playlist, loudness, naming and moving are settings. The rest waits in Review. Off at first.
-4. **Audiobooks and podcasts:** a shelf in the Library first, then a chapter editor.
+   playlist, loudness, naming and moving are settings. The rest waits in Review. Off at first. Also
+   a simpler Tools page, and many improvements to the main pages.
+3. **Audiobooks and podcasts:** a shelf in the Library first, then a chapter editor.
+4. **Playing, naming and scripts:** a selection or a playlist played in the player you choose, functions
+   and conditions in naming patterns, and scripts with a builder and an editor. A script is tried out
+   without writing, and it runs only after you approve exactly that version.
 5. **Jellyfin, then Emby:** playlists and plays that follow moves. In Navidrome, the plays of a removed
    duplicate go to the copy that stays.
 6. **Discogs, ratings and plays:** an album from a Discogs link, star ratings between Plex and your
@@ -579,7 +578,7 @@ These features conflict with a safety rule or a deliberate limit. Project status
 |---|---|---|
 | Automatic deletion of duplicates, or links in place of copies | dupeGuru, Duplicate Cleaner, Czkawka | A removal stays confirmed and recoverable. Links would break Plex's playlists and plays. |
 | Sending whole songs for recognition | none of the main tools | Only a short excerpt may be sent, if you allow it. |
-| Scripts in naming patterns and actions | Picard, Mp3tag, beets, Codetta | A pattern of fixed parts can be checked completely before a write. |
+| Python code in naming patterns and scripts | beets (inline plugin), Picard (plugins) | The planned scripts use a small language of their own, which can be checked completely before a write. |
 | Tags that change again by themselves | Lidarr, bliss | A written file is not changed again without you. The comparison with MusicBrainz runs on request. |
 | Writing Plex's database | none | BeatNeat uses only the services that Plex, JRiver and Kodi offer. |
 | Spotify's data | beets, OneTagger, Lexicon | Spotify closed the needed parts to new programs. |
@@ -593,7 +592,7 @@ Read from each tool's own site, release list or changelog. **Checked** is the da
 
 | Tool | Version (date) | Checked | Note |
 |---|---|---|---|
-| BeatNeat | 0.9.10 (2026-12-31) | – | 0.9.11 is in its last tests |
+| BeatNeat | 0.9.11 (2027-01-01) | – | Playlists page and Sound workshop |
 | MusicBrainz Picard | 3.0.6 (2026-12-01) | 31 December | 31 plugins in the registry |
 | beets | 2.15.0 (2026-12-06) | 31 December | Free, open source |
 | Mp3tag | Windows 3.37.2 (2026-12-21); Mac 1.15.3 (2026-12-21) | 31 December | The Mac version is paid |

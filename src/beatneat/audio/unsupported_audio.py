@@ -63,7 +63,8 @@ UNSUPPORTED_AUDIO: Final[Mapping[str, UnsupportedAudioFormat]] = dict(
     )
 )
 # Never both: a registry format is read, not listed.
-assert not set(UNSUPPORTED_AUDIO) & set(SUPPORTED_MEDIA_SUFFIXES)  # nosec B101
+if not set(UNSUPPORTED_AUDIO).isdisjoint(SUPPORTED_MEDIA_SUFFIXES):
+    raise RuntimeError("An audio format cannot be both supported and unsupported.")
 
 CONTENT_LABELS: Final[Mapping[str, str]] = {
     "empty": "no bytes (lost audio)",

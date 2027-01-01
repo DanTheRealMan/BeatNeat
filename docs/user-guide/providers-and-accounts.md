@@ -226,10 +226,12 @@ Every credential is stored in Windows Credential Manager; settings keep only a r
    and Brave Image Search under **Settings > Covers and art > Cover sources**.
 
 MusicBrainz, Wikidata, Apple, Deezer and the Cover Art Archive need no account.
+Picture downloads pause when a service asks BeatNeat to wait or repeatedly refuses access.
+Pictures already in memory remain available.
 
 If Deezer refuses 20 requests in a row with refusals on at least 3 of the last 7 days (UTC),
-BeatNeat tries it once a day and searches go on without
-it. You can also turn off **Ask Deezer** in **Settings > Identification and research > Request rates
+BeatNeat tries it once a day and searches go on without it. A lost connection counts only
+if another service answered in the last minute. BeatNeat sends no extra requests to check. You can also turn off **Ask Deezer** in **Settings > Identification and research > Request rates
 and outages**.
 
 ## Where your keys are kept

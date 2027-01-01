@@ -393,7 +393,7 @@ _ENTRY_POINTS: dict[str, Callable[[MainWindow], object]] = {
     ),
     "Library: level audio, Measure": lambda window: (
         window.tools_wiring.open_audio_leveling(Workspace.LIBRARY),
-        window.tools_workspace._audio_leveling_page.notice.switch_button.click(),  # type: ignore[union-attr]
+        window.tools_workspace._sound_leveling_page.notice.switch_button.click(),  # type: ignore[union-attr]
     ),
     "Library: tempo and key, Measure": lambda window: (
         window.tools_wiring.open_tempo_key(Workspace.LIBRARY),

@@ -63,6 +63,7 @@
   - [Déplacer ou sauvegarder l’historique des écoutes](user-guide/genre-explorer.md#moving-or-backing-up-the-plays)
   - [Tableaux et exportation](user-guide/genre-explorer.md#tables-and-export)
 - [Plex](user-guide/plex.md)
+  - [La page Listes de lecture](user-guide/plex.md#the-playlists-page)
   - [Morceaux répétés dans les listes de lecture Plex](user-guide/plex.md#repeated-tracks-in-plex-playlists)
   - [Listes de lecture Plex fondées sur des règles](user-guide/plex.md#rule-based-plex-playlists)
   - [Fichiers associés à la musique Plex](user-guide/plex.md#plex-music-sidecars)

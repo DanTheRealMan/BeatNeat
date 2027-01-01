@@ -690,11 +690,13 @@ def counts_for(facets: ReviewFacets, query: ReviewQuery, dynamic: ReviewDynamic)
     return counts
 
 
-def totals_for(facets: ReviewFacets, dynamic: ReviewDynamic) -> dict[str, int]:
-    """Each rail entry's count over the whole queue (whether the rail shows the entry)."""
+def totals_for(facets: ReviewFacets, dynamic: ReviewDynamic, state: str = "all") -> dict[str, int]:
+    """Each rail entry's count over the whole list of ``state``, without the other filters and
+    the search (whether the rail shows the entry)."""
 
+    rows = state_bits(facets, state, dynamic)
     return {
-        facet.key: facet_bits(facets, facet.key, dynamic).bit_count()
+        facet.key: (facet_bits(facets, facet.key, dynamic) & rows).bit_count()
         for group in GROUPS
         for facet in group.facets
     }

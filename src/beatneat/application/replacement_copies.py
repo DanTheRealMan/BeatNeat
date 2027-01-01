@@ -37,9 +37,11 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application.audio_origins import AudioOrigins, ScannedFile
+from beatneat.application.sound_marks import counted_file
 from beatneat.application.video_tracks import LEAVE_OUT, VideoTrackIndex
 from beatneat.db.audio_quality_repository import AudioQualityStore, profile_key
 from beatneat.db.compressed_text import inventory_fingerprint_sql
+from beatneat.db.inventory_scope import library_sql
 from beatneat.domain.artist_names import artist_spelling_key
 from beatneat.domain.chromaprint import (
     MATCH_BIT_ERROR_RATE,
@@ -71,6 +73,7 @@ def _record(session: Session, path: Path) -> Any:
 def _nearby(session: Session, record_id: int, duration: float | None) -> list[Any]:
     if duration is None or duration <= 0:
         return []
+    scope, params = library_sql(session)
     return list(
         session.execute(
             text(
@@ -79,9 +82,11 @@ def _nearby(session: Session, record_id: int, duration: float | None) -> list[An
                 "audio_integrity_state, size_bytes, modified_time_ns, audio_integrity_findings "
                 "FROM inventory_records "
                 "WHERE id != :id AND status NOT IN ('unavailable', 'error') "
-                "AND duration_seconds BETWEEN :low AND :high"
+                "AND duration_seconds BETWEEN :low AND :high "
+                f"AND {scope}"
             ),
             {
+                **params,
                 "id": record_id,
                 "low": duration - LENGTH_WINDOW_SECONDS,
                 "high": duration + LENGTH_WINDOW_SECONDS,
@@ -100,10 +105,11 @@ class _Candidate:
     integrity_findings: str | None
 
 
-def _rank(candidate: dict[str, Any]) -> tuple[int, int, int, int, float, str]:
+def _rank(candidate: dict[str, Any]) -> tuple[int, int, int, int, int, float, str]:
     return (
         0 if candidate["proof"] == "fingerprint_twin" else 1,
         1 if candidate.get("integrity") == "fail" else 0,
+        1 if candidate.get("sound_changed") else 0,
         0 if candidate.get("lossless") else 1,
         0 if candidate.get("bitrate_mode") == "vbr" else 1,
         -float(candidate.get("bitrate_kbps") or 0.0),
@@ -206,14 +212,20 @@ def replacement_candidates(
                     candidate["bitrate_kbps"] = profile.header.bitrate_kbps
                     candidate["bitrate_mode"] = profile.header.bitrate_mode
                     candidate["quality_profile"] = profile.status
-                if candidate["lossless"]:
-                    # 0.9.9: a file made from a lossy one is offered as what it holds.
-                    made = origins.of(scanned)
-                    if made is not None and made.certain:
-                        candidate["lossless"] = False
-                        candidate["bitrate_kbps"] = made.origin.bitrate_kbps
+                # 0.9.9: a file made from a lossy one is offered as what it holds.
+                note = None if profile is None else profile.header.sound_note
+                made = counted_file(origins, scanned, note, lossless=candidate["lossless"])
+                if made.origin is not None:
+                    own = candidate["bitrate_kbps"] if made.origin.lossy_file else None
+                    kbps = made.origin.bitrate_kbps
+                    if own is None or (kbps is not None and kbps < own):
+                        candidate["bitrate_kbps"] = kbps
                         candidate["bitrate_mode"] = made.origin.bitrate_mode
-                        candidate["made_from"] = made.origin.document()
+                    candidate["lossless"] = False
+                    candidate["made_from"] = made.origin.document()
+                if made.sound is not None and made.sound.changed:
+                    # 0.9.11: offered after every copy with its own sound, and said so.
+                    candidate["sound_changed"] = made.sound.phrase
             ranked = sorted(found, key=_rank)[:MAX_CANDIDATES]
             entry["candidates"] = ranked
             if recovery_folders:

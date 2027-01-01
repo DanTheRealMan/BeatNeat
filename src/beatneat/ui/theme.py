@@ -2263,6 +2263,8 @@ def stylesheet_for_theme(
     style exactly the same selectors.
     """
 
+    from beatneat.ui.sound_styles import sound_stylesheet
+
     sizes = type_sizes(font_size)
     shown = resolve_theme(theme, windows_dark=windows_dark)
     tokens = {
@@ -2301,6 +2303,8 @@ def stylesheet_for_theme(
         + activity_tools_stylesheet(tokens)
         # 0.9.9: the redesigned tool pages (ui/tool_page_styles.py).
         + tool_page_stylesheet(tokens)
+        # 0.9.11: the Sound workshop's goals and steps (ui/sound_styles.py).
+        + sound_stylesheet(tokens)
         + settings_stylesheet(tokens)
     )
 

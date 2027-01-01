@@ -1946,7 +1946,9 @@ class KodiFollowUp:
         waits: list[str] = []
         for line in lines:
             number = int(line["n"])
-            if state.get(number) in FINISHED_STEPS:
+            previous = state.get(number, "")
+            if previous in FINISHED_STEPS:
+                counts[previous.removeprefix("ENTRY_").lower()] += 1
                 done += 1
                 continue
             if is_cancelled is not None and is_cancelled():
@@ -2613,7 +2615,7 @@ class KodiFollowUp:
     def _unlocked_undo(self, follow_up_id: str) -> dict[str, Any]:
         entry = self.journal.entry(follow_up_id)
         if entry is None or entry.started.get("server") != SERVER:
-            raise FollowUpRefused("That Kodi follow-up is not in the journal.")
+            raise FollowUpRefused("BeatNeat could not find this Kodi change in Activity.")
         if entry.state not in UNDOABLE_HEADS:
             raise FollowUpRefused("Only a sent Kodi follow-up can be undone.")
         if entry.started.get("kind") in OWN_KINDS:

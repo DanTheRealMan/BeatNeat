@@ -4,20 +4,22 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [AI providers](ai.md) · Next: [Plugins](plugins.md)
 
-Full Auto, batches and runs, and access for the API, MCP and command line. This page explains the 60 settings of **Settings > Automation**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+Full Auto, batches and runs, and access for the API, MCP and command line. This page explains the 63 settings of **Settings > Automation**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 60 Automation settings at a glance</summary>
+<summary>The 63 Automation settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
 | `full_auto_processing_enabled` | [Automation → Full Auto → Full Auto Process](#setting-full-auto-processing-enabled) | Off | On · Off | Master switch for automatic approval, artwork embedding and file changes. | yes |
 | `confirm_full_auto_processing` | [Automation → Full Auto → Full Auto confirmation](#setting-confirm-full-auto-processing) | On | On · Off | Ask about the songs left when you continue a paused Full Auto run. | yes |
-| `full_auto_moderate_evidence` | [Automation → Full Auto → Moderate evidence](#setting-full-auto-moderate-evidence) | Write confident fields | `apply_confident_fields` · `hold_track` | Choose whether Full Auto writes proven fields or holds the whole track for Review. | yes |
+| `full_auto_reviewed_metadata` | [Automation → Full Auto → Previously reviewed tags](#setting-full-auto-reviewed-metadata) | Protect | `protect` · `suggest` · `automatic` | Choose what Full Auto does when new research differs from tags you approved and wrote. | yes |
+| `full_auto_moderate_evidence` | [Automation → Full Auto → Moderate evidence](#setting-full-auto-moderate-evidence) | Write confident fields | `apply_confident_fields` · `hold_track` · `skip` | Write verified fields, wait for Review or skip a partially verified song. | yes |
 | `kept_release_follow_up` | [Automation → Full Auto → Kept album after an identity-only write](#setting-kept-release-follow-up) | Send its proposal back to Review | `review` · `audit_only` | Send a better proposed album back to Review after Full Auto keeps the current album. | yes |
 | `full_auto_album_move_undo` | [Automation → Full Auto → Full Auto album move Undo](#setting-full-auto-album-move-undo) | Off | On · Off | Offer one verified Undo for the completed tracks and companions of a confirmed album move. | yes |
 | `full_auto_media_server_history` | [Automation → Full Auto → When a change would lose history in Jellyfin or Emby](#setting-full-auto-media-server-history) | Ask me in Review | `review` · `change_anyway` | Keep affected songs in Review unless you accept the risk to their server history. | machine-local |
 | `full_auto_cue_sheets` | [Automation → Full Auto → When moving a song could break a cue sheet](#setting-full-auto-cue-sheets) | Hold for Review | `review` · `change_anyway` | Keep the current path if a cue sheet names this song or cannot be checked. | machine-local |
+| `tools_write_pilot_first` | [Automation → Batches and runs → Preview the first 50](#setting-tools-write-pilot-first) | On | On · Off | Preview the first 50 eligible tracks in BPM and key batches over 1,000 tracks. | yes |
 | `browser_review_mode` | [Automation → Automation access → Review in a browser](#setting-browser-review-mode) | Off | `off` · `view_only` · `decisions` | Let a browser on this computer read Review, or also make Review decisions. | machine-local |
 | `full_auto_batch_size` | [Automation → Full Auto → Advanced → Full Auto batch](#setting-full-auto-batch-size) | 128 tracks | 1-256 tracks · 128 tracks (default) | Choose the number of tracks in a Full Auto batch while keeping albums together. | yes |
 | `full_auto_plex_tail` | [Automation → Full Auto → Advanced → Full Auto Plex tail](#setting-full-auto-plex-tail) | Write the next batch meanwhile | `overlap_next_batch` · `blocking` | Let Full Auto write the next independent batch while Plex checks the prior batch. | yes |
@@ -36,7 +38,8 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 | `batch_refusal_memory_days` | [Automation → Batches and runs → Advanced → Refusal memory](#setting-batch-refusal-memory-days) | 30 days | 1-365 days · 30 days (default) | How long a planned run's refusal is remembered after it was last seen. | yes |
 | `duplicates_transient_refusals` | [Automation → Batches and runs → Advanced → Duplicates batches: outage refusals](#setting-duplicates-transient-refusals) | Expire them when read | `expire_on_read` · `keep` | Choose when to retry duplicate removals held up by unreadable Plex data. | yes |
 | `duplicates_report_stale_percent` | [Automation → Batches and runs → Advanced → Duplicates batches: stale report](#setting-duplicates-report-stale-percent) | 50 | 0 · 50 (default) · 1-100 | Warn when too many paths in a removal preview are no longer in the Library. | yes |
-| `batch_failure_policy` | [Automation → Batches and runs → Advanced → Failed batch](#setting-batch-failure-policy) | Pause the run | `stop` · `continue` | Choose whether a failed batch stops a planned run or lets the next batch start. | yes |
+| `batch_failure_policy` | [Automation → Batches and runs → Advanced → Failed batch](#setting-batch-failure-policy) | Pause the run | `stop` · `continue` · `stop_file` · `skip` · `pause` | Each failed file counts once across batches until you choose Continue. | yes |
+| `batch_failure_limit` | [Automation → Batches and runs → Advanced → Failed files before a pause](#setting-batch-failure-limit) | 3 | 1 · 2-10,000 | Each failed file counts once across batches until you choose Continue. | yes |
 | `operation_run_retention_days` | [Automation → Batches and runs → Advanced → Run retention](#setting-operation-run-retention-days) | 30 days | 1-3,650 days · 30 days (default) | Choose how long to keep the results and receipts of completed runs. | yes |
 | `operation_runs_resume_after_restart` | [Automation → Batches and runs → Advanced → Runs a drain paused](#setting-operation-runs-resume-after-restart) | Continue them when the server is back | `automatic` · `manual` | Continue eligible paused runs automatically after the server restarts. | yes |
 | `source_outage_wait_seconds` | [Automation → Batches and runs → Advanced → Unreachable storage wait](#setting-source-outage-wait-seconds) | 120 s | 0-1,800 seconds · 120 seconds (default) | Choose how long to wait for storage to return before pausing a run. | yes |
@@ -126,6 +129,32 @@ The settings update saves it. Review, Approve and Apply, research (Identify, Dee
 
 </details>
 
+<a id="setting-full-auto-reviewed-metadata"></a>
+<details>
+<summary><b>Previously reviewed tags</b> · <code>full_auto_reviewed_metadata</code> · default: Protect</summary>
+
+**What it decides.** You can keep the saved tags, compare suggestions in Review or let Full Auto update unlocked tags.
+
+**Choices and their effect**
+
+- **Protect** (`protect`): By default, Full Auto keeps the tags you approved.
+- **Suggest only** (`suggest`): See the suggested changes in Review. Your approved tags stay as they are.
+- **Allow automatic updates** (`automatic`): Full Auto can update unlocked tags only after the usual checks.
+
+**Default.** By default, Full Auto keeps the tags you approved.
+
+**Example.** For example, choose Suggest only to compare a new release year with the year you approved.
+
+**Works with other settings.** If you kept a field or chose a value yourself, the whole song waits for Review.
+
+**When to change it.** Choose Suggest only if you want to see new information before deciding.
+
+**What never changes.** Full Auto can update unlocked tags only after the usual checks.
+
+*Settings → Automation → Full Auto → Previously reviewed tags · exported and imported with settings profiles.*
+
+</details>
+
 <a id="setting-full-auto-moderate-evidence"></a>
 <details>
 <summary><b>Moderate evidence</b> · <code>full_auto_moderate_evidence</code> · default: Write confident fields</summary>
@@ -135,7 +164,8 @@ The settings update saves it. Review, Approve and Apply, research (Identify, Dee
 **Choices and their effect**
 
 - **Write confident fields; keep uncertain ones · Recommended** (`apply_confident_fields`): Full Auto writes what the evidence proves and keeps the rest at the file's current values: a proven album with a disputed date is written without the date (an album change writes the year a catalog corroborates, or is held); the catalog route writes album and date; the identity-only route writes title, artist (when the credit is safe) and composer and keeps album, album artist, date, genre, producer, publisher and cover.
-- **Hold the whole track for Review** (`hold_track`): Every moderate route becomes a hold: nothing of the track is written and it waits in Review for a reviewer. A file whose album is already a compilation, collection or soundtrack and whose proposal is unproven is declined as `compilation_release_unproven`.
+- **Hold the whole track for Review** (`hold_track`): Leave uncertain releases for Review. Full Auto can still correct a verified title or artist on the current album.
+- **Skip the song and say why** (`skip`): When only some fields are certain, leave the song and its cover alone and list the reason in the results.
 
 **Default.** Write confident fields: a wrong title or artist is corrected without waiting for an album question to be settled, and nothing uncertain is overwritten because the uncertain fields keep the file's own values.
 
@@ -145,7 +175,7 @@ The settings update saves it. Review, Approve and Apply, research (Identify, Dee
 
 **When to change it.** Choose Hold when every album or date change should pass a person, for example in a curated library; keep the default to let Full Auto fix titles and artists while the release question waits in Review.
 
-**What never changes.** Neither value lets Full Auto write a field the evidence does not prove: uncertain release fields are kept, never cleared, and every write still needs the preview, a verified backup and the write transaction with Undo. An explicit manual approval is written as approved either way.
+**What never changes.** Full Auto keeps uncertain fields and respects your approvals in Review.
 
 *Settings → Automation → Full Auto → Moderate evidence · exported and imported with settings profiles.*
 
@@ -248,6 +278,31 @@ The settings update saves it. Review, Approve and Apply, research (Identify, Dee
 **What never changes.** Full Auto never changes a cue sheet. It checks FILE lines by file name, ignoring case and folders. It treats a broken sheet or one over 1 MiB as uncertain.
 
 *Settings → Automation → Full Auto → When moving a song could break a cue sheet · machine-local: settings profiles do not export it.*
+
+</details>
+
+<a id="setting-tools-write-pilot-first"></a>
+<details>
+<summary><b>Preview the first 50</b> · <code>tools_write_pilot_first</code> · default: On</summary>
+
+**What it decides.** Compare the first 50 with the rest. The automation pilot writes and checks files.
+
+**Choices and their effect**
+
+- **On**: Start with 50 tracks in the example and in BPM and key.
+- **Off**: Start with the whole selection.
+
+**Default.** On for BPM and key and the example above 1,000 tracks.
+
+**Example.** With 1,400 tracks, preview 50 first and review the other 1,350 separately.
+
+**Works with other settings.** In Conversion, Audio leveling and Mood, you can choose the first 50 before Apply. This starts off. Fingerprints and Full decode always keep the full scope. The sample only shows how the work splits.
+
+**When to change it.** Turn this off to review all the ticked tracks together.
+
+**What never changes.** Each group of changes needs its own preview and confirmation.
+
+*Settings → Automation → Batches and runs → Preview the first 50 · exported and imported with settings profiles.*
 
 </details>
 
@@ -708,24 +763,52 @@ The settings update saves it. Review, Approve and Apply, research (Identify, Dee
 <details>
 <summary><b>Failed batch</b> · <code>batch_failure_policy</code> · default: Pause the run</summary>
 
-**What it decides.** What a planned run does after a batch fails with an error (a share that went away, a provider outage), as opposed to a refusal or a batch skipped because it changed since the preview.
+**What it decides.** What happens after an error in planned Full Auto, duplicate removal, restore, Plex re-sync or Various Artists repair.
 
 **Choices and their effect**
 
-- **Pause the run** (`stop`): The run pauses and lists the remaining batches (`not_run`); running the plan again skips the batches that ran (they changed since the preview) and runs the rest (a bulk restore is previewed again).
-- **Record it and run the next batch** (`continue`): The failure is recorded on its batch and the next batch runs.
+- **Pause the run** (`stop`): Finish the current batch and stop if the batch failed.
+- **Continue with the next batch** (`continue`): Record a failed batch and try the next one.
+- **Stop at the first failed file** (`stop_file`): Leave the rest of the files untouched.
+- **Skip isolated failures** (`skip`): Record the failure and try the next file.
+- **Pause at the failure limit** (`pause`): Each failed file counts once across batches until you choose Continue.
 
-**Default.** Pause the run: a failure often has a systemic cause (a share that went away, a provider outage), and pausing keeps it from repeating batch after batch.
+**Default.** Pause the run after a failed batch, as before.
 
-**Example.** A storage share disappears during batch two. Pause the run leaves batch three to continue after the share returns.
+**Example.** If the first file fails, stopping at once leaves the second file for another run.
 
-**Works with other settings.** Read by the planned Full Auto run, the planned duplicates removal, the bulk restore and the Plex check's re-sync. A lost writer lease always stops.
+**Works with other settings.** The failure limit applies only to the last choice.
 
-**When to change it.** Choose continue for unattended runs over independent folders.
+**When to change it.** Choose a file limit to catch repeated errors across folders.
 
-**What never changes.** Every batch keeps its own preview and confirmation: a batch whose files, groups or settings changed since the plan's preview is skipped (`batch_changed`), never written as planned, and the source checks, backups, journals, recovery and Undo of each write are unchanged.
+**What never changes.** Writes always stop if BeatNeat loses permission to write, cannot verify a backup or runs out of space.
 
 *Settings → Automation → Batches and runs → Advanced → Failed batch · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-batch-failure-limit"></a>
+<details>
+<summary><b>Failed files before a pause</b> · <code>batch_failure_limit</code> · default: 3</summary>
+
+**What it decides.** How many errors a run can meet before waiting for you to check the files.
+
+**Choices and their effect**
+
+- **1**: Pause at the first failed file if work remains.
+- **2-10,000**: Pause when the number of failures reaches this limit.
+
+**Default.** 3 failed files, so a single bad file does not pause the run.
+
+**Example.** Two failures in one batch and one in the next reach a limit of three.
+
+**Works with other settings.** Only used with Pause at the failure limit. Skipped files do not count.
+
+**When to change it.** Choose one to check each failure before continuing.
+
+**What never changes.** Writes always stop if BeatNeat loses permission to write, cannot verify a backup or runs out of space.
+
+*Settings → Automation → Batches and runs → Advanced → Failed files before a pause · exported and imported with settings profiles.*
 
 </details>
 

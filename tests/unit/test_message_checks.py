@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import ast
 import re
+from collections import Counter
 from gettext import GNUTranslations
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +19,26 @@ def test_english_and_all_draft_catalogs_are_current() -> None:
     assert first == checker.extract()
     assert checker.template(first) == checker.template(dict(reversed(first.items())))
     checker.check_catalogs(first)
+
+
+def test_no_text_takes_the_place_of_another() -> None:
+    """The catalog sees only the last of two texts with one name: the first would show its words."""
+
+    names: Counter[str] = Counter()
+    keys: Counter[str] = Counter()
+    for path in Path("src/beatneat/ui").glob("*messages*.py"):
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            match node:
+                case ast.Assign(
+                    targets=[ast.Name(id=name)],
+                    value=ast.Call(
+                        func=ast.Name(id="Message"), args=[ast.Constant(value=str(key)), *_]
+                    ),
+                ):
+                    names[name] += 1
+                    keys[key] += 1
+    assert len(keys) > 10_000
+    assert [name for name, count in (names + keys).items() if count > 1] == []
 
 
 def test_volunteer_reading_lists_are_current() -> None:

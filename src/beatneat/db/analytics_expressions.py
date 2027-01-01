@@ -538,8 +538,11 @@ KEY_EXPRESSIONS: Final[dict[str, Callable[[Columns], ColumnElement[Any]]]] = {
     "integrity": lambda c: func.coalesce(nonempty(effective_state_expression(c)), UNKNOWN),
     "confidence": lambda c: func.coalesce(nonempty(c.recording_confidence_band), "none"),
     "cover": cover_key,
-    # Any cover, embedded or chosen (Home's "With a cover"): ``yes`` or ``no``.
-    "has_cover": lambda c: case((cover_key(c) == "none", "no"), else_="yes"),
+    # Any cover, embedded or chosen (Home's "With a cover"): ``yes`` or ``no``; ``unknown`` when
+    # the tags could not be read (0.9.11: Home does not count those, its list held them).
+    "has_cover": lambda c: case(
+        (cover_key(c) == "none", "no"), (cover_key(c) == "unreadable", UNKNOWN), else_="yes"
+    ),
     # 0.8.37 (part LE): the embedded cover's shorter side, from the stored cover facts.
     "cover_size": cover_size_key,
     # 0.8.61: a known length (the tracks an average or a median length covers): yes or no.

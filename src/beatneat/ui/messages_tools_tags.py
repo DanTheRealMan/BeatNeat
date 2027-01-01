@@ -5398,3 +5398,85 @@ ASK_DEEZER_SILENT = Message(
     "Settings, Ask Deezer: below the switch while Deezer is tried once a day.",
     fields={"date": "date"},
 )
+
+IMAGE_RECEIPT = Message(
+    "tools.folder_art.image_receipt",
+    "The quarantine receipt is incomplete.",
+    "Folder artwork. Why a folder image could not be restored.",
+)
+
+IMAGE_MISSING = Message(
+    "tools.folder_art.image_missing",
+    "The recovery copy is missing or unreadable.",
+    "Folder artwork. Why a folder image could not be restored.",
+)
+
+IMAGE_ALTERED = Message(
+    "tools.folder_art.image_altered",
+    "The recovery copy no longer matches its verified receipt.",
+    "Folder artwork. Why a folder image could not be restored.",
+)
+
+IMAGE_FOLDER = Message(
+    "tools.folder_art.image_folder",
+    "The original folder no longer exists.",
+    "Folder artwork. Why a folder image could not be restored.",
+)
+
+IMAGE_VERIFY = Message(
+    "tools.folder_art.image_verify",
+    "The restored image failed exact verification.",
+    "Folder artwork. Why a folder image could not be restored.",
+)
+
+IMAGE_KEPT = Message(
+    "tools.folder_art.image_kept",
+    "The image could not be restored; its verified recovery copy was kept.",
+    "Folder artwork. Why a folder image could not be restored.",
+)
+
+SPELLING_RETURN = Message(
+    "tools_tags.spelling_return",
+    "The next check will use the general artist rules. No files or Plex names change now.",
+    "Tools, spelling return.",
+)
+
+SPELLING_RECHECK = Message(
+    "tools_tags.spelling_recheck", "Check the spelling again", "Tools, spelling recheck."
+)
+
+SPELLING_STALE = Message(
+    "tools_tags.spelling_stale",
+    "The saved choice changed. Check this artist again.",
+    "Tools, spelling stale.",
+)
+
+SPELLING_RESTORE = Message(
+    "tools_tags.spelling_restore",
+    "To use this spelling again, choose it in Artist names.",
+    "Tools, spelling restore.",
+)
+
+SPELLING_LIST = Message(
+    "tools_tags.spelling_list", "Saved spellings and recent decisions", "Tools, spelling list."
+)
+
+SPELLING_COUNT = Message(
+    "tools_tags.spelling_count",
+    "{n} saved spelling",
+    "Settings, saved artist names. How many there are, above their list.",
+    plural="{n} saved spellings",
+    fields={"n": "number"},
+)
+
+SPELLING_RECENT = Message(
+    "tools_tags.spelling_recent",
+    "Recent decisions",
+    "Settings, saved artist names. The heading of the latest entries.",
+)
+
+SPELLING_WINS = Message(
+    "tools_tags.spelling_wins",
+    "Your saved spelling takes priority over the general rules.",
+    "Tools, spelling wins.",
+)

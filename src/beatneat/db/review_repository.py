@@ -129,6 +129,7 @@ from beatneat.domain.duration import (
     duration_anomaly_phrase,
     review_duration_comparison,
 )
+from beatneat.domain.folder_trust import trusted_folder
 from beatneat.domain.genre_policy import GenrePolicy
 from beatneat.domain.genre_values import split_genre_values
 from beatneat.domain.identification import (
@@ -1753,10 +1754,28 @@ class IdentificationReviewRepository:
         spelling_phrase = file_spelling_kept_phrase(spelling_kept)
         # The queue statement omits the stored normalized path. Reuse the filename's path.
         glitch_phrase = glitches.get(_queue_path_key(inventory.path, path)) if glitches else None
+        trust = (
+            trusted_folder(path or Path(inventory.path), self._settings.trusted_tag_folders)
+            if self._settings.trusted_tag_folders
+            else None
+        )
         matching = (
             not effective_changes
             and inventory.review_state == ReviewState.REQUIRED.value
             and inventory.unresolved_reason not in RECORDING_CHECK_REASONS
+            and not (
+                trust
+                and not all(
+                    (
+                        inventory.title,
+                        inventory.artist,
+                        inventory.album,
+                        inventory.album_artist,
+                        inventory.date,
+                        inventory.artwork_count,
+                    )
+                )
+            )
         )
         return ReviewQueueItem(
             inventory_record_id=inventory.id,
@@ -1779,6 +1798,7 @@ class IdentificationReviewRepository:
             candidate_count=inventory.candidate_count,
             review_state=ReviewState.NOT_READY.value if matching else inventory.review_state,
             matching_proposal=matching and candidate.status == "proposed",
+            trusted_tag_folder=trust,
             provider=candidate.provider,
             why_warnings=why_warnings(
                 candidate.provider,
@@ -2593,7 +2613,48 @@ class IdentificationReviewRepository:
             )
             inventory.outside_change_observed_at_ns = None
         selected.status = status
+        if status == "applied":
+            inventory.outside_change_observed_at_ns = None
         self._session.flush()
+
+    def approval_replaced(self, decision_id: str) -> bool:
+        """Whether the same proposal was approved again since, with other values.
+
+        A write that used the first approval says nothing about the second one."""
+
+        decision = ReviewDecisionModel
+        used = self._session.scalar(select(decision).where(decision.id == decision_id))
+        if used is None:
+            return False
+        newest = self._session.scalar(
+            select(decision)
+            .where(
+                decision.inventory_record_id == used.inventory_record_id,
+                decision.candidate_id == used.candidate_id,
+                decision.decision == "approved",
+            )
+            .order_by(decision.sequence.desc())
+            .limit(1)
+        )
+        return (
+            newest is not None
+            and newest.id != used.id
+            and self._approved_values(newest) != self._approved_values(used)
+        )
+
+    def _approved_values(self, model: ReviewDecisionModel) -> tuple[object, ...]:
+        """What an approval asks to write, without when, where and by whom it was given."""
+
+        values = replace(
+            _review_decision_record(model),
+            id="",
+            batch_id="",
+            path=Path(),
+            decided_at=datetime.min,
+            confidence_score=0.0,
+            origin="manual",
+        )
+        return values, model.proposed_lyrics, self.decision_clears(model.id)
 
     def mark_decision_applied(self, path: Path, *, decision_id: str) -> bool:
         """Consume an approval using only its immutable durable decision identity.

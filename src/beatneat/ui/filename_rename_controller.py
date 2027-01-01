@@ -27,6 +27,7 @@ from beatneat.application.filename_rename import (
     FilenameRenamePreview,
     FilenameRenameReceipt,
     FilenameRenameService,
+    FilenameRenameSkip,
 )
 from beatneat.application.folder_rest import COMES_BACK, moved_along_line
 from beatneat.application.folder_rest_plan import DOUBT, FolderRestChoice, listed
@@ -40,6 +41,7 @@ from beatneat.application.playlist_file_updates import (
 from beatneat.application.playlists_left import PLAYLISTS_LEFT
 from beatneat.application.recovery_capacity import RecoveryCapacityAssessment
 from beatneat.application.recovery_reservation import ApplyReservation
+from beatneat.automation import full_auto_recovery, tool_recovery
 from beatneat.automation.desktop_server import (
     LONG_PREVIEW_TIMEOUT_SECONDS,
     SERVER_MODE_LABEL,
@@ -48,7 +50,9 @@ from beatneat.automation.desktop_server import (
 )
 from beatneat.automation.move_after_tags import MOVE_ANYWAY, WhenUnread
 from beatneat.db.filename_rename_repository import FilenameRenameEventStore
-from beatneat.ui import plex_undo, thread_lifetime
+from beatneat.db.repositories import RootRepository
+from beatneat.ui import plex_undo, thread_lifetime, write_questions
+from beatneat.ui import review_messages as words
 from beatneat.ui.album_notes import (
     kept_folder_note,
     recovered_cover_note,
@@ -58,6 +62,8 @@ from beatneat.ui.album_notes import (
 )
 from beatneat.ui.background_workers import FileMutationWorker, FilePreflightWorker
 from beatneat.ui.home_workspace import plural
+from beatneat.ui.messages_tools_audio import INTEGRITY_CHECK_CHANGED
+from beatneat.ui.messages_write_safety import NAMES_QUESTION, ROOM_CHANGED, ROOM_DESTINATION
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
 from beatneat.ui.playlists_left_words import playlists_left_words
 from beatneat.ui.review_items import (
@@ -85,7 +91,13 @@ _REST: Final = "files"
 _DOUBTFUL: Final = "doubtful folders"
 
 
-def _scope(count: int, unchanged: int = 0, skipped: int = 0, *, undo: bool = False) -> str:
+def _skip_reason(item: FilenameRenameSkip) -> str:
+    return INTEGRITY_CHECK_CHANGED() if item.changed_since_scan is True else item.reason
+
+
+def _scope(
+    count: int, unchanged: int = 0, skipped: int = 0, *, undo: bool = False, show_all: bool = False
+) -> str:
     if undo:
         text = "1 file." if count == 1 else f"{count:,} files."
     else:
@@ -103,15 +115,17 @@ def _scope(count: int, unchanged: int = 0, skipped: int = 0, *, undo: bool = Fal
             else f" {skipped:,} are left out because of conflicts."
         )
         text += " See below the table."
-    if count > 24:
+    if count > 24 and not show_all:
         text += f" Showing the first 24 of {count:,}."
     return text
 
 
-def _relative_paths(plan: FilenameRenamePlan, *, undo: bool = False) -> tuple[tuple[str, str], ...]:
+def _relative_paths(
+    plan: FilenameRenamePlan, *, undo: bool = False, show_all: bool = False
+) -> tuple[tuple[str, str], ...]:
     """Keep the two values separate, even when a name itself contains an arrow."""
     pairs = []
-    for member in plan.members[:24]:
+    for member in plan.members if show_all else plan.members[:24]:
         old = str(member.source.path.relative_to(member.library_root))
         new = str(member.target_path.relative_to(member.library_root))
         pairs.append((new, old) if undo else (old, new))
@@ -164,6 +178,7 @@ class FilenameRenamePreflight:
     preview: FilenameRenamePreview
     recovery_capacity: RecoveryCapacityAssessment
     server_plan: _ServerFilenamePlan | None = None
+    second: full_auto_recovery.SecondFolder | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,6 +357,7 @@ class FilenameRenameController(JobController):
             receipt,
             lyrics_notes=tuple(result.get("lyrics_notes", ())),
             plain_image_notes=tuple(result.get("folder_image_notes", ())),
+            refused=tuple(result.get("refused", ())),
         )
 
     def _rename(
@@ -361,8 +377,8 @@ class FilenameRenameController(JobController):
         ):
             self._set_filename_rename_status(REVIEW_REFRESH_HOLD_TEXT)
             return
-        if rename_job_conflict(self._window):
-            self._set_filename_rename_status("Rename is waiting for the active task to finish")
+        if blocker := self._window._blocking_job_key(ignore_cover_discovery=True):
+            self._set_filename_rename_status(self._window._retry_after_job(blocker))
             return
         if len(selected) > 256 and not over_long_only:
             self._window.library_page.show_whole_rename(selected=selected)
@@ -415,20 +431,50 @@ class FilenameRenameController(JobController):
         self._drop_preview_reservation()
         reservation = self._preview_reservation = ApplyReservation()
         controls = self._window.backup_controls
+        saved = self._window._user_settings
+        factory = self._window._session_factory
 
-        def prepare() -> FilenameRenamePreflight:
-            writer = self._remote_writer() if remote else None
-            preview = FilenameRenameService(self._window._session_factory).preview(
+        def build(root: Path) -> FilenameRenamePreview:
+            return FilenameRenameService(factory).preview(
                 selected,
                 naming_template=naming_template,
                 include_disc_when_single=include_disc,
-                backup_root=backup_root,
+                backup_root=root,
                 over_long_only=over_long_only,
                 include_playlist_files=True,
                 whole_albums=True,
                 move_folder_rest=bool(move_folder_rest),
                 doubtful_folders=doubtful_folders,
             )
+
+        def assess(preview: FilenameRenamePreview) -> RecoveryCapacityAssessment:
+            root = preview.plan.backup_root
+            return controls.assess_recovery_capacity(
+                root,
+                planned_file_count=preview.plan.file_count,
+                planned_bytes=preview.plan.backup_bytes,
+                on_reserved=reservation.holder(controls.configured_spelling(root)),
+            )
+
+        def prepare() -> FilenameRenamePreflight:
+            writer = self._remote_writer() if remote else None
+            preview = build(backup_root)
+            check = assess(preview)
+            second = None
+            expected = preview.plan.plan_id
+            if not check.allowed and saved.full_auto_recovery_response == "secondary":
+                with factory() as session:
+                    roots = [root.path for root in RootRepository(session).list_roots()]
+                try:
+                    second = full_auto_recovery.checked_folder(saved, roots)
+                except (OSError, RuntimeError, ValueError):
+                    return FilenameRenamePreflight(preview, check)
+                preview = build(second.root)
+                check = assess(preview)
+                second.require_same(preview.plan.backup_root)
+                expected = tool_recovery.bound(preview.plan.plan_id, second)
+            if not check.allowed:
+                return FilenameRenamePreflight(preview, check)
             server_plan = None
             if writer is not None:
                 arguments: dict[str, object] = {
@@ -448,7 +494,7 @@ class FilenameRenameController(JobController):
                 )
                 exception_id = exceptions["playlist_exception_confirmation_id"]
                 if (
-                    official.get("confirmation_id") != preview.plan.plan_id
+                    official.get("confirmation_id") != expected
                     or official.get("playlist_exception_confirmation_id") != exception_id
                 ):
                     raise FilenameRenameError(
@@ -465,7 +511,7 @@ class FilenameRenameController(JobController):
                     selection_source,
                     {
                         **arguments,
-                        "confirmation_id": preview.plan.plan_id,
+                        "confirmation_id": expected,
                         **(
                             {"playlist_exception_confirmation_id": exception_id}
                             if exception_id is not None
@@ -476,13 +522,9 @@ class FilenameRenameController(JobController):
                 )
             return FilenameRenamePreflight(
                 preview=preview,
-                recovery_capacity=controls.assess_recovery_capacity(
-                    backup_root,
-                    planned_file_count=preview.plan.file_count,
-                    planned_bytes=preview.plan.backup_bytes,
-                    on_reserved=reservation.holder(controls.configured_spelling(backup_root)),
-                ),
+                recovery_capacity=check,
                 server_plan=server_plan,
+                second=second,
             )
 
         self.preflight_job.begin(None)
@@ -532,6 +574,7 @@ class FilenameRenameController(JobController):
             self._set_filename_rename_status("Rename cancelled after disk-space warning")
             return
         server_plan = result.server_plan
+        second = result.second
         result = result.preview
         plan = result.plan
         skipped_count = len(result.skipped)
@@ -540,7 +583,7 @@ class FilenameRenameController(JobController):
             if skipped_count:
                 summary += f" · {plural(skipped_count, 'conflict')} skipped safely"
                 detail = "\n".join(
-                    f"{item.source_path.name}: {item.reason}" for item in result.skipped[:24]
+                    f"{item.source_path.name}: {_skip_reason(item)}" for item in result.skipped[:24]
                 )
             elif result.album_years or result.kept_album_folders:
                 notes = [year_note(album) for album in result.album_years]
@@ -557,13 +600,17 @@ class FilenameRenameController(JobController):
             return
         # 0.8.x (unreleased): a file renamed because its path was too long says so.
         fitted = set(result.renamed_to_fit)
+        policy = self._window._user_settings.tranche_filename_collisions
+        show_all = policy in ("ask", "number", "skip", "compare")
         visible_changes = tuple(
             ("Renamed to fit: " if member.source.path in fitted else "")
             + f"{member.source.path.name} → {member.target_path.relative_to(member.library_root)}"
-            for member in plan.members[:24]
+            for member in (plan.members if show_all else plan.members[:24])
         )
+        if result.numbered_names and policy == "ask":
+            visible_changes += (NAMES_QUESTION(),)
         visible_changes += tuple(
-            f"Left out · {item.source_path.name} — {item.reason}" for item in result.skipped
+            f"Left out · {item.source_path.name} — {_skip_reason(item)}" for item in result.skipped
         )
         visible_changes += tuple(folder.message for folder in result.moving_along)
         visible_changes += tuple(staying_files_note(folder) for folder in result.staying_files)
@@ -600,9 +647,12 @@ class FilenameRenameController(JobController):
                 else "Confirm filename updates"
             ),
             operation="Only names and folders change. Tags, sound and covers stay as they are.",
-            scope=_scope(len(plan.members), result.unchanged_count, skipped_count),
+            scope=_scope(
+                len(plan.members), result.unchanged_count, skipped_count, show_all=show_all
+            )
+            + (" " + ROOM_DESTINATION(folder=str(second.root)) if second else ""),
             changes=visible_changes,
-            filename_paths=_relative_paths(plan),
+            filename_paths=_relative_paths(plan, show_all=show_all),
             unchanged=(
                 "Audio and tag bytes",
                 "Fingerprints, integrity results, identification evidence, and artwork",
@@ -643,6 +693,8 @@ class FilenameRenameController(JobController):
         # is said in the rename's status instead.
         asks = bool(
             server_plan is not None
+            or second is not None
+            or result.numbered_names
             or (
                 history
                 and self._window.review_apply_controller.history_notices.needs_confirmation(history)
@@ -652,7 +704,7 @@ class FilenameRenameController(JobController):
             or self._asked_again
             or plan.playlist_edits
             or problems_needing_choice(result.playlist_problems)
-            or not self._window._user_settings.apply_changes_immediately
+            or not write_questions.immediate_apply(self._window._user_settings)
         )
         self._immediate_history = "" if asks else " ".join(warning_lines(history))
         self._unasked_folder_line = (
@@ -753,6 +805,17 @@ class FilenameRenameController(JobController):
                 reservation.writing = True
 
         def rename() -> FilenameRenameReceipt:
+            if second is not None:
+                with self._window._session_factory() as session:
+                    roots = [root.path for root in RootRepository(session).list_roots()]
+                if full_auto_recovery.checked_folder(self._window._user_settings, roots) != second:
+                    raise FilenameRenameError(ROOM_CHANGED())
+                second.require_same(plan.backup_root)
+                fresh = self._window.backup_controls.assess_recovery_capacity(
+                    second.root, planned_file_count=plan.file_count, planned_bytes=plan.backup_bytes
+                )
+                if not fresh.allowed:
+                    raise FilenameRenameError(fresh.message)
             if server_plan is not None:
                 backing_up()  # what the server's rename left is its own to say
                 return self._server_rename_receipt(
@@ -762,26 +825,29 @@ class FilenameRenameController(JobController):
                     if unread == "move"
                     else server_plan.arguments,
                 )
+            renames = FilenameRenameService(self._window._session_factory)
+            remaining, refused = renames.unchanged_songs(plan, confirmation_id=plan.plan_id)
             if unread == "leave":
                 service = self._window._create_ui_automation_service()
                 try:
                     service.require_tags_read_by_navidrome(
-                        [member.source.path for member in plan.members]
+                        [member.source.path for member in remaining.members]
                     )
                 finally:
                     service.close()
             with self._window._playlist_carry_scope(
-                [member.source.path for member in plan.members],
+                [member.source.path for member in remaining.members],
                 operation_kind="library.rename",
             ) as playlist_carry:
-                receipt = FilenameRenameService(self._window._session_factory).execute(
-                    plan, confirmation_id=plan.plan_id, backing_up=backing_up
+                receipt = renames.execute(
+                    remaining, confirmation_id=remaining.plan_id, backing_up=backing_up
                 )
                 for member in receipt.plan.members:
                     playlist_carry.moved(member.source.path, member.target_path)
-            return receipt
+            return replace(receipt, refused=refused)
 
         self.mutation_job.worker = FileMutationWorker(rename)
+        self.mutation_job.worker.external_edits.connect(self._show_external_edits)
         self.mutation_job.worker.moveToThread(self.mutation_job.thread)
         delivery = JobDelivery(self.mutation_job)
         delivery.succeeded.connect(self._on_filename_mutation_finished)
@@ -794,6 +860,13 @@ class FilenameRenameController(JobController):
         )
         self._window.library_actions_controller.update_library_actions()
         thread_lifetime.start_worker(self.mutation_job.thread, self.mutation_job.worker)
+
+    @Slot(object)
+    def _show_external_edits(self, edits: list[Any]) -> None:
+        from beatneat.ui.external_edits import show_external_edits
+
+        if self.sender() is self.mutation_job.worker:
+            show_external_edits(self._window, edits)
 
     @Slot(str)
     def _on_filename_preview_failed(self, message: str) -> None:
@@ -848,6 +921,11 @@ class FilenameRenameController(JobController):
             else f"Filename update completed · {plural(len(result.plan.members), 'file')} verified"
         )
         detail = f"Operation {result.operation_id}; Undo is available from Activity."
+        if result.refused:
+            from beatneat.ui.messages_write_safety import EDIT_SUMMARY
+
+            names = ", ".join(Path(row["path"]).name for row in result.refused[:3])
+            detail = f"{names}  {EDIT_SUMMARY()} {detail}"
         if result.lyrics_notes:
             detail = " ".join((*result.lyrics_notes, detail))
         if result.folder_image_notes:
@@ -885,6 +963,8 @@ class FilenameRenameController(JobController):
             else f"Renamed {plural(renamed, 'file')}.",
             " ".join(filter(None, ("Every original path is back.", along, playlists, plex_note)))
             if action == "undo"
+            else detail
+            if result.refused
             else f"Every file verified. {along} {self._immediate_history}".strip(),
             view=compare or self._window.shell.view_history("filename"),
             view_label=plex_undo.compare_label() if compare else "View",
@@ -935,10 +1015,11 @@ class FilenameRenameController(JobController):
 
     def _undo_filename_change(self, operation_id: str | None) -> None:
         """An announcement carries its own receipt. The menu asks for the newest."""
-        if self._window._safe_mode or self._window._has_active_job(ignore_cover_discovery=True):
-            self._window.status_label.setText(
-                "Filename Undo is waiting for the active task to finish"
-            )
+        if self._window._safe_mode:
+            self._window.status_label.setText(words.SAFE_MODE())
+            return
+        if job := self._window._blocking_job_key(ignore_cover_discovery=True):
+            self._window.status_label.setText(self._window._retry_after_job(job))
             return
         if reason := self._window.track_menu_controller.server_change_blocker("files"):
             self._set_filename_rename_status(reason)
@@ -1052,6 +1133,7 @@ class FilenameRenameController(JobController):
             return restored
 
         self.mutation_job.worker = FileMutationWorker(undo_rename)
+        self.mutation_job.worker.external_edits.connect(self._show_external_edits)
         self.mutation_job.worker.moveToThread(self.mutation_job.thread)
         delivery = JobDelivery(self.mutation_job)
         delivery.succeeded.connect(self._on_filename_mutation_finished)

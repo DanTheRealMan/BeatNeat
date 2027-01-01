@@ -53,6 +53,7 @@ from beatneat.application.album_name_parts import (
 )
 from beatneat.application.library_boundaries import available_mutation_roots
 from beatneat.application.path_readiness import filename_limits
+from beatneat.application.taken_names import TakenNames
 from beatneat.application.worker_reads import inventory_rows_estimate, read_in_worker
 from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory
@@ -366,6 +367,7 @@ def free_fitting_target(
     limits: FilenameLimits = DEFAULT_FILENAME_LIMITS,
     exists: Callable[[Path], bool] = Path.exists,
     taken: Iterable[str] = (),
+    policy: TakenNames | None = None,
 ) -> WriteTarget:
     """``target``, or its first free numbered name when another file holds a renamed-to-fit name.
 
@@ -388,6 +390,18 @@ def free_fitting_target(
 
     if free(target.relative):
         return target
+    if policy is not None and policy.explicit:
+        alternate = policy.alternative(
+            source,
+            library_root.joinpath(*target.relative.parts),
+            library_root,
+            reserved={Path(name) for name in claimed},
+        )
+        if alternate is not None:
+            relative = PureWindowsPath(*alternate.relative_to(library_root).parts)
+            if free(relative):
+                return replace(target, relative=relative)
+        raise KeptPathRefused("fit_name_taken", SKIPPED_MESSAGE)
     for number in range(2, _MAX_NUMBERED + 1):
         try:
             candidate = numbered_fitting_name(target.relative, number, limits)
@@ -439,7 +453,13 @@ def kept_write_target(
         ),
     )
     return free_fitting_target(
-        target, source=path, library_root=library_root, limits=limits, exists=exists, taken=taken
+        target,
+        source=path,
+        library_root=library_root,
+        limits=limits,
+        exists=exists,
+        taken=taken,
+        policy=TakenNames(session_factory, settings),
     )
 
 

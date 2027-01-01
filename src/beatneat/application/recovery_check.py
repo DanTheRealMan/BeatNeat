@@ -493,6 +493,8 @@ class RecoveryCheckService:
         ):
             raise RecoveryCheckError("This recovery entry is unknown.")
         attention = self._attention.inspect_one(operation_id)
+        if attention is not None and attention.journal_settles:
+            raise RecoveryCheckError(attention.detail)
         if attention is None:
             # 0.9.10: an album move or a conversion is listed, too. Only its own journal settles it.
             for item in self._attention.inspect().items:

@@ -6,12 +6,16 @@ import ctypes
 import os
 import stat as stat_module
 import sys
+import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from ctypes import wintypes
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, cast
+
+from beatneat.writing_authority import changes_files
 
 if TYPE_CHECKING:
     from beatneat.application.exact_files import Opened
@@ -109,23 +113,168 @@ def _write_attributes(descriptor: int, attributes: int, mask: int) -> None:
         raise OSError("Could not verify the restored picture attributes.")
 
 
-def copy_creation_time(source: int, stage: int) -> None:
-    """Copy only the Windows creation date between open files, when supported."""
+# What decides whether a person sees a file. A new version of a song keeps these.
+_VISIBILITY = stat_module.FILE_ATTRIBUTE_HIDDEN | stat_module.FILE_ATTRIBUTE_SYSTEM
+# FILE_ATTRIBUTE_VALID_SET_FLAGS: Windows refuses the others, such as Compressed.
+_SETTABLE = 0x31A7
+# The bits that this program gave a file, by drive and file number, and when. Windows answers from
+# what it remembers of a share, even for a newly opened file. For about ten seconds that can be the
+# Hidden of the prepared copy, and the next write would give it to the song for good.
+_given: dict[tuple[int, int], tuple[float, int]] = {}
+_given_lock = threading.Lock()
+_GIVEN_SECONDS = 60.0
+# 100 ns steps from 1601 to 1970.
+_WINDOWS_EPOCH = 116_444_736_000_000_000
+
+
+def own_visibility(path: Path, info: os.stat_result) -> int:
+    """The Hidden and System bits that a file has itself. 0: a plain visible file.
+
+    A Samba share reports Hidden for every name with a leading dot, so such a name says nothing.
+    """
+    if path.name.startswith("."):
+        return 0
+    with _given_lock:
+        when, bits = _given.get((info.st_dev, info.st_ino), (0.0, 0))
+    if when and time.monotonic() - when < _GIVEN_SECONDS:
+        return bits
+    return getattr(info, "st_file_attributes", 0) & _VISIBILITY
+
+
+def visibility_at(path: Path) -> int:
+    """``own_visibility`` of the file at this name now. A file that is not there says nothing."""
+    if os.name != "nt" or path.name.startswith("."):
+        return 0
+    try:
+        descriptor = _open_for_attributes(path, write=False)
+        try:
+            return own_visibility(path, os.fstat(descriptor))
+        finally:
+            os.close(descriptor)
+    except OSError:
+        return 0
+
+
+def finish_file(
+    path: Path,
+    published: os.stat_result,
+    visibility: int,
+    *,
+    replaced: os.stat_result | None = None,
+) -> None:
+    """Give a file at its final name its Hidden and System bits, and the creation date of the file
+    that it ``replaced``. ``published``: the look at the file that BeatNeat put there.
+
+    Never do this to the prepared copy (0.9.11). While a name has a leading dot, a Samba share
+    stores Hidden with the first date or attribute that is set, and with a rename to such a name.
+    The song then keeps Hidden under its final name, and Explorer and players no longer show it.
+
+    The song is written and proven whatever happens here, so a refusal is a line in the
+    diagnostic log, never an error.
+    """
+    if os.name != "nt" or path.name.startswith("."):
+        return
+    try:
+        descriptor = _open_for_attributes(path, write=True)
+        try:
+            now = os.fstat(descriptor)
+            if not _same_file(published, now):
+                return  # another program's file by now
+            seen = now.st_file_attributes
+            created = 0
+            if replaced is not None:
+                born = getattr(replaced, "st_birthtime_ns", 0)
+                created = born // 100 + _WINDOWS_EPOCH if born else 0
+            _set_basic_info(descriptor, created, (seen & _SETTABLE & ~_VISIBILITY) | visibility)
+            _remember_given(now, visibility)
+        finally:
+            os.close(descriptor)
+    except (OSError, ValueError) as error:
+        with suppress(OSError):
+            if path.lstat().st_file_attributes & _VISIBILITY == visibility:
+                return
+        from beatneat.logging import diagnostic_event
+
+        diagnostic_event("song_visibility_not_restored", path=str(path), error=str(error))
+
+
+def _remember_given(info: os.stat_result, visibility: int) -> None:
+    if not info.st_ino:
+        return
+    now, number = time.monotonic(), (info.st_dev, info.st_ino)
+    with _given_lock:
+        _given.pop(number, None)
+        while _given and now - next(iter(_given.values()))[0] >= _GIVEN_SECONDS:
+            del _given[next(iter(_given))]
+        _given[number] = now, visibility
+
+
+def _same_file(one: os.stat_result, other: os.stat_result) -> bool:
+    """The caller has just proven the file at this name. A drive without lasting file numbers can
+    only show here that nobody has saved it since."""
+    return bool(one.st_ino and os.path.samestat(one, other)) or (
+        (one.st_size, one.st_mtime_ns) == (other.st_size, other.st_mtime_ns)
+    )
+
+
+def _open_for_attributes(path: Path, *, write: bool) -> int:
+    """Reads and writes no data, so it works while a player or a scanner has the file open."""
     import msvcrt
 
-    read, basic_info = _file_basic_info_reader()
-    get_handle = cast(Callable[[int], int], vars(msvcrt)["get_osfhandle"])
-    original = basic_info()
-    if not read(get_handle(source), 0, ctypes.byref(original), ctypes.sizeof(original)):
-        return
+    win_dll = cast(Callable[..., Any], vars(ctypes)["WinDLL"])
+    kernel32 = win_dll("kernel32", use_last_error=True)
+    create_file = kernel32.CreateFileW
+    create_file.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    )
+    create_file.restype = wintypes.HANDLE
+    read_attributes, write_attributes, share_all = 0x0080, 0x0100, 0x1 | 0x2 | 0x4
+    open_existing, open_reparse_point = 3, 0x00200000
+    handle = create_file(
+        str(path),
+        read_attributes | write_attributes if write else read_attributes,
+        share_all,
+        None,
+        open_existing,
+        open_reparse_point,
+        None,
+    )
+    if handle == ctypes.c_void_p(-1).value:
+        raise _last_windows_error()
+    try:
+        open_osfhandle = cast(Callable[[int, int], int], vars(msvcrt)["open_osfhandle"])
+        return open_osfhandle(int(handle), os.O_RDONLY)
+    except Exception:
+        kernel32.CloseHandle(wintypes.HANDLE(handle))
+        raise
+
+
+def _set_basic_info(descriptor: int, creation_time: int, attributes: int) -> None:
+    """One call for both. 0 leaves the creation date; the other dates stay as they are."""
+    import msvcrt
+
+    _read, basic_info = _file_basic_info_reader()
     win_dll = cast(Callable[..., Any], vars(ctypes)["WinDLL"])
     write = win_dll("kernel32", use_last_error=True).SetFileInformationByHandle
     write.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
     write.restype = wintypes.BOOL
-    dates = basic_info()
-    dates.creation_time = original.creation_time
-    # A share may decline attribute changes. Leave its default in that case.
-    write(get_handle(stage), 0, ctypes.byref(dates), ctypes.sizeof(dates))
+    info = basic_info()
+    info.creation_time = creation_time
+    info.file_attributes = attributes or stat_module.FILE_ATTRIBUTE_NORMAL
+    get_handle = cast(Callable[[int], int], vars(msvcrt)["get_osfhandle"])
+    if not write(get_handle(descriptor), 0, ctypes.byref(info), ctypes.sizeof(info)):
+        raise _last_windows_error()
+
+
+def _last_windows_error() -> OSError:
+    last_error = cast(Callable[[], int], vars(ctypes)["get_last_error"])
+    return cast(Callable[[int], OSError], vars(ctypes)["WinError"])(last_error())
 
 
 def windows_file_change_time(descriptor: int) -> int:
@@ -224,14 +373,20 @@ def removes_verified_files() -> bool:
     return os.name == "nt" or sys.platform in {"linux", "darwin"}
 
 
+@changes_files
 def remove_verified_file_by_handle(
-    path: Path, verifier: DescriptorVerifier, *, readonly_picture: bool = False
+    path: Path,
+    verifier: DescriptorVerifier,
+    *,
+    readonly_picture: bool = False,
+    release: Callable[[], None] | None = None,
 ) -> bool:
     """Delete only the opened file object accepted by ``verifier``.
 
     Windows disposition is applied to the handle itself. Linux and macOS move the name into a
     private directory and check the same open descriptor again there. Unsupported platforms fail
     closed because verifying a library pathname and then unlinking it is inherently racy.
+    ``release`` closes the caller's own handle of the file, where a drive needs that after the move.
 
     False: there is no such file, or it is another one. An ``OSError`` (0.8.67) says nothing about
     the file: another program has it open, access is denied, or its drive went away. Before, that
@@ -242,7 +397,7 @@ def remove_verified_file_by_handle(
         if removes_verified_files():
             from beatneat.application.recovery_retirement import retire_posix_copy
 
-            return retire_posix_copy(path, verifier)
+            return retire_posix_copy(path, verifier, release)
         return False
     from beatneat.application.exact_files import Opened, bound, still_there
 

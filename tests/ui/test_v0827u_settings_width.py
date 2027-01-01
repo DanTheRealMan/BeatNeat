@@ -227,6 +227,9 @@ def test_the_narrow_layout_puts_the_profile_and_a_group_choice_above_the_group(
     count = settings.profile_change_count.mapTo(card, QPoint(0, 0))
     assert reset.y() > combo_y and count.x() < reset.x()
     assert reset.y() < count.y() + settings.profile_change_count.height()
+    # The three links share one line.
+    links = (settings.saved_profiles_button, settings.pins_button, settings.try_rules_link)
+    assert len({link.mapTo(card, QPoint(0, 0)).y() for link in links}) == 1
     assert settings.profile_reset_button.width() >= settings.profile_reset_button.sizeHint().width()
     search = settings.search_box.mapTo(settings, QPoint(0, 0))
     title = settings.findChild(QWidget, "settingsTitle")
@@ -240,13 +243,16 @@ def test_the_narrow_layout_puts_the_profile_and_a_group_choice_above_the_group(
     )
     settings.open_group("covers")
     assert choice.currentData() == "covers"
-    # Keyboard: Up and Down move between categories. Saved profiles follows Reset.
+    # Keyboard: Up and Down move between categories. Both lists are in the profile card.
     choice.setFocus()
     qtbot.keyClick(choice, Qt.Key.Key_Down)
     assert settings.current_group() == GROUP_KEYS[GROUP_KEYS.index("covers") + 1]
     settings.profile_reset_button.setEnabled(True)
+    assert settings.profile_change_count.nextInFocusChain() is settings.profile_reset_button
     assert settings.profile_reset_button.nextInFocusChain() is settings.saved_profiles_button
-    assert settings.saved_profiles_button.nextInFocusChain() is choice
+    assert settings.saved_profiles_button.nextInFocusChain() is settings.pins_button
+    assert settings.pins_button.nextInFocusChain() is settings.try_rules_link
+    assert settings.try_rules_link.nextInFocusChain() is choice
     # A search result in another group opens that group in the choice box.
     settings.search_box.setText("Retain full albums")
     _settle(qtbot)

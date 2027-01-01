@@ -3712,7 +3712,10 @@ def test_disjoint_process_and_full_auto_batches_remain_available_in_parallel(
     window.library_actions_controller.update_library_actions()
 
     assert not window.library_page.full_auto_process_button.isEnabled()
-    assert "overlaps" in window.library_page.full_auto_process_button.toolTip().casefold()
+    assert (
+        "already being checked for approval"
+        in window.library_page.full_auto_process_button.toolTip().casefold()
+    )
 
     window._library_processing_thread = None
     window.library_processing_controller._library_processing_paths = frozenset()
@@ -5877,10 +5880,10 @@ def test_selected_artwork_is_shown_as_pending_then_approved_beside_current_cover
     assert proposed is not None and proposed.pixmap() is not None
     assert proposed.property("approvalState") == "pending"
     current = window.review_page.current_cover_art_preview
-    assert (
-        proposed.mapToGlobal(proposed.rect().center()).x()
-        > current.mapToGlobal(current.rect().center()).x()
-    )
+    # The two covers stack in the narrow proposal pane.
+    after = proposed.mapToGlobal(proposed.rect().center())
+    before = current.mapToGlobal(current.rect().center())
+    assert after.x() > before.x() or after.y() > before.y()
 
     window.approve_selected_candidate()
 
@@ -7184,6 +7187,8 @@ def test_previewed_artwork_can_be_embedded_and_undone_through_verified_backup(
         "provider_name": "Cover Art Archive",
         "candidate_id": "1",
         "context_id": artwork_context_id,
+        "selection_reason": "manual",
+        "release_id": release_id,
         "expected_url": image.image_url,
         "final_url": image.image_url,
         "payload_sha256": hashlib.sha256(_ONE_PIXEL_PNG).hexdigest(),
@@ -7196,10 +7201,7 @@ def test_previewed_artwork_can_be_embedded_and_undone_through_verified_backup(
     qtbot.wait(100)  # type: ignore[attr-defined]
     failure_detail = window.findChild(QLabel, "coverArtMetadataStatus").toolTip()
     assert not failure_detail, failure_detail
-    if not keep:
-        assert "cannot be undone" in confirmations[0]
-        assert not undo.isEnabled() and window._last_artwork_receipt is None
-        return
+    assert "cannot be undone" not in confirmations[0]
     assert undo.isEnabled(), (
         window._last_artwork_receipt,
         window._has_active_job(),
@@ -12428,11 +12430,10 @@ def test_review_queue_uses_independent_columns_and_equal_workspace_split(
             table.horizontalHeader().sectionResizeMode(column) == QHeaderView.ResizeMode.Interactive
         )
 
-    # 0.8.5: the queue, the proposal and the evidence drawer, closed; 0.8.14: the
-    # queue takes three quarters of the width and the proposal one quarter.
+    # Both panes remain readable. The proposal has a minimum width for its controls.
     splitter = window.findChild(QSplitter, "reviewWorkspaceSplitter")
     queue, proposal, evidence = splitter.sizes()
-    assert proposal > 0 and queue > proposal
+    assert proposal >= 380 and queue >= 240
     assert evidence == 0 and window.review_workspace.evidence_drawer.isHidden()
 
 

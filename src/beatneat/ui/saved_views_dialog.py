@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from threading import Event
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import (
@@ -15,7 +16,6 @@ from PySide6.QtCore import (
     Qt,
 )
 from PySide6.QtWidgets import (
-    QComboBox,
     QDialog,
     QFileDialog,
     QFormLayout,
@@ -31,8 +31,15 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from sqlalchemy import select
 
+from beatneat.db.custom_tag_values import (
+    CUSTOM_TAG_VALUES,
+    custom_tag_identity_match,
+    decode_custom_tag_document,
+)
 from beatneat.db.engine import SessionFactory
+from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.measurement_notes import RETAINED_NOTE
 from beatneat.domain.saved_views import (
     DEFAULT_ALBUM_COLUMNS,
@@ -46,10 +53,12 @@ from beatneat.domain.saved_views import (
     resolve_view_column,
 )
 from beatneat.domain.tag_editor import CUSTOM_PREFIX, custom_tag_name
+from beatneat.ui import messages_settings as captions
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.job_controls import JobControlBar
 from beatneat.ui.list_layout_store import layout_store
+from beatneat.ui.local_choices import Choice, Read, SearchCombo, Suggestions, matching
 from beatneat.ui.notices import show_notice
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.review_labels import displayed_facets
@@ -201,7 +210,7 @@ class SavedViewsDialog(QDialog):
         self._controls = QWidget(self)
         form = QFormLayout(self._controls)
         form.setContentsMargins(0, 0, 0, 0)
-        self._picker = QComboBox()
+        self._picker = SearchCombo()
         self._picker.setObjectName("savedViewPicker")
         self._picker.setAccessibleName("Saved view")
         self._picker.currentIndexChanged.connect(self._pick)
@@ -275,7 +284,7 @@ class SavedViewsDialog(QDialog):
         return button
 
     def _build_preview(self) -> None:
-        panel = QHBoxLayout(self._preview)
+        panel = QVBoxLayout(self._preview)
         panel.setContentsMargins(0, 0, 0, 0)
         split = QSplitter(Qt.Orientation.Horizontal)
         panel.addWidget(split)
@@ -284,19 +293,23 @@ class SavedViewsDialog(QDialog):
         group.setContentsMargins(0, 0, 8, 0)
         self._columns = QListWidget()
         self._columns.setObjectName("savedViewColumns")
-        self._columns.setAccessibleName("Columns in display and export order")
+        self._columns.setAccessibleName(captions.ORDER())
         self._columns.currentRowChanged.connect(lambda _row: self._update_controls())
-        group.addWidget(QLabel("Columns in this view"))
+        group.addWidget(QLabel(captions.COLUMNS()))
         group.addWidget(self._columns, 1)
         changes = QHBoxLayout()
-        self._up = self._button("Move up", "savedViewColumnUp", lambda: self._move(-1))
-        self._down = self._button("Move down", "savedViewColumnDown", lambda: self._move(1))
-        self._drop = self._button("Remove", "savedViewColumnRemove", self._drop_column)
+        self._up = self._button(captions.MOVE_UP(), "savedViewColumnUp", lambda: self._move(-1))
+        self._down = self._button(
+            captions.MOVE_DOWN(), "savedViewColumnDown", lambda: self._move(1)
+        )
+        self._drop = self._button(
+            captions.DROP_COLUMN(), "savedViewColumnRemove", self._drop_column
+        )
         for button in (self._up, self._down, self._drop):
             changes.addWidget(button)
         group.addLayout(changes)
         add_row = QHBoxLayout()
-        self._available = QComboBox()
+        self._available = SearchCombo()
         self._available.setAccessibleName("Available column")
         self._available.currentIndexChanged.connect(lambda _index: self._update_controls())
         self._available.setObjectName("savedViewAvailableColumn")
@@ -312,6 +325,8 @@ class SavedViewsDialog(QDialog):
             self._custom_name.setPlaceholderText("Custom field name")
             self._custom_name.setMaxLength(128)
             self._custom_name.setMinimumHeight(24)
+            self._known_custom: list[set[str]] = []
+            Suggestions(self._custom_name, self._suggest_custom, delay=75, reuse_read=True)
             self._custom_name.returnPressed.connect(self._add_custom_column)
             self._custom_name.textChanged.connect(lambda _text: self._update_controls())
             custom_row.addWidget(self._custom_name, 1)
@@ -346,7 +361,7 @@ class SavedViewsDialog(QDialog):
         self._pager = PageControls()
         self._pager.page_requested.connect(lambda page: self._read(page * self._page_size))
         self._pager.page_size_changed.connect(self._change_page_size)
-        preview.addWidget(self._pager)
+        panel.addWidget(self._pager)
         split.addWidget(right)
         split.setStretchFactor(1, 1)
         split.setSizes([260, 590])
@@ -410,6 +425,50 @@ class SavedViewsDialog(QDialog):
         self._insert_column(key)
         self._custom_name.clear()
         self._read(0)
+
+    def _suggest_custom(self, query: str) -> Read:
+        factory = self._session_factory
+        known = self._known_custom
+        names = set(self._custom_names())
+
+        def read(stop: Event) -> list[Choice]:
+            if factory is not None and not known:
+                columns = CUSTOM_TAG_VALUES.c
+                after = 0
+                indexed: set[str] = set()
+                with factory() as session:
+                    while not stop.is_set():
+                        page = session.execute(
+                            select(columns.inventory_record_id, columns.document)
+                            .join_from(
+                                CUSTOM_TAG_VALUES, InventoryRecordModel, custom_tag_identity_match()
+                            )
+                            .where(columns.inventory_record_id > after)
+                            .order_by(columns.inventory_record_id)
+                            .limit(128)
+                        ).all()
+                        for _, document in page:
+                            indexed.update(decode_custom_tag_document(document))
+                        if len(page) < 128:
+                            break
+                        after = page[-1][0]
+                if not stop.is_set():
+                    known.append(indexed)
+            return matching(query, sorted(names.union(*known), key=str.casefold))
+
+        return read
+
+    def _custom_names(self) -> list[str]:
+        if not isinstance(self._current, TrackViewLayout):
+            return []
+        keys = set(self._catalog).union(self._keys(), self._current.columns)
+        for item in self._items:
+            keys.update(item["layout"].get("columns", ()))
+        names = {name for key in keys if (name := custom_tag_name(key))}
+        settings = getattr(self.parentWidget(), "_user_settings", None)
+        if settings is not None:
+            names.update(settings.tag_editor_custom_fields)
+        return sorted(names, key=str.casefold)
 
     def _fill_available(self) -> None:
         ordered = set(self._keys())

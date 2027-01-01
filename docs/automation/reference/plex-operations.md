@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Playback operations](playback-operations.md) · Next: [Media server operations](media-server-operations.md)
 
-The 97 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 98 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -15,7 +15,7 @@ The 97 operations of this area, generated from the code like the rest of the [op
 | [`plex.nfo.check`](#op-plex-nfo-check) | read-only | yes | — | Compare current Plex metadata with one committed music sidecar after a Plex refresh. |
 | [`plex.status`](#op-plex-status) | read-only | yes | — | Test the configured Plex server without changing its library policy. |
 | [`plex.libraries.list`](#op-plex-libraries-list) | read-only | yes | — | Discover the Plex music libraries and their server-local root folders. |
-| [`plex.followup.get`](#op-plex-followup-get) | read-only |  | — | Report the automatic Plex follow-up: the files written here whose Plex update still waits, and each file that needs you with the reason in the words its sync gave (the same words the desktop's Plex wasn't updated banner and Activity show) and the steps that can work. |
+| [`plex.followup.get`](#op-plex-followup-get) | read-only |  | — | With `plex_sync_mode` set to `prepare`, report the changed songs awaiting approval. |
 | [`plex.followup.keep_artist`](#op-plex-followup-keep_artist) | writes database |  | — | Keep the artist Plex lists a file under, for files the follow-up waits on because Plex lists them under another artist than their tags and BeatNeat leaves it (a step `keep_plex_artist`, offered while nothing else differs): the follow-up, the overnight check and the desktop banner stop asking about the artist while Plex and the tags still differ the same way; a tag Plex later differs in too asks again. |
 | [`plex.followup.reopen`](#op-plex-followup-reopen) | writes database |  | — | Undo Keep Plex's artist: forget the kept artist of these files and put them back in the follow-up with their reason, so it asks about them again. |
 | [`plex.plays.read`](#op-plex-plays-read) | writes database | yes | — | Read the plays of the configured Plex music library now, in the background: every track's play count, last played time and rating for the token's account (pages of 1,000), the server's play history of every account in the Plex Home (after the first read, the plays of the last 30 days again and the newer ones) and the server's accounts. |
@@ -59,6 +59,7 @@ The 97 operations of this area, generated from the code like the rest of the [op
 | [`plex.artists.audit`](#op-plex-artists-audit) | read-only | yes | — | Classify every Plex artist item against its tracks' album-artist tags and the artist-name authority. |
 | [`plex.artists.repair.preview`](#op-plex-artists-repair-preview) | preview | yes | — | Plan the repair of 1-256 Plex artist items and bind each item's state and plan into a confirmation identifier. |
 | [`plex.artists.repair.execute`](#op-plex-artists-repair-execute) | writes database | yes | `preview_id` | Repair the confirmed Plex artist items. |
+| [`plex.sync.undo`](#op-plex-sync-undo) | writes database | yes | `operation_id` | Restore verified Plex fields and their previous locks for a completed sync. |
 | [`plex.artists.repair.undo`](#op-plex-artists-repair-undo) | writes database | yes | `operation_id` | Undo one artist repair (its `operation_id`) or a batch (its `batch_id`): restore the previous title, sort title and locks, and match the removed agent match to its guid again (Fix Match). |
 | [`plex.artists.journal`](#op-plex-artists-journal) | read-only |  | — | Read the journal of Plex artist repairs and merges, newest first. |
 | [`plex.artists.agent_mismatch.audit`](#op-plex-artists-agent_mismatch-audit) | read-only | yes | — | Find Plex artist items whose agent match names another act of the same name. |
@@ -215,7 +216,13 @@ The 97 operations of this area, generated from the code like the rest of the [op
 
 <a id="op-plex-followup-get"></a>
 <details>
-<summary><code>plex.followup.get</code>: Report the automatic Plex follow-up: the files written here whose Plex update still waits, and each file that needs you with the reason in the words its sync gave (the same words the desktop's Plex wasn't updated banner and Activity show) and the steps that can work.</summary>
+<summary><code>plex.followup.get</code>: With <code>plex_sync_mode</code> set to <code>prepare</code>, report the changed songs awaiting approval.</summary>
+
+`paths` lists up to `limit` songs, `waiting_count` counts them all, and `incomplete_count` counts
+checks still needed. Status is `prepared`, `needs_you` or `clear`. Review with `plex.sync.preview`
+and confirm with `plex.sync.execute`. In automatic mode report the files written here whose Plex
+update still waits, and each file that needs you with the reason in the words its sync gave (the
+same words the desktop's Plex wasn't updated banner and Activity show) and the steps that can work.
 
 - **Arguments:** *`limit`*. `limit` (1-1,000, default 500).
 - **Result:** `status` (`clear`, `waiting`, `needs_you`, or `not_automatic` when Plex is not
@@ -507,8 +514,7 @@ list get a targeted scan of their folder; the run pauses between batches. Under
 - **Safety:** writes Plex (and the database journals); never writes media files; uses the network;
   cancel and pause stop between batches.
 - **Settings:** `plex_check_resync_pause_seconds`, `plex_check_resync_verify`,
-  `batch_failure_policy` (a failed batch stops the run unless `continue`),
-  `plex_regroup_after_write`.
+  `batch_failure_policy`, `batch_failure_limit` (see `file_counts`), `plex_regroup_after_write`.
 - **Effect:** writes database; uses the network; an execute echoes its preview's `preview_id`.
 - **Interfaces:** MCP `plex_check_resync_execute` · HTTP `POST /v1/plex/check/resync/execute` ·
   terminal `automation call plex.check.resync.execute`.
@@ -752,7 +758,7 @@ split.
 - **Safety:** writes Plex and the journal; never writes media files; uses the network; an operation
   run that stops between batches; Plex merges are not undone by the tool.
 - **Settings:** `plex_check_resync_pause_seconds` (the pause between batches),
-  `batch_failure_policy` (a failed batch stops the run unless `continue`).
+  `batch_failure_policy`, `batch_failure_limit` (see `file_counts`).
 - **Effect:** writes database; uses the network; an execute echoes its preview's `preview_id`.
 - **Interfaces:** MCP `plex_various_artists_splits_repair_execute` · HTTP `POST
   /v1/plex/various-artists-splits/repair/execute` · terminal `automation call
@@ -1142,7 +1148,9 @@ artists), `duplicate_items` (two or more items named for one artist), `unknown_t
   is agent-matched with its guid, and its planned repair or why not; merge plans with
   `canonical_source` and `spelling_review` (`code`, `message`; refusals with the plan's `notes`);
   the merge summary's `canonical_sources` and `spelling_review_reasons`; `partly_known_count`
-  (selected items with tracks that could not be compared).
+  (selected items with tracks that could not be compared); with `query` or `rating_keys` only these
+  items, their artists and what they depend on are read: `sources.whole_library` is false and
+  `summary` counts only the items read.
 - **Safety:** read-only; uses the network.
 - **Effect:** read-only; uses the network.
 - **Interfaces:** MCP `plex_artists_audit` · HTTP `POST /v1/plex/artists/audit` · terminal
@@ -1188,6 +1196,20 @@ again.
 - **Effect:** writes database; uses the network; an execute echoes its preview's `preview_id`.
 - **Interfaces:** MCP `plex_artists_repair_execute` · HTTP `POST /v1/plex/artists/repair/execute` ·
   terminal `automation call plex.artists.repair.execute`.
+
+</details>
+
+<a id="op-plex-sync-undo"></a>
+<details>
+<summary><code>plex.sync.undo</code>: Restore verified Plex fields and their previous locks for a completed sync.</summary>
+
+- **Arguments:** `operation_id`. operation_id from Activity.
+- **Result:** restored and left fields, or unknown when there is no copy.
+- **Safety:** only unchanged fields on that server and item qualify. Covers, merges and music files
+  are untouched.
+- **Effect:** writes database; uses the network; an execute echoes its preview's `operation_id`.
+- **Interfaces:** MCP `plex_sync_undo` · HTTP `POST /v1/plex/sync/undo` · terminal `automation call
+  plex.sync.undo`.
 
 </details>
 
@@ -1774,7 +1796,7 @@ copy; `lossy`: the best retained lossy copy; `same_class`) and the action: `repl
 - **Result:** the change receipt.
 - **Safety:** requires plex_playlist_repeat_write_enabled and current server proof. It journals each
   exact removal. An operation run can pause or be cancelled between verified removals.
-- **Limits:** playlists with at most 500 entries.
+- **Limits:** long orders are saved in parts before the first removal.
 - **Effect:** writes database; uses the network; an execute echoes its preview's `preview_id`.
 - **Interfaces:** MCP `plex_playlists_repeats_execute` · HTTP `POST
   /v1/plex/playlists/repeats/execute` · terminal `automation call plex.playlists.repeats.execute`.
@@ -1863,7 +1885,7 @@ copy; `lossy`: the best retained lossy copy; `same_class`) and the action: `repl
 - **Result:** verified song count and change ID, with `same_name` true if a second playlist took the
   name during creation, or an interruption notice.
 - **Safety:** checks the file and free name, each page of up to 250 songs and the final order.
-- **Limits:** up to 10,000 distinct songs.
+- **Limits:** up to 1,000,000 distinct songs.
 - **Effect:** writes database; uses the network; an execute echoes its preview's `preview_id`.
 - **Interfaces:** MCP `plex_playlists_m3u_execute` · HTTP `POST /v1/plex/playlists/m3u/execute` ·
   terminal `automation call plex.playlists.m3u.execute`.

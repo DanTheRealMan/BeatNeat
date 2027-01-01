@@ -550,7 +550,7 @@ duplicated recording is kept, how other formats are converted, and how Plex foll
 
 ## <img src="../src/beatneat/assets/icons/settings.svg" width="28" alt=""> Settings reference
 
-Settings profiles use schema v117 and carry every portable setting. The rest, including
+Settings profiles use schema v118 and carry every portable setting. The rest, including
 `conversion_workers`, are
 machine-local and stay on the computer (the tables below mark them). Every persisted `UserSettings`
 field (`src/beatneat/config.py`) is listed here by Settings group: a folded table of the
@@ -704,19 +704,19 @@ Generated from `src/beatneat/ui/setting_details` and the settings summaries by `
 | Settings group | Settings | What the group holds |
 |---|---|---|
 | [Library and scanning](business-logic/settings/library.md) | 30 | Your music folders, scanning, disk space and cache. |
-| [Identification and research](business-logic/settings/identification.md) | 118 | How songs are recognised and which online services can help. |
+| [Identification and research](business-logic/settings/identification.md) | 119 | How songs are recognised and which online services can help. |
 | [Albums and releases](business-logic/settings/albums.md), [continued](business-logic/settings/albums-compilations.md) | 134 | Which release becomes each song's album. |
-| [Tags and names](business-logic/settings/names.md) | 87 | What can change in tags, file and folder names, credits and genres. |
-| [Covers and art](business-logic/settings/covers.md) | 72 | Where covers come from and when they can be written into a file. |
-| [Duplicates](business-logic/settings/duplicates.md) | 65 | How copies are compared, which copy is kept and what moves to it. |
-| [Audio and formats](business-logic/settings/audio.md) | 58 | Conversion, playback loudness, song starts and ends, and damaged or unsupported files. |
-| [Plex and media servers](business-logic/settings/plex.md) | 110 | Connections to Plex and other media servers, and what a sync changes there. |
-| [AI providers](business-logic/settings/ai.md) | 30 | The Assistant, the AI apps that may use BeatNeat, and AI evidence. |
-| [Automation](business-logic/settings/automation.md) | 60 | Full Auto, batches and runs, and access for the API, MCP and command line. |
+| [Tags and names](business-logic/settings/names.md) | 90 | What can change in tags, file and folder names, credits and genres. |
+| [Covers and art](business-logic/settings/covers.md) | 78 | Where covers come from and when they can be written into a file. |
+| [Duplicates](business-logic/settings/duplicates.md) | 66 | How copies are compared, which copy is kept and what moves to it. |
+| [Audio and formats](business-logic/settings/audio.md) | 66 | Conversion, the Sound workshop, playback loudness, song starts and ends, and damaged or unsupported files. |
+| [Plex and media servers](business-logic/settings/plex.md) | 111 | Connections to Plex and other media servers, and what a sync changes there. |
+| [AI providers](business-logic/settings/ai.md) | 31 | The Assistant, the AI apps that may use BeatNeat, and AI evidence. |
+| [Automation](business-logic/settings/automation.md) | 63 | Full Auto, batches and runs, and access for the API, MCP and command line. |
 | [Plugins](business-logic/settings/plugins.md) | 11 | Whether reviewed plugins may run, their limits and the plugins on this computer. |
-| [Backups and recovery](business-logic/settings/safety.md) | 35 | Backups, Undo, recovery space and the checks around every write. |
-| [Appearance](business-logic/settings/appearance.md) | 29 | How the window looks, what shows on Home and which notifications appear. |
-| [Updates and diagnostics](business-logic/settings/updates.md) | 9 | New versions, the SQLite engine and the responsiveness monitor. |
+| [Backups and recovery](business-logic/settings/safety.md) | 38 | Backups, Undo, recovery space and the checks around every write. |
+| [Appearance](business-logic/settings/appearance.md) | 28 | How the window looks, what shows on Home and which notifications appear. |
+| [Updates and diagnostics](business-logic/settings/updates.md) | 10 | New versions, the SQLite engine and the responsiveness monitor. |
 
 <!-- settings-details:end -->
 

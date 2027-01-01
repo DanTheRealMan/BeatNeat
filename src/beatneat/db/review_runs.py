@@ -130,6 +130,11 @@ class ReviewRunStore:
         with self.sessions() as session:
             return read_header(session, run)
 
+    def narrowed(self, confirmation: str) -> bool:
+        """A partial Apply spends its parent even if the omitted file is later put back."""
+        with self.sessions() as session:
+            return session.get(AppSettingModel, "review.narrowed." + confirmation[:32]) is not None
+
     def settle(self) -> None:
         """After ordinary startup recovery, attach any receipt left between commits."""
         from beatneat.application.review_tag_history import forget_undone
@@ -165,6 +170,9 @@ class ReviewRunStore:
         run = digest(choice)[:32]
         header = dict(state="running", next=0, child=None, written=0)
         with self.sessions.begin() as session:
+            if parent := choice.get("narrowed_from"):
+                # The unique key and the child plan commit together before any media I/O.
+                session.add(_row("review.narrowed." + parent[:32], {"run": run}))
             session.add(_row("review.plan." + run, dict(choice=choice, options=options)))
             session.add(_row(PREFIX + run, header))
             for index, page in enumerate(pages):

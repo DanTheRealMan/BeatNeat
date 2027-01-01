@@ -109,8 +109,12 @@ def configure_windows_app_identity(
 
 
 def load_application_icon() -> QIcon:
-    """Load the packaged scalable brand icon or fail before showing an unbranded shell."""
-    name = "beatneat.ico" if sys.platform == "win32" else "beatneat-icon.svg"
+    """Load the packaged brand icon or fail before showing an unbranded shell.
+
+    Windows and Linux taskbars get the drawing made for their size. A Mac's Dock asks for
+    larger pictures than the icon file holds, so it gets the scalable drawing.
+    """
+    name = "beatneat-icon.svg" if sys.platform == "darwin" else "beatneat.ico"
     icon_path = Path(__file__).resolve().parents[1] / "assets" / name
     icon = QIcon(str(icon_path))
     if icon.isNull():

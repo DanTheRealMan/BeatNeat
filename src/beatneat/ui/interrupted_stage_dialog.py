@@ -41,6 +41,7 @@ from beatneat.ui import review_messages as msg
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.tool_server_service import continue_run, submit_run
 from beatneat.ui.window_text import format_bytes, safe_status_error
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
@@ -352,17 +353,17 @@ class InterruptedStageDialog(QDialog):
                 self._run_service = service_factory()
                 self._run_service.operation_runs.background = True
             if run_id is not None:
-                return self._run_service.resume_operation_run(
-                    run_id, arguments={"confirmation_id": confirmation}
+                return continue_run(
+                    self._run_service, run_id, arguments={"confirmation_id": confirmation}
                 )
-            return self._run_service.submit_operation_run(
+            return submit_run(
+                self._run_service,
                 OPERATION,
                 {
                     "destination": destination,
                     "confirmation_id": confirmation,
                     "operation_ids": ids,
                 },
-                transport="desktop",
             )
 
         self.preview = None

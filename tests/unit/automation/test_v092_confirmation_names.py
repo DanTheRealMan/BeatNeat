@@ -108,12 +108,12 @@ def test_full_auto_names_the_files_that_no_longer_match(
     for path in paths[1:]:
         _touch(path)
     originals = [path.read_bytes() for path in paths]
-    with pytest.raises(ValueError, match="current exact batch") as refused:
-        service.execute_full_auto(paths, confirmation_id=plan["confirmation_id"])
-    message = str(refused.value)
-    assert f"{paths[1].name} and 1 more" in message
-    assert paths[0].name not in message and str(paths[0].parent) not in message
-    assert [path.read_bytes() for path in paths] == originals
+    result = service.execute_full_auto(paths, confirmation_id=plan["confirmation_id"])
+    refused = [item for item in result["items"] if item["outcome"] == "source_changed"]
+    assert {item["path"] for item in refused} == set(map(str, paths[1:]))
+    assert all(not item["applied"] and not item["artwork_embedded"] for item in refused)
+    assert all(str(paths[0].parent) not in item["message"] for item in refused)
+    assert [path.read_bytes() for path in paths[1:]] == originals[1:]
 
 
 def test_unknown_confirmation_does_not_claim_the_selection_changed(

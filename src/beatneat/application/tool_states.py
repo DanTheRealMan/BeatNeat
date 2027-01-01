@@ -170,6 +170,7 @@ def audit_state(
 _MEASUREMENT_RUNS: Final = {
     "audio_leveling": "library.leveling.measure",
     "audio_trim": "audio.trim.find",
+    "sound_workshop": "library.sound.check",
     "tempo_key": "library.tempo_key.batch.measure",
     "mood": "library.mood.batch.measure",
     "lossless": "library.convert_formats.execute",
@@ -177,6 +178,7 @@ _MEASUREMENT_RUNS: Final = {
     "changed_files": "library.changed_files.run",
     "musicbrainz_recheck": "library.musicbrainz_recheck.start",
 }
+_WORKSHOP_WRITE: Final = "library.sound.execute"
 _LAST_SAVED_RUN = text(
     "SELECT max(finished_at) FROM operation_runs "
     "WHERE operation = :operation AND status = 'completed'"
@@ -244,6 +246,10 @@ def read_tool_states(
             )
             for key, operation in _MEASUREMENT_RUNS.items()
         }
+        # 0.9.11: Format conversion opens the Sound workshop, whose new files count for it too.
+        in_workshop = _newest(session.scalar(_LAST_SAVED_RUN, {"operation": _WORKSHOP_WRITE}))
+        converted = max(filter(None, (latest_runs["lossless"], in_workshop)), default=None)
+        latest_runs["lossless"] = converted
         decoded, checked_up = latest_runs["decode_verify"], clock.checked_at
         if (
             "decode_verify" in saved_audits.audits

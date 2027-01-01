@@ -91,6 +91,7 @@ from beatneat.domain.format_conversion import (
     ConversionSourceAudio,
     ConversionTarget,
 )
+from beatneat.media_reads import read_slot
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -696,6 +697,7 @@ def _target_for_codec(
     return ConversionTarget.AAC
 
 
+@read_slot()
 def _measure_one(
     record: InventoryRecordModel,
     options: LevelingOptions,

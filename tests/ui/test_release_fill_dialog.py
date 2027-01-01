@@ -84,8 +84,8 @@ def test_finished_songs_scope_and_confirmation(qtbot, finished, retained):
     if retained:
         assert not seen[0].problems and "Undo" in seen[0].reversibility
     else:
-        assert "cannot be undone" in dialog.backup.text()
-        assert "cannot be undone" in seen[0].problems[0]
+        assert "old tags" in dialog.backup.text()
+        assert not seen[0].problems and "undo" in seen[0].reversibility.lower()
     assert before == [Path(row["path"]).read_bytes() for row in tracks]
     with qtbot.waitSignal(dialog.changed, timeout=20000):
         dialog.write.click()

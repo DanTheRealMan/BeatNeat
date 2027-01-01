@@ -166,6 +166,19 @@ def test_mark_as_resolved_clears_the_notice_and_undo_puts_the_entry_back(
         window.close()
 
 
+def test_entry_navigation_has_its_own_row(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, _ = _window(qtbot, tmp_path, monkeypatch)
+    dialog = RecoveryCheckDialog(window, ["one", "two", "three"])
+    qtbot.addWidget(dialog)
+    dialog.show()
+    assert not dialog.previous_button.isEnabled()
+    assert dialog.next_button.isEnabled()
+    for control in (dialog.previous_button, dialog.position, dialog.next_button):
+        assert control.geometry().bottom() < dialog.check_again_button.y()
+
+
 def test_the_journal_and_activity_open_check_and_resolve(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -192,6 +205,10 @@ def test_the_journal_and_activity_open_check_and_resolve(
         window.activity_controller.set_recovery(report)
         check = workspace.check_button
         assert check.text() == "Check and resolve"
+        banner = workspace.interrupted_banner
+        banner.resize(580, banner.heightForWidth(580))
+        banner.layout().setGeometry(banner.rect())
+        assert workspace.interrupted_text.geometry().bottom() < check.y()
         check.click()
         assert _dialog(qtbot, window).operation_id == case.operation_id
         window.recovery_check_dialog.reject()

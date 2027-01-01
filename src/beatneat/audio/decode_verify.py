@@ -65,6 +65,7 @@ from beatneat.audio.quality_analysis import (
 )
 from beatneat.domain.audio_quality import HeaderFacts
 from beatneat.domain.decode_verify import DecodeMeasurement
+from beatneat.media_reads import read_slot
 
 # A header that cannot be read still decodes: the PCM is then asked for at this rate.
 FALLBACK_SAMPLE_RATE: Final = 44_100
@@ -178,6 +179,7 @@ class PcmScanner:
         return runs, longest
 
 
+@read_slot()
 def _continuity(
     path: Path, codec: str | None, is_cancelled: Callable[[], bool] | None
 ) -> StreamContinuity | None:
@@ -461,6 +463,7 @@ def _same_file(first: os.stat_result, second: os.stat_result) -> bool:
     ) == (second.st_dev, second.st_ino, second.st_size, second.st_mtime_ns)
 
 
+@read_slot()
 def check_stream_detached(
     path: str, size_bytes: int, modified_time_ns: int
 ) -> tuple[str, StreamContinuity | None, int, str | None]:
@@ -525,6 +528,7 @@ def with_stream_check(measurement: DecodeMeasurement, found: StreamContinuity) -
     )
 
 
+@read_slot()
 def _digest(path: Path) -> str | None:
     try:
         with path.open("rb") as stream:

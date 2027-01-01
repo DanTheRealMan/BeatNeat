@@ -76,12 +76,11 @@ _TOUCHES: Final[Mapping[str, tuple[Touch, ...]]] = {
     "plex_sync": ("plex",),
     "plex_artists": ("plex",),
     "album_duplicates": ("plex",),
-    "plex_playlists": ("plex",),
-    "plex_playlist_repeats": ("plex",),
+    "playlists": ("plex", "files"),
     "rolled_back_approvals": ("records",),
 }
 # These write covers, sidecars or playlist files; the music files stay as they are.
-_OTHER_FILES: Final = frozenset({"plex_playlists", "plex_sidecars", "media_servers"})
+_OTHER_FILES: Final = frozenset({"playlists", "plex_sidecars", "media_servers"})
 # A chip says what changes; how Undo works is told on the tool's page.
 _SHOWN: Final = frozenset({"reads", "records", "files", "plex", "server"})
 # Findings that ask for a decision or another program's step rather than a repair.
@@ -99,7 +98,14 @@ _TO_REVIEW: Final = frozenset(
 )
 # These keep a record of every run, so no record means they never ran.
 _RECORDED: Final = frozenset(
-    {"audio_leveling", "audio_trim", "tempo_key", "changed_files", "musicbrainz_recheck"}
+    {
+        "audio_leveling",
+        "audio_trim",
+        "sound_workshop",
+        "tempo_key",
+        "changed_files",
+        "musicbrainz_recheck",
+    }
 )
 NO_RECORD: Final = "No saved result"
 _RUN_KINDS: Final = frozenset({"activity", "conversion", "preset"})
@@ -292,10 +298,10 @@ def group_badge(facts: Mapping[str, RowFacts], *, sync: RowFacts | None = None) 
 
 
 def row_touches(entry: ToolEntry, *, plex: bool = True) -> tuple[Touch, ...]:
-    """What the tool changes: as its page declares it, else as this file does. Without Plex, Plex
-    playlists writes a playlist file for another server."""
+    """What the tool changes: as its page declares it, else as this file does. Without Plex,
+    Playlists changes playlist files only."""
 
-    if entry.key == "plex_playlists" and not plex:
+    if entry.key == "playlists" and not plex:
         return ("files",)
     adapter = ADAPTERS.get(entry.key)
     # A tool with a tab per task opens at one that may only read: ``tool_touches`` speaks for all.

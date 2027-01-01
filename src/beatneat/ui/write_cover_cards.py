@@ -19,7 +19,7 @@ from functools import partial
 from pathlib import Path
 from typing import Final, cast
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import (
     QDragEnterEvent,
     QDragMoveEvent,
@@ -175,6 +175,7 @@ class CoverSources(QWidget):
         self.picker = CoverSourcePicker(
             tuple(key for key, _name in _SOURCES),
             track=current.track,
+            select_recommended=tool.settings.artwork_selection == "ranked",
             defer_file_reads=True,
             compact=True,
         )
@@ -732,15 +733,13 @@ class AlbumCard(QFrame):
         have = sum(same_picture(row) for row in rows)
         open_rows = [row for row in rows if row.selectable and row.key not in checked]
         larger = sum(row.needs_choice for row in open_rows)
-        no_undo = sum(row.starts_unchecked and not row.needs_choice for row in open_rows)
         out = sum(not row.selectable and not same_picture(row) for row in rows)
         trim = sum(row.key in checked and row.payload.trim for row in rows)
         parts = (
             (words.COVER_CARDS_GET, gets),
             (words.COVER_CARDS_HAVE, have),
             (words.COVER_CARDS_LARGER, larger),
-            (words.COVER_CARDS_WAIT, no_undo),
-            (words.COVER_CARDS_NOT_TICKED, len(open_rows) - larger - no_undo),
+            (words.COVER_CARDS_NOT_TICKED, len(open_rows) - larger),
             (words.COVER_CARDS_OUT, out),
             (words.COVER_CARDS_TRIM, trim),
         )
@@ -882,6 +881,13 @@ class _CardList(QWidget):
         self.setObjectName("toolPageBelow")
         self.setAccessibleName(words.COVER_CARDS_LIST())
         self._settle = deferred_layout_timer(self, self._fit)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        # The shell scrolls vertically only. The scope controls can ask for more width
+        # than the viewport, but the track ticks and their reasons must stay in reach.
+        if isinstance(event, QResizeEvent):
+            self.setMaximumWidth(event.size().width())
+        return super().eventFilter(watched, event)
 
     def event(self, event: QEvent) -> bool:
         if event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize) and hasattr(
@@ -1063,6 +1069,9 @@ class CoverCards(ToolPicturePanel):
             self._field.setMaxLength(2147483647)
             self._field.textChanged.connect(self._songs)
         self._songs()
+        viewport = view.shell.page_scroll.viewport()
+        self.list.setMaximumWidth(viewport.width())
+        viewport.installEventFilter(self.list)
         page.set_body(self.list)
         page.table.setFocusProxy(self.list)
         page.options_row.hide()

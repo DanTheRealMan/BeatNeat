@@ -102,18 +102,20 @@ def test_leveling_tempo_and_conversion_open_read_only_and_their_writes_ask(
 
     wiring.open_audio_leveling(origin)
     wiring.open_tempo_key(origin)
-    wiring.open_format_conversion(origin)
     _flush(qtbot)
     assert questions.asked == [], "opening reads only: nothing to ask"
     workspace_pages = window.tools_workspace
-    leveling = workspace_pages._audio_leveling_page
+    leveling = workspace_pages._sound_leveling_page
     tempo = workspace_pages._tempo_key_page
-    conversion = workspace_pages._conversion_page
-    assert leveling is not None and tempo is not None and conversion is not None
+    assert leveling is not None and tempo is not None
 
     click_measure(leveling)
     click_measure(tempo)
-    conversion.plan_button.click()
+    _flush(qtbot)
+    wiring.open_format_conversion(origin)
+    conversion = workspace_pages._sound_steps_page
+    assert conversion is not None
+    click_measure(conversion)
     assert questions.asked == [], "0.9.10: these wait for the visible switch"
     for page in (leveling, tempo, conversion):
         page.notice.switch_button.click()

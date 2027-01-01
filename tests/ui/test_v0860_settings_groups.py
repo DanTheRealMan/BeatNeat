@@ -322,7 +322,7 @@ def test_search_names_the_subgroup_opens_it_and_tints_the_row(window: MainWindow
     path = PATH_SEPARATOR.join(
         ("Identification and research", "Online sources", "AcoustID fingerprint lookup")
     )
-    assert item.data(LINE_ROLE) == f"{path}  →  AcoustID application API key"
+    assert item.data(LINE_ROLE) == f"AcoustID application API key  →  {path}"
     assert item.data(Qt.ItemDataRole.AccessibleTextRole) == item.data(LINE_ROLE)
     workspace._open_search_result(item)
     flush()
@@ -336,7 +336,7 @@ def test_search_names_the_subgroup_opens_it_and_tints_the_row(window: MainWindow
         for index in range(results.count())
         if results.item(index).text().endswith("→  AcoustID contributions")
     )
-    assert item.data(LINE_ROLE) == f"{path} · Advanced  →  AcoustID contributions"
+    assert item.data(LINE_ROLE) == f"AcoustID contributions  →  {path} · Advanced"
     workspace._open_search_result(item)
     flush()
     assert workspace.advanced_toggle("identification", "sources").isChecked()
@@ -367,7 +367,8 @@ def test_tab_order_reaches_tiles_after_the_header_then_rows_as_before(window: Ma
         for widget in chain[tiles + 1 :]
         if page.isAncestorOf(widget)
     ]
-    assert len(rows) > 20 and all(after > before - 60 for before, after in pairwise(rows))
+    assert len(rows) > 20
+    assert all(after > before - 60 for before, after in pairwise(rows))
     assert chain[tiles + 2] is _control(workspace, "online_lookup_enabled")
     # Headings, hints and notes add no Tab stops.
     assert not any(isinstance(item, (SubgroupHeading, GateHint, NoteBox, QLabel)) for item in chain)
@@ -455,7 +456,7 @@ def test_notes_and_choice_lists_show_as_bullet_lines(window: MainWindow) -> None
     mode = _control(workspace, "plex_sync_mode")
     assert isinstance(mode, QComboBox)
     bullets = next(item for item in page.findChildren(ChoiceBullets) if item.combo is mode)
-    assert bullets.text().count("<tr>") == 2
+    assert bullets.text().count("<tr>") == mode.count() == 3
     current = bullets.current()
     mode.setCurrentIndex(1 - mode.currentIndex())
     assert bullets.current() != current

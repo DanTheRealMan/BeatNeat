@@ -176,6 +176,8 @@ def test_one_confirmation_writes_each_measured_mood_once_and_undoes_the_batch(so
     assert paths[2].read_bytes() == originals[paths[2]]
     again = _undo(service, run_id=run["run_id"])
     assert (again["restored_count"], again["already_undone_count"]) == (0, 2)
+    (write,) = service.invoke("library.mood.batch.writes", {})["writes"]
+    assert (write["standing_count"], write["first_track"]) == (0, None)
     assert first["operation_id"] != third["operation_id"]
 
 

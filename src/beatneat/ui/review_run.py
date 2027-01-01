@@ -62,6 +62,12 @@ def finished(result: Mapping[str, Any]) -> str:
     left = {each["code"] for each in result.get(PLAYLISTS_LEFT) or ()} - {"playlist_not_needed"}
     kept = [Path(each["path"]).name for each in result.get(NAMES_KEPT) or ()]
     said = []
+    refused = [row for row in result.get("refused") or () if row.get("reason") == "source_changed"]
+    if refused:
+        from beatneat.ui.messages_write_safety import EDIT_SUMMARY
+
+        names = ", ".join(Path(row["path"]).name for row in refused[:3])
+        said.append(f"{names}  {EDIT_SUMMARY()}")
     if owed := result.get("covers_owed"):
         wrote = words.RUN_WROTE_TAGS(done=f"{result['written']:,}", total=f"{result['total']:,}")
         names = ", ".join(Path(item["path"]).name for item in owed[:3])

@@ -3039,8 +3039,7 @@ def home_steps(context: Context) -> list[Step]:
     page = "Home"
     home = on_page("HOME")
     steps = [
-        # 0.8.61: the next step card shows only for an empty library since 0.8.59; Home is
-        # ready once its first read has arrived.
+        # Home is ready once its first read has arrived.
         open_page("HOME", lambda c: c.window.home_workspace.overview is not None),
         inventory_step(page, home),
         click(

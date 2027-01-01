@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import BinaryIO, Final
 
 from beatneat.domain.unreadable_audio import MOSTLY_UNDECODABLE_SHARE
+from beatneat.media_reads import read_slot
 
 ASF_HEADER_GUID: Final = bytes.fromhex("3026B2758E66CF11A6D900AA0062CE6C")
 
@@ -265,6 +266,7 @@ def _audio_end(handle: BinaryIO, start: int, size: int) -> int:
     return end
 
 
+@read_slot()
 def filled_with(path: Path) -> int | None:
     """The byte value (0: zero bytes) that fills the audio bytes behind the file's tags from a
     small first block (a few frames, stray bytes) to the end, or None (0.8.34, part SC).
@@ -307,6 +309,7 @@ def filled_with(path: Path) -> int | None:
         return fill[0] if first_block <= allowed else None
 
 
+@read_slot()
 def decode_facts(
     path: Path,
     ffmpeg: str,

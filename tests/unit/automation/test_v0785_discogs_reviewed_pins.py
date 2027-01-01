@@ -78,14 +78,15 @@ _REVIEWED_SHA = hashlib.sha256(_REVIEWED).hexdigest()
 class _DiscogsProxy:
     """Discogs' image proxy: one signed URL, other bytes by the request's Accept header."""
 
-    def __init__(self, *, reviewer: bytes = _REVIEWED) -> None:
+    def __init__(self, *, reviewer: bytes = _REVIEWED, exact: bool = False) -> None:
         self.reviewer = reviewer
+        self.exact = exact
         self.requests: list[tuple[str, str | None]] = []
 
     def send(self, request: HttpRequest) -> HttpResponse:
         accept = request.headers.get("Accept")
         self.requests.append((request.url, accept))
-        if accept is None or accept == "*/*":
+        if self.exact or accept is None or accept == "*/*":
             body, kind = self.reviewer, "image/jpeg"
         elif "image/webp" in accept:
             body, kind = _TOOLS, "image/webp"
@@ -331,8 +332,9 @@ def test_artwork_discover_reports_each_candidates_perceptual_hash_and_preview_sh
     assert bin(int(hashed, 16) ^ int(full_hash, 16)).count("1") <= 8
 
 
+@pytest.mark.parametrize("exact", [False, True])
 def test_a_tranche_cover_pin_of_the_same_discogs_url_is_embedded(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exact: bool
 ) -> None:
     from tests.unit.automation.test_v0782_tranche_jobs import RELEASE, Library
 
@@ -340,7 +342,8 @@ def test_a_tranche_cover_pin_of_the_same_discogs_url_is_embedded(
 
     library = Library(tmp_path, monkeypatch, "tranche-discogs")
     try:
-        proxy = _DiscogsProxy()
+        before = _cover({}, library.seeded)
+        proxy = _DiscogsProxy(exact=exact)
         monkeypatch.setattr(
             automation_module,
             "create_artwork_discovery_service",
@@ -367,7 +370,16 @@ def test_a_tranche_cover_pin_of_the_same_discogs_url_is_embedded(
     item = result["items"][0]
     assert item["state"] == "written", item
     full_auto = item["detail"]["full_auto"]
+    saved = _cover(full_auto, library.seeded)
+    if not exact:
+        assert saved == before
+        assert full_auto["artwork_embedded"] is False
+        assert full_auto["artwork_choice_not_applied"] is True
+        assert result["receipt"]["attention"]
+        assert any(accept is None or accept == "*/*" for _, accept in proxy.requests)
+        return
     assert full_auto["artwork_embedded"] is True, full_auto
+    assert saved == _REVIEWED
     assert not [
         entry
         for entry in result["receipt"]["attention"]

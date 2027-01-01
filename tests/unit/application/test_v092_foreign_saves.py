@@ -206,9 +206,9 @@ def test_the_old_copy_stays_if_the_new_one_was_replaced(
 
         take = recovery_retirement._take
 
-        def taken(source: Any, held: Any) -> None:
+        def taken(source: Any, *rest: Any) -> Any:
             replaced_first(old.parent / source.name)
-            take(source, held)
+            return take(source, *rest)
 
         share.setattr(recovery_retirement, "_take", taken)
     unlink = Path.unlink

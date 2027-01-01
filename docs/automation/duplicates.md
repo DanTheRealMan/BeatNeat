@@ -200,6 +200,12 @@ For a single proven group held by the album scope, `library.duplicates.remove.pr
 The preview records the exception, the saved policy stays in place, and whole albums stay
 together. `duplicate_copies_offer_album_override` controls whether this option is offered.
 
+A copy that you made in the Sound workshop has `own_copy_of` (the song it is a copy of) in its
+group. With `duplicate_copies_sound_workshop` = `leave_alone`, the default, it is always `kept`. To
+remove it, name its path in `remove_own_copies` of `library.duplicates.remove.preview` and of
+execute. `sound` says what the workshop did to a file: `mark` (`keeps`, `changes`, `adds`),
+`changed`, `steps`, `original` and `description`.
+
 Items:
 
 ```json
@@ -281,6 +287,11 @@ Items:
   would go; name the copy to keep in `keep`);
 - `kept_copy_unmeasured` (0.9.10: nobody analysed the kept copy, and an analysed, whole copy would
   go; run `library.audio_quality.analyze`, or name the copy to keep);
+- `sound_changed_copy` (0.9.11: the Sound workshop changed the sound of one of the two copies, so
+  nothing shows which one is better; name the copy to keep in `keep`);
+- `own_copies` (0.9.11: the other files are copies made in the Sound workshop, which
+  `duplicate_copies_sound_workshop` = `leave_alone` leaves alone; name those to remove in
+  `remove_own_copies`);
 - `carry_version_differs` (the removed copy's reviewed title names another version than the kept
   copy's; with the carry setting on).
 

@@ -63,6 +63,7 @@
   - [Trasladar el historial de reproducciones o hacer una copia de seguridad](user-guide/genre-explorer.md#moving-or-backing-up-the-plays)
   - [Tablas y exportación](user-guide/genre-explorer.md#tables-and-export)
 - [Plex](user-guide/plex.md)
+  - [La página Listas de reproducción](user-guide/plex.md#the-playlists-page)
   - [Pistas repetidas en las listas de reproducción de Plex](user-guide/plex.md#repeated-tracks-in-plex-playlists)
   - [Listas de reproducción de Plex basadas en reglas](user-guide/plex.md#rule-based-plex-playlists)
   - [Archivos auxiliares de música de Plex](user-guide/plex.md#plex-music-sidecars)

@@ -40,6 +40,7 @@ from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.plex_details import (
     LookAgain,
     artist_names,
+    artist_scope,
     forget_plex_lists,
     item_details_text,
     plan_as_shown,
@@ -316,6 +317,23 @@ class _Catalog:
         for item in entries(page.get("items")):
             self.items.setdefault(str(item.get("rating_key")), item)
 
+    def exact(self, wanted: dict[str, str]) -> None:
+        for page in self._pages(rating_keys=list(wanted)):
+            self._add(page)
+        if set(self.items) != set(wanted):
+            raise ValueError(words.PICK_AGAIN())
+        for key, item in self.items.items():
+            if item.get("title") != wanted[key]:
+                raise ValueError(words.PICK_AGAIN())
+            members = mapping(item.get("merge")).get("member_rating_keys") or ()
+            if any(str(member) not in wanted for member in members):
+                raise ValueError(words.PICK_GROUP())
+            if item.get("class") == "ok" and not item.get("repairable"):
+                if item.get("unknown_track_count"):
+                    self.partly += 1
+                else:
+                    self.agree += 1
+
     def read(self, name: str | None) -> None:
         """Every item that disagrees with its tracks, and the first of those that agree."""
 
@@ -463,8 +481,16 @@ class PlexArtistsTool:
         catalog = _Catalog(service, progress, is_cancelled, refresh=refresh)
         try:
             with long_lived_build():
-                for name in names or (None,):
-                    catalog.read(name)
+                chosen = artist_scope(service, values)
+                if chosen:
+                    catalog.exact({a.key: a.name for a in chosen})
+                    positions = {a.position for a in chosen}
+                    for i, part in enumerate(str(values["artists"]).split(";")):
+                        if i not in positions and part.strip():
+                            catalog.read(part.strip())
+                else:
+                    for name in names or (None,):
+                        catalog.read(name)
                 rows = self._rows(catalog)
                 if catalog.missing:
                     rows = self._with_absent(service, rows, catalog, names or (), is_cancelled)

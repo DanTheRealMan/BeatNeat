@@ -13,6 +13,27 @@ from beatneat.messages import Message
 
 # Sync to Plex ------------------------------------------------------------------------------------
 
+PLEX_SYNC_PREPARED = Message(
+    "tools.plex_sync.prepared",
+    "Plex is waiting for your review",
+    "Home, a comparison is ready for review.",
+)
+PLEX_SYNC_AFTER_WRITES = Message(
+    "tools.plex_sync.after_writes",
+    "Songs BeatNeat changed",
+    "Sync to Plex, scope opened from Home.",
+)
+PLEX_SYNC_WAITING_REVIEW = Message(
+    "tools.plex_sync.waiting_review",
+    "Open Sync to Plex to review the changed songs ({n}).",
+    "Home, how many songs wait for approval.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_PREPARING = Message(
+    "tools.plex_sync.preparing",
+    "Comparing changed songs with Plex",
+    "Home, preparing a comparison without sending.",
+)
 PLEX_SYNC_SUBTITLE = Message(
     "tools.plex_sync.subtitle",
     "Show in Plex what your files say",
@@ -1285,7 +1306,7 @@ PLEX_SYNC_CONFIRM_ONLY = Message(
 )
 PLEX_SYNC_NO_UNDO = Message(
     "tools.plex_sync.no_undo",
-    "No Undo: to change Plex back, change the tags and sync again.",
+    "Activity can undo verified fields and their locks. Covers and merges stay as they are.",
     "Sync to Plex, the one confirmation before Plex changes.",
 )
 PLEX_SYNC_STEP_SCAN = Message(
@@ -1457,7 +1478,7 @@ PLEX_SYNC_DONE_FAILED = Message(
 )
 PLEX_SYNC_DONE_KEPT = Message(
     "tools.plex_sync.done_kept",
-    "Activity keeps this run. A sync has no Undo.",
+    "Activity shows which fields you can undo.",
     "Sync to Plex, card after an update.",
 )
 PLEX_SYNC_DONE_LIST = Message(
@@ -1578,7 +1599,7 @@ PLEX_SYNC_FOLDERS_PART = Message(
 )
 PLEX_SYNC_BAR_NO_UNDO = Message(
     "tools.plex_sync.bar_no_undo",
-    "A sync has no Undo.",
+    "Activity can undo verified fields.",
     "Sync to Plex, bar with the Update button.",
 )
 PLEX_SYNC_MERGES_UNTICKED = Message(
@@ -3156,9 +3177,17 @@ ALBUM_DUPLICATES_JOURNAL_TIP = Message(
 
 # Plex playlists ----------------------------------------------------------------------------------
 
+PLEX_PLAYLISTS_LONG_HELP = Message(
+    "tools.plex_playlists.long_help",
+    "BeatNeat can create a Plex playlist with up to 1,000,000 different songs. "
+    "Before editing a long playlist, it saves the old order in parts. "
+    "If you stop, open Change history to undo the change. If someone else changed the "
+    "playlist, check it in Plex before trying again.",
+    "Help for long Plex playlists and stopping during an edit.",
+)
 PLEX_PLAYLISTS_FILE_LIMIT = Message(
     "tools.plex_playlists.file_limit",
-    "A playlist file holds up to 500 songs. Make smaller playlists or choose Plex.",
+    "BeatNeat can save a playlist file up to 8 MB. For a larger file, narrow the rules.",
     "Before checking or saving a playlist file.",
 )
 PLEX_PLAYLISTS_RECIPE_LIMIT = Message(
@@ -3378,7 +3407,7 @@ PLEX_PLAYLISTS_TO_FILE_WHY = Message(
 )
 PLEX_PLAYLISTS_TO_EXISTING_WHY = Message(
     "tools.plex_playlists.to_existing_why",
-    "There is no playlist in Plex to update.",
+    "To update other ordinary music playlists, allow it in Plex settings.",
     "Plex playlists, why this choice is off.",
 )
 PLEX_PLAYLISTS_CHOOSE_PLAYLIST = Message(
@@ -3797,6 +3826,17 @@ PLEX_PLAYLISTS_LEFT = Message(
     "You left this page before the question, so nothing was changed. Choose the button again.",
     "Plex playlists, result of a step that ended while another page was open.",
 )
+PLAYLIST_BPM_VARIANTS = Message(
+    "tools.plex_playlists.bpm_variants",
+    "Include half and double tempo",
+    "Playlists, BPM rule option.",
+)
+PLAYLIST_BPM_HINT = Message(
+    "tools.plex_playlists.bpm_hint",
+    "Try including half and double tempo in the BPM rule.",
+    "Playlists, no songs matched the BPM rule.",
+)
+
 PLEX_PLAYLISTS_BPM_ORDER = Message(
     "tools.plex_playlists.bpm_order",
     "Enter a BPM minimum at or below the maximum.",
@@ -3925,8 +3965,18 @@ PLAYLIST_KEPT_OTHER_ENTRIES = Message(
 PLAYLIST_ADD_UNCONFIRMED = Message(
     "tools.plex_playlists.add_unconfirmed",
     "BeatNeat couldn't confirm which entry it added. It won't change this playlist until "
-    "you choose. Restoring the saved list replaces later edits.",
+    "you choose what to do on the Playlists page. Restoring the saved list replaces later edits.",
     "Plex playlists, an interrupted addition needs a decision in Playlists.",
+)
+PLAYLIST_OPEN_CHOICES = Message(
+    "tools.plex_playlists.open_choices",
+    "Open Playlists",
+    "Undo stopped. Open the Playlists page without making another change.",
+)
+PLAYLIST_SHOW_CHOICES = Message(
+    "tools.plex_playlists.show_choices",
+    "Show choices",
+    "On the Playlists page, go to the interrupted change without selecting an answer.",
 )
 PLAYLIST_BRING_BACK = Message(
     "tools.plex_playlists.bring_back",
@@ -3937,6 +3987,12 @@ PLAYLIST_LEAVE = Message(
     "tools.plex_playlists.leave_as_is",
     "Leave it as it is",
     "Plex playlists, resolving an interrupted change.",
+)
+PLEX_REPEATS_STOPPED = Message(
+    "tools.plex_playlists.repeats_stopped",
+    "Repeat removal stopped. On the Playlists page, bring back the old list "
+    "or leave it as it is before you preview again.",
+    "Plex playlists, a cancelled removal needs a choice before a new removal.",
 )
 PLAYLIST_CARRY_INTERRUPTED = Message(
     "tools.plex_playlists.interrupted",
@@ -4061,6 +4117,19 @@ PLEX_PLAYLISTS_DID_FILE = Message(
     "Playlist file written",
     "Plex playlists, what a change did.",
 )
+ACTIVITY_PLAYLIST_LEFT = Message(
+    "activity.playlist_left",
+    "Saved by another program, so that version stays: {names}",
+    "Activity, a change that left a playlist as another program had saved it. The names of the "
+    "playlists.",
+    fields={"names": "text"},
+)
+ACTIVITY_PLAYLIST_OLD = Message(
+    "activity.playlist_old",
+    "Old version: {path}",
+    "Activity, where BeatNeat's copy of a playlist from before the change is. A file or a folder.",
+    fields={"path": "text"},
+)
 PLEX_PLAYLISTS_HISTORY_EMPTY = Message(
     "tools.plex_playlists.history_empty",
     "Nothing here yet. A change you confirm is listed here with its Undo.",
@@ -4115,6 +4184,1907 @@ PLEX_PLAYLISTS_TAGS_LEFT_OUT = Message(
     fields={"n": "number"},
 )
 
+# Playlists (0.9.11) ------------------------------------------------------------------------------
+
+PLAYLIST_FILE_REMOVE = Message(
+    "tools.playlists.file_remove",
+    "Remove this new playlist file?",
+    "Activity. Title of the question before the Undo of a change that made a playlist file.",
+)
+PLAYLIST_FILE_REMOVED = Message(
+    "tools.playlists.file_removed",
+    "The new playlist file was removed. Your music files stay as they are.",
+    "Activity. After the Undo of a change that made a playlist file.",
+)
+LISTS_TITLE = Message(
+    "tools.playlists.title",
+    "Playlists",
+    "Playlists page. Name of the tool.",
+)
+LISTS_WHAT = Message(
+    "tools.playlists.what",
+    "Take out repeats, shuffle, keep songs by one artist apart, or build a playlist from rules",
+    "Playlists page. What the tool is for, in the Tools list and under the page's title.",
+)
+LISTS_VIEW = Message(
+    "tools.playlists.view",
+    "What to do with playlists",
+    "Playlists page. Name of the switch between Arrange, Build and History, for screen readers.",
+)
+LISTS_ARRANGE = Message(
+    "tools.playlists.arrange",
+    "Arrange",
+    "Playlists page. Switch at the top: put a playlist in another order.",
+)
+LISTS_BUILD = Message(
+    "tools.playlists.build",
+    "Build",
+    "Playlists page. Switch at the top: make a playlist from rules, picked songs or a file.",
+)
+LISTS_HISTORY = Message(
+    "tools.playlists.history",
+    "History",
+    "Playlists page. Switch at the top: earlier changes.",
+)
+LISTS_HISTORY_OPEN = Message(
+    "tools.playlists.history_open",
+    "History ({n} not finished)",
+    "Playlists page. Switch at the top, when changes stopped halfway.",
+    plural="History ({n} not finished)",
+    fields={"n": "number"},
+)
+LISTS_FILES_TIP = Message(
+    "tools.playlists.files_tip",
+    "BeatNeat changes the playlist file. Your music files stay as they are.",
+    "Playlists page. Explains the chip Changes files on this page.",
+)
+LISTS_FIND = Message(
+    "tools.playlists.find",
+    "Find a playlist",
+    "Playlists page. Search field above the list of playlists.",
+)
+LISTS_LIST = Message(
+    "tools.playlists.list",
+    "Your playlists",
+    "Playlists page. Name of the list of playlists, for screen readers.",
+)
+LISTS_COLUMN_PICK = Message(
+    "tools.playlists.column_pick",
+    "Pick",
+    "Playlists page. Column heading above the check boxes that pick playlists.",
+)
+LISTS_COLUMN_WHERE = Message(
+    "tools.playlists.column_where",
+    "Where",
+    "Playlists page. Column heading: Plex, or the folder of a playlist file.",
+)
+LISTS_COLUMN_NOTE = Message(
+    "tools.playlists.column_note",
+    "Good to know",
+    "Playlists page. Column heading: why a playlist can't be changed, if so.",
+)
+LISTS_FILE_IN = Message(
+    "tools.playlists.file_in",
+    "File in {folder}",
+    "Playlists page. Where a playlist file is.",
+    fields={"folder": "text"},
+)
+LISTS_CHIP_PLEX = Message(
+    "tools.playlists.chip_plex",
+    "Plex",
+    "Playlists page. Filter chip: playlists in Plex.",
+)
+LISTS_CHIP_FILES = Message(
+    "tools.playlists.chip_files",
+    "Files",
+    "Playlists page. Filter chip: playlist files.",
+)
+LISTS_CHIP_BLOCKED = Message(
+    "tools.playlists.chip_blocked",
+    "Can't be changed",
+    "Playlists page. Filter chip: playlists BeatNeat can't change.",
+)
+LISTS_READING_LIST = Message(
+    "tools.playlists.reading_list",
+    "Reading your playlists…",
+    "Playlists page. Heading while the list is read.",
+)
+LISTS_WAIT = Message(
+    "tools.playlists.wait",
+    "Wait until this is done, then try again.",
+    "Playlists page. After a click while something still runs.",
+)
+LISTS_COUNT = Message(
+    "tools.playlists.count",
+    "{n} playlist",
+    "Playlists page. Heading above the list.",
+    plural="{n} playlists",
+    fields={"n": "number"},
+)
+LISTS_SOME_MISSING = Message(
+    "tools.playlists.some_missing",
+    "Some playlists may be missing here.",
+    "Playlists page. After the number of playlists, when a program could not be read.",
+)
+LISTS_NONE = Message(
+    "tools.playlists.none",
+    "No playlists yet",
+    "Playlists page. Heading when nothing was found and everything was read.",
+)
+LISTS_NONE_NOTE = Message(
+    "tools.playlists.none_note",
+    "Connect Plex in Settings, or add a music folder that holds playlist files. You can "
+    "also build a playlist here.",
+    "Playlists page. Under the heading No playlists yet.",
+)
+LISTS_NOT_READ = Message(
+    "tools.playlists.not_read",
+    "Your playlists could not be read",
+    "Playlists page. Heading when the list failed.",
+)
+LISTS_NO_MATCH = Message(
+    "tools.playlists.no_match",
+    "No playlist fits this filter.",
+    "Playlists page. In the empty list.",
+)
+LISTS_FILES_AGE = Message(
+    "tools.playlists.files_age",
+    "BeatNeat last looked for playlist files {when}. Check for new playlists now is in Settings.",
+    "Playlists page. Under the number of playlists. {when} is a time such as 2 h ago. Check for "
+    "new playlists now is the name of a button in Settings.",
+    fields={"when": "text"},
+)
+LISTS_READ_AGAIN = Message(
+    "tools.playlists.read_again",
+    "Read again",
+    "Playlists page. Button: read the list or the playlist again.",
+)
+LISTS_OPEN_SETTINGS = Message(
+    "tools.playlists.open_settings",
+    "Open Settings",
+    "Playlists page. Button beside a program that is not set up.",
+)
+LISTS_PICKED = Message(
+    "tools.playlists.picked",
+    "{n} playlist picked",
+    "Playlists page. In the bar at the bottom.",
+    plural="{n} playlists picked",
+    fields={"n": "number"},
+)
+LISTS_PICK_NONE = Message(
+    "tools.playlists.pick_none",
+    "No playlist picked",
+    "Playlists page. In the bar at the bottom.",
+)
+LISTS_PICK_HINT = Message(
+    "tools.playlists.pick_hint",
+    "Tick one or more. Looking changes nothing.",
+    "Playlists page. In the bar, beside No playlist picked.",
+)
+LISTS_PICK_EACH = Message(
+    "tools.playlists.pick_each",
+    "Each one is arranged by itself. Songs never move between playlists.",
+    "Playlists page. In the bar, when several playlists are picked.",
+)
+LISTS_PICK_SAFE = Message(
+    "tools.playlists.pick_safe",
+    "You see the new order first. Nothing changes until you confirm.",
+    "Playlists page. In the bar, when one playlist is picked.",
+)
+LISTS_PICK_TOO_MANY = Message(
+    "tools.playlists.pick_too_many",
+    "Pick up to {n} playlists at a time.",
+    "Playlists page. Why the button is off.",
+    plural="Pick up to {n} playlists at a time.",
+    fields={"n": "number"},
+)
+LISTS_PICK_BUTTON_ONE = Message(
+    "tools.playlists.pick_button_one",
+    "Arrange playlist",
+    "Playlists page. Button: show the picked playlist with the switches.",
+)
+LISTS_PICK_BUTTON = Message(
+    "tools.playlists.pick_button",
+    "Arrange {n} playlist",
+    "Playlists page. Button: show the picked playlist with the switches.",
+    plural="Arrange {n} playlists",
+    fields={"n": "number"},
+)
+LISTS_PLAYLIST = Message(
+    "tools.playlists.playlist",
+    "Playlist",
+    "Playlists page. Column heading: the name of a playlist.",
+)
+LISTS_OTHERS = Message(
+    "tools.playlists.others",
+    "Choose playlists",
+    "Playlists page. Button: back to the list of playlists.",
+)
+LISTS_BACK_TO_ALL = Message(
+    "tools.playlists.back_to_all",
+    "Back to all {n}",
+    "Playlists page. Button: from one playlist back to all picked ones.",
+    plural="Back to all {n}",
+    fields={"n": "number"},
+)
+LISTS_READING_ONE = Message(
+    "tools.playlists.reading_one",
+    "Reading the playlist…",
+    "Playlists page. Heading while one or more playlists are read.",
+)
+LISTS_READING = Message(
+    "tools.playlists.reading",
+    "Reading {n} playlist…",
+    "Playlists page. Heading while one or more playlists are read.",
+    plural="Reading {n} playlists…",
+    fields={"n": "number"},
+)
+LISTS_REPEATS = Message(
+    "tools.playlists.repeats",
+    "Remove repeats",
+    "Playlists page. Switch.",
+)
+LISTS_REPEATS_NOTE = Message(
+    "tools.playlists.repeats_note",
+    "The same song again leaves. The first one stays.",
+    "Playlists page. Under the switch Remove repeats.",
+)
+LISTS_REPEATS_COUNT = Message(
+    "tools.playlists.repeats_count",
+    "{n} repeat",
+    "Playlists page. Beside the switch Remove repeats: how many the playlist has.",
+    plural="{n} repeats",
+    fields={"n": "number"},
+)
+LISTS_REPEATS_NONE = Message(
+    "tools.playlists.repeats_none",
+    "No repeats",
+    "Playlists page. Beside the switch Remove repeats.",
+)
+LISTS_REPEATS_KEPT = Message(
+    "tools.playlists.repeats_kept",
+    "{n} repeat kept in place",
+    "Playlists page. Beside the switch Remove repeats, when every repeat has the tick Keep here.",
+    plural="{n} repeats kept in place",
+    fields={"n": "number"},
+)
+LISTS_SHUFFLE = Message(
+    "tools.playlists.shuffle",
+    "Shuffle",
+    "Playlists page. Switch.",
+)
+LISTS_SHUFFLE_NOTE = Message(
+    "tools.playlists.shuffle_note",
+    "A random order. It stays the same until you shuffle again.",
+    "Playlists page. Under the switch Shuffle.",
+)
+LISTS_SHUFFLE_AGAIN = Message(
+    "tools.playlists.shuffle_again",
+    "Shuffle again",
+    "Playlists page. Button: another random order.",
+)
+LISTS_SPREAD = Message(
+    "tools.playlists.spread",
+    "Spread",
+    "Playlists page. Switch: keep songs of one artist, album, genre, decade or mood apart.",
+)
+LISTS_SPREAD_NOTE_ARTIST = Message(
+    "tools.playlists.spread_note_artist",
+    "Keeps songs by the same artist apart.",
+    "Playlists page. Under the switch Spread.",
+)
+LISTS_SPREAD_NOTE_OTHER = Message(
+    "tools.playlists.spread_note_other",
+    "Keeps songs of the same kind apart.",
+    "Playlists page. Under the switch Spread, by album, genre, decade or mood.",
+)
+LISTS_SPREAD_BY = Message(
+    "tools.playlists.spread_by",
+    "Spread by",
+    "Playlists page. Before the choice Artist, Album, Genre, Decade or Mood.",
+)
+LISTS_BY_ARTIST = Message(
+    "tools.playlists.by_artist",
+    "Artist",
+    "Playlists page. Choice after Spread by.",
+)
+LISTS_BY_ALBUM = Message(
+    "tools.playlists.by_album",
+    "Album",
+    "Playlists page. Choice after Spread by.",
+)
+LISTS_BY_GENRE = Message(
+    "tools.playlists.by_genre",
+    "Genre",
+    "Playlists page. Choice after Spread by.",
+)
+LISTS_BY_DECADE = Message(
+    "tools.playlists.by_decade",
+    "Decade",
+    "Playlists page. Choice after Spread by.",
+)
+LISTS_BY_MOOD = Message(
+    "tools.playlists.by_mood",
+    "Mood",
+    "Playlists page. Choice after Spread by.",
+)
+LISTS_STRENGTH = Message(
+    "tools.playlists.strength",
+    "How far apart",
+    "Playlists page. Name of the slider, for screen readers.",
+)
+LISTS_STRENGTH_NEAR = Message(
+    "tools.playlists.strength_near",
+    "Keep my order",
+    "Playlists page. Left end of the slider.",
+)
+LISTS_STRENGTH_FAR = Message(
+    "tools.playlists.strength_far",
+    "As far as possible",
+    "Playlists page. Right end of the slider.",
+)
+LISTS_STRENGTH_KEPT = Message(
+    "tools.playlists.strength_kept",
+    "As far apart as the locked songs allow",
+    "Playlists page. Right end of the slider with locks.",
+)
+LISTS_GUESTS = Message(
+    "tools.playlists.guests",
+    "Spread tries to keep songs with the same guest apart.",
+    "Playlists page. The main artists are all different.",
+)
+LISTS_APART_ARTIST = Message(
+    "tools.playlists.apart_artist",
+    "At least {n} song between two by the same artist.",
+    "Playlists page. Under the slider: what the new order reaches.",
+    plural="At least {n} songs between two by the same artist.",
+    fields={"n": "number"},
+)
+LISTS_APART_OTHER = Message(
+    "tools.playlists.apart_other",
+    "At least {n} song between two of a kind.",
+    "Playlists page. Under the slider: what the new order reaches, by album, genre, "
+    "decade or mood.",
+    plural="At least {n} songs between two of a kind.",
+    fields={"n": "number"},
+)
+LISTS_BESIDE_ARTIST = Message(
+    "tools.playlists.beside_artist",
+    "Some songs by the same artist still stand side by side.",
+    "Playlists page. Under the slider: what the new order reaches.",
+)
+LISTS_BESIDE_OTHER = Message(
+    "tools.playlists.beside_other",
+    "Some songs of a kind still stand side by side.",
+    "Playlists page. Under the slider: what the new order reaches, by album, genre, "
+    "decade or mood.",
+)
+LISTS_POSSIBLE = Message(
+    "tools.playlists.possible",
+    "The most possible here is {n}.",
+    "Playlists page. Under the slider, after what the new order reaches.",
+    plural="The most possible here is {n}.",
+    fields={"n": "number"},
+)
+LISTS_POSSIBLE_KEPT = Message(
+    "tools.playlists.possible_kept",
+    "With no song kept in place, the most possible is {n}.",
+    "Playlists page. Under the slider, after what the new order reaches, when the person keeps "
+    "songs in their place.",
+    plural="With no song kept in place, the most possible is {n}.",
+    fields={"n": "number"},
+)
+LISTS_MAJORITY = Message(
+    "tools.playlists.majority",
+    "{name} has {n} of the songs, so some must stand side by side.",
+    "Playlists page. Under the slider, when one artist or kind has more than half.",
+    plural="{name} has {n} of the songs, so some must stand side by side.",
+    fields={"name": "text", "n": "number"},
+)
+LISTS_ALL_DIFFERENT = Message(
+    "tools.playlists.all_different",
+    "No artist or kind is in twice, so there is nothing to spread.",
+    "Playlists page. Under the slider.",
+)
+LISTS_ORDER_NOTE = Message(
+    "tools.playlists.order_note",
+    "Repeats leave first, then Shuffle, then Spread. Kept songs hold their number if it still "
+    "exists.",
+    "Playlists page. Under the switches.",
+)
+LISTS_UNKNOWN_ARTIST = Message(
+    "tools.playlists.unknown_artist",
+    "{n} song has no artist, so it is not kept apart.",
+    "Playlists page. Note under the numbers.",
+    plural="{n} songs have no artist, so they are not kept apart.",
+    fields={"n": "number"},
+)
+LISTS_UNKNOWN_OTHER = Message(
+    "tools.playlists.unknown_other",
+    "BeatNeat does not know this about {n} song, so it is not kept apart.",
+    "Playlists page. Note under the numbers, by album, genre, decade or mood.",
+    plural="BeatNeat does not know this about {n} songs, so they are not kept apart.",
+    fields={"n": "number"},
+)
+LISTS_OUTSIDE = Message(
+    "tools.playlists.outside",
+    "{n} song is not in your Library. BeatNeat goes by the names in the playlist.",
+    "Playlists page. Note under the numbers.",
+    plural="{n} songs are not in your Library. BeatNeat goes by the names in the playlist.",
+    fields={"n": "number"},
+)
+LISTS_PICTURE = Message(
+    "tools.playlists.picture",
+    "The order of the songs",
+    "Playlists page. Name of the picture, for screen readers.",
+)
+LISTS_NOW = Message(
+    "tools.playlists.now",
+    "Now",
+    "Playlists page. Before the picture of the playlist as it is, and a column heading.",
+)
+LISTS_AFTER = Message(
+    "tools.playlists.after",
+    "After",
+    "Playlists page. Before the picture of the new order, and a column heading.",
+)
+LISTS_PICTURE_NOW = Message(
+    "tools.playlists.picture_now",
+    "Now: {songs}, {beside} beside one of their own.",
+    "Playlists page. What the picture says to a screen reader. {songs} is such as 60 "
+    "songs, {beside} a number.",
+    fields={"songs": "text", "beside": "number"},
+)
+LISTS_PICTURE_AFTER = Message(
+    "tools.playlists.picture_after",
+    "After: {songs}, {beside} beside one of their own.",
+    "Playlists page. What the picture says to a screen reader.",
+    fields={"songs": "text", "beside": "number"},
+)
+LISTS_PICTURE_BARS = Message(
+    "tools.playlists.picture_bars",
+    "Each bar stands for {n} song.",
+    "Playlists page. Under the picture of a long playlist.",
+    plural="Each bar stands for {n} songs.",
+    fields={"n": "number"},
+)
+LISTS_LEGEND_OTHERS = Message(
+    "tools.playlists.legend_others",
+    "Others",
+    "Playlists page. Legend of the picture: all other artists or kinds.",
+)
+LISTS_LEGEND_BESIDE_ARTIST = Message(
+    "tools.playlists.legend_beside_artist",
+    "Same artist as the song before",
+    "Playlists page. Legend of the picture.",
+)
+LISTS_LEGEND_BESIDE_OTHER = Message(
+    "tools.playlists.legend_beside_other",
+    "Same kind as the song before",
+    "Playlists page. Legend of the picture.",
+)
+LISTS_LEGEND_LEAVES = Message(
+    "tools.playlists.legend_leaves",
+    "Repeat, leaves",
+    "Playlists page. Legend of the picture.",
+)
+LISTS_LEGEND_KEPT = Message(
+    "tools.playlists.legend_kept",
+    "Kept in place",
+    "Playlists page. Legend of the picture.",
+)
+LISTS_FIGURE_CHANGE = Message(
+    "tools.playlists.figure_change",
+    "{before} → {after}",
+    "Playlists page. Two numbers: now and after.",
+    fields={"before": "text", "after": "text"},
+)
+LISTS_FIGURE_APART_ARTIST = Message(
+    "tools.playlists.figure_apart_artist",
+    "songs between the two closest by one artist",
+    "Playlists page. Under a number.",
+)
+LISTS_FIGURE_APART_OTHER = Message(
+    "tools.playlists.figure_apart_other",
+    "songs between the two closest of a kind",
+    "Playlists page. Under a number, by album, genre, decade or mood.",
+)
+LISTS_FIGURE_BESIDE_ARTIST = Message(
+    "tools.playlists.figure_beside_artist",
+    "times the same artist twice in a row",
+    "Playlists page. Under a number.",
+)
+LISTS_FIGURE_BESIDE_OTHER = Message(
+    "tools.playlists.figure_beside_other",
+    "times the same kind twice in a row",
+    "Playlists page. Under a number, by album, genre, decade or mood.",
+)
+LISTS_FIGURE_MOVES = Message(
+    "tools.playlists.figure_moves",
+    "songs that move",
+    "Playlists page. Under a number.",
+)
+LISTS_FIGURE_LEAVES = Message(
+    "tools.playlists.figure_leaves",
+    "repeats that leave",
+    "Playlists page. Under a number.",
+)
+LISTS_SONGS_LIST = Message(
+    "tools.playlists.songs_list",
+    "Songs of the playlist",
+    "Playlists page. Name of the table, for screen readers.",
+)
+LISTS_COLUMN_SONG = Message(
+    "tools.playlists.column_song",
+    "Song",
+    "Playlists page. Column heading.",
+)
+LISTS_RANGE = Message(
+    "tools.playlists.range",
+    "{song} · {start} to {stop} seconds",
+    "Playlists page. The part of the recording that plays.",
+    fields={"song": "text", "start": "text", "stop": "text"},
+)
+LISTS_FROM_TIME = Message(
+    "tools.playlists.from_time",
+    "{song} · from {start} seconds",
+    "Playlists page. The song starts partway through the recording.",
+    fields={"song": "text", "start": "text"},
+)
+LISTS_COLUMN_KEEP = Message(
+    "tools.playlists.column_keep",
+    "Keep here",
+    "Playlists page. Column heading of the check boxes that keep a song at its place.",
+)
+LISTS_KEEP_TIP = Message(
+    "tools.playlists.keep_tip",
+    "Tick to keep this song at its number.",
+    "Playlists page. Tooltip of the check box.",
+)
+LISTS_SHORTER = Message(
+    "tools.playlists.shorter",
+    "The shorter playlist has no number {before}, so {song} moves to number {after}.",
+    "Playlists page. A kept song after repeats leave.",
+    fields={"before": "number", "song": "text", "after": "number"},
+)
+LISTS_LEAVES = Message(
+    "tools.playlists.leaves",
+    "leaves",
+    "Playlists page. In the column After: this repeat leaves the playlist.",
+)
+LISTS_SHOW_ALL = Message(
+    "tools.playlists.show_all",
+    "All",
+    "Playlists page. Filter chip above the songs.",
+)
+LISTS_SHOW_LEAVE = Message(
+    "tools.playlists.show_leave",
+    "Leave",
+    "Playlists page. Filter chip above the songs: repeats that leave.",
+)
+LISTS_SHOW_KEPT = Message(
+    "tools.playlists.show_kept",
+    "Kept in place",
+    "Playlists page. Filter chip above the songs.",
+)
+LISTS_SHOW_BESIDE = Message(
+    "tools.playlists.show_beside",
+    "Side by side",
+    "Playlists page. Filter chip above the songs: songs that follow one by the same "
+    "artist, in the new order.",
+)
+LISTS_SHOW_NONE = Message(
+    "tools.playlists.show_none",
+    "No songs here.",
+    "Playlists page. In the empty table.",
+)
+LISTS_OPEN = Message(
+    "tools.playlists.open",
+    "Open",
+    "Playlists page. Button beside one of several playlists.",
+)
+LISTS_OPEN_NAMED = Message(
+    "tools.playlists.open_named",
+    "Open {name}",
+    "Playlists page. The same button, for screen readers.",
+    fields={"name": "text"},
+)
+LISTS_LEAVE = Message(
+    "tools.playlists.leave",
+    "{n} repeat leaves",
+    "Playlists page. Part of a sentence, before the songs that move.",
+    plural="{n} repeats leave",
+    fields={"n": "number"},
+)
+LISTS_MOVE = Message(
+    "tools.playlists.move",
+    "{n} song moves",
+    "Playlists page. Part of a sentence, after the repeats that leave.",
+    plural="{n} songs move",
+    fields={"n": "number"},
+)
+LISTS_STAYS = Message(
+    "tools.playlists.stays",
+    "Nothing changes",
+    "Playlists page. When the new order is the present one.",
+)
+LISTS_COPY_BUTTON = Message(
+    "tools.playlists.copy_button",
+    "Save as a new playlist…",
+    "Playlists page. Button: leave this playlist alone and make a new one.",
+)
+LISTS_FILE_ACTION = Message(
+    "tools.playlists.file_action",
+    "Save as a file…",
+    "Playlists page. Menu entry: write the playlist as a file.",
+)
+LISTS_PROGRAM_ACTION = Message(
+    "tools.playlists.program_action",
+    "Copy to Kodi or Navidrome…",
+    "Playlists page. Menu entry.",
+)
+LISTS_CHANGE_BUTTON_ONE = Message(
+    "tools.playlists.change_button_one",
+    "Change playlist…",
+    "Playlists page. Amber button: change the playlist after a question.",
+)
+LISTS_CHANGE_BUTTON = Message(
+    "tools.playlists.change_button",
+    "Change {n} playlist…",
+    "Playlists page. Amber button: change the playlist after a question.",
+    plural="Change {n} playlists…",
+    fields={"n": "number"},
+)
+LISTS_WHY_SWITCH = Message(
+    "tools.playlists.why_switch",
+    "Turn on a switch to see a new order.",
+    "Playlists page. Why the button is off.",
+)
+LISTS_WHY_SAME = Message(
+    "tools.playlists.why_same",
+    "The playlist is in this order already.",
+    "Playlists page. Why the button is off.",
+)
+LISTS_WHY_EMPTY = Message(
+    "tools.playlists.why_empty",
+    "This playlist has no songs.",
+    "Playlists page. Why the button is off.",
+)
+LISTS_WHY_WAIT = Message(
+    "tools.playlists.why_wait",
+    "The new order is being worked out.",
+    "Playlists page. Why the button is off.",
+)
+LISTS_WHY_BUSY = Message(
+    "tools.playlists.why_busy",
+    "Wait until this step has ended.",
+    "Playlists page. Why the button is off.",
+)
+LISTS_WHY_NONE_CAN = Message(
+    "tools.playlists.why_none_can",
+    "None of these playlists can be changed.",
+    "Playlists page. Why the button is off.",
+)
+LISTS_WHY_READY = Message(
+    "tools.playlists.why_ready",
+    "Your music files stay as they are. BeatNeat asks first.",
+    "Playlists page. In the bar beside the button.",
+)
+LISTS_WHY_SOME = Message(
+    "tools.playlists.why_some",
+    "{n} playlist stays as it is.",
+    "Playlists page. In the bar, when some of several playlists can't be changed or have "
+    "nothing to change.",
+    plural="{n} playlists stay as they are.",
+    fields={"n": "number"},
+)
+LISTS_NAME_TITLE = Message(
+    "tools.playlists.name_title",
+    "Save as a new playlist",
+    "Playlists page. Title of a small window.",
+)
+LISTS_NAME_LABEL = Message(
+    "tools.playlists.name_label",
+    "Name of the new playlist",
+    "Playlists page. Label of the field.",
+)
+LISTS_NAME_NOTE = Message(
+    "tools.playlists.name_note",
+    "{name} stays as it is.",
+    "Playlists page. Under the field. {name} is the playlist the copy is made from.",
+    fields={"name": "text"},
+)
+LISTS_NAME_START = Message(
+    "tools.playlists.name_start",
+    "{name} (arranged)",
+    "Playlists page. Suggested name of the copy.",
+    fields={"name": "text"},
+)
+LISTS_NAME_BUTTON = Message(
+    "tools.playlists.name_button",
+    "Go on",
+    "Playlists page. Button of the small window. A question follows.",
+)
+LISTS_PREVIEWING_ONE = Message(
+    "tools.playlists.previewing_one",
+    "Checking the playlist once more…",
+    "Playlists page. Heading of the running step.",
+)
+LISTS_PREVIEWING = Message(
+    "tools.playlists.previewing",
+    "Checking {n} playlist once more…",
+    "Playlists page. Heading of the running step.",
+    plural="Checking {n} playlists once more…",
+    fields={"n": "number"},
+)
+LISTS_WRITER_CHANGED = Message(
+    "tools.playlists.writer_changed",
+    "Another window writes now. Read the playlist again.",
+    "Playlists page. Why a step did not start.",
+)
+LISTS_PREVIEWING_NOTE = Message(
+    "tools.playlists.previewing_note",
+    "Nothing changes yet.",
+    "Playlists page. Under the running step.",
+)
+LISTS_WRITING = Message(
+    "tools.playlists.writing",
+    "Changing {name}…",
+    "Playlists page. Heading of the running step.",
+    fields={"name": "text"},
+)
+LISTS_WRITING_MANY = Message(
+    "tools.playlists.writing_many",
+    "Changing {n} playlist…",
+    "Playlists page. Heading of the running step.",
+    plural="Changing {n} playlists…",
+    fields={"n": "number"},
+)
+LISTS_WRITING_NOTE = Message(
+    "tools.playlists.writing_note",
+    "The old order is saved. Cancel waits for the current playlist to finish.",
+    "Playlists page. Under the running step.",
+)
+LISTS_SETTLING = Message(
+    "tools.playlists.settling",
+    "Working on the earlier change…",
+    "Playlists page. Heading of the running step: Undo, Continue or Put the old order back.",
+)
+LISTS_STOPPING = Message(
+    "tools.playlists.stopping",
+    "Stopping after this step…",
+    "Playlists page. After a click on Cancel.",
+)
+LISTS_CANCELLED = Message(
+    "tools.playlists.cancelled",
+    "Stopped. Nothing was changed.",
+    "Playlists page. After Cancel, before the first write.",
+)
+LISTS_MOVED_ON = Message(
+    "tools.playlists.moved_on",
+    "BeatNeat knows more about these songs than a moment ago, so the new order is "
+    "another one. Look at it, then choose the button again.",
+    "Playlists page. When the order to confirm is not the one that was shown. Nothing was written.",
+)
+LISTS_DECLINED = Message(
+    "tools.playlists.declined",
+    "Nothing was changed. The new order is still here.",
+    "Playlists page. After Cancel in the question.",
+)
+LISTS_NOT_ANY = Message(
+    "tools.playlists.not_any",
+    "Nothing was changed.",
+    "Playlists page. First words when no playlist could be changed. The reasons follow.",
+)
+LISTS_ASK_CHANGE = Message(
+    "tools.playlists.ask_change",
+    "Change {name}",
+    "Playlists page. Title of the question.",
+    fields={"name": "text"},
+)
+LISTS_ASK_CHANGE_MANY = Message(
+    "tools.playlists.ask_change_many",
+    "Change {n} playlist",
+    "Playlists page. Title of the question.",
+    plural="Change {n} playlists",
+    fields={"n": "number"},
+)
+LISTS_ASK_COPY = Message(
+    "tools.playlists.ask_copy",
+    "Make the playlist {name}",
+    "Playlists page. Title of the question.",
+    fields={"name": "text"},
+)
+LISTS_ASK_CHANGE_BUTTON_ONE = Message(
+    "tools.playlists.ask_change_button_one",
+    "Change playlist",
+    "Playlists page. Button of the question.",
+)
+LISTS_ASK_CHANGE_BUTTON = Message(
+    "tools.playlists.ask_change_button",
+    "Change {n} playlist",
+    "Playlists page. Button of the question.",
+    plural="Change {n} playlists",
+    fields={"n": "number"},
+)
+LISTS_ASK_COPY_BUTTON = Message(
+    "tools.playlists.ask_copy_button",
+    "Make playlist",
+    "Playlists page. Button of the question.",
+)
+LISTS_ASK_CHANGES = Message(
+    "tools.playlists.ask_changes",
+    "Changes playlists",
+    "Playlists page. Chip of the question, when Plex and files are among them.",
+)
+LISTS_ASK_NOW_AFTER = Message(
+    "tools.playlists.ask_now_after",
+    "{before} now, {after} after.",
+    "Playlists page. First line of the question. Both are such as 60 songs.",
+    fields={"before": "text", "after": "text"},
+)
+LISTS_ASK_SONGS = Message(
+    "tools.playlists.ask_songs",
+    "Songs",
+    "Playlists page. Row of the question.",
+)
+LISTS_ASK_LEAVE = Message(
+    "tools.playlists.ask_leave",
+    "Repeats that leave",
+    "Playlists page. Row of the question.",
+)
+LISTS_ASK_MOVE = Message(
+    "tools.playlists.ask_move",
+    "Songs that move",
+    "Playlists page. Row of the question.",
+)
+LISTS_ASK_BESIDE = Message(
+    "tools.playlists.ask_beside",
+    "Side by side",
+    "Playlists page. Row of the question: how often two songs by one artist, or of one "
+    "kind, follow each other.",
+)
+LISTS_ASK_WHO_LEAVES = Message(
+    "tools.playlists.ask_who_leaves",
+    "The repeats that leave",
+    "Playlists page. Heading of a list in the question.",
+)
+LISTS_ASK_SONG_AT = Message(
+    "tools.playlists.ask_song_at",
+    "{song} (number {place})",
+    "Playlists page. A line of that list.",
+    fields={"song": "text", "place": "number"},
+)
+LISTS_ASK_MORE = Message(
+    "tools.playlists.ask_more",
+    "and {n} more",
+    "Playlists page. Last line of that list.",
+    plural="and {n} more",
+    fields={"n": "number"},
+)
+LISTS_ASK_STEP_CHECK = Message(
+    "tools.playlists.ask_step_check",
+    "BeatNeat reads the playlist once more. If it changed since, nothing is written.",
+    "Playlists page. Step in the question.",
+)
+LISTS_ASK_STEP_COPY = Message(
+    "tools.playlists.ask_step_copy",
+    "{name} stays as it is.",
+    "Playlists page. Step in the question. {name} is the playlist the copy is made from.",
+    fields={"name": "text"},
+)
+LISTS_ASK_STAYS_FILES = Message(
+    "tools.playlists.ask_stays_files",
+    "Your music files",
+    "Playlists page. Under What stays the same.",
+)
+LISTS_ASK_STAYS_PLAYS = Message(
+    "tools.playlists.ask_stays_plays",
+    "Plays and ratings",
+    "Playlists page. Under What stays the same.",
+)
+LISTS_ASK_UNDO = Message(
+    "tools.playlists.ask_undo",
+    "Undo puts the old order back, here and in Activity. It works as long as nobody "
+    "changes the playlist in between.",
+    "Playlists page. In the question.",
+)
+LISTS_ASK_UNDO_COPY = Message(
+    "tools.playlists.ask_undo_copy",
+    "Undo removes the new playlist again, as long as nobody changed it.",
+    "Playlists page. In the question.",
+)
+LISTS_ASK_LEFT_OUT = Message(
+    "tools.playlists.ask_left_out",
+    "{name} is left out: {reason}",
+    "Playlists page. A problem in the question.",
+    fields={"name": "text", "reason": "text"},
+)
+LISTS_DONE = Message(
+    "tools.playlists.done",
+    "{name} is in its new order.",
+    "Playlists page. After the change, when the program confirmed it.",
+    fields={"name": "text"},
+)
+LISTS_DONE_COPY = Message(
+    "tools.playlists.done_copy",
+    "The new playlist {name} is ready.",
+    "Playlists page. After a copy was made.",
+    fields={"name": "text"},
+)
+LISTS_DONE_MANY = Message(
+    "tools.playlists.done_many",
+    "{n} playlist is in its new order.",
+    "Playlists page. After the change of several playlists.",
+    plural="{n} playlists are in their new order.",
+    fields={"n": "number"},
+)
+LISTS_DONE_SOME = Message(
+    "tools.playlists.done_some",
+    "{done} of {total} playlists are in their new order.",
+    "Playlists page. After a change that did not reach every playlist. The others follow "
+    "with their reasons.",
+    fields={"done": "number", "total": "number"},
+)
+LISTS_DONE_UNDO_EACH = Message(
+    "tools.playlists.done_undo_each",
+    "Undo each one in Activity.",
+    "Playlists page. After the change of several playlists.",
+)
+LISTS_DONE_OTHER = Message(
+    "tools.playlists.done_other",
+    "Arrange another playlist",
+    "Playlists page. Button after the change.",
+)
+LISTS_DONE_HISTORY = Message(
+    "tools.playlists.done_history",
+    "Open History",
+    "Playlists page. Button after the change.",
+)
+LISTS_LINE = Message(
+    "tools.playlists.line",
+    "{name}: {text}",
+    "Playlists page. One playlist and what became of it.",
+    fields={"name": "text", "text": "text"},
+)
+LISTS_UNDONE = Message(
+    "tools.playlists.undone",
+    "{name} is as it was before.",
+    "Playlists page. After Undo.",
+    fields={"name": "text"},
+)
+LISTS_UNDONE_COPY = Message(
+    "tools.playlists.undone_copy",
+    "The new playlist {name} is gone again.",
+    "Playlists page. After Undo of Save as a new playlist.",
+    fields={"name": "text"},
+)
+LISTS_KEPT = Message(
+    "tools.playlists.kept",
+    "{name} stays as it is now.",
+    "Playlists page. After Keep it as it is.",
+    fields={"name": "text"},
+)
+LISTS_LOST = Message(
+    "tools.playlists.lost",
+    "BeatNeat lost the answer about {name}. The change may have gone on. Look in Activity "
+    "before you change it again.",
+    "Playlists page. When the server did not answer.",
+    fields={"name": "text"},
+)
+LISTS_DENIED = Message(
+    "tools.playlists.lists_denied",
+    "Plex refused access to its playlists.",
+    "Playlists page.",
+)
+LISTS_DENIED_HELP = Message(
+    "tools.playlists.lists_denied_help",
+    "Check the account and token in Plex settings, then read again.",
+    "Playlists page.",
+)
+LISTS_RECOVER = Message(
+    "tools.playlists.lists_recover",
+    "Finish a playlist change in Plex",
+    "Playlists page.",
+)
+LISTS_FIND_FILES = Message(
+    "tools.playlists.lists_find_files",
+    "Check for new playlists in Settings",
+    "Playlists page.",
+)
+LISTS_WAITING = Message(
+    "tools.playlists.lists_waiting",
+    "Waiting for an answer · {seconds} s",
+    "Playlists page.",
+    fields={"seconds": "text"},
+)
+LISTS_CHECK_FILE = Message(
+    "tools.playlists.lists_check_file",
+    "Checking playlist {name}",
+    "Playlists page.",
+    fields={"name": "text"},
+)
+LISTS_CHECK_FINISH = Message(
+    "tools.playlists.lists_check_finish",
+    "Finishing the playlist check…",
+    "Playlists page.",
+)
+LISTS_IMPORT = Message(
+    "tools.playlists.lists_import",
+    "This playlist is a {kind} file. The original stays as it is.",
+    "Playlists page.",
+    fields={"kind": "text"},
+)
+LISTS_IMPORT_HELP = Message(
+    "tools.playlists.lists_import_help",
+    "Save the new order as M3U8.",
+    "Playlists page.",
+)
+LISTS_SAVE_M3U8 = Message(
+    "tools.playlists.lists_save_m3u8",
+    "Save as M3U8…",
+    "Playlists page.",
+)
+LISTS_UNSUPPORTED = Message(
+    "tools.playlists.lists_unsupported",
+    "BeatNeat can't read {kind} playlists.",
+    "Playlists page.",
+    fields={"kind": "text"},
+)
+LISTS_MISSING = Message(
+    "tools.playlists.lists_missing",
+    "Missing files",
+    "Playlists page.",
+)
+LISTS_LEAVE_OUT = Message(
+    "tools.playlists.lists_leave_out",
+    "Leave out",
+    "Playlists page.",
+)
+LISTS_KEEP_LINE = Message(
+    "tools.playlists.lists_keep_line",
+    "Keep the line",
+    "Playlists page.",
+)
+LISTS_COPY_MISSING = Message(
+    "tools.playlists.lists_copy_missing",
+    "File missing or unavailable on this computer",
+    "Playlists page.",
+)
+LISTS_REFERENCES = Message(
+    "tools.playlists.lists_references",
+    "{written} of {total} paths included. Playback in the other program hasn't been checked.",
+    "Playlists page.",
+    fields={"written": "text", "total": "text"},
+)
+LISTS_OTHER_HELP = Message(
+    "tools.playlists.lists_other_help",
+    "Save a copy as M3U8 in the program that made it.",
+    "Playlists page.",
+)
+LISTS_USE_CURRENT = Message(
+    "tools.playlists.lists_use_current",
+    "Use current Library selection",
+    "Playlists page.",
+)
+LISTS_SNAPSHOT = Message(
+    "tools.playlists.lists_snapshot",
+    "Selected tracks are a snapshot. Pick tracks in Library to change it.",
+    "Playlists page.",
+)
+LISTS_NAV_SETUP = Message(
+    "tools.playlists.lists_nav_setup",
+    "Set up Navidrome",
+    "Playlists page.",
+)
+LISTS_PLEX_SETUP = Message(
+    "tools.playlists.lists_plex_setup",
+    "Plex playlist settings",
+    "Playlists page.",
+)
+LISTS_OMITTED = Message(
+    "tools.playlists.lists_omitted",
+    "Plex could not match these files. They will be left out.",
+    "Playlists page.",
+)
+LISTS_SYNC = Message(
+    "tools.playlists.lists_sync",
+    "Sync to Plex",
+    "Playlists page.",
+)
+LISTS_NONE_IN_PLEX = Message(
+    "tools.playlists.lists_none_in_plex",
+    "Plex could not match any of these files.",
+    "Playlists page.",
+)
+LISTS_TEMPO = Message(
+    "tools.playlists.lists_tempo",
+    "BPM missing for {count} songs.",
+    "Playlists page.",
+    fields={"count": "text"},
+)
+LISTS_RELATIVE = Message(
+    "tools.playlists.lists_relative",
+    "Same relative order",
+    "Playlists page.",
+)
+LISTS_SELECT_FIRST = Message(
+    "tools.playlists.lists_select_first",
+    "Select tracks in Library first.",
+    "Playlists page.",
+)
+LISTS_BAD_IMPORT = Message(
+    "tools.playlists.lists_bad_import",
+    "This playlist needs one local file for each song.",
+    "Playlists page.",
+)
+LISTS_UNFINISHED = Message(
+    "tools.playlists.unfinished",
+    "A change of {name} stopped before it was finished.",
+    "Playlists page. Card when the page opens. What stands in the playlist follows.",
+    fields={"name": "text"},
+)
+LISTS_UNFINISHED_MANY = Message(
+    "tools.playlists.unfinished_many",
+    "{n} change of a playlist stopped before it was finished.",
+    "Playlists page. Card when the page opens.",
+    plural="{n} changes of playlists stopped before they were finished.",
+    fields={"n": "number"},
+)
+LISTS_CONTINUE = Message(
+    "tools.playlists.continue",
+    "Continue",
+    "Playlists page. Button: finish a change that stopped.",
+)
+LISTS_PUT_BACK = Message(
+    "tools.playlists.put_back",
+    "Put the old order back…",
+    "Playlists page. Button: undo a change that stopped halfway.",
+)
+LISTS_KEEP = Message(
+    "tools.playlists.keep",
+    "Keep it as it is…",
+    "Playlists page. Button: close a change that stopped and leave the playlist as it is now.",
+)
+LISTS_UNDO = Message(
+    "tools.playlists.undo",
+    "Undo…",
+    "Playlists page. Button: take a finished change back.",
+)
+LISTS_ASK_UNDO_TITLE = Message(
+    "tools.playlists.ask_undo_title",
+    "Undo the change of {name}",
+    "Playlists page. Title of the question.",
+    fields={"name": "text"},
+)
+LISTS_ASK_UNDO_STEP = Message(
+    "tools.playlists.ask_undo_step",
+    "BeatNeat reads the playlist first. If it changed since, nothing is written.",
+    "Playlists page. Step in the question.",
+)
+LISTS_ASK_OLD_ORDER = Message(
+    "tools.playlists.ask_old_order",
+    "The old order, with every song it had",
+    "Playlists page. In the question: what comes back.",
+)
+LISTS_ASK_PUT_BACK_TITLE = Message(
+    "tools.playlists.ask_put_back_title",
+    "Put the old order of {name} back",
+    "Playlists page. Title of the question.",
+    fields={"name": "text"},
+)
+LISTS_ASK_PUT_BACK_BUTTON = Message(
+    "tools.playlists.ask_put_back_button",
+    "Put it back",
+    "Playlists page. Button of the question.",
+)
+LISTS_ASK_KEEP_TITLE = Message(
+    "tools.playlists.ask_keep_title",
+    "Keep {name} as it is",
+    "Playlists page. Title of the question.",
+    fields={"name": "text"},
+)
+LISTS_ASK_KEEP_NOTE = Message(
+    "tools.playlists.ask_keep_note",
+    "BeatNeat closes the change and writes nothing. The new order stays unfinished, and "
+    "the old one can't come back.",
+    "Playlists page. In the question.",
+)
+LISTS_ASK_KEEP_BUTTON = Message(
+    "tools.playlists.ask_keep_button",
+    "Keep it",
+    "Playlists page. Button of the question.",
+)
+LISTS_ASK_REMOVE_TITLE = Message(
+    "tools.playlists.ask_remove_title",
+    "Remove the playlist {name}",
+    "Playlists page. Title of the question: Undo of a copy.",
+    fields={"name": "text"},
+)
+LISTS_ASK_REMOVE_BUTTON = Message(
+    "tools.playlists.ask_remove_button",
+    "Remove playlist",
+    "Playlists page. Button of the question: Undo of a copy.",
+)
+LISTS_HISTORY_KIND = Message(
+    "tools.playlists.history_kind",
+    "Which changes",
+    "Playlists page. Name of the switch under History, for screen readers.",
+)
+LISTS_HISTORY_ARRANGED = Message(
+    "tools.playlists.history_arranged",
+    "Arranged",
+    "Playlists page. Switch under History: changes made under Arrange.",
+)
+LISTS_HISTORY_BUILT = Message(
+    "tools.playlists.history_built",
+    "Built",
+    "Playlists page. Switch under History: changes made under Build.",
+)
+LISTS_HISTORY_LIST = Message(
+    "tools.playlists.history_list",
+    "Earlier changes",
+    "Playlists page. Name of the table, for screen readers.",
+)
+LISTS_HISTORY_WHEN = Message(
+    "tools.playlists.history_when",
+    "When",
+    "Playlists page. Column heading.",
+)
+LISTS_HISTORY_WHAT = Message(
+    "tools.playlists.history_what",
+    "What",
+    "Playlists page. Column heading.",
+)
+LISTS_HISTORY_STATE = Message(
+    "tools.playlists.history_state",
+    "State",
+    "Playlists page. Column heading.",
+)
+LISTS_HISTORY_NEW_ORDER = Message(
+    "tools.playlists.history_new_order",
+    "New order",
+    "Playlists page. In the column What.",
+)
+LISTS_HISTORY_COPY = Message(
+    "tools.playlists.history_copy",
+    "New playlist {name}",
+    "Playlists page. In the column What.",
+    fields={"name": "text"},
+)
+LISTS_HISTORY_OPEN_STATE = Message(
+    "tools.playlists.history_open_state",
+    "Not finished",
+    "Playlists page. In the column State.",
+)
+LISTS_HISTORY_DONE = Message(
+    "tools.playlists.history_done",
+    "Changed",
+    "Playlists page. In the column State.",
+)
+LISTS_HISTORY_UNDONE = Message(
+    "tools.playlists.history_undone",
+    "Undone",
+    "Playlists page. In the column State.",
+)
+LISTS_HISTORY_CLOSED = Message(
+    "tools.playlists.history_closed",
+    "Closed",
+    "Playlists page. In the column State: nothing was changed, or the playlist was kept as it was.",
+)
+LISTS_HISTORY_EMPTY = Message(
+    "tools.playlists.history_empty",
+    "Nothing arranged yet. Each change shows here with its Undo.",
+    "Playlists page. In the empty table.",
+)
+LISTS_HISTORY_NOT_READ = Message(
+    "tools.playlists.history_not_read",
+    "The earlier changes could not be read.",
+    "Playlists page. In the table's place. The reason follows.",
+)
+LISTS_HISTORY_PICK = Message(
+    "tools.playlists.history_pick",
+    "Choose a change to see what you can do.",
+    "Playlists page. Beside the buttons.",
+)
+LISTS_HISTORY_NOTHING = Message(
+    "tools.playlists.history_nothing",
+    "Nothing is left to do for this change.",
+    "Playlists page. Beside the buttons.",
+)
+LISTS_UNDO_HINT = Message(
+    "tools.playlists.undo_hint",
+    "Undo is also in Activity.",
+    "Playlists page. Beside the button Undo.",
+)
+LISTS_FACT_PICK = Message(
+    "tools.playlists.fact_pick",
+    "Pick playlists",
+    "Playlists page. Small line under the step Scope.",
+)
+LISTS_FACT_PLAYLISTS = Message(
+    "tools.playlists.fact_playlists",
+    "{n} playlist",
+    "Playlists page. Small line under the step Scope.",
+    plural="{n} playlists",
+    fields={"n": "number"},
+)
+LISTS_FACT_READ = Message(
+    "tools.playlists.fact_read",
+    "{n} song read",
+    "Playlists page. Small line under the step Check.",
+    plural="{n} songs read",
+    fields={"n": "number"},
+)
+LISTS_FACT_REVIEW = Message(
+    "tools.playlists.fact_review",
+    "Turn on a switch",
+    "Playlists page. Small line under the step Review.",
+)
+LISTS_FACT_UNDO = Message(
+    "tools.playlists.fact_undo",
+    "Undo here and in Activity",
+    "Playlists page. Small line under the step Done.",
+)
+LISTS_BLOCK_SMART = Message(
+    "tools.playlists.block_smart",
+    "Plex fills this smart playlist by its own rules, so its order can't be changed here.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_SMART = Message(
+    "tools.playlists.help_smart",
+    "Arrange an ordinary copy. The smart playlist stays as it is.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_RULE = Message(
+    "tools.playlists.block_rule",
+    "The saved recipe {rule} fills this playlist. Its next update would undo a new order.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"rule": "text"},
+)
+LISTS_HELP_RULE = Message(
+    "tools.playlists.help_rule",
+    "Change the order in the recipe, or arrange an ordinary copy.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_OPEN = Message(
+    "tools.playlists.block_open",
+    "A change to the playlist {playlist} stopped before it was finished.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"playlist": "text"},
+)
+LISTS_HELP_OPEN = Message(
+    "tools.playlists.help_open",
+    "Finish it or put the old order back first.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_UNREADABLE = Message(
+    "tools.playlists.block_unreadable",
+    "BeatNeat could not read this playlist. {detail}",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"detail": "text"},
+)
+LISTS_HELP_UNREADABLE = Message(
+    "tools.playlists.help_unreadable",
+    "Check the playlist, then read it again.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_FOLDER_OFF = Message(
+    "tools.playlists.block_folder_off",
+    "BeatNeat can't reach the folder of this playlist: {folder}",
+    "Playlists page. Why a playlist file can't be read or changed.",
+    fields={"folder": "text"},
+)
+LISTS_HELP_FOLDER_OFF = Message(
+    "tools.playlists.help_folder_off",
+    "Turn on the drive or the share, then try again.",
+    "Playlists page. What to do about it.",
+)
+LISTS_BLOCK_LONG = Message(
+    "tools.playlists.block_long",
+    "BeatNeat could not read all {songs} songs in this playlist.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"songs": "text"},
+)
+LISTS_HELP_LONG = Message(
+    "tools.playlists.help_long",
+    "Split it into smaller playlists first.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_CHANGED = Message(
+    "tools.playlists.block_changed",
+    "This playlist changed after it was read.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_CHANGED = Message(
+    "tools.playlists.help_changed",
+    "Read it again to see its songs as they are now.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_GONE = Message(
+    "tools.playlists.block_gone",
+    "This playlist is no longer there.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_GONE = Message(
+    "tools.playlists.help_gone",
+    "Read the list of playlists again.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_SETUP = Message(
+    "tools.playlists.block_setup",
+    "{program} isn't set up in BeatNeat.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"program": "text"},
+)
+LISTS_HELP_SETUP = Message(
+    "tools.playlists.help_setup",
+    "Set it up in Settings to see its playlists here.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_UNCHECKED = Message(
+    "tools.playlists.block_unchecked",
+    "BeatNeat has not finished a check for playlist files yet, so some may be missing here.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_UNCHECKED = Message(
+    "tools.playlists.help_unchecked",
+    "Check for new playlists in Settings, then read the list again.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_OUTSIDE = Message(
+    "tools.playlists.block_outside",
+    "This playlist isn't in one of your music folders, so BeatNeat leaves it alone.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_OUTSIDE = Message(
+    "tools.playlists.help_outside",
+    "Add its folder in Settings, or move the playlist into a music folder.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_NOT_YET = Message(
+    "tools.playlists.block_not_yet",
+    "BeatNeat can't arrange {what} yet.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"what": "text"},
+)
+LISTS_HELP_NOT_YET = Message(
+    "tools.playlists.help_not_yet",
+    "You can look at the new order, but not apply it.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_UNREACHABLE = Message(
+    "tools.playlists.block_unreachable",
+    "BeatNeat could not reach {program}, so its playlists are missing here.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"program": "text"},
+)
+LISTS_HELP_UNREACHABLE = Message(
+    "tools.playlists.help_unreachable",
+    "Check that it is running, then read the list again.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_NAME = Message(
+    "tools.playlists.block_name",
+    "There already is a playlist with the name {name}.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"name": "text"},
+)
+LISTS_HELP_NAME = Message(
+    "tools.playlists.help_name",
+    "Choose another name for the copy.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_WAITING = Message(
+    "tools.playlists.block_waiting",
+    "BeatNeat still has to put a song back into this playlist after its file moved.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_WAITING = Message(
+    "tools.playlists.help_waiting",
+    "Sync with Plex first. Then preview again.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_ASK_OLDER = Message(
+    "tools.playlists.ask_older",
+    "An older Undo of these playlists may have to wait or stop working. How this is done "
+    "says more.",
+    "Playlists page. In the question, when many playlists change. How this is done is "
+    "the fold below it.",
+)
+LISTS_ASK_ALONE = Message(
+    "tools.playlists.ask_alone",
+    "Don't change this playlist in Plex until BeatNeat is done.",
+    "Playlists page. In the question, only when BeatNeat empties the playlist and fills "
+    "it again. A song added in that moment could be lost.",
+)
+LISTS_ASK_ALONE_MANY = Message(
+    "tools.playlists.ask_alone_many",
+    "Don't change these playlists in Plex until BeatNeat is done.",
+    "Playlists page. The same for several playlists.",
+)
+LISTS_FILE_TITLE = Message(
+    "tools.playlists.file_title",
+    "Save as a file",
+    "Playlists page. Title of the window.",
+)
+LISTS_FILE_NOTE = Message(
+    "tools.playlists.file_note",
+    "The playlist itself stays as it is. The file does not follow later changes.",
+    "Playlists page. At the top of the window Save as a file.",
+)
+LISTS_COPY_NOTE = Message(
+    "tools.playlists.copy_note",
+    "The other program gets its own playlist. It does not follow later changes.",
+    "Playlists page. At the top of the window Copy to another program.",
+)
+LISTS_FILE_REPLACE = Message(
+    "tools.playlists.file_replace",
+    "This file is there already. BeatNeat replaces it and keeps the old one in the "
+    "recovery folder.",
+    "Playlists page. Warning in the window Save as a file.",
+)
+LISTS_COPY_REPLACE = Message(
+    "tools.playlists.copy_replace",
+    "This replaces the copy that BeatNeat wrote there before.",
+    "Playlists page. Warning in the window Copy to another program.",
+)
+LISTS_COPY_BAD_PATH = Message(
+    "tools.playlists.copy_bad_path",
+    "Choose a full file name that ends in .{ending}.",
+    "Playlists page. When the field holds something else.",
+    fields={"ending": "text"},
+)
+LISTS_COPY_GOES_TO = Message(
+    "tools.playlists.copy_goes_to",
+    "Goes to {path}",
+    "Playlists page. Where the copy will be written.",
+    fields={"path": "text"},
+)
+LISTS_COPY_READ_BACK = Message(
+    "tools.playlists.copy_read_back",
+    "BeatNeat read it back and compared every song.",
+    "Playlists page. After the file was written, only when the writer said so.",
+)
+LISTS_COPY_WRITTEN = Message(
+    "tools.playlists.copy_written",
+    "The copy for {program} is written.",
+    "Playlists page. After the write.",
+    fields={"program": "text"},
+)
+LISTS_COPY_SCAN = Message(
+    "tools.playlists.copy_scan",
+    "Navidrome shows it after its next scan.",
+    "Playlists page. After the copy was written.",
+)
+LISTS_COPY_RESTORE = Message(
+    "tools.playlists.copy_restore",
+    "To bring the old file back, open History on the Playlists page and choose Undo.",
+    "Playlists page. Saving a playlist as a file.",
+)
+LISTS_EXPORT_AGAIN = Message(
+    "tools.playlists.export_again",
+    "Choose a new name and preview the export again.",
+    "Playlists page. Saving a playlist as a file.",
+)
+LISTS_EXPORT_DESTINATION = Message(
+    "tools.playlists.export_destination",
+    "Choose a new name outside the recovery folder.",
+    "Playlists page. Saving a playlist as a file.",
+)
+LISTS_EXPORT_INSIDE = Message(
+    "tools.playlists.export_inside",
+    "BeatNeat keeps copies for Undo in this folder.",
+    "Playlists page. Saving a playlist as a file.",
+)
+LISTS_EXPORT_UNAVAILABLE = Message(
+    "tools.playlists.export_unavailable",
+    "The recovery copy of the old playlist is missing or has changed. "
+    "Check the recovery folder and reopen History.",
+    "Playlists page. Saving a playlist as a file.",
+)
+LISTS_EXPORT_UNDO_LIMIT = Message(
+    "tools.playlists.export_undo_limit",
+    "This export is over 8 MB. BeatNeat can't record a replacement this large for Undo.",
+    "Playlists page. Saving a playlist as a file.",
+)
+LISTS_COPY_UNDO = Message(
+    "tools.playlists.copy_undo",
+    "Undo is in Activity.",
+    "Playlists page. After the copy was written.",
+)
+LISTS_COPY_LOST = Message(
+    "tools.playlists.copy_lost",
+    "BeatNeat lost the answer, so the file may be there or not. Look for it before you use it.",
+    "Playlists page. When the server did not answer.",
+)
+LISTS_COPY_NAMED = Message(
+    "tools.playlists.copy_named",
+    "{program}: {name}",
+    "Playlists page. A choice: the program and the device or folder.",
+    fields={"program": "text", "name": "text"},
+)
+LISTS_LEFT_NO_FILE = Message(
+    "tools.playlists.left_no_file",
+    "BeatNeat knows no file for this song.",
+    "Playlists page. Why a song stays behind. Same words as the server's.",
+)
+LISTS_LEFT_OUTSIDE = Message(
+    "tools.playlists.left_outside",
+    "Its file is outside the folders the other program knows.",
+    "Playlists page. Why a song stays behind. Same words as the server's.",
+)
+LISTS_LEFT_LONG = Message(
+    "tools.playlists.left_long",
+    "The path is too long to read back. Use a shorter folder or file name.",
+    "Playlists page. Why a song stays behind.",
+)
+LISTS_LEFT_CHARACTERS = Message(
+    "tools.playlists.left_characters",
+    "Its file name holds a character this kind of playlist can't hold.",
+    "Playlists page. Why a song stays behind. Same words as the server's.",
+)
+LISTS_LEFT_ENCODING = Message(
+    "tools.playlists.left_encoding",
+    "M3U can't write its file name. Choose M3U8.",
+    "Playlists page. Why a song stays behind. Same words as the server's.",
+)
+LISTS_BLOCK_RECOVERY = Message(
+    "tools.playlists.block_recovery",
+    "BeatNeat needs a recovery folder before it can change a playlist file.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_RECOVERY = Message(
+    "tools.playlists.help_recovery",
+    "Choose one in Settings, then try again.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_INSIDE = Message(
+    "tools.playlists.block_inside",
+    "The recovery folder and the playlist's music folder lie in one another.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_INSIDE = Message(
+    "tools.playlists.help_inside",
+    "Choose a recovery folder outside your music folders in Settings.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_BIG = Message(
+    "tools.playlists.block_big",
+    "This playlist file would be larger than 8 MB. BeatNeat can't write one that large.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_BLOCK_PASSWORD = Message(
+    "tools.playlists.block_password",
+    "An address in this playlist holds a user name or password, so BeatNeat never copies it.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_PASSWORD = Message(
+    "tools.playlists.help_password",
+    "Take the password out of the playlist first.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_BAD_NAME = Message(
+    "tools.playlists.block_bad_name",
+    "A file can't have the name {name}.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"name": "text"},
+)
+LISTS_BLOCK_FOLDER = Message(
+    "tools.playlists.block_folder",
+    "BeatNeat doesn't know where {device} keeps its playlists.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"device": "text"},
+)
+LISTS_HELP_FOLDER = Message(
+    "tools.playlists.help_folder",
+    "Set the playlist folder of this device in Settings.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_NOTHING = Message(
+    "tools.playlists.block_nothing",
+    "None of the songs can be written to this file.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_NOTHING = Message(
+    "tools.playlists.help_nothing",
+    "Look at the reason of each song, then choose another kind of file or another place.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_SAME_FILE = Message(
+    "tools.playlists.block_same_file",
+    "This is the playlist itself.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_SAME_FILE = Message(
+    "tools.playlists.help_same_file",
+    "Choose another file.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_IN_ORDER = Message(
+    "tools.playlists.block_in_order",
+    "The playlist file already has this order.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_IN_ORDER = Message(
+    "tools.playlists.help_in_order",
+    "There is nothing to write.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_FILE_FORMAT = Message(
+    "tools.playlists.file_format",
+    "Kind of file",
+    "Playlists page. Label.",
+)
+LISTS_FORMAT_M3U8 = Message(
+    "tools.playlists.format_m3u8",
+    "M3U8 (recommended for most players)",
+    "Playlists page. Choice.",
+)
+LISTS_FORMAT_M3U = Message(
+    "tools.playlists.format_m3u",
+    "M3U for old players (Windows-1252)",
+    "Playlists page. Choice.",
+)
+LISTS_FORMAT_PLS = Message(
+    "tools.playlists.format_pls",
+    "PLS: for Winamp and internet radios",
+    "Playlists page. Choice.",
+)
+LISTS_FORMAT_XSPF = Message(
+    "tools.playlists.format_xspf",
+    "XSPF: for VLC, with titles and artists",
+    "Playlists page. Choice.",
+)
+LISTS_FORMAT_CSV = Message(
+    "tools.playlists.format_csv",
+    "CSV: a table for Excel",
+    "Playlists page. Choice.",
+)
+LISTS_FILE_WHERE = Message(
+    "tools.playlists.file_where",
+    "Save in",
+    "Playlists page. Label of the field with the file's path.",
+)
+LISTS_FILE_BROWSE = Message(
+    "tools.playlists.file_browse",
+    "Choose…",
+    "Playlists page. Button beside the field.",
+)
+LISTS_FILE_CHOOSE = Message(
+    "tools.playlists.file_choose",
+    "Choose where to save the playlist",
+    "Playlists page. Title of the file window.",
+)
+LISTS_FILE_ORDER = Message(
+    "tools.playlists.file_order",
+    "Which order",
+    "Playlists page. Label.",
+)
+LISTS_FILE_ORDER_NEW = Message(
+    "tools.playlists.file_order_new",
+    "The new order you see",
+    "Playlists page. Choice.",
+)
+LISTS_FILE_ORDER_NOW = Message(
+    "tools.playlists.file_order_now",
+    "The playlist as it is now",
+    "Playlists page. Choice.",
+)
+LISTS_FILE_SAVE = Message(
+    "tools.playlists.file_save",
+    "Save file",
+    "Playlists page. Button.",
+)
+LISTS_FILE_REPLACE_BUTTON = Message(
+    "tools.playlists.file_replace_button",
+    "Replace file",
+    "Playlists page. The same button, when the file is there already.",
+)
+LISTS_COPY_TITLE = Message(
+    "tools.playlists.copy_title",
+    "Copy to another program",
+    "Playlists page. Title of the window.",
+)
+LISTS_COPY_PROGRAM = Message(
+    "tools.playlists.copy_program",
+    "Program",
+    "Playlists page. Label.",
+)
+LISTS_COPY_NAME = Message(
+    "tools.playlists.copy_name",
+    "Name there",
+    "Playlists page. Label of the field with the playlist's name in the other program.",
+)
+LISTS_COPY_WRITE = Message(
+    "tools.playlists.copy_write",
+    "Copy playlist",
+    "Playlists page. Amber button.",
+)
+LISTS_COPY_NONE = Message(
+    "tools.playlists.copy_none",
+    "Set up Kodi or Navidrome in Settings first.",
+    "Playlists page. When no other program is set up.",
+)
+LISTS_COPY_SETTINGS = Message(
+    "tools.playlists.copy_settings",
+    "Open Settings",
+    "Playlists page. Button.",
+)
+LISTS_COPY_WORKING = Message(
+    "tools.playlists.copy_working",
+    "Looking at every song…",
+    "Playlists page. While the window works.",
+)
+LISTS_COPY_SAVING = Message(
+    "tools.playlists.copy_saving",
+    "Writing the playlist…",
+    "Playlists page. While the window works.",
+)
+LISTS_COPY_ALL_IN = Message(
+    "tools.playlists.copy_all_in",
+    "{n} song goes along.",
+    "Playlists page. What the file or the copy holds.",
+    plural="All {n} songs go along.",
+    fields={"n": "number"},
+)
+LISTS_COPY_SOME_IN = Message(
+    "tools.playlists.copy_some_in",
+    "{done} of {total} songs go along. These stay behind:",
+    "Playlists page. What the file or the copy holds.",
+    fields={"done": "number", "total": "number"},
+)
+LISTS_COPY_TITLES = Message(
+    "tools.playlists.copy_titles",
+    "M3U can't write every letter of {n} title. M3U8 keeps them.",
+    "Playlists page. Warning in the window Save as a file. Them: the letters.",
+    plural="M3U can't write every letter of {n} titles. M3U8 keeps them.",
+    fields={"n": "number"},
+)
+LISTS_COPY_CHECK = Message(
+    "tools.playlists.copy_check",
+    "{done} of {total} songs go along. Check the details below.",
+    "Playlists page. Some songs change in this copy.",
+    fields={"done": "number", "total": "number"},
+)
+LISTS_COPY_WHOLE_FILE = Message(
+    "tools.playlists.copy_whole_file",
+    "This copy plays the whole file instead of the selected part.",
+    "Playlists page. The new file loses the start or stop time.",
+)
+LISTS_COPY_OPTIONS = Message(
+    "tools.playlists.copy_options",
+    "This copy leaves out other playback options. It may sound different.",
+    "Playlists page. A player option cannot travel to a new file.",
+)
+LISTS_COPY_LETTERS = Message(
+    "tools.playlists.copy_letters",
+    "M3U changes letters in this title. Choose M3U8 to keep them.",
+    "Playlists page. A title loses letters in Windows-1252.",
+)
+LISTS_COPY_LEFT = Message(
+    "tools.playlists.copy_left",
+    "Songs to check",
+    "Playlists page. Name of the list, for screen readers.",
+)
+LISTS_COPY_LINE = Message(
+    "tools.playlists.copy_line",
+    "{place}. {song}: {reason}",
+    "Playlists page. One song that stays behind.",
+    fields={"place": "number", "song": "text", "reason": "text"},
+)
+LISTS_COPY_MADE = Message(
+    "tools.playlists.copy_made",
+    "Saved: {path}",
+    "Playlists page. After the file was written.",
+    fields={"path": "text"},
+)
+LISTS_COPY_CLOSE = Message(
+    "tools.playlists.copy_close",
+    "Close",
+    "Playlists page. Button.",
+)
+
 # Plex playlist repeats ---------------------------------------------------------------------------
 
 PLAYLIST_UNREACHABLE = Message(
@@ -4128,10 +6098,20 @@ PLAYLIST_LOOKUP = Message(
     "Finding songs in Plex",
     "Plex playlists, checking the music library.",
 )
+RECIPE_EDITOR_KEY_ORDER = Message(
+    "recipe.editor.key_order",
+    "Smooth transitions",
+    "Playlist recipe editor text in Tools. Keep music and server names intact.",
+)
+RECIPE_EDITOR_PREFER = Message(
+    "recipe.editor.prefer",
+    "Match compatible keys and keep tempo and energy changes gradual.",
+    "Playlist recipe editor text in Tools. Keep music and server names intact.",
+)
 PLAYLIST_ORDER_HINT = Message(
     "tools.playlist.order_hint",
-    "As listed keeps the source order. Randomize draws a new order, and key "
-    "and energy puts similar songs together.",
+    "As listed keeps the source order. Randomize draws a new order. "
+    "Smooth transitions puts similar songs together.",
     "Plex playlists, order hint.",
 )
 PLAYLIST_CHOOSE = Message(
@@ -4462,12 +6442,10 @@ PLEX_REPEATS_BLOCK_SERVER = Message(
     "Plex did not say which server and version it is. Check again.",
     "Plex playlist repeats, why repeats cannot be removed.",
 )
-PLEX_REPEATS_BLOCK_SIZE = Message(
-    "tools.plex_repeats.block_size",
-    "The playlist is too long: repeats are removed from at most {n} entry.",
-    "Plex playlist repeats, why repeats cannot be removed.",
-    plural="The playlist is too long: repeats are removed from at most {n} entries.",
-    fields={"n": "number"},
+PLEX_REPEATS_INCOMPLETE = Message(
+    "tools.plex_repeats.incomplete",
+    "The saved playlist order is incomplete. Check the playlist in Plex.",
+    "Repeat removal or Restore stopped before changing the playlist.",
 )
 PLEX_REPEATS_ONE = Message(
     "tools.plex_repeats.one",
@@ -4486,48 +6464,12 @@ PLEX_REPEATS_DONE = Message(
     plural="Removed {n} repeats from {title}.",
     fields={"n": "number", "title": "text"},
 )
-PLEX_REPEATS_STOPPED = Message(
-    "tools.plex_repeats.stopped",
-    "Stopped. The other repeats stay.",
-    "Plex playlist repeats, after the person stopped a change.",
-)
-PLEX_REPEATS_UNPROVEN = Message(
-    "tools.plex_repeats.unproven",
-    "Plex did not confirm the change. Check again, then restore what is missing.",
-    "Plex playlist repeats, after a change that Plex did not confirm.",
-)
 PLEX_REPEATS_RESTORED = Message(
     "tools.plex_repeats.restored",
     "Put {n} repeat back at its place.",
     "Plex playlist repeats, after Restore.",
     plural="Put {n} repeats back at their places.",
     fields={"n": "number"},
-)
-PLEX_REPEATS_TEST_LEAVES = Message(
-    "tools.plex_repeats.test_leaves",
-    "your own playlists and your files",
-    'Plex playlist repeats, question before the test, after "Unchanged:".',
-)
-PLEX_REPEATS_VERIFIED = Message(
-    "tools.plex_repeats.verified",
-    "Plex can put repeats back. You can remove repeats now.",
-    "Plex playlist repeats, after the test on a scratch playlist succeeded.",
-)
-PLEX_REPEATS_UNDO = Message("tools.plex_repeats.undo", "Undo", "Restore the last removal.")
-PLEX_REPEATS_RESTORE = Message(
-    "tools.plex_repeats.restore",
-    "Restore repeats…",
-    "Plex playlist repeats, button and entry of More: puts removed repeats back.",
-)
-PLEX_REPEATS_RESTORE_TIP = Message(
-    "tools.plex_repeats.restore_tip",
-    "Put back the repeats that BeatNeat removed from this playlist.",
-    "Plex playlist repeats, tip of Restore repeats in More.",
-)
-PLEX_REPEATS_KEY = Message(
-    "tools.plex_repeats.key",
-    "Plex playlist key",
-    "Plex playlist repeats, name of a folded technical value.",
 )
 
 # Plex music sidecars -----------------------------------------------------------------------------
@@ -6496,6 +8438,11 @@ JRIVER_UNDO_AFTER = Message(
     "As before the repair",
     "JRiver, question before Undo: a playlist afterwards.",
 )
+JRIVER_REPAIR_ADDRESS = Message(
+    "tools.jriver.repair_address",
+    "Check the JRiver address in Settings. This repair is not listed here.",
+    "A playlist repair cannot be found for this JRiver address.",
+)
 JRIVER_UNDO_CANCELLED = Message(
     "tools.servers.jriver_undo_cancelled",
     "The Undo was cancelled in Activity. Check again to see what it put back.",
@@ -6569,6 +8516,8 @@ TOOLS_LIST_KEYS = Message(
     "Ctrl+K",
     "The key combination that goes to the search box; shown beside it.",
 )
+# The four notes of the groups: the Tools list finds them by their English words (tool_texts.py),
+# so no code names them. The group Other media servers has its name in messages_tools_shared.py.
 TOOLS_LIST_PLEX_NOTE = Message(
     "tools.list.plex_note",
     "Keep Plex in step with your files",
@@ -7726,7 +9675,8 @@ PLEX_DISCOVERY_CANCELLED = Message(
 
 PLEX_UNDO_AUTO = Message(
     "tools.plex.undo_auto",
-    "BeatNeat then compares the restored files with Plex and sends what differs.",
+    "BeatNeat also restores unchanged Plex fields saved for these files and removes "
+    "only locks it added.",
     "Media and Plex tools, plex undo auto.",
 )
 
@@ -7738,8 +9688,7 @@ PLEX_UNDO_MANUAL = Message(
 
 PLEX_UNDO_QUEUED = Message(
     "tools.plex.undo_queued",
-    "BeatNeat now compares {files} with Plex and sends what differs. A field that is locked in "
-    "Plex gets the restored value and stays locked.",
+    "BeatNeat will check the saved Plex values and locks for {files}.",
     "Media and Plex tools, plex undo queued.",
     fields={"files": "text"},
 )
@@ -7760,7 +9709,7 @@ PLEX_UNDO_MORE = Message(
 
 PLEX_APPLY_LOCKS = Message(
     "tools.plex.apply_locks",
-    "Plex may lock fields it updates. Undo restores files and may leave those locks in Plex.",
+    "In Activity, Undo removes only Plex locks BeatNeat added and keeps later edits.",
     "Media and Plex tools, plex apply locks.",
 )
 
@@ -7924,3 +9873,213 @@ PLEX_UNDO_RESULT = Message(
     "Files restored",
     "Media and Plex tools, plex undo result.",
 )
+
+LISTS_SHOW_ALL_PLAYLISTS = Message(
+    "tools.playlists.show_all_playlists",
+    "All",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+)
+
+LISTS_CHECK_NOW = Message(
+    "tools.playlists.check_now",
+    "Check for new playlists now",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+)
+
+LISTS_WHAT_PLEX = Message(
+    "tools.playlists.what_plex",
+    "Plex playlists",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+)
+
+LISTS_WHAT_FILES = Message(
+    "tools.playlists.what_files",
+    "playlist files",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+)
+
+LISTS_NO_NUMBER = Message(
+    "tools.playlists.no_number",
+    "Plex did not give every song a number.",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+)
+
+LISTS_NO_REPLY = Message(
+    "tools.playlists.no_reply",
+    "Plex did not answer.",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+)
+
+LISTS_PLAN_NEW = Message(
+    "tools.playlists.plan_new",
+    "BeatNeat makes the new playlist {copy} in Plex. {name} stays as it is.",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+    fields={"copy": "text", "name": "text"},
+)
+
+LISTS_PLAN_REFILL = Message(
+    "tools.playlists.plan_refill",
+    "BeatNeat makes a copy in Plex, empties the playlist and fills it in the new order. Don't "
+    "add songs to it in Plex meanwhile. The first time, BeatNeat tries this on a small "
+    "playlist of its own. Undo of older changes to this playlist won't work after that.",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+)
+
+LISTS_PLAN_REMOVE = Message(
+    "tools.playlists.plan_remove",
+    "BeatNeat takes {n} repeat out.",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+    fields={"n": "number"},
+    plural="BeatNeat takes {n} repeats out.",
+)
+
+LISTS_PLAN_MOVE = Message(
+    "tools.playlists.plan_move",
+    "BeatNeat moves {n} song one by one.",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+    fields={"n": "number"},
+    plural="BeatNeat moves {n} songs one by one.",
+)
+
+LISTS_STOP_COUNT = Message(
+    "tools.playlists.stop_count",
+    "The change stopped with {n} song in the playlist.",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+    fields={"n": "number"},
+    plural="The change stopped with {n} songs in the playlist.",
+)
+
+LISTS_AFTER_PREVIEW = Message(
+    "tools.playlists.after_preview",
+    "The playlist changed after the preview. Nothing was written.",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+)
+
+LISTS_PREVIEW_AGAIN = Message(
+    "tools.playlists.preview_again",
+    "Preview it again to see the new order.",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+)
+
+LISTS_NOT_STARTED = Message(
+    "tools.playlists.not_started",
+    "Stopped before this playlist. Nothing in it was changed.",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+)
+
+LISTS_LOST_TRACK = Message(
+    "tools.playlists.lost_track",
+    "BeatNeat lost track of this playlist while it was being changed. Look at it before you "
+    "change it again.",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+)
+
+LISTS_CHANGE_FAILED = Message(
+    "tools.playlists.change_failed",
+    "BeatNeat could not change this playlist. Nothing was written.",
+    "Playlists. Wording shown when arranging playlists or reviewing an interrupted change.",
+)
+
+JRIVER_NO_CHANGE = Message(
+    "tools.servers.jriver_no_change",
+    "BeatNeat could not find this JRiver change in Activity.",
+    "A request to undo a change that is no longer available.",
+)
+
+KODI_NO_CHANGE = Message(
+    "tools.servers.kodi_no_change",
+    "BeatNeat could not find this Kodi change in Activity.",
+    "A request to undo a change that is no longer available.",
+)
+
+PLEX_LOCK_UNKNOWN = Message(
+    "tools.plex.lock_unknown",
+    "BeatNeat doesn't know whether it was locked before. That field stays as it is.",
+    "Undo of Plex fields in Activity.",
+)
+
+PLEX_LOCK_LEFT = Message(
+    "tools.plex.lock_left",
+    "Plex fields left unchanged or unverified: {fields}.",
+    "Undo of Plex fields in Activity.",
+    fields={"fields": "text"},
+)
+
+PLEX_LOCK_UNCONFIRMED = Message(
+    "tools.plex.lock_unconfirmed",
+    "Plex did not confirm the item and its field locks.",
+    "Plex did not supply a reliable field copy or confirm the change.",
+)
+
+PLEX_LOCK_DONE = Message(
+    "tools.plex.lock_done",
+    "Plex confirmed the previous values and locks.",
+    "Undo of Plex fields in Activity.",
+)
+
+PLEX_LOCK_QUESTION = Message(
+    "tools.plex.lock_question",
+    "Undo restores the previous Plex values and removes only locks BeatNeat added. "
+    "Later edits, covers and merges stay as they are.",
+    "Undo of Plex fields in Activity.",
+)
+
+LIST_BUILD_UPDATE = Message(
+    "tools_plex.list_build_update", "Build or update", "Tools, list build update."
+)
+
+LIST_CHECK_REPEATS = Message(
+    "tools_plex.list_check_repeats", "Check Plex repeats", "Tools, list check repeats."
+)
+
+LIST_REPEAT_RULES = Message(
+    "tools_plex.list_repeat_rules", "Plex repeat settings", "Tools, list repeat rules."
+)
+
+LIST_THEN = Message("tools_plex.list_then", "Then by", "Tools, list then.")
+
+LIST_NO_SECOND = Message("tools_plex.list_no_second", "No second field", "Tools, list no second.")
+
+LIST_DESTINATION = Message(
+    "tools_plex.list_destination", "1 · Destination", "Tools, list destination."
+)
+
+LIST_NEW_ORDER = Message(
+    "tools_plex.list_new_order", "Change default order", "Tools, list new order."
+)
+
+LIST_PICK_FIELD = Message(
+    "tools_plex.list_pick_field", "Choose a field from the list.", "Tools, list pick field."
+)
+
+SYNC_EXCLUDED = Message("tools_plex.sync_excluded", "Excluded fields", "Tools, sync excluded.")
+
+SYNC_REFRESH_WARNING = Message(
+    "tools_plex.sync_refresh_warning",
+    "A Plex refresh can change excluded fields. Check the comparison afterwards.",
+    "Tools, sync refresh warning.",
+)
+
+SYNC_CHANGED_OUTSIDE = Message(
+    "tools_plex.sync_changed_outside",
+    "Excluded fields changed in Plex",
+    "Tools, sync changed outside.",
+)
+
+SYNC_STILL_DIFFERENT = Message(
+    "tools_plex.sync_still_different",
+    "Excluded fields still differ",
+    "Tools, sync still different.",
+)
+
+SYNC_LINKED_COVERS = Message(
+    "tools_plex.sync_linked_covers", "Tracks sharing album covers", "Tools, sync linked covers."
+)
+
+LIST_SOURCE = Message("tools_plex.list_source", "2 · Source", "Tools, list source.")
+
+LIST_ALL_RULES = Message(
+    "tools_plex.list_all_rules", "3 · Rules · all must match", "Tools, list all rules."
+)
+
+LIST_RULE_ORDER = Message("tools_plex.list_rule_order", "4 · Order", "Tools, list rule order.")

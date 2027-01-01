@@ -6,11 +6,13 @@ with Back, the name and the chips that say what the tool touches (``TouchChips``
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Final, Literal
+from collections.abc import Callable, Sequence
+from typing import Any, Final, Literal
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeyEvent, QWheelEvent
 from PySide6.QtWidgets import (
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -168,6 +170,37 @@ def touch_words(touch: Touch, *, server: str = "") -> tuple[str, str]:
     return text(), tip()
 
 
+class _SettingsList(QComboBox):
+    """A tool's settings with their values. Picking one opens it.
+
+    The arrow keys and the wheel only show the next one, so nobody leaves the page by
+    scrolling past the list. Enter opens the one that shows."""
+
+    picked = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._passing = False
+        self.activated.connect(self._activated)
+
+    def _activated(self, _index: int) -> None:
+        if not self._passing:
+            self.picked.emit()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.picked.emit()
+            return
+        self._passing = True
+        super().keyPressEvent(event)
+        self._passing = False
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        self._passing = True
+        super().wheelEvent(event)
+        self._passing = False
+
+
 class ToolHeader(QWidget):
     """A redesigned tool page's header (the page connects the buttons)."""
 
@@ -200,6 +233,33 @@ class ToolHeader(QWidget):
         self.description_label.setTextFormat(Qt.TextFormat.PlainText)
         self.description_label.setWordWrap(True)
         column.addWidget(self.description_label)
+        from beatneat.ui import messages_settings as defaults
+
+        self.control_bar = QWidget()
+        self.control_bar.hide()
+        controls = WrappingRowLayout(self.control_bar)
+        controls.setContentsMargins(0, 0, 0, 0)
+        self.control_link = _quiet_button("toolSettingsLink", defaults.TOOL_LINK())
+        self.control_list = _SettingsList()
+        self.control_list.setObjectName("toolSettingsValues")
+        self.control_list.setAccessibleName(defaults.TOOL_DEFAULT())
+        self.control_list.setAccessibleDescription(defaults.TOOL_LINK())
+        self.control_list.picked.connect(self._follow_control)
+        self._open_control: Callable[[str], None] | None = None
+        self.control_link.clicked.connect(self._follow_control)
+        self.effective = QLabel()
+        self.effective.setObjectName("toolEffectiveChoice")
+        self.effective.setWordWrap(True)
+        self.effective.setTextFormat(Qt.TextFormat.PlainText)
+        self._current: Callable[[str], object] | None = None
+        self.control_list.currentIndexChanged.connect(self.refresh_effective)
+        self.control_list.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.control_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        controls.addWidget(self.control_link)
+        controls.addWidget(self.control_list)
+        controls.addWidget(self.effective)
+        controls.let_shrink(self.effective)
+        column.addWidget(self.control_bar)
         self.waiting_label = QLabel()
         self.waiting_label.setObjectName("toolPageWaiting")
         self.waiting_label.setProperty("typeStyle", "caption")
@@ -207,14 +267,58 @@ class ToolHeader(QWidget):
         self.waiting_label.hide()
         column.addWidget(self.waiting_label)
 
+    def set_settings(
+        self,
+        fields: tuple[str, ...],
+        settings: Any,
+        open_field: Callable[[str], None],
+        *,
+        current: Callable[[str], object] | None = None,
+    ) -> None:
+        from beatneat.ui.messages_settings import TOOL_DEFAULT
+        from beatneat.ui.tool_preferences import preference_label
+
+        self._current = current
+        self._open_control = open_field
+        kept = self.control_list.currentData()
+        self.control_list.clear()
+        for field in fields:
+            text = TOOL_DEFAULT() + " · " + preference_label(settings, field)
+            self.control_list.addItem(text, field)
+            self.control_list.setItemData(
+                self.control_list.count() - 1, text, Qt.ItemDataRole.ToolTipRole
+            )
+        self.control_list.setCurrentIndex(max(0, self.control_list.findData(kept)))
+        self.control_bar.setVisible(bool(fields))
+        self.refresh_effective()
+
+    def refresh_effective(self) -> None:
+        from beatneat.ui.messages_settings import TOOL_RUN
+        from beatneat.ui.tool_preferences import preference_value
+
+        field = self.control_list.currentData()
+        value = self._current(field) if self._current and field else None
+        shown = preference_value(field, value) if value is not None else ""
+        self.effective.setText(TOOL_RUN() + " · " + shown if shown else "")
+        self.effective.setVisible(bool(shown))
+        self.control_list.setToolTip(self.control_list.currentText())
+
+    def _follow_control(self) -> None:
+        field = self.control_list.currentData()
+        if field and self._open_control:
+            self._open_control(str(field))
+
     def set_tool(
         self, title: str, description: str, touches: Sequence[Touch], *, server: str = ""
     ) -> None:
+        self.set_title(title, description)
+        self.touches.set_touches(touches, server=server)
+
+    def set_title(self, title: str, description: str) -> None:
         self.title_label.setText(title)
         self.title_label.setAccessibleName(labels.TOOL_RUN_TOOL(name=title))
         self.description_label.setText(description)
         self.description_label.setVisible(bool(description))
-        self.touches.set_touches(touches, server=server)
 
     def set_back(self, text: str) -> None:
         self.back_button.setText(text)

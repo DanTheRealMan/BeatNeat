@@ -36,6 +36,203 @@ merges them into one `## 0.8.N (date)` entry. Past entries are history and are n
 
 <!-- changelog-archives:end -->
 
+## 0.9.11 (2027-01-01)
+
+**Shuffle a playlist, spread its artists and take repeats out, in Plex and in playlist files. And
+change how songs sound on one new page.**
+
+Three migrations bring the database to `0206_plex_field_locks` (173 revisions).
+The catalog has 653 operations and 875 settings, 27 of them new. Settings profile v118.
+
+### Finding songs and choosing changes
+
+- **Duplicates** leaves the groups you changed yourself out of a removal of many groups at once,
+  including the rest of a whole album. One file that changed since the comparison no longer stops
+  the rest.
+- **Tools** groups related tasks together. Search by name, what a tool changes or its last
+  result. A failed check can point you to a full check, a repair preview or a backup.
+- **Review's filters** stand in one box per group. Filters with nothing in the list are left out;
+  **Show all filters** brings them back. Folded groups stay folded.
+- **Review** lets you fold groups without losing your filters. After an outside edit,
+  changing another tag no longer brings an old title back into the queue. Once BeatNeat
+  accepts a request to close, a queued Apply can no longer start writing. **Apply** also
+  works during a cover search. If another task is in the way, **Review** names it and tells
+  you when to click again.
+- **Songs on a NAS stay visible.** On some shares, Windows marked a song as hidden after BeatNeat
+  wrote its tags or cover or changed the letter case of its name. Now a song keeps the marks it
+  had. Songs that are hidden already stay hidden.
+- **Home** starts with your figures. The **Next step** card above them is gone; a new library
+  finds its first step in **Running and next**.
+- **Your decisions** on Home no longer counts past removals among the duplicate groups too.
+- **A number you click** in Library, Home, Analytics or Review lists the songs it counted, whatever
+  filter was on before. Library's views count within your search and filters.
+- **Library and Review** suggest names from your collection as you type. Use the arrows to
+  browse and Enter to choose. Enter alone keeps what you typed. Hovering over a value leaves the
+  song visible.
+- **The BeatNeat icon** is larger and fills its whole space in browser tabs, taskbars and docks.
+- **Settings for this tool** opens the selected rule. Choose defaults for manual Plex
+  comparisons, research, folder pictures, repair checks, listening samples and playlist order.
+  New conversion recipes leave out your songs, absolute paths and permission to replace files.
+- Pick a rule beside a tool to open it. **Try rules** works before you change anything. The
+  guide's search opens the page with that name first.
+- **Playlists** asks for the destination first. Type to find a field and use **Then by** to
+  order songs that share a value. Each field has its own sorting direction.
+
+### Playlists
+
+- **[One page for playlists](docs/user-guide/plex.md#the-playlists-page)**, for playlists in Plex
+  and for `.m3u8` and `.m3u` files. Three switches: **Remove repeats**, **Shuffle** and **Spread**.
+  - A picture shows the order now and after. **Keep here** holds a song in its place.
+  - A kept song holds its number, also while others leave. The page says when that can't work.
+  - One question names the repeats that leave. **Undo** brings the old order back.
+  - Smart playlists and playlists that a saved rule fills stay as they are. The page offers a new
+    playlist instead.
+- **[As a file](docs/user-guide/plex.md#a-playlist-as-a-file-or-in-kodi-and-navidrome):** M3U8, M3U,
+  PLS, XSPF or CSV, or a copy for Kodi or Navidrome. Songs that can't go along are named.
+  Two parts of one recording stay two entries, and the page says when a copy loses their times.
+  If you replace a file, **Undo** in **Activity** brings the old file back.
+  You can replace an old file larger than 8 MB or save beside the recovery folder.
+  For a new export larger than 8 MB, choose a new name.
+- **[A change that stops in the middle](docs/user-guide/plex.md#when-a-change-stops-in-the-middle)**
+  waits for you: continue, put the old order back, or keep it.
+- **A playlist that another program saved meanwhile** no longer keeps a change open for good. That
+  playlist stays as it is, and Activity names it.
+- **When the drive is full**, saving over an existing playlist file no longer leaves a hidden,
+  unfinished file beside it.
+- **Undo the new order first.** If you renamed songs and then rearranged their playlist file,
+  BeatNeat protects the new order until you undo it. Then you can undo the rename.
+- **Long playlists:** edit Plex playlists and save playlist files with more than 500 songs.
+  Small changes keep the other songs in place. **Undo** restores the saved order after a
+  stopped edit. JRiver playlist repair can fix more than 1,000 places in one playlist.
+- **Large libraries:** the window stays quick while BeatNeat looks for playlist files.
+- **Lists from other programs:** save the new order of a PLS or XSPF file as M3U8. Check missing
+  songs before you copy a list.
+- A successful Plex reply that leaves out a repeated song no longer looks like a server outage.
+  A missing reply still needs a fresh check.
+- After a repeat removal stops, bring back the saved order or keep the playlist as it is.
+  A new preview shows which repeats remain.
+- If a saved rule stopped updating a playlist and somebody changed it, you can bring back
+  the saved order or leave the playlist as it is.
+- The page took the place of **Plex playlists** and **Plex playlist repeats**. Their names still find
+  it. Earlier removals keep their Undo in Activity.
+
+### Sound workshop
+
+- **[One page for sound](docs/user-guide/tools.md#sound-workshop):** cut silence, mix to mono, take
+  rumble away, change the tone, lift quiet parts, make songs equally loud, limit peaks and save in
+  another format. You choose the steps, and each one says whether the music stays exactly the same.
+- **Check first.** Each song shows what happens to it before you confirm. **Undo** takes back a whole
+  run or single songs. The preview stops if the recovery folder cannot hold the backups.
+- When a peak limiter lowers the volume more than expected, BeatNeat can check for peaks between
+  samples in the original before refusing a song. The chosen ceiling still applies.
+- **Every new file is compared with its song** before it takes a place: its length, its loudness over
+  time, its peaks, and that no silence or gap came in. A song that needs nothing stays as it is.
+- **A damaged song is named.** A FLAC or WavPack that fails its own checksum is never worked on.
+- **Undo leaves no empty folders** that BeatNeat made for the new files.
+- **New files don't clip.** A lower sample rate or an encoder can raise a peak. BeatNeat then makes the
+  song a little quieter and says by how much. A peak limit that you chose holds in the new file.
+- **The list says what the new file will be:** its real bit depth, sample rate and size.
+- **Fast with a large Library.** 300,000 songs are counted in two to three seconds.
+- **Recipes** keep your steps under a name. One that can't be read stays in the list, and you can
+  delete it.
+  [A recipe can also run on new songs](docs/user-guide/settings.md#sound-workshop-settings). That
+  starts off.
+- **Copies follow their song.** When you correct the tags or the cover of a song, a copy made beside
+  it gets them too. A copy that somebody changed stays as it is.
+- **Duplicates** knows these copies and leaves them alone. A copy with changed sound never takes the
+  place of an original by itself.
+
+### Format conversion
+
+- A rating that goes along is no longer listed as lost before you confirm.
+- **More goes along:** [chapters, sort names, BPM, key, mood and more](docs/user-guide/review-and-apply.md#format-conversion)
+  go into every format that can hold them. The plan names what the new format leaves out.
+- Conversions to another sample rate are up to four times faster. They use soxr where FFmpeg has it.
+- **With FFmpeg 9.1,** an MP3 below 32 kHz begins with up to 0.07 seconds of silence. BeatNeat knows
+  it, here and in the Sound workshop, and still refuses every other gap or length.
+- Lossless files with a changed level or sample rate get dither.
+- A mono song in Opus gets at most 256 kbps, because the encoder refuses more. Before, such a song
+  failed.
+
+### Settings
+
+- Pin settings you use often, compare changes with your profile and open the original controls
+  from six [overviews](docs/user-guide/settings.md#how-settings-work).
+- **Explain selected songs** shows the saved album choice, Full Auto checks and how Plex
+  files up to 24 selected songs. Privacy and Schedule include JRiver and Kodi.
+- **Preview a batch** compares the first group, remaining songs and available timings for
+  six tools. Conversion, Audio leveling and Mood can start with 50 songs. Each group
+  needs a separate preview and confirmation.
+- **Quiet** limits whole-song checks to one song at a time, including Mood. Checking for glitches
+  no longer stalls while waiting for its own turn. Cancel also stops a queued check from starting.
+- [Try rules](docs/user-guide/settings.md#try-rules) on up to 24 selected songs before saving.
+  Compare which duplicate would stay and see why. Album choices follow identification for
+  the saved recording. File names use each set of length limits.
+- BeatNeat tells you when it skips unfamiliar preferences and keeps them for a later version.
+- [Trust tags by folder](docs/user-guide/scanning-and-the-library.md#trust-tags-by-folder)
+  keeps tags and embedded covers from chosen folders. You can exclude subfolders.
+- Compare workloads, set a shared monthly limit for paid lookups and preview log summaries.
+- [Writes](docs/user-guide/settings.md#try-just-the-safety-settings) explains five protections,
+  links to backup and content settings and previews just the safety choices from a profile.
+- Choose which tracks to include in a cover preview. Extra songs start unticked. Full Auto
+  can skip a song with moderate evidence and explain why it kept the existing cover.
+- Full Auto protects [previously reviewed tags](docs/user-guide/full-auto.md#tracks-full-auto-leaves-for-review)
+  by default. You can ask for suggestions or allow checked updates in a confirmed batch.
+- If [recovery space runs out](docs/user-guide/full-auto.md#what-full-auto-needs), Full Auto
+  can pause and keep its queue. Other tools need a fresh preview. Only a preview that
+  names the checked second folder can use it.
+- Choose when Apply asks about tags you already approved. Check numbered names and
+  low space warnings in the same confirmation.
+- Planned runs can stop at the first failed file, skip isolated failures or pause at a limit you set.
+- When you continue a confirmed Full Auto batch, BeatNeat rechecks the remaining files
+  and skips songs it already finished. A shared plan that changed needs a new preview.
+- When another program changes a song, supported tools can show the differences.
+  Writing to the song still needs a new preview.
+- Choose a cover yourself or let Full Auto look for a verified original. An earlier
+  cover choice belongs to that recording, even if another song takes its place.
+- **Prepare and show me** compares songs with Plex after a write or Undo. Open the
+  reminder on Home, tick the changes you want and confirm once.
+- Home keeps songs waiting for Plex through a rescan. Playlist rules can also match
+  songs measured at half or double the tempo you chose.
+
+### Selected songs
+
+- **Open in Tool** now lets you check just the songs you selected for unexpected changes
+  or compare them with their backup copies. A missing copy leaves the song unchecked.
+- Library prepares large selections in the background and keeps the order you chose.
+
+### For scripts, the API and MCP
+
+- **Breaking:** an argument or a field that an operation doesn't know is refused, and nothing runs.
+  Before, it was ignored. The answer names the nearest one that BeatNeat knows. See
+  [changes for scripts](docs/changelog/interface-changes.md#0911).
+- `settings.try_rules` compares saved and proposed rules. `settings.log_preview` reads recent
+  diagnostic summaries. Both are read-only.
+- `plex.sync.undo` restores verified field values and locks from a previous sync.
+- **On Linux and macOS** a server now closes in order when it is stopped with SIGTERM, as
+  `docker stop` and systemd do it. A new container can write at once. Before, it could only read
+  for up to two minutes.
+- **In a container,** songs in a folder of a Windows computer can be renamed and changed without a
+  false error.
+- **On Windows** a restarted server also publishes its new address while another program reads the
+  old one. Before, the bridge to an AI app could keep looking in the wrong place.
+
+### Undo
+
+- Click **Undo** as soon as the Apply message appears. BeatNeat asks for confirmation when
+  Apply finishes.
+- Database history now saves old tags and covers for Undo across the music tools.
+  Repairs that trim a final frame keep the whole original.
+- Activity offers Undo by song, album or batch when the saved changes support it.
+- **Closing in the middle of a change** ends it after the song it is at. The window names the
+  change that it waits for. Before, a background server that closed let the next program write too
+  early, and a song could change without an **Undo**.
+- **A newer approval after an interrupted write** is no longer marked as done although nothing was
+  written. The song comes back to **Review**.
+- If Rename cannot put a group back, Undo names the file and explains what stopped it.
+- In Activity, Undo for **Sync to Plex** removes only locks BeatNeat added. Earlier locks,
+  later edits, covers and merges stay in place. Fields without a verified copy stay as they are.
+
 ## 0.9.10 (2026-12-31)
 
 You can work through a library of 300,000 songs. Long jobs show progress and estimate the time
@@ -53,8 +250,14 @@ to silence alerts too. Messages stay visible and music keeps playing.
   there. If a scan finds a change made outside BeatNeat, the earlier change stays in Activity.
   Editing another tag, undoing a later Apply or restoring the removed file no longer brings
   the old change back to **Applied**.
+- Scanning while BeatNeat saves tags or covers no longer interrupts the save or takes
+  away **Undo**. A change made by another program still shows up. If a write was interrupted and
+  you took its approval back, the next scan records what is in the file and keeps its **Undo**.
+  The song no longer stays out of later scans.
 - Once you confirm that you want to close BeatNeat, waiting Review changes and saved covers
   cannot start writing while background work pauses, even if a cover search just finished.
+  Tools and dialogs stop asking to save, and an answer you give while BeatNeat closes no
+  longer starts a change.
   If you cancel closing, the queue keeps working.
 - Full Auto respects your choice to keep a file name. A different recording at the same path
   no longer inherits that choice or the Applied label. Earlier tool writes and their Undo no

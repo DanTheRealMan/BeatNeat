@@ -100,6 +100,7 @@ from beatneat.db.repositories import RootRepository, normalize_path
 from beatneat.domain.genre_policy import GenrePolicy, genre_write_fields
 from beatneat.domain.naming import with_visible_filename
 from beatneat.domain.release_identity import FIELD_LABELS, MusicBrainzTags
+from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 
 from .plex_post_write import failure_document, read_retry_document, unavailable_cause
 from .serialization import jsonable
@@ -120,10 +121,7 @@ CHECK_CHUNK: Final = 64
 _RIGHT: Final = frozenset({"ok", "not_album_write", "changed_since_write"})
 _PREVIEW_ACTION: Final = "library.release_ids.repair.preview"
 
-UNDO_NOTE: Final = (
-    "Undo a release identity repair to restore its files from verified backups. With "
-    "Database history only, those backups were released and the repair cannot be undone."
-)
+UNDO_NOTE: Final = RUN_HISTORY_UNDO.text
 PLEX_NOTE: Final = (
     "Plex reads the changed files at the next scan. Titles, artists and albums stay as "
     "they are, so no sync is needed. Use the Plex duplicate-album check to find "
@@ -337,7 +335,7 @@ class ReleaseIdOperations:
             },
             "read_only": True,
             "next_action": _PREVIEW_ACTION if any(item.repairable for item in selected) else None,
-            **({"undo": {"available": undo_kept(self._settings())}} if whole else {}),
+            **({"undo": {"available": True}} if whole else {}),
             **({"scope_id": scope_id(files)} if whole and cancelled else {}),
             **({"cancelled": True} if cancelled else {}),
         }
@@ -671,7 +669,7 @@ class ReleaseIdOperations:
             "fields_written": ["musicbrainz"],
             "format_keys": TAG_SYSTEM_KEYS,
             "undo": {
-                "available": undo_kept(cast(UserSettings, planned["settings"])),
+                "available": True,
                 "note": UNDO_NOTE,
             },
             "plex_note": PLEX_NOTE,
@@ -756,7 +754,7 @@ class ReleaseIdOperations:
             "plex_note": PLEX_NOTE,
             "backup_retained": undo_kept(settings),
             "undo": {
-                "available": bool(written["files"]) and undo_kept(settings),
+                "available": bool(written["files"]),
                 "operation_id": undo_id,
                 "kind": "bulk" if bulk_id else "single" if file_ids else None,
                 "note": UNDO_NOTE,
@@ -942,7 +940,9 @@ class ReleaseIdOperations:
         if file_events:
             if file_events[-1].event_type not in {"COMMITTED", "RECOVERED_COMMITTED"}:
                 raise ValueError("Only a committed repair write can be undone.")
-            decision_ids = [receipt_from_event(file_events[-1]).manifest.decision_id]
+            decision_ids = [
+                receipt_from_event(file_events[-1], verify_current_files=False).manifest.decision_id
+            ]
             kind = "single"
         else:
             bulk_events = BulkFileTransactionEventStore(factory).load_transaction(operation)
@@ -952,7 +952,7 @@ class ReleaseIdOperations:
                 event_store=BulkFileTransactionEventStore(factory),
                 file_event_store=FileTransactionEventStore(factory),
                 project=FileProjectionService(session_factory=factory).project,
-            ).receipt_for_operation(operation)
+            ).receipt_for_operation(operation, verify_current_files=False)
             decision_ids = [member.manifest.decision_id for member in receipt.member_receipts]
             kind = "bulk"
         with factory() as session:

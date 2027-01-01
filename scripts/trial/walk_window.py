@@ -57,6 +57,8 @@ OLD_NAMES: Final = {
     "Kodi album covers": "media_servers.kodi_covers",
     "Kodi playlists": "media_servers.kodi_playlists",
     "JRiver playlists": "media_servers.jriver_places",
+    "Plex playlists": "playlists.build",
+    "Plex playlist repeats": "playlists.arrange",
 }
 
 # What a page says when it can't show what BeatNeat keeps.
@@ -88,6 +90,8 @@ class Errand:
     more: str = ""
     # A Plex playlist needs a rule before anything is listed: the songs of these ten years.
     decade: int = 0
+    # The playlist to open on the Playlists page, by its name.
+    playlist: str = ""
     # Lists to choose from: a part of the page, and the value.
     pick: tuple[tuple[str, str], ...] = ()
     # What another program does to a file before Undo is asked: "renames", "changes" or "removes"
@@ -113,8 +117,8 @@ _REPAIRS: Final = (os.path.join("Workshop", "Repairs"),)
 _FORMATS: Final = os.path.join("{music}", "Workshop", "Formats")
 _LOUD: Final = os.path.join("{music}", "Workshop", "Loud and quiet")
 ERRANDS: Final[dict[str, Errand]] = {
-    "plex_playlists": Errand(decade=2010),
-    "plex_playlist_repeats": Errand(one=True, more="toolRunAction_verify"),
+    "playlists.arrange": Errand(playlist="Evening mix", choose=("panel.repeats",)),
+    "playlists.build": Errand(decade=2010),
     "plex_sidecars": Errand((os.path.join("Beam", "01"),)),
     "media_servers.refresh": Errand(scope="Recent writes"),
     "media_servers.kodi_pictures": Errand(fill=(("toolRunFilter_folder", os.path.dirname(_SONG)),)),
@@ -349,7 +353,9 @@ class Walk:
         from beatneat.ui.navigation_map import Workspace
 
         if self.shown.navigation.currentRow() == Workspace.TOOLS:
-            return self.tools.pages.currentWidget()
+            page = self.tools.pages.currentWidget()
+            built = getattr(page, "builder", None)  # Build on the Playlists page is a page
+            return built if built is not None and built.isVisible() else page
         return self.shown.workspace_stack.currentWidget()
 
     def dialog(self) -> Any:
@@ -605,11 +611,17 @@ class Walk:
                 continue
             results.rows[0].click()
             yield self.quiet(self.seconds)
-            opened = getattr(getattr(self.page(), "adapter", None), "task", "")
+            opened = self.task_shown()
             there = " · ".join(str(words) for words in _tab_names(opened))
             words = f"“{old}” in the Tools search opens {there or 'another page'}, not its own tab"
             self.shoot("opened", [(4, words)] if opened != task else ())
             finder.clear()
+
+    def task_shown(self) -> str:
+        """The tab that is open on the page, if it has tabs."""
+
+        page = self.tools.pages.currentWidget()
+        return getattr(page, "view", "") or getattr(getattr(page, "adapter", None), "task", "")
 
     def every_order(self) -> Steps:
         """Open every tool right after every other one: the page has to be the tool's own."""
@@ -704,6 +716,10 @@ class Walk:
         self.tools.open_tool(tool)
         yield self.quiet(self.seconds)
         if not task:
+            return
+        if tool == "playlists":
+            self.tools.pages.currentWidget().views.buttons[task].click()
+            yield self.quiet(self.seconds)
             return
 
         def tabs() -> Any:
@@ -829,6 +845,8 @@ class Walk:
     def choose(self, errand: Errand) -> Steps:
         """What a page wants to know before its Apply is on."""
 
+        if errand.playlist and not self.page().panel.isVisible():
+            yield from self.open_playlist(errand.playlist)
         for name in errand.choose:
             button = self.find((name,))
             if name == _FIRST_COVER:
@@ -847,6 +865,17 @@ class Walk:
             if errand.one:
                 self.tick_rows(1, only=True)
                 yield self.quiet(10)
+
+    def open_playlist(self, name: str) -> Steps:
+        """Open one playlist of the list, as Enter on its row does."""
+
+        page = self.page()
+        for row in page.picker.model.rows:
+            if row["name"] == name:
+                page.picker.opened.emit(str(row["playlist"]))
+                break
+        yield page.panel.isVisible, time.monotonic() + 30
+        yield self.quiet(20)
 
     def pick_a_cover(self) -> Steps:
         from PySide6.QtWidgets import QListWidget
@@ -1325,8 +1354,12 @@ def _tab_names(task: str) -> tuple[Any, ...]:
 
     if not task:
         return ()
+    from beatneat.ui import messages_tools_plex as words
     from beatneat.ui.media_servers_page import SERVERS
 
+    views = {"arrange": words.LISTS_ARRANGE, "build": words.LISTS_BUILD}
+    if task in views:
+        return (views[task](),)
     return next(
         (
             (server.name if isinstance(server.name, str) else server.name(), item.name())

@@ -48,6 +48,7 @@ from beatneat.application.playlists_left import (
     playlists_left_in,
     playlists_left_sentences,
 )
+from beatneat.application.taken_names import TakenNames
 from beatneat.audio import mp2_conversion
 from beatneat.automation.media_repairs import (
     MediaRepairs,
@@ -140,6 +141,13 @@ class Mp2InMp3Operations(MediaRepairs):
             settings.mp2_conversion_bitrate, facts
         )
         target = path.with_suffix(TARGET_SUFFIX)
+        if target.exists() and mode != "report":
+            alternative = TakenNames(self._service.session_factory, settings).alternative(
+                path, target, path.parent
+            )
+            if alternative is not None:
+                item.update(occupied=str(target), ask=settings.tranche_filename_collisions == "ask")
+                target = alternative
         action = "report" if mode == "report" else "rename"
         fallback: str | None = None
         if mode == "convert_to_mp3":
@@ -378,7 +386,11 @@ class Mp2InMp3Operations(MediaRepairs):
         named = {"path": entry.scope, "conversion_id": entry.entry_id}
         try:
             plan = extension_change_plan(
-                service.session_factory, path, suffix=TARGET_SUFFIX, backup_root=backup
+                service.session_factory,
+                path,
+                suffix=TARGET_SUFFIX,
+                backup_root=backup,
+                reviewed_target=Path(item["rename_target"]),
             )
             if plan.members[0].source.sha256_hex != item["sha256"]:
                 raise FilenameRenameError("The file changed after the preview.")
@@ -455,6 +467,17 @@ class Mp2InMp3Operations(MediaRepairs):
         if started.get("kept_decisions"):
             return dict(self._service._audio_repairs().register(place, previous=previous))
         return self._rescan(place)
+
+    def _rescan(self, path: Path) -> dict[str, Any]:
+        # A standalone conversion reads the result as a new file. A fingerprint
+        # match during that scan cannot settle a gap before an earlier cover write.
+        from beatneat.db.repositories import InventoryRepository
+
+        with self._service.session_factory.begin() as session:
+            inventory = InventoryRepository(session)
+            if inventory.pending_recording(path) is not None:
+                inventory.reopen_changed_approval(path)
+        return super()._rescan(path)
 
     def undo(
         self, *, conversion_ids: Sequence[str] | None = None, run_id: str | None = None

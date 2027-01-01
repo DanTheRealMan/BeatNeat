@@ -161,6 +161,20 @@ def _ink(image) -> set[str]:  # type: ignore[no-untyped-def]
     return colours
 
 
+def test_undo_has_one_open_curve_without_a_crossbar(qapp: object) -> None:
+    from PySide6.QtGui import QColor
+
+    from beatneat.ui.action_icons import _icon_pixmap
+
+    for size in (18, 23, 27, 36):
+        undo = _icon_pixmap("undo", size, QColor("black")).toImage()
+        back = _icon_pixmap("back", size, QColor("black")).toImage()
+        mid = undo.width() // 2
+        assert undo.pixelColor(mid, mid).alpha() == 0
+        assert back.pixelColor(mid, mid).alpha() > 0
+        assert any(undo.pixelColor(x, mid).alpha() for x in range(3 * mid // 2, undo.width()))
+
+
 def test_action_icons_take_the_buttons_text_colour_and_follow_a_kind_change(qtbot) -> None:  # type: ignore[no-untyped-def]
     from PySide6.QtCore import QSize
     from PySide6.QtGui import QPalette

@@ -34,7 +34,7 @@ def test_every_theme_and_text_size_styles_help_the_tour_and_setup(
         'QPushButton[kind="quiet"]',
         "QDialog#firstRunDialog",
         "QFrame#toast",
-        "QFrame#homeNextStepCard",
+        "QFrame#homeRunStepCard",
     ):
         assert selector in stylesheet, selector
     # The type scale's heading at this Text size (type_sizes), not a fixed point size.

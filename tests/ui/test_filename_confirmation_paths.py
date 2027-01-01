@@ -20,7 +20,7 @@ from beatneat.ui.write_confirmation import StructuredWriteDialog, spec_from_lega
 from beatneat.ui.write_dialog import WriteDialogSpec
 
 
-def _preview(monkeypatch, *, undo=False, count=3, conflicts=False, year=False):
+def _preview(monkeypatch, *, undo=False, count=3, conflicts=False, year=False, ask=False):
     root = Path("Library")
     folder = root / "The Alders" / "North Pier"
     album = folder.with_name("North Pier (2012 remaster)")
@@ -51,13 +51,17 @@ def _preview(monkeypatch, *, undo=False, count=3, conflicts=False, year=False):
         skipped,
         moving_along=(FolderRest(folder, album, ()),),
         album_years=(Mock(),) if year else (),
+        numbered_names=((members[-1].source.path, album / "Taken.mp3", members[-1].target_path),)
+        if ask
+        else (),
     )
     controller = Mock(_asked_again=False, _moves_folder_rest="own")
     window = controller._window
     window.database_writer_state = "ready"
     window._safe_mode = False
-    window._has_active_job.return_value = False
-    window._user_settings.apply_changes_immediately = False
+    window._blocking_job_key.return_value = None
+    window._user_settings.apply_changes_immediately = ask
+    window._user_settings.tranche_filename_collisions = "ask" if ask else "report_duplicates"
     window.track_menu_controller.server_change_blocker.return_value = None
     monkeypatch.setattr(rename, "preview_moves", lambda *_: {})
     monkeypatch.setattr(rename, "year_note", lambda _: "Album year")
@@ -111,6 +115,14 @@ def test_filename_columns_compare_relative_paths_and_separate_folder_notes(
     assert table.rowHeight(2) >= table.fontMetrics().height() * 2
 
 
+def test_ask_shows_every_target_before_confirmation_even_when_immediate(monkeypatch):
+    spec = _preview(monkeypatch, count=26, ask=True)
+    assert len(spec.rows) == 26
+    assert "Recording 25.mp3" in spec.plain_text()
+    assert "Use the new names shown here?" in spec.plain_text()
+    assert "first 24" not in spec.scope
+
+
 def test_filename_summary_keeps_conflicts_even_when_the_sample_is_full(monkeypatch):
     spec = _preview(monkeypatch, count=256, conflicts=True)
     assert spec.scope.startswith(
@@ -141,7 +153,7 @@ def test_undo_confirmation_names_the_song_losing_its_copy(tmp_path, monkeypatch,
         window = controller._window
         window.database_writer_state = "ready"
         window._safe_mode = False
-        window._has_active_job.return_value = False
+        window._blocking_job_key.return_value = None
         window._session_factory = library.service.session_factory
         window.track_menu_controller.server_change_blocker.return_value = None
         confirm = Mock(return_value=False)
@@ -198,7 +210,7 @@ def test_undo_confirmation_names_the_song_losing_a_moved_cover(
         window = controller._window
         window.database_writer_state = "ready"
         window._safe_mode = False
-        window._has_active_job.return_value = False
+        window._blocking_job_key.return_value = None
         window._session_factory = library.service.session_factory
         window.track_menu_controller.server_change_blocker.return_value = None
         confirm = Mock(return_value=False)

@@ -54,6 +54,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.ui.layout_items import form_row_widget
 from beatneat.ui.setting_details.model import SettingOption
+from beatneat.ui.settings_captions import panel_captions
 from beatneat.ui.settings_category_rail import category_icon
 from beatneat.ui.settings_layout import SettingsSubgroup
 from beatneat.ui.settings_marks import SettingChip, theme_tokens_for
@@ -347,11 +348,12 @@ class SubgroupHeading(QWidget):
         self.subgroup = subgroup
         self.setObjectName("settingsSubgroupHeading")
         self.setProperty("settingsTransparent", True)
-        self.setAccessibleName(f"{subgroup.title}: {subgroup.line}")
+        title, line = panel_captions(subgroup)
+        self.setAccessibleName(f"{title}: {line}")
         self._first = first
         layout = _HeadingLayout(self)
         self._layout = layout
-        self.title = QLabel(subgroup.title, self)
+        self.title = QLabel(title, self)
         self.title.setObjectName("settingsSubgroupTitle")
         self.title.setTextFormat(Qt.TextFormat.PlainText)
         self.title.setWordWrap(True)
@@ -359,7 +361,7 @@ class SubgroupHeading(QWidget):
         layout.addWidget(self.title)
         # Parented at once (0.8.61): shown before it had a parent, each line was a window of its
         # own for a moment, and opening a Settings group flashed one per sub-group on Windows.
-        self.line = QLabel(subgroup.line, self)
+        self.line = QLabel(line, self)
         self.line.setObjectName("settingsSubgroupLine")
         self.line.setTextFormat(Qt.TextFormat.PlainText)
         self.line.setWordWrap(True)

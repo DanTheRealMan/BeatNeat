@@ -127,6 +127,24 @@ _RUN_SONGS_AGAIN: Final = text(
 )
 # How a song's entry ends that left its original at its place.
 _TAKEN_BACK: Final = frozenset({"FAILED", "UNDONE"})
+# Only a write of these two can go on after a stop. The arguments of other runs can be long.
+_RUNS_AT_WORK: Final = text(
+    "SELECT run_id, owner, owner_process_id, CASE WHEN operation IN "
+    "('library.convert_formats.execute', 'library.sound.execute') "
+    "THEN json_extract(arguments_document, '$.confirmation_id') END "
+    "FROM operation_runs WHERE status IN ('queued', 'running')"
+)
+_CLAIMED_BY: Final = text(
+    "SELECT claimed_run FROM format_conversion_plans WHERE confirmation_id = :id"
+)
+_PLANNED_PLAYLISTS: Final = text(
+    "SELECT DISTINCT json_extract(edit.value, '$.original.identity.path') "
+    "FROM format_conversion_plans AS plan, json_each(plan.plan_document, '$.playlist_edits') "
+    "AS edit WHERE plan.claimed_run = :run"
+)
+_NEWEST_ENTRIES: Final = text(
+    "SELECT conversion_id FROM format_conversion_events ORDER BY sequence DESC LIMIT :limit"
+)
 _RUNS_SINCE: Final = text(
     "SELECT DISTINCT run_id FROM format_conversion_events WHERE sequence > :tip"
 )
@@ -235,34 +253,38 @@ def active_runs(factory: SessionFactory, run_ids: Iterable[str]) -> frozenset[st
     ended, and that nobody has marked as interrupted yet, is not one of them. 0.9.10: one that
     another run goes on with is: the files are still written under the run that began."""
 
-    wanted = sorted(set(run_ids))
-    if not wanted:
-        return frozenset()
-    names = {f"r{index}": run_id for index, run_id in enumerate(wanted)}
-    listed = ",".join(f":{name}" for name in names)
-    with factory() as session:
-        rows = session.execute(
-            text(
-                "SELECT run_id, owner, owner_process_id FROM operation_runs "
-                "WHERE status IN ('queued', 'running') "
-                f"AND run_id IN ({listed}) UNION ALL "  # nosec B608
-                "SELECT plan.claimed_run, run.owner, run.owner_process_id "
-                "FROM operation_runs AS run JOIN format_conversion_plans AS plan ON "
-                "plan.confirmation_id = json_extract(run.arguments_document, '$.confirmation_id') "
-                "WHERE run.status IN ('queued', 'running') "
-                "AND run.operation = 'library.convert_formats.execute' "
-                f"AND plan.claimed_run IN ({listed})"  # nosec B608
-            ),
-            names,
-        ).all()
+    wanted = frozenset(run_ids)
+    return wanted & journals_at_work(factory) if wanted else wanted
+
+
+def journals_at_work(
+    factory: SessionFactory, claims: dict[str, str] | None = None
+) -> frozenset[str]:
+    """0.9.11: the runs that a program works on now, or is about to, and the runs that these go on
+    with: their journal entries stand under the run that took the confirmation first. ``claims``
+    keeps those from one call to the next."""
+
+    claims = {} if claims is None else claims
     host = socket.gethostname().casefold()
-    return frozenset(
-        str(run_id)
-        for run_id, owner, process_id in rows
-        # A program on another computer can't be asked.
-        if not (process_id and owner and owner.partition(":")[0].casefold() == host)
-        or program_still_runs(owner, int(process_id))
-    )
+    found: set[str] = set()
+    with factory() as session:
+        for run_id, owner, process_id, confirmation in session.execute(_RUNS_AT_WORK).all():
+            # A program on another computer can't be asked.
+            if (
+                process_id
+                and owner
+                and owner.partition(":")[0].casefold() == host
+                and not program_still_runs(owner, int(process_id))
+            ):
+                continue
+            found.add(str(run_id))
+            if confirmation is not None and confirmation not in claims:
+                claimed = session.scalar(_CLAIMED_BY, {"id": confirmation})
+                if claimed is not None:
+                    claims[confirmation] = str(claimed)
+            if confirmation in claims:
+                found.add(claims[confirmation])
+    return frozenset(found)
 
 
 def without_replaced(entries: Iterable[JournalEntry]) -> list[JournalEntry]:
@@ -302,6 +324,20 @@ def _count_without_replaced(
     return left
 
 
+def planned_playlists(factory: SessionFactory, run_id: str) -> tuple[Path, ...]:
+    """0.9.11: the playlists that the confirmed plan of this run changes."""
+
+    with factory() as session:
+        return tuple(Path(path) for path in session.scalars(_PLANNED_PLAYLISTS, {"run": run_id}))
+
+
+def newest_entries(factory: SessionFactory, events: int) -> list[str]:
+    """0.9.11: the files that the newest ``events`` events are about, the newest first."""
+
+    with factory() as session:
+        return list(dict.fromkeys(session.scalars(_NEWEST_ENTRIES, {"limit": events})))
+
+
 def has_twin(session: Session, conversion_id: str, sha256: str) -> bool:
     """0.9.9: whether another conversion wrote exactly these bytes. Two copies of a song give the
     same new file twice."""
@@ -319,7 +355,7 @@ def has_twin(session: Session, conversion_id: str, sha256: str) -> bool:
 
 # The playlists of the conversions that have not ended.
 _PENDING: Final = text(
-    "SELECT json_extract(edit.value, '$.original.identity.path') "
+    "SELECT checkpoint.conversion_id, json_extract(edit.value, '$.original.identity.path') "
     "FROM format_conversion_playlist_checkpoints AS checkpoint, "
     "json_each(checkpoint.evidence_document, '$.edits') AS edit "
     "WHERE checkpoint.phase = 'STAGED' AND checkpoint.conversion_id != :exclude "
@@ -328,7 +364,7 @@ _PENDING: Final = text(
     "ORDER BY head.event_index DESC LIMIT 1) "
     "IN ('STAGED', 'RECOVERY_REQUIRED', 'UNDO_STARTED') "
     "UNION ALL "
-    "SELECT json_extract(edit.value, '$.original.identity.path') "
+    "SELECT checkpoint.operation_id, json_extract(edit.value, '$.original.identity.path') "
     "FROM lossless_conversion_playlist_checkpoints AS checkpoint, "
     "json_each(checkpoint.evidence_document, '$.edits') AS edit "
     "WHERE checkpoint.phase = 'ORIGINAL_RECOVERY_INTENT' AND checkpoint.operation_id != :exclude "
@@ -520,21 +556,28 @@ class FormatConversionPlaylistStore:
         return ()
 
     def require_no_pending(self, paths: set[Path], *, exclude: str = "") -> None:
-        """A partially published conversion retains authority over its playlist files. 0.9.10: an
-        Undo that ended without its song does only while a playlist is in the middle: the others
-        are as they were, and a later try prepares them anew."""
+        """A partially published conversion retains authority over its playlist files."""
+        if self.pending_change(paths, exclude=exclude) is not None:
+            raise ValueError("A selected playlist needs recovery from an earlier conversion.")
+
+    def pending_change(self, paths: set[Path], *, exclude: str = "") -> str | None:
+        """0.9.11: the ID of the unfinished conversion that changes one of these playlists."""
+
         if not paths:
-            return
-        wanted = {normalize_path(path) for path in paths}
+            return None
         from beatneat.application.playlist_file_transactions import swap_holds_playlist
 
+        wanted = {normalize_path(path) for path in paths}
         with self._factory() as session:
-            pending = session.execute(_PENDING, {"exclude": exclude}).scalars().all()
+            pending = session.execute(_PENDING, {"exclude": exclude}).all()
             failed = session.execute(_FAILED_UNDOS, {"exclude": exclude}).all()
-        if any(normalize_path(Path(path)) in wanted for path in pending) or any(
-            swap_holds_playlist(json.loads(value), wanted) for _identifier, value in failed
-        ):
-            raise ValueError("A selected playlist needs recovery from an earlier conversion.")
+        for change, path in pending:
+            if normalize_path(Path(path)) in wanted:
+                return str(change)
+        for identifier, value in failed:
+            if swap_holds_playlist(json.loads(value), wanted):
+                return str(identifier)
+        return None
 
 
 def conversion_playlist_document(swaps: PlaylistSwaps, operation_id: str) -> str:

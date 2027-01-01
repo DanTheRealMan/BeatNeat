@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -13,11 +14,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beatneat.db.duplicate_removal_history import PAGE, Removal
+from beatneat.db.duplicate_removal_history import PAGE, Removal, removal_page
 from beatneat.messages import display_number
 from beatneat.ui import messages_duplicates as msg
 from beatneat.ui.duplicates_presenter import trash_label
 from beatneat.ui.journal_time import journal_time_text
+from beatneat.ui.local_choices import Choice, PageChoices, Read, Suggestions
 from beatneat.ui.table_fit import explain_cut_titles
 
 
@@ -47,6 +49,15 @@ class RemovalHistory(QWidget):
         self.offset = 0
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        self._pages = PageChoices()
+        self._wanted: Choice | None = None
+        self.search = QLineEdit(self)
+        self.search.setPlaceholderText(msg.DUP_FIND_REMOVAL())
+        self.search.setAccessibleName(msg.DUP_FIND_REMOVAL())
+        self._finder = Suggestions(
+            self.search, self._find, self._jump, delay=75, reuse_read=True, existing=True
+        )
+        layout.addWidget(self.search)
         self.empty = QLabel(self)
         self.empty.setWordWrap(True)
         layout.addWidget(self.empty)
@@ -88,7 +99,38 @@ class RemovalHistory(QWidget):
         self.show_rows([], False, 0)
         self.empty.clear()
 
+    def _find(self, query: str) -> Read:
+        factory = getattr(self.window(), "_session_factory", None)
+
+        def page(offset: int) -> tuple[list[Choice], int | None]:
+            if factory is None:
+                return [], None
+            rows, more = removal_page(factory, offset)
+            options = []
+            for row in rows:
+                label = " · ".join(
+                    (
+                        journal_time_text(row.at),
+                        ", ".join(row.songs),
+                        *row.available.values(),
+                        location(row),
+                    )
+                )
+                key = row.at.isoformat() + "|" + str(row.songs)
+                options.append(Choice(label, key, offset, row.songs))
+            return options, offset + PAGE if more else None
+
+        return self._pages.find(query, page)
+
+    def _jump(self, choice: Choice) -> None:
+        self._wanted = choice
+        self.requested.emit(choice.key)
+
     def show_rows(self, rows: list[Removal], more: bool, offset: int) -> None:
+        self._pages.clear()
+        self._finder.dismiss()
+        wanted, self._wanted = self._wanted, None
+        target = None
         self.offset = offset
         self.empty.setText(msg.DUP_HISTORY_HERE())
         self.empty.setVisible(not rows)
@@ -107,6 +149,13 @@ class RemovalHistory(QWidget):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
                 self.table.setItem(i, j, item)
+                if (
+                    j == 1
+                    and wanted
+                    and wanted.key == offset
+                    and wanted.value == row.at.isoformat() + "|" + str(row.songs)
+                ):
+                    target = item
             if row.available:
                 label = msg.DUP_HISTORY_UNDO()
                 if len(row.available) < row.count:
@@ -122,3 +171,6 @@ class RemovalHistory(QWidget):
                 )
         self.table.setSortingEnabled(True)
         self.table.scrollToTop()
+        if target is not None:
+            self.table.setCurrentItem(target)
+            self.table.scrollToItem(target)

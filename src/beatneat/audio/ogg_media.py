@@ -53,6 +53,7 @@ from beatneat.audio.tag_support import (
     require_musicbrainz_values,
     require_staging_paths,
 )
+from beatneat.media_reads import read_slot
 
 _PAGE_HEADER = struct.Struct("<4sBBqIIIB")
 _MAX_HEADER_PAGES = 512
@@ -200,7 +201,8 @@ def stage_ogg_metadata_copy(
             codec.suffix,
             tag_preservation.metadata_scope(values, inspect_ogg(source, codec=codec).metadata),
         )
-        shutil.copy2(source, destination)
+        with read_slot():
+            shutil.copy2(source, destination)
         audio = _load(destination, codec)
         disc_titles.add_planned_title(
             audio.tags, values.disc_title, preservation.before, kind="vorbis"
@@ -349,6 +351,7 @@ def require_ogg_writable(path: Path, *, codec: _OggCodec = _VORBIS) -> None:
         raise ID3WriteError(f"The {codec.label} structure could not be verified: {exc}") from exc
 
 
+@read_slot()
 def ogg_audio_payload_digest(path: Path, *, codec: _OggCodec = _VORBIS) -> bytes:
     """SHA-256 of the codec header and audio packets, with their granule positions.
 

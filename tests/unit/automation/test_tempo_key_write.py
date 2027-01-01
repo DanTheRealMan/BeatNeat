@@ -51,6 +51,18 @@ def _execute(service: AutomationService, path: Path, confirmation_id: str) -> di
     )
 
 
+def test_history_undo_only_needs_the_saved_tags(library, monkeypatch):
+    service, seeded = library
+    path = seeded.source_path
+    service.update_settings({"backup_strategy": "database_history"})
+    before = path.read_bytes()
+    preview = _preview(service, path)
+    result = _execute(service, path, preview["confirmation_id"])
+    assert not Path(result["backup_path"]).exists()
+    service.invoke("review.undo", {"operation_id": result["operation_id"]})
+    assert path.read_bytes() == before
+
+
 def test_preview_survives_restart_and_apply_has_exact_backup_and_undo(
     library: tuple[AutomationService, UatSeedResult],
 ) -> None:

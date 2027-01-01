@@ -17,6 +17,11 @@ class Playlist:
     def __init__(self, tmp_path: Path, *, chain: bool = False, forward: bool = False):
         engine = create_engine("sqlite://")
         with engine.begin() as con:
+            # The carry must also check that no arrangement is waiting on this playlist.
+            con.exec_driver_sql(
+                "CREATE TABLE plex_playlist_recipe_events(sequence INTEGER PRIMARY KEY, "
+                "edit_id, event_index, event_type, server_scope, payload_document, occurred_at)"
+            )
             con.exec_driver_sql(
                 "CREATE TABLE plex_playlist_carry_events(sequence INTEGER PRIMARY KEY, "
                 "carry_id, event_index, event_type, source_path, successor_path, playlist_key, "

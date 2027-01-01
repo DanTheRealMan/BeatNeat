@@ -38,7 +38,7 @@ from beatneat.ui.home_workspace import (
     HomeWorkspace,
     change_detail,
     change_title,
-    next_step_for,
+    first_step_for,
     status_line,
 )
 from beatneat.ui.library_workspace import PipelineCounts
@@ -79,7 +79,7 @@ def test_refresh_retires_the_previous_totals_until_the_read_arrives(
     monkeypatch.setattr(window, "_when_constructed", lambda *_: None)
     window.shell.refresh_home()
     assert "Updating" in home.status_label.text()
-    assert home._first_steps.isHidden()
+    assert home.first_step is None and home.running_panel.step_card.isHidden()
     assert "Updating" in home._figures._cards["library"].accessibleName()
     window.shell._home_wanted = False  # the queued read starts
     window.shell._on_home_read_failed("library", "busy")
@@ -88,7 +88,7 @@ def test_refresh_retires_the_previous_totals_until_the_read_arrives(
     monkeypatch.setattr(window, "_defer_startup_work", False)
     window.shell.refresh_home()
     assert home.status_label.text() == previous
-    assert not home._first_steps.isHidden()
+    assert home.first_step is not None and not home.running_panel.step_card.isHidden()
 
 
 def _counts(**values: int) -> PipelineCounts:
@@ -156,7 +156,7 @@ def test_the_rail_follows_the_workspace_map_and_the_window_opens_on_home(
     assert navigation.currentRow() == Workspace.HOME
     assert window.workspace_stack.currentWidget().objectName() == "homeWorkspace"
     # The objects the tour and Help point at.
-    for name in ("homeWorkspace", "toastHost", "homeNavItem", "homeNextStepButton"):
+    for name in ("homeWorkspace", "toastHost", "homeNavItem", "homeRunNextStepButton"):
         assert window.findChild(QWidget, name) is not None, name
     assert not navigation.item(Workspace.HOME).icon().isNull()
     assert navigation.toolTip() == "Switch workspaces with Ctrl+1 through Ctrl+9."
@@ -239,9 +239,9 @@ def test_home_in_an_empty_library(qtbot: Any, tmp_path: Path, monkeypatch: Any) 
     monkeypatch.setattr(window.scan_controller, "choose_folder", lambda: chosen.append(True))
 
     assert home.status_label.text() == "No tracks yet · add a music folder to begin"
-    assert home.next_step_title.text() == "Add your music folder"
-    button = window.findChild(QPushButton, "homeNextStepButton")
-    assert button is not None and button.text() == "Add folder"
+    assert home.running_panel.step_title.text() == "Add your music folder"
+    button = window.findChild(QPushButton, "homeRunNextStepButton")
+    assert button is not None and button.text() == "Add folder" and button.isVisibleTo(home)
     assert button.property("kind") == "primary"
     assert home.changes_empty.isVisibleTo(home)
     assert home.change_rows() == ()
@@ -278,23 +278,9 @@ def test_home_in_an_empty_library(qtbot: Any, tmp_path: Path, monkeypatch: Any) 
             "Find out what my songs are",
             "Identify 10 songs",
         ),
-        (
-            _counts(indexed=10, awaiting_review=14),
-            "open_review",
-            "Review 14 proposals",
-            "Start review",
-        ),
-        (
-            _counts(indexed=10, approved=3),
-            "open_review",
-            "Apply 3 approved changes",
-            "Open approvals",
-        ),
-        (_counts(indexed=10, applied=2), "open_applied", "2 files written", "View applied files"),
-        (_counts(indexed=10), "scan", "No proposals waiting", "Scan for changes"),
     ],
 )
-def test_the_next_step_follows_the_pipeline_rule(
+def test_the_first_step_follows_the_pipeline_rule(
     qtbot: Any, counts: PipelineCounts, action: str, title: str, button: str
 ) -> None:
     home = HomeWorkspace()
@@ -304,23 +290,60 @@ def test_the_next_step_follows_the_pipeline_rule(
 
     home.set_pipeline_counts(counts)
 
-    step = next_step_for(counts)
+    step = first_step_for(counts)
+    assert step is not None
     assert (step.action, step.title, step.button) == (action, title, button)
-    assert home.next_step_title.text() == title
-    assert home.next_step_button.text() == button
-    home.next_step_button.click()
+    panel = home.running_panel
+    assert panel.step_title.text() == title
+    assert panel.step_button.text() == button
+    panel.step_button.click()
     assert requested == [action]
 
 
-def test_the_next_step_and_the_ribbons_name_one_action(qtbot: Any, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("counts", "button", "text"),
+    [
+        (_counts(indexed=10, awaiting_review=14), "homeDecisionsReviewButton", "Start review"),
+        (_counts(indexed=10, approved=3), "homeDecisionsApplyButton", "Apply 3…"),
+        (_counts(indexed=10, applied=2), "homeAllHistoryButton", "All activity"),
+        (_counts(indexed=10, not_fingerprinted=2, identified=8), "", ""),
+        (_counts(indexed=10, ready_to_identify=2, no_changes=8), "", ""),
+        (_counts(indexed=10), "", ""),
+    ],
+)
+def test_a_library_in_use_has_its_buttons_in_the_cards(
+    qtbot: Any, counts: PipelineCounts, button: str, text: str
+) -> None:
+    """0.9.11: no next step above them (the owner: Start review was there twice). Your decisions
+    has Start review and Apply, Recent activity what was written."""
+
+    home = HomeWorkspace()
+    qtbot.addWidget(home)
+    home.show()
+    qtbot.waitUntil(lambda: home.decisions_panel is not None)
+
+    home.set_pipeline_counts(counts)
+
+    assert first_step_for(counts) is None and home.first_step is None
+    assert home.running_panel.step_card.isHidden()
+    if button:
+        shown = home.findChild(QPushButton, button)
+        assert shown is not None and shown.text() == text and shown.isVisibleTo(home)
+
+
+def test_your_decisions_and_the_ribbons_name_one_action(qtbot: Any, tmp_path: Path) -> None:
     seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-v084b-next-step")
     session_factory = create_session_factory(create_database(seeded.app_paths.database_path))
     window = MainWindow(session_factory)
     qtbot.addWidget(window)
 
     home = window.home_workspace
-    assert home.next_step.action == "open_review"
-    assert home.next_step_title.text() == "Review 1 proposal"
+    assert home.first_step is None
+    window.show()
+    qtbot.waitUntil(lambda: home.decisions_panel is not None)
+    review = window.findChild(QPushButton, "homeDecisionsReviewButton")
+    assert review is not None and review.isVisibleTo(home)
+    assert home.decisions_panel.review_stage.number.text() == "1"
     # 0.8.10: Library's header counts the proposals to review. 0.8.58: Review has no ribbon;
     # its state segment counts the proposal to decide.
     assert window.review_workspace.state_segment.buttons["decide"].text() == "To decide 1"
@@ -328,7 +351,7 @@ def test_the_next_step_and_the_ribbons_name_one_action(qtbot: Any, tmp_path: Pat
     assert window.navigation_rail.count(Workspace.REVIEW) == 1
     assert home.status_label.text().startswith("1 track · 1 album · 1 artist")
 
-    home.next_step_button.click()
+    review.click()
 
     assert window.current_workspace() == Workspace.REVIEW
 
@@ -593,6 +616,31 @@ def test_home_lists_the_running_jobs(qtbot: Any, tmp_path: Path) -> None:
     window.shell.follow_window()
     assert home.running_jobs == ()
     assert home.jobs_empty.isVisibleTo(home)
+
+
+@pytest.mark.parametrize(("groups", "past"), [(6, 3), (0, 3), (6, 0), (0, 0)])
+def test_home_counts_past_removals_once(qtbot: Any, tmp_path: Path, groups: int, past: int) -> None:
+    """0.9.11: the menu's chip adds groups and past removals; Home has a row for each."""
+
+    window = _window(qtbot, tmp_path)
+    home = window.home_workspace
+    window.show()
+    qtbot.waitUntil(lambda: home.decisions_panel is not None)
+    window.tools_wiring._on_duplicate_menu_read("duplicates menu", (groups, past))
+    window.shell._past_removals = past
+
+    window.shell.follow_window()
+
+    rows = home.decisions_panel.queue_rows()
+    for key, count, words in (
+        ("duplicates", groups, "6 duplicate groups"),
+        ("past_removals", past, "3 past removals to review"),
+    ):
+        assert rows[key].isVisibleTo(home.decisions_panel) is bool(count), key
+        if count:
+            assert rows[key].number.text() == str(count)
+            assert rows[key].accessibleName().startswith(words)
+    assert window.navigation_rail.count(Workspace.DUPLICATES) == groups + past
 
 
 # Completion messages ----------------------------------------------------------------------

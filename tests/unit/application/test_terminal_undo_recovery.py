@@ -44,7 +44,7 @@ def _files(head, source):
 
 @pytest.mark.parametrize("family", ["file", "artwork"])
 @pytest.mark.parametrize("cut", ["PROMOTION_INTENT", "after_promotion"])
-def test_retry_old_terminal_undo_after_share_returns_without_moving_any_file(
+def test_retry_old_terminal_undo_after_share_returns_protects_every_surviving_copy(
     tmp_path, monkeypatch, family, cut
 ):
     store, head, path, read, recover = _old_undo(tmp_path, monkeypatch, family, cut)
@@ -62,6 +62,8 @@ def test_retry_old_terminal_undo_after_share_returns_without_moving_any_file(
         outcome = "FILESYSTEM_COMMITTED" if cut == "after_promotion" else "RECOVERED_NOT_PROMOTED"
         assert read()[-1].event_type == outcome
         assert read()[-1].event_index == head.event_index + 2
+        if family == "file" and cut == "PROMOTION_INTENT":
+            initial[Path(head.payload["staged"])] = None
         assert initial == _files(head, path)
         if cut == "after_promotion":
             assert store.list_incomplete()[-1] == read()[-1]
@@ -69,6 +71,33 @@ def test_retry_old_terminal_undo_after_share_returns_without_moving_any_file(
             assert not store.list_attention()
     finally:
         store.session_factory.kw["bind"].dispose()
+
+
+@pytest.mark.parametrize("foreign", [False, True])
+def test_old_undo_with_song_back_checks_its_hidden_copy(tmp_path, monkeypatch, foreign):
+    from beatneat.application.recovery_attention import RecoveryAttentionService
+    from beatneat.db.artwork_transaction_repository import ArtworkTransactionEventStore
+    from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
+
+    store, head, path, read, recover = _old_undo(tmp_path, monkeypatch, "file", "after_promotion")
+    restored = path.read_bytes()
+    staged = Path(head.payload["staged"])
+    staged.write_bytes(b"other" if foreign else restored)
+    recover(store)
+    assert path.read_bytes() == restored
+    if not foreign:
+        assert read()[-1].event_type == "FILESYSTEM_COMMITTED"
+        assert not staged.exists()
+    else:
+        assert staged.read_bytes() == b"other"
+        service = RecoveryAttentionService(
+            file_store=store,
+            artwork_store=ArtworkTransactionEventStore(store.session_factory),
+            bulk_store=BulkFileTransactionEventStore(store.session_factory),
+        )
+        item = service.inspect_one(head.operation_id)
+        assert item and staged.name in item.detail
+        assert read()[-1] == head
 
 
 def test_cover_recheck_needs_the_unresolved_checkpoint_and_exact_payload(tmp_path, monkeypatch):

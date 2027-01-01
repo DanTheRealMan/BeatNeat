@@ -30,9 +30,11 @@ from __future__ import annotations
 import contextlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import sys
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -44,6 +46,8 @@ from beatneat import __version__, data_folders, platform_paths
 from beatneat.config import UserSettings
 from beatneat.environment_names import environment_value
 from beatneat.providers import credential_entries
+
+_LOGGER = logging.getLogger(__name__)
 
 type TokenScope = Literal["full", "playback"]
 type TokenSource = Literal["argument", "environment", "credential_store", "generated", "ephemeral"]
@@ -328,14 +332,14 @@ def publish_api_access(
     if settings.automation_token_file_enabled:
         path = token_file_path(settings)
         try:
-            publish_secret_file(path, tokens.full + "\n")
+            publish_secret_file(path, tokens.full + "\n", waits=True)
             token_file = path
         except TokenPublicationError as exc:
             refused.append(f"API token file: {exc}")
     if tokens.playback is not None:
         path = playback_token_file_path(settings)
         try:
-            publish_secret_file(path, tokens.playback + "\n")
+            publish_secret_file(path, tokens.playback + "\n", waits=True)
             playback_file = path
         except TokenPublicationError as exc:
             refused.append(f"playback token file: {exc}")
@@ -359,10 +363,13 @@ def publish_api_access(
         if restart is not None:
             document["restart"] = dict(restart)
         try:
-            publish_secret_file(path, json.dumps(document, indent=2, sort_keys=True) + "\n")
+            content = json.dumps(document, indent=2, sort_keys=True) + "\n"
+            publish_secret_file(path, content, waits=True)
             connection = path
         except TokenPublicationError as exc:
             refused.append(f"connection file: {exc}")
+    for reason in refused:
+        _LOGGER.warning("automation api: not published: %s", reason)
     return PublishedFiles(token_file, playback_file, connection, tuple(refused))
 
 
@@ -370,13 +377,14 @@ def _url_host(host: str) -> str:
     return f"[{host}]" if ":" in host and not host.startswith("[") else host
 
 
-def publish_secret_file(path: Path, content: str | bytes) -> None:
+def publish_secret_file(path: Path, content: str | bytes, *, waits: bool = False) -> None:
     """Write ``content`` to ``path`` so that only the current user can read it, or nothing.
 
     The file is created under a temporary name already carrying the restrictive permission
     (Windows: a protected DACL with one ACE, full control for the current user's SID; POSIX:
     mode 0600), filled, flushed, renamed over ``path`` and its permission read back; any failure
-    removes what was written and raises ``TokenPublicationError``.
+    removes what was written and raises ``TokenPublicationError``. ``waits``: up to two seconds
+    for a program that has the old file open (not on the window's own thread).
     """
 
     target = Path(path)
@@ -392,8 +400,7 @@ def publish_secret_file(path: Path, content: str | bytes) -> None:
             _windows_write_user_only(temporary, data)
         else:
             _posix_write_user_only(temporary, data)
-        data_folders.verify_file_location(temporary)
-        os.replace(temporary, target)
+        _replace(temporary, target, _READER_DELAYS if waits and os.name == "nt" else ())
         if not file_is_user_only(target):
             raise TokenPublicationError("its user-only permission could not be verified")
     except TokenPublicationError:
@@ -402,7 +409,29 @@ def publish_secret_file(path: Path, content: str | bytes) -> None:
         raise
     except OSError as exc:
         _remove_quietly(temporary)
-        raise TokenPublicationError(f"it could not be written ({type(exc).__name__})") from exc
+        why = type(exc).__name__
+        if waits and os.name == "nt" and isinstance(exc, PermissionError):
+            why += "; perhaps another program has it open"
+        raise TokenPublicationError(f"it could not be written ({why})") from exc
+
+
+# 0.9.11: the same short waits as ``filesystem_safety.wait_for_tag_access``.
+_READER_DELAYS: Final = (0.05, 0.10, 0.20, 0.40, 0.60, 0.65)
+
+
+def _replace(temporary: Path, target: Path, delays: tuple[float, ...]) -> None:
+    """Windows refuses to replace a file that a program has open, also one that only reads it. A
+    server published its address only once, so its clients kept the old one until it restarted."""
+
+    for delay in (*delays, None):
+        data_folders.verify_file_location(temporary)
+        try:
+            os.replace(temporary, target)
+            return
+        except PermissionError:
+            if delay is None:
+                raise
+            time.sleep(delay)
 
 
 def file_is_user_only(path: Path) -> bool:

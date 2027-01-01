@@ -50,6 +50,12 @@ def test_a_playlist_changed_since_the_plan_is_refused() -> None:
         apply_changes([OTHER, OLD], [(1, OLD, KEPT), (1, OLD, None)])
 
 
+def test_jriver_reads_every_key_of_a_large_playlist() -> None:
+    from beatneat.providers.media_server_jriver import serialized_keys
+
+    assert serialized_keys(b"2;300001;-1" + b";9" * 300_001) == (9,) * 300_001
+
+
 def test_the_digest_names_the_exact_order() -> None:
     assert keys_digest([1, 2, 3]) == keys_digest([1, 2, 3])
     assert keys_digest([1, 2, 3]) != keys_digest([3, 2, 1])

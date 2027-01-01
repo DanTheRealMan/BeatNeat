@@ -31,6 +31,7 @@ from beatneat.domain.chromaprint import (
     decompress_fingerprint,
     fingerprint_bit_error_rate,
 )
+from beatneat.media_reads import read_slot
 
 _MPEG: Final = frozenset({".mp3", ".mp2", ".mp1", ".mpga"})
 _MP4: Final = frozenset({".m4a", ".mp4", ".m4b", ".m4p", ".m4r"})
@@ -250,6 +251,7 @@ def _mpeg_span(path: Path) -> tuple[int, int]:
         return start, mpeg_audio_end(stream, start, end)
 
 
+@read_slot()
 def _sound_digest(path: Path) -> bytes:
     if path.suffix.casefold() not in _MPEG:
         return media_audio_payload_digest(path)

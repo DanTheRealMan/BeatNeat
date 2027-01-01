@@ -45,6 +45,7 @@ from beatneat.audio.mpeg_stream_continuity import stream_continuity
 from beatneat.audio.song_sound import FLAC_DAMAGED
 from beatneat.audio.trim_tags import TagChange, TimedTagError
 from beatneat.domain.audio_trim import TrimRequest
+from beatneat.media_reads import read_song_bytes
 
 type TrimFormat = Literal["mp3", "flac", "wav", "aiff"]
 TRIM_FORMATS: Final[dict[str, TrimFormat]] = {
@@ -231,7 +232,7 @@ def _read_mp3(path: Path, size: int, request: TrimRequest) -> _Source:
         raise AudioTrimError(
             f"The MP3 is larger than {MAX_MP3_BYTES // (1024 * 1024)} MB.", code="too_large"
         )
-    data = path.read_bytes()
+    data = read_song_bytes(path)
     stream = mp3_trim.read_stream(data)
     _require_length(request, stream.sample_rate, stream.total_samples)
     walked = stream_continuity(data)
@@ -388,7 +389,7 @@ def _require_frames(staged: Path, audio: bytes) -> None:
     """The header frame, the lead-in frames and every kept frame, byte for byte, and nothing
     else between the tags."""
 
-    stream = mp3_trim.read_stream(written := staged.read_bytes())
+    stream = mp3_trim.read_stream(written := read_song_bytes(staged))
     layout = stream.layout
     if written[layout.audio_start : layout.audio_end] != audio:
         raise AudioTrimError(

@@ -58,6 +58,7 @@ def _named_playlists(playlists: Iterable[Mapping[str, Any]]) -> tuple[int, str]:
         "playlist_missing": msg.LOOK_ALIKES_PLAYLIST_MISSING,
         "playlist_copy_missing": msg.LOOK_ALIKES_PLAYLIST_COPY_GONE,
         "playlist_busy": msg.LOOK_ALIKES_PLAYLIST_BUSY,
+        "playlist_read_only": msg.LOOK_ALIKES_PLAYLIST_READ_ONLY,
         "playlist_folder_away": msg.LOOK_ALIKES_PLAYLIST_AWAY,
         "playlist_unfinished": msg.LOOK_ALIKES_PLAYLIST_UNFINISHED,
     }

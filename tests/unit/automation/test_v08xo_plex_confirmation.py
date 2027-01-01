@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from tests.unit.automation.plex_fakes import FakePlex
+from tests.unit.automation.plex_fakes import UpdatingPlex as FakePlex
 from tests.unit.automation.test_v0782_plex_check import _mp3
 
 from beatneat.application.plex_integration import PlexClient, PlexPathMapper

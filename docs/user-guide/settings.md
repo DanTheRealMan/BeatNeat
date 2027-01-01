@@ -110,6 +110,19 @@ links. Each names the category, section and sub-group, such as **Identification 
 Online sources › AcoustID fingerprint lookup → AcoustID application API key**. Choosing one opens the
 category, expands its section when needed, focuses the setting and tints its row for a moment.
 
+**See how your choices work together.** Search for an overview by name or expand it in its
+group. Each one shows saved choices. Choose **Open** beside a line to reach the original setting,
+including choices under **Advanced**. Edits appear in the overview after you save.
+
+| Overview | Where to look | What it explains |
+|---|---|---|
+| Various Artists decisions | Albums and releases › Album choice | Select 1–24 songs in Library and choose **Explain selected songs**. Compare the saved release and album artist with the tags, Full Auto’s album checks and the Plex filing rule. This uses saved evidence only. New research and other safety checks can change the outcome. |
+| Split albums in Plex | Plex and media servers › Albums and scans | Which splits a sync or batch can merge, when Plex reports a difference, and how a scan or recheck can regroup songs. |
+| Playlists and listening history | Duplicates › Ratings, plays and playlists | What happens to playlist files, Plex entries, ratings and plays after a rename or removal. |
+| Schedule | Automation | Home's next starts in local time, including JRiver and Kodi history copies and hourly retries. Jobs can start together or during overnight measurements. Background checks show their interval or what starts them when there is no fixed start. |
+| Pause and resume | Automation | Which jobs wait for Continue after closing, a restart or lost storage, and how long research waits for a source. |
+| Privacy and access | Automation | Who may receive a sample, cover, tag or path and which tools can request changes. Check JRiver and Kodi separately for mapped paths, ratings and plays, and whether Apply can send changes. Opening the summary makes no connection. |
+
 This navigation is desktop-only. MCP, API and CLI clients receive the structured settings document
 through `settings.get` and the explicit desktop-only declaration through `system.capabilities`,
 instead of attempting to control a Qt widget or keyboard focus remotely.
@@ -120,6 +133,7 @@ of Settings collects the changes:
 - It appears when there are unsaved changes or a value needs correction. It lists each change
   from its saved value to the new one, in the words Settings shows ("Theme: Midnight → Follow Windows"). With more
   than three, **Review changes** lists them all; choosing one goes to its setting.
+- **Try rules** compares the changes on selected songs before you save.
 - **Discard** puts every setting back to its saved value.
 - **Save 3 changes** (or `Ctrl+Enter` anywhere in Settings) validates and saves them all and reports
   **Saved just now** beside the button. A refused save saves nothing, highlights what it refused
@@ -130,6 +144,31 @@ of Settings collects the changes:
   Closing the window with its close button asks the same.
 - Safe Mode saves nothing, and a read-only window (see
   [Working with the automation server](automation-server.md)) cannot save settings.
+
+### Try rules
+
+Select 1 to 24 songs in **Library**, open **Settings** and choose **Try rules** below the profile.
+Pick a song in the list to see what your saved rules choose for it. Each result names the rule
+behind it.
+
+Change a rule first to compare **Saved** with **Draft**. The save bar has the same button then.
+You can cancel at any time. Your draft stays open.
+
+- The album uses the same choices as identification for the saved recording. An earlier
+  single cannot take an album’s place. If no release qualifies, the album shows **Unknown**.
+  With no matching lookup it shows the saved album tag. Your spelling choices take priority over the
+  preferred artist spellings list. Each file name uses that column’s tags, pattern and length
+  limits. BeatNeat needs a saved library folder to check how much room the name has.
+- The cover check compares the embedded picture with the minimum size in Albums. It cannot
+  choose a replacement. Songs with the same Plex group number in one column share a folder,
+  album and album artist under those rules. Plex itself is never contacted.
+- To compare duplicate rankings, select just the copies of one recording. **Copies to keep**
+  shows each winner and the deciding factor, including the last tie-break if needed. A stronger
+  proof requirement can leave one side **Unknown**. Missing measurements stay missing.
+
+**Unknown** means the saved details do not support a result. BeatNeat does not open the songs,
+ask online, save settings or change files. This is a trial of those rules. Full research,
+whole-album decisions, file checks, locked fields and Review still govern any later change.
 
 **Rule names.** The rule-conflict detector (`settings.conflicts`) and the automation results name
 a curation rule as Settings does: by its name and its setting key.
@@ -147,6 +186,30 @@ for every other one.
 | **Careful** | `careful` | Moderately sure matches wait for you (**Moderate evidence**: hold the whole track), replacing a cover asks first, a duplicate needs identical audio before a copy can go, Plex's blank fields are flagged for review, Plex regrouping and the post-scan sweep report instead of repairing, the stale-frames rewrite lists remaining splits for a confirmation, MPEG Layer II audio under an .mp3 name is reported instead of converted, and backups wait 90 days before cleanup offers them. |
 | **Hands-off** | `hands_off` | Full Auto Process on, new files fingerprinted after each scan, covers embedded, Plex updated after each Apply, and a tranche's clean pilot goes on by itself. Each Full Auto batch still asks first, and online lookups still need your consent. |
 | **Tags only** | `tags_only` | Files keep their current paths (**Advanced mode**: Keep current path), WAV and SHN files are not converted, and MPEG Layer II audio under an .mp3 name is reported instead of converted. |
+
+- Open **Pinned settings** on the profile card. Search for a setting, select it and choose
+  **Pin**. Clear the search to see your pins. **Open setting** takes you to its editor, even
+  under Advanced. **Unpin** removes the shortcut. Pins stay on this computer.
+- Choose the change count to list settings whose current values differ from the selected
+  starting or saved profile. Search to narrow the list. **Saved** shows the value on disk,
+  **Profile** shows the comparison value, and **Unsaved** shows any pending edit. Select a
+  row and choose **Reset** to put that profile value in the draft. Save or discard as usual.
+
+### Try just the safety settings
+
+Open **Backups and recovery > Writes > Enforced safety policies**. Under **Safety settings
+only**, choose a starting profile. The preview shows each change from the values currently
+in the form. **Use these safety settings** puts those changes in the save bar. You can edit
+them before you save. **Discard** returns all unsaved settings to their saved values.
+
+All four choices suggest full file backups, at least 30 days before cleanup, a rehearsal of tag
+writes, confirmation for routine Apply and for continuing Full Auto, and a pause if a planned
+batch fails. **Careful** also asks before replacing a cover and suggests at least 90 days.
+**Tags only** keeps current paths. **Hands-off** and **Recommended** have the same safety
+suggestions. This preview never grants permission to automate work, turns off an existing
+question, shortens retention or switches your main profile.
+
+### Change the whole profile
 
 - **Changed from profile.** Each setting whose value differs from the profile's is marked
   **Changed from profile** on a line of its own under its name; its **Reset** puts the profile's
@@ -228,8 +291,12 @@ intake check is scheduled and no folder is held back for hand management.
 
 | Setting | Key |
 |---|---|
+| [Trust tags by folder](scanning-and-the-library.md#trust-tags-by-folder) | `trusted_tag_folders` |
 | Intake folders | `intake_folders` |
 | When moving a song could break a cue sheet | `full_auto_cue_sheets` |
+| Recipe on new songs | `sound_new_songs` |
+| Recipe for new songs | `sound_new_songs_recipe` |
+| Folder for copies of new songs | `sound_new_songs_folder` |
 | Jellyfin connection | `media_server_jellyfin` |
 | Emby connection | `media_server_emby` |
 | Navidrome connection | `media_server_navidrome` |
@@ -256,6 +323,7 @@ intake check is scheduled and no folder is held back for hand management.
 | Playback token location | `automation_playback_token_file` |
 | Token file location | `automation_token_file` |
 | Recovery folder | `backup_directory` |
+| Second recovery folder | `secondary_recovery_directory` |
 | Days to keep saved installer downloads | `installer_download_retention_days` |
 | Review in a browser | `browser_review_mode` |
 | Review in a browser port | `browser_review_port` |
@@ -340,11 +408,19 @@ settings each section folds under Advanced, and where the guide explains them. T
 
 ### Library and scanning
 
-Your music folders, scanning, disk space and cache.
+Open **Chart settings** from Analytics to change chart clicks, Genres over time or whose Plex
+plays to count. In **Folders and scanning > Advanced**, list folders such as Music under
+**Library container folders**. The Plex album check and live show research both ignore these
+names when looking for artists. Posters and Research link to the same list.
+
+Use [Trust tags by folder](scanning-and-the-library.md#trust-tags-by-folder) under **Your music
+folders** to keep local tags and covers. In **Work at once**, choose **Compare workloads** to
+preview five limits together. You can change individual values before saving.
 
 | Section | Essential settings | Under Advanced | Explained in |
 |---|---|---:|---|
-| Folders and scanning | **Default location**, **Default recursion**, **Intake folders**, **Intake check schedule** | 11 | [Scanning and the library](scanning-and-the-library.md), [The Library's statistics history](scanning-and-the-library.md#the-librarys-statistics-history) |
+| Folders and scanning | **Default location**, **Default recursion**, **Trust tags by folder**, **Intake folders**, **Intake check schedule**, **Track details pane** | 13 | [Scanning and the library](scanning-and-the-library.md), [The Library's statistics history](scanning-and-the-library.md#the-librarys-statistics-history) |
+| Analytics | — | 8 | [Using the desktop app](the-desktop-app.md) |
 | Disk space and cache | **Cache retention** | 2 | [Working with a large library](the-desktop-app.md#working-with-a-large-library) |
 
 ### Identification and research
@@ -353,7 +429,7 @@ How songs are recognised and which online services can help.
 
 | Section | Essential settings | Under Advanced | Explained in |
 |---|---|---:|---|
-| Online sources | **Network privacy**, **AcoustID**, **AcoustID application API key**, **MusicBrainz**, **Discogs catalog** | 1 | [Providers and accounts](providers-and-accounts.md), [providers.md](../providers.md) |
+| Online sources | **Network privacy**, **AcoustID**, **AcoustID application API key**, **MusicBrainz**, **Wikidata release evidence**, **Discogs catalog**, **Ask Deezer** | 1 | [Providers and accounts](providers-and-accounts.md), [providers.md](../providers.md) |
 | Fingerprints | **fpcalc executable**, **Automatic fingerprinting** | 9 | [Fingerprinting](fingerprinting.md) |
 | Research | — | 29 | [Providers and accounts](providers-and-accounts.md) |
 | Recording identity | — | 18 | [When the file name, tags and fingerprint disagree](#when-the-file-name-tags-and-fingerprint-disagree) |
@@ -385,6 +461,7 @@ What can change in tags, file and folder names, credits and genres.
 | Section | Essential settings | Under Advanced | Explained in |
 |---|---|---:|---|
 | Field write policies | **Field policy: Title**, **Field policy: Artist**, **Field policy: Album**, **Field policy: Date**, **Field policy: Genre** | 7 | [Review and apply](review-and-apply.md) |
+| Tag editor | **Tag editor** | 2 | [Edit tags](scanning-and-the-library.md#edit-tags) |
 | File and folder names | **Advanced mode**, **Copy shared album images**, **Move an album's other files**, **Path template**, **Single-disc numbering**, **Update playlist files when BeatNeat moves or removes files** | 6 | [Renaming files and the naming patterns](review-and-apply.md#renaming-files-and-the-naming-patterns) |
 | Artist names | **Artist name spelling**, **Approved credit spelling** | 11 | [Spellings, titles and reviewer values](#spellings-titles-and-reviewer-values) |
 | Featured artists and album artists | **Featured-artist credit**, **Featured-artist format**, **Featured artist as album artist** | 5 | [Album artists](#album-artists) |
@@ -399,13 +476,14 @@ Where covers come from and when they can be written into a file.
 
 | Section | Essential settings | Under Advanced | Explained in |
 |---|---|---:|---|
-| Writing covers | **Embedding**, **Replacement prompt**, **Maximum dimension (px)**, **Full-size original**, **Identical covers**, **Larger covers** | 6 | [Embedding artwork](review-and-apply.md#embedding-artwork) |
+| Writing covers | **Embedding**, **Replacement prompt**, **Tracks for a cover**, **Who chooses the cover**, **Maximum dimension (px)**, **Full-size original**, **Identical covers**, **Larger covers** | 7 | [Embedding artwork](review-and-apply.md#embedding-artwork) |
+| Cover checks | — | 3 | [Read cover facts](tools.md#read-cover-facts) |
 | Cover sources | **Exact album source**, **Apple cover storefront**, **Local source**, **Plex source**, **Fanart.tv**, **Allow artist images without a stated licence**, **TheAudioDB**, **Last.fm**, **Brave Image Search** | 4 | [Finding cover artwork](identification-and-research.md#finding-cover-artwork) |
 | Discogs singles | — | 12 | [Covers for singles and pre-LP releases](identification-and-research.md#covers-for-singles-and-pre-lp-releases) |
 | Cover editions | — | 2 | [How the artwork search ranks covers](identification-and-research.md#how-the-artwork-search-ranks-covers) |
 | Covers chosen in Review | — | 14 | [Reviewed covers in Full Auto](full-auto.md#reviewed-covers-in-full-auto) |
 | Representative covers | — | 8 | [A cover for a release that has none](identification-and-research.md#a-cover-for-a-release-that-has-none) |
-| Albums view | **Albums view: small cover** | 5 | [Albums: covers at a glance](scanning-and-the-library.md#albums-covers-at-a-glance) |
+| Albums view | **Albums view: small cover** | 4 | [Albums: covers at a glance](scanning-and-the-library.md#albums-covers-at-a-glance) |
 
 ### Duplicates
 
@@ -419,11 +497,47 @@ How copies are compared, which copy is kept and what moves to it.
 
 ### Audio and formats
 
-Conversion, playback loudness, song starts and ends, and damaged or unsupported files.
+Pick a rule beside **Settings for this tool** to open it in Settings.
+**Change default** shows the saved choice. **This run** shows what you picked on the tool
+page when you can change it there. For example, a check for one particular repair can use
+just that check even if you usually use all four. In Media servers, choose the server first.
+
+Return to the tool to check the results again. BeatNeat can repeat a local check with the same
+selection. If the selection changed, a check was paused or another request needs your approval,
+check the songs again yourself. Review a fresh preview before applying changes.
+
+Under **Tags and names > Artist names**, read the saved choices and recent decisions
+beside the spelling rules. **Open Artist names** takes you to the tool. There, preview removing
+a choice to see which preferred spelling would take over, or whether a new check is needed.
+Confirming removes only the saved choice. Updating tags takes a separate preview and confirmation.
+
+In Sound, open the step for saving in another format. **Preset** offers built-in conversions,
+personal recipes and **My own recipe**. New conversion recipes remember the format, quality,
+sample rate and folder layout. Choose the songs, output folder and whether to replace originals
+for each run. Review the summary before checking. **Playback reference** sets the loudness tags of
+a converted copy. **Audio leveling** uses **Audio target** instead, whichever method you choose.
+
+**Repair files** starts with all four checks. Choose the checks under **Damaged and
+unsupported files**. A shortcut for one problem still checks only that problem.
+**Listening preview** under **Song starts and ends** sets how much you hear at either
+cut (5, 10 or 20 seconds). It leaves the cut and the retained silence unchanged.
+
+Choose external music folders and the comparison depth under **Backups and recovery >
+Compare music backups**. The separate **Restores** rule can include the rest of an album.
+Review the count and the full list of paths, including playlists and kept tracks.
+
+Under **Identification and research > Research**, you can opt into Deep research for tracks
+left unresolved by a normal run. Under **Covers and art > Writing covers > Folder images**,
+choose one folder, subfolders (the default), or the Library setting.
+
+Conversion, the Sound workshop, playback loudness, song starts and ends, and damaged or
+unsupported files.
 
 | Section | Essential settings | Under Advanced | Explained in |
 |---|---|---:|---|
-| Formats and conversion | **Lossless conversion**, **Converted originals**, **ffmpeg executable**, **Mood Review**, **Numeric mood ranges include low-confidence scores**, **CLAP model folder override**, **Measure mood, tempo and key overnight**, **Overnight: starts at**, **Overnight: ends at**, **Overnight: tempo and key**, **Overnight: mood** | 8 | [Scanning and the library](scanning-and-the-library.md), [Mood, tempo and key overnight](tools.md#mood-tempo-and-key-overnight) |
+| Formats and conversion | **Lossless conversion**, **Converted originals**, **ffmpeg executable** | 13 | [Scanning and the library](scanning-and-the-library.md) |
+| Analysis | **Mood Review**, **Numeric mood ranges include low-confidence scores**, **CLAP model folder override**, **Measure mood, tempo and key overnight**, **Overnight: starts at**, **Overnight: ends at**, **Overnight: tempo and key**, **Overnight: mood** | — | [Mood, tempo and key overnight](tools.md#mood-tempo-and-key-overnight) |
+| Sound workshop | **FLAC from lossy songs** | 3 | [Below](#sound-workshop-settings) |
 | Playback loudness | **Allow loudness tag writes**, **Album gain and peak**, **Existing loudness tags**, **Leveling method**, **Leveling mode**, **Leveling target loudness**, **Skip tracks with loudness tags** | 5 | [Playback loudness tags](scanning-and-the-library.md#playback-loudness-tags), [Audio leveling](tools.md#audio-leveling) |
 | Song starts and ends | **Shortest silence to report**, **Silence kept at a cut** | 1 | [Trim song starts and ends](tools.md#trim-song-starts-and-ends) |
 | Damaged and unsupported files | — | 18 | [Scanning and the library](scanning-and-the-library.md), [Activity, Undo and recovery](activity-undo-and-recovery.md) |
@@ -444,6 +558,18 @@ looks for:
 - **Loudest background noise** decides how quiet a stretch must be to count as silence.
 
 A change takes effect the next time you look for songs to trim. No file is read again for it.
+
+#### Sound workshop settings
+
+- **FLAC from lossy songs** is the bit depth of a lossless file made from an MP3 or another lossy
+  song: 16 bit, or 24 bit for files you will edit. Neither sounds better than the lossy song.
+- **Recipe on new songs** runs a saved recipe on songs that are new in your Library: **No**,
+  **Only copies in another folder** or **Also in the Library**.
+- **Recipe for new songs** and **Folder for copies of new songs** say which recipe and where to.
+  Until they are chosen, nothing runs.
+
+**Copies made by the Sound workshop**, under **Duplicates**, says whether these copies count as
+duplicates of their songs. By default they are shown and left alone.
 
 ### Plex and media servers
 
@@ -468,27 +594,45 @@ Providers, models, privacy and budgets for the Assistant and AI evidence.
 | Section | Essential settings | Under Advanced | Explained in |
 |---|---|---:|---|
 | Assistant | **Assistant**, **Assistant provider**, **Assistant privacy** | 4 | [The Assistant](the-assistant.md) |
-| AI evidence | **AI report provider**, **Cover reading provider**, **AI report sends**, **AI report budget per month**, **Cover reading budget per month** | 18 | [AI evidence for hard tracks](identification-and-research.md#ai-evidence-for-hard-tracks) |
+| AI evidence | **Combined monthly limit**, **AI report provider**, **Cover reading provider**, **AI report sends**, **AI report budget per month**, **Cover reading budget per month** | 18 | [AI evidence for hard tracks](identification-and-research.md#ai-evidence-for-hard-tracks) |
 
 ### Automation
 
-Full Auto, batches and runs, and access for the API, MCP and command line.
+In **Batches and runs**, choose **Preview a batch**. Enter a track count to compare BPM and
+key, Conversion, Audio leveling, Mood, fingerprints and Full decode. The table shows how many
+files each tool can read at once, the first group and the remainder. Time estimates use the
+pace of the last completed run with a recorded count and time. **Not measured yet** means
+there is no usable timing. File length, skipped tracks and competing work can change the pace.
+
+For more than 1,000 tracks, **Preview the first 50** sets the starting choice for this example
+and for BPM and key. In Conversion, Audio leveling and Mood you can choose a smaller group
+before Apply. Each group needs its own confirmation. The example leaves Fingerprints and
+Full decode on the full scope you chose. It never starts a job or saves settings.
+The automation pilot under **Advanced** writes and checks the first files of a planned job.
+**Overnight measurements** opens the schedule in **Audio and formats > Analysis**.
 
 | Section | Essential settings | Under Advanced | Explained in |
 |---|---|---:|---|
-| Full Auto | **Full Auto Process**, **Full Auto confirmation**, **Full Auto album move Undo**, **Moderate evidence**, **Kept album after an identity-only write** | 8 | [Full Auto and batch processing](full-auto.md), [Review and apply](review-and-apply.md) |
-| Batches and runs | — | 24 | [Large writes in planned batches](full-auto.md#large-writes-in-planned-batches) |
+| Full Auto | **Full Auto Process**, **Full Auto confirmation**, **Full Auto album move Undo**, **Previously reviewed tags**, **Moderate evidence**, **Kept album after an identity-only write** | 8 | [Full Auto and batch processing](full-auto.md), [Review and apply](review-and-apply.md) |
+| Batches and runs | **Preview the first 50** | 24 | [Large writes in planned batches](full-auto.md#large-writes-in-planned-batches) |
 | Automation access | — | 8 | [Working with the automation server](automation-server.md) |
 
 ### Backups and recovery
 
 Backups, Undo, recovery space and the checks around every write.
 
+Under **Writes > Enforced safety policies**, **Saved choices** shows the saved rules
+for covers, reviewer decisions, moderate evidence and Plex. Each button opens the original
+setting. **Advanced** includes cover size, decisions that no longer fit and the
+research confidence threshold. To change the replacement prompt, open **Advanced write
+settings** and choose **Replacement prompt**. An inactive value stays saved until you enable the
+feature that uses it. Save or discard edits in Settings as usual.
+
 | Section | Essential settings | Under Advanced | Explained in |
 |---|---|---:|---|
 | Backups and Undo | **Backup strategy**, **Recovery folder**, **Where removed local files go**, **Retention (days)** | 2 | [Activity, Undo and recovery](activity-undo-and-recovery.md) |
-| Recovery space | **Recovery capacity limit**, **Maximum recovery files**, **Maximum recovery space**, **Low disk warning** | 5 | [Activity, Undo and recovery](activity-undo-and-recovery.md) |
-| Writes | **Apply confirmation**, **Tag editor** | 10 | [Review and apply](review-and-apply.md) |
+| Recovery space | **Recovery capacity limit**, **Maximum recovery files**, **Maximum recovery space**, **Low disk warning**, **When recovery space runs out** | 6 | [Full Auto](full-auto.md#what-full-auto-needs), [Activity, Undo and recovery](activity-undo-and-recovery.md) |
+| Writes | **When to ask before writing**, **Apply confirmation**, **When an approved file is damaged** | 11 | [Review and apply](review-and-apply.md) |
 | Restores | — | 3 | [Activity, Undo and recovery](activity-undo-and-recovery.md) |
 | Database size | — | 1 | [Database size and Make the database smaller](activity-undo-and-recovery.md#database-size-and-make-the-database-smaller) |
 
@@ -501,7 +645,7 @@ How the window looks, what shows on Home and which notifications appear.
 
 | Section | Essential settings | Under Advanced | Explained in |
 |---|---|---:|---|
-| Appearance | **Theme**, **Startup screen**, **Library check-up**, **Scheduled deep check-up**, **Show Duplicates in the menu**, **Write a pilot first**, **Text size**, **Row height**, **Documentation width**, **Accessibility**, **Duration display** | — | [Theme, text size, row height and motion](the-desktop-app.md#theme-text-size-row-height-and-motion) |
+| Appearance | **Theme**, **Startup screen**, **Library check-up**, **Scheduled deep check-up**, **Show Duplicates in the menu**, **Text size**, **Row height**, **Documentation width**, **Accessibility**, **Duration display** | — | [Theme, text size, row height and motion](the-desktop-app.md#theme-text-size-row-height-and-motion) |
 | Home | **Home sections**, **Approval pace** | 6 | [Home](the-desktop-app.md#home) |
 | Notifications | **Windows notifications**, **Sounds** | — | [Windows notifications](the-desktop-app.md#windows-notifications) |
 
@@ -1020,6 +1164,19 @@ The Plex server URL is your own server's address, for example `http://plex.local
 
 ## Backups and recovery
 
+Open **Writes** and choose **Show the five checks** to read what protects your files.
+The buttons below the checks take you to the original settings. Backup and confirmation
+values follow your edits. **Saved choices** shows the last values you saved. A full backup keeps the original file. With database history, Review and Full Auto
+can restore tags from history and keep copies when needed. Some tools require full backups
+for Undo. Retention only decides when a backup can appear in the cleanup preview.
+**Go to cleanup preview** takes you to **Review eligible backups**. You decide what to remove.
+
+Under **Advanced write settings**, check the recovery limits, album moves, names, planned
+batches and confirmation choices. With **Follow the proposal**, the limits reflect the
+latest measurement when available. A disabled limit has no active cap. Grouping a completed
+Full Auto album move for Undo requires full backups before the preview. Restoring removed
+albums is a separate choice. A changed file still needs a fresh check before you can write.
+
 | Setting | Key | Default | Explained in |
 |---|---|---|---|
 | **Backup strategy** | `backup_strategy` | Full file backup | [What Full Auto needs](full-auto.md#what-full-auto-needs) |
@@ -1029,10 +1186,29 @@ The Plex server URL is your own server's address, for example `http://plex.local
 | **Restore joined genres**, **Restore ID3v1 comments**, **Restore the comment with a copied frame** | `credits_restore_genres`, `credits_restore_id3v1_comment`, `comment_frames_restore_trailer` | On | [Review and apply](review-and-apply.md) |
 | **Truncated final MP3 frame** | `truncated_frame_handling` | Repair, then write | [Scanning and the library](scanning-and-the-library.md) |
 | **Recovery folder** | `backup_directory` | None. Choose a folder outside the library before writing. | [What Full Auto needs](full-auto.md#what-full-auto-needs) |
+| **When recovery space runs out** | `full_auto_recovery_response` | Keep the usual checks or stop, review cleanup or use a checked second folder. Only a preview naming that folder can use it. Other tools need room in the usual folder. Preview again after making room. | [What Full Auto needs](full-auto.md#what-full-auto-needs) |
+| **Second recovery folder** | `secondary_recovery_directory` | Empty. Choose a separate folder under Advanced on this computer. | [What Full Auto needs](full-auto.md#what-full-auto-needs) |
 | **Recovery capacity limit**, **Maximum recovery files**, **Maximum recovery space**, **Low disk warning**, **Proposal share of free space**, **Recovery limit sizing** | `recovery_limit_mode`, `recovery_max_file_count`, `recovery_max_bytes`, `recovery_min_free_percent`, `recovery_limit_proposal_share_percent`, `recovery_limit_sizing` | Files and disk space; 3,000; 5 GiB; 5 %; 50 %; Manual | [The recovery limit](full-auto.md#the-recovery-limit) |
 | **Recovery usage check**, **Recovery usage refresh**, **Recovery usage headroom** | `recovery_usage_check`, `recovery_usage_refresh_minutes`, `recovery_usage_headroom_percent` | Refresh in the background; 15 min; 10 % | [Activity, Undo and recovery](activity-undo-and-recovery.md) |
 | **Retention (days)** | `backup_retention_days` | 30 | [Activity, Undo and recovery](activity-undo-and-recovery.md) |
-| **Apply confirmation** | `apply_changes_immediately` | Off | Desktop Apply without confirmation windows; every safety check still runs. |
+| **When to ask before writing** | `write_confirmation_policy` | Keep individual settings | Choose when Apply can count as confirmation. See below. |
+| **Apply confirmation** | `apply_changes_immediately` | Off | Under individual settings, let Apply confirm routine changes. Every safety check still runs. |
+
+Under **Writes**, **Keep individual settings** keeps your choices for Apply and Rename,
+covers and continuing Full Auto. You can switch back to them at any time.
+
+- **Always ask** shows the question even for one approved tag edit.
+- **Significant changes only** lets Apply confirm an ordinary tag edit on one approved song.
+  Changing several songs together still counts as significant.
+- **Do not ask again for an unchanged approval** also lets Apply confirm a group you selected
+  if every song still has the same unused approval.
+
+These three choices ask about moves, removals, extra files, cover changes and continuing Full Auto.
+A low space warning appears in the final question after you choose the files.
+Skipping a question requires a retained copy for Undo and no warnings. If a file was left out,
+or the approval changed or was used, expect a fresh question. Server writes always require
+confirmation. You can change this preference with `settings.update` in the command line,
+HTTP API or MCP using `current`, `always`, `significant` or `approved`.
 
 **Backups and Undo** also shows **Current backup usage**, **Free recovery space…**, **Clear
 interrupted-stage copies…**, **Review Eligible Backups…** and **Clear all backups…** (see [Working with a large library](the-desktop-app.md#working-with-a-large-library)
@@ -1054,6 +1230,7 @@ the evidence drawer, the Why pane at startup, the row hover card and the queue r
 | **Row height** | `table_row_height_mode` | Standard |
 | **Accessibility** (reduce non-essential motion) | `reduced_motion` | Off |
 | **Diagnostics** (redacted) | `diagnostics_enabled` | On |
+| **Size per log file** (256–8192 KiB) | `diagnostics_file_kib` | 1024 KiB |
 | **Update checks**, **Releases to check**, **GitHub token** | `update_check_schedule`, `update_check_releases`, `github_credential_ref` | Daily; Pre-releases too; none (see [Diagnostics and maintenance](diagnostics-and-maintenance.md)) |
 | **SQLite library**, **SQLite updates** | `sqlite_library`, `sqlite_auto_update` | Bundled current SQLite; Check and update automatically (see [The bundled SQLite library](diagnostics-and-maintenance.md#the-bundled-sqlite-library)) |
 

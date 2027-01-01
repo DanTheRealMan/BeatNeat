@@ -196,6 +196,19 @@ def test_ctrl_click_selects_marks_that_open_together_with_removable_chips(
     assert not window.library_workspace.analytics_filter_chip.isVisibleTo(window.library_workspace)
 
 
+def test_refresh_keeps_the_search_and_hidden_checks(window: MainWindow) -> None:
+    workspace = _analytics(window, "time")
+    for menu in (workspace.genres_choice, workspace.folders_choice):
+        menu.search.setText("rock")
+        menu.set_choices([("a", "Rock", 11), ("b", "Jazz", 9)], {"b"})
+        assert not menu.list.item(0).isHidden()
+        assert menu.list.item(1).isHidden()
+        assert menu.chosen() == ["b"]
+        menu.search.clear()
+        assert not menu.list.item(1).isHidden()
+        assert menu.chosen() == ["b"]
+
+
 def test_filter_row_filters_are_chips_too(window: MainWindow, seeded: Any) -> None:
     _factory, (outer, _inner, _second) = seeded
     workspace = _analytics(window, "time")

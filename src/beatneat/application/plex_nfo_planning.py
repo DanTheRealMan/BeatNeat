@@ -492,29 +492,48 @@ class SidecarReadLimitError(CompanionFileError):
 
 def read_sidecar_file(path: Path, *, maximum_bytes: int) -> tuple[NfoFileSnapshot, bytes]:
     """Read bytes through an exact regular-file handle."""
+    chunks: list[bytes] = []
+    snapshot = stream_sidecar(path, maximum_bytes=maximum_bytes, consume=chunks.append)
+    return snapshot, b"".join(chunks)
+
+
+def stream_sidecar(
+    path: Path,
+    *,
+    maximum_bytes: int | None = None,
+    consume: Callable[[bytes], object] | None = None,
+) -> NfoFileSnapshot:
+    """Verify one stable file in bounded reads, optionally copying it as we go."""
     descriptor = _open_stable_source_handle(path)
     try:
         before = descriptor.info
         if before.st_ino <= 0:
             raise CompanionFileError("The sidecar storage does not report an exact file identity.")
+        if maximum_bytes is None:
+            maximum_bytes = before.st_size
         if before.st_size > maximum_bytes:
             raise SidecarReadLimitError(bytes_read=0)
+        digest = hashlib.sha256()
+        size = 0
         with os.fdopen(descriptor, "rb", closefd=False) as stream:
-            data = stream.read(maximum_bytes + 1)
-        if len(data) > maximum_bytes:
-            raise SidecarReadLimitError(bytes_read=len(data))
+            while chunk := stream.read(min(1024 * 1024, maximum_bytes + 1 - size)):
+                size += len(chunk)
+                if size > maximum_bytes:
+                    raise SidecarReadLimitError(bytes_read=size)
+                digest.update(chunk)
+                if consume is not None:
+                    consume(chunk)
         after = os.fstat(descriptor)
         if (
             _stat_key(before) != _stat_key(after)
             or _stat_key(before) != _stat_key(path.lstat())
-            or len(data) != after.st_size
+            or size != after.st_size
         ):
             raise CompanionFileError("The sidecar changed while its bytes were verified.")
     finally:
         os.close(descriptor)
-    snapshot = NfoFileSnapshot(
-        PathIdentity(path, len(data), after.st_mtime_ns, hashlib.sha256(data).hexdigest()),
+    return NfoFileSnapshot(
+        PathIdentity(path, size, after.st_mtime_ns, digest.hexdigest()),
         after.st_dev,
         after.st_ino,
     )
-    return snapshot, data

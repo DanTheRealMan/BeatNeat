@@ -579,6 +579,13 @@ tool `library_full_auto_execute`, and
 Every other release-preserved item keeps its date and has no `date_reason`. The route follows
 `full_auto_moderate_evidence = apply_confident_fields`; `hold_track` never writes the date.
 
+In the CLI, API and MCP, use `settings.update` with `full_auto_moderate_evidence` set to
+`skip` to leave a partially verified song alone. Plan and execution both report
+`moderate_evidence_skipped` with the reason. Execution counts these songs in
+`moderate_evidence_skipped_count`. This skips automatic partial approvals, including
+replays, and the separate cover step on held songs. A human approval still stands.
+Changing this choice requires a fresh preview.
+
 **Sequel titles.** A proposal whose title is the file's title (or the title its filename spells)
 plus only a sequel suffix — a bare number 2-9 or II-IV, "Again", "Revisited", "Redux", "Reloaded",
 "Returns", "(Re-recorded)" or "2.0" ("88 Lines About 44 Women 2", "Stone Free Again") — is a later
@@ -1182,8 +1189,15 @@ The executes take the preview's `batches` back with the plan's `confirmation_id`
 proves they are the previewed batches, in any order of their paths) and run them one after another
 through the unchanged single operations: each batch re-plans and refuses on any change, so a batch
 that changed since the preview is skipped (`batch_changed`, nothing of it written) while the others
-run. A batch that fails with an error stops the run (`stop_reason` `batch_failed`, the rest
-`not_run`) unless `batch_failure_policy` is `continue`; a lost writer lease always stops. The bulk
+run. In CLI, HTTP and MCP, use `settings.update` before previewing. The existing
+`batch_failure_policy` values `stop` (default) and `continue` decide at batch boundaries.
+Choose `stop_file` for the first failed file, `skip` to keep going or `pause` to pause
+after `batch_failure_limit` failures (1 to 10,000, initially 3). The limit spans batches.
+The same setting controls Plex re-sync and Various Artists repair. Each result reports
+`file_counts` with `failed`, `skipped` and `not_started` for this segment. A lost writer,
+an unsafe backup or a full disk always stops work. Use `operations.runs.resume` after
+`failure_threshold` to continue with a new allowance. Direct calls need a fresh preview
+of remaining files. A changed batch also needs a new preview. The bulk
 restore re-plans before it starts (any change: preview again), restores each removal through the
 verified `duplicates.restore` path, undoes each metadata carry whose copies are all back
 (`undo_metadata_carry`) and re-synchronizes the restored files with Plex in paced batches

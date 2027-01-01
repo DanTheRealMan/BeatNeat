@@ -303,6 +303,26 @@ DETAILS: dict[str, SettingDetails] = {
             "another paid track if only eight cents remain."
         ),
     ),
+    "ai_evidence_monthly_ceiling_usd": SettingDetails(
+        decides="How much reports, cover readings and AudD together can cost in a UTC month.",
+        options=(
+            level("No shared limit", "Each service still has its own limits."),
+            level(
+                "0 to 10,000 US dollars", "Zero blocks paid requests. Local answers stay available."
+            ),
+        ),
+        default="No shared limit. Individual limits still apply.",
+        interactions=(
+            "A request must fit its own budget and the combined balance. The check uses the "
+            "item cap for AI and the quote for AudD. Actual AI costs can exceed estimates."
+        ),
+        when_to_change="Set a limit to keep track of total spending on this computer.",
+        safety=(
+            "No budget grants permission. AudD still needs approval for each excerpt. Its "
+            "own limit never resets and includes uncertain charges."
+        ),
+        example="With four cents left, a five-cent cover reading waits until next month.",
+    ),
     "ai_research_report_monthly_budget_usd": SettingDetails(
         decides=(
             "Every paid request since the start of the UTC calendar month counts against this "

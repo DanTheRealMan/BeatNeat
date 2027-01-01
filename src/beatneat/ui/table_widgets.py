@@ -35,6 +35,7 @@ from PySide6.QtGui import (
     QFont,
     QFontMetrics,
     QHelpEvent,
+    QHideEvent,
     QKeyEvent,
     QMouseEvent,
     QPainter,
@@ -46,6 +47,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QHeaderView,
+    QLabel,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionButton,
@@ -576,6 +578,107 @@ def attach_empty_state(
     return EmptyStateOverlay(view, message, action_text=action_text, action=action, title=title)
 
 
+class RowHelp(QLabel):
+    """Plain text placed clear of the hovered row after the caller's usual delay."""
+
+    def __init__(self, table: QTableView) -> None:
+        super().__init__(table, Qt.WindowType.ToolTip | Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.table = table
+        self.setObjectName("rowHelp")
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setBackgroundRole(QPalette.ColorRole.ToolTipBase)
+        self.setForegroundRole(QPalette.ColorRole.ToolTipText)
+        self.setAutoFillBackground(True)
+        self.setMargin(6)
+        self.target = QRect()
+        self.timeout = QTimer(self, singleShot=True, interval=10000)
+        self.timeout.timeout.connect(self.hide)
+        table.viewport().setMouseTracking(True)
+        table.horizontalScrollBar().valueChanged.connect(self.hide)
+        table.verticalScrollBar().valueChanged.connect(self.hide)
+
+    def show_at(self, position: QPoint, text: str, target: QRect) -> None:
+        from beatneat.ui.review_hover_card import place_card
+
+        viewport = self.table.viewport()
+        visible = viewport.rect()
+        pointer = viewport.mapToGlobal(position)
+        cell = self.table.visualRect(self.table.indexAt(position))
+        row = QRect(0, cell.y(), visible.width(), cell.height()).intersected(visible)
+        row.moveTopLeft(viewport.mapToGlobal(row.topLeft()))
+        window = self.table.window()
+        area = QRect(window.mapToGlobal(QPoint()), window.size()).intersected(
+            self.table.screen().availableGeometry()
+        )
+        if self.isVisible() and self.target == target and self.text() == text:
+            return
+        self.hide()
+        QToolTip.hideText()
+        if not row.contains(pointer) or area.width() < 80:
+            return
+        self.target = QRect(target)
+        self.setFont(self.table.font())
+        self.setText(text)
+        self.ensurePolished()
+        width = min(
+            area.width() - 24,
+            max(320, self.fontMetrics().averageCharWidth() * 64),
+            self.sizeHint().width() + 4,
+        )
+        if width < self.minimumSizeHint().width():
+            return
+        height = self.heightForWidth(width) + 4
+        self.resize(width, height)
+        where = place_card(self.size(), row, pointer, area)
+        bounds = QRect(where, self.size())
+        if not area.contains(bounds) or row.intersects(bounds):
+            return
+        self.move(where)
+        self.show()
+        if row.intersects(self.frameGeometry()) or not area.contains(self.frameGeometry()):
+            self.hide()
+            return
+        if app := QApplication.instance():
+            app.installEventFilter(self)
+        self.timeout.start()
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        self.timeout.stop()
+        if app := QApplication.instance():
+            app.removeEventFilter(self)
+        super().hideEvent(event)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if isinstance(event, QKeyEvent) and event.key() == Qt.Key.Key_Escape:
+            if event.type() == QEvent.Type.ShortcutOverride:
+                event.accept()
+                return True
+            if event.type() == QEvent.Type.KeyPress:
+                self.hide()
+                return True
+        if (
+            watched is self.table.viewport()
+            and isinstance(event, QMouseEvent)
+            and not self.target.contains(event.position().toPoint())
+        ):
+            self.hide()
+        if watched in (self.table, self.table.viewport(), self.table.window()) and event.type() in (
+            QEvent.Type.Resize,
+            QEvent.Type.Move,
+            QEvent.Type.Hide,
+            QEvent.Type.Leave,
+            QEvent.Type.Wheel,
+            QEvent.Type.WindowDeactivate,
+            QEvent.Type.FontChange,
+        ):
+            self.hide()
+        return False
+
+
 class SelectionCheckBoxTableView(QTableView):
     """Shared track table with native single, range, and keyboard row selection.
 
@@ -617,6 +720,9 @@ class SelectionCheckBoxTableView(QTableView):
 
         super().setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
 
+    def show_cell_help(self, event: QHelpEvent, text: str, box: QRect) -> None:
+        QToolTip.showText(event.globalPos(), text, self.viewport(), box)
+
     def viewportEvent(self, event: QEvent) -> bool:
         """Show the complete value for the exact table cell under the pointer."""
 
@@ -632,9 +738,7 @@ class SelectionCheckBoxTableView(QTableView):
                 )
                 cell_text = "" if value is None else str(value)
                 if cell_text:
-                    QToolTip.showText(
-                        event.globalPos(), cell_text, self.viewport(), self.visualRect(index)
-                    )
+                    self.show_cell_help(event, cell_text, self.visualRect(index))
                     return True
             QToolTip.hideText()
             event.ignore()

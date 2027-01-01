@@ -832,8 +832,8 @@ class BackupControls(JobController):
         dialog.open()
 
     @Slot()
-    def free_recovery_space(self) -> None:
-        """Open Free recovery space… for the backup folder shown in Settings (0.8.x, part H)."""
+    def free_recovery_space(self, *, for_paused_run: bool = False) -> None:
+        """A paused run uses the saved folder and retention, even with an open draft."""
 
         status = self._window.settings_controls.backup_retention_status
         if self._window._safe_mode:
@@ -841,7 +841,13 @@ class BackupControls(JobController):
             return
         if self._cleanup_blocked():
             return
-        root_value = self._window.settings_controls.backup_directory_setting.text().strip()
+        controls = self._window.settings_controls
+        saved = self._window._user_settings
+        root_value = (
+            saved.backup_directory
+            if for_paused_run
+            else controls.backup_directory_setting.text().strip()
+        )
         if not root_value:
             status.setText(auto.ASK_FOLDER())
             return
@@ -855,10 +861,14 @@ class BackupControls(JobController):
         dialog = FreeRecoverySpaceDialog(
             self._window,
             Path(root_value),
-            self._window.settings_controls.backup_retention_setting.value(),
+            saved.backup_retention_days
+            if for_paused_run
+            else controls.backup_retention_setting.value(),
         )
         self.free_space_dialog = dialog
         dialog.open()
+        if for_paused_run and dialog.scope == "no_longer_needed":
+            dialog.start_preview()
 
     @Slot()
     def _review_backup_retention(self) -> None:
@@ -2136,8 +2146,9 @@ class BackupControls(JobController):
         only the disk's free space is read.
         """
 
-        return assess_recovery_capacity_for(
-            self._window._user_settings,
+        saved = self._window._user_settings
+        assessment = assess_recovery_capacity_for(
+            saved,
             self._configured_spelling(root),
             planned_file_count=planned_file_count,
             planned_bytes=planned_bytes,
@@ -2150,6 +2161,19 @@ class BackupControls(JobController):
             on_reserved=on_reserved,
             fresh_seconds=fresh_seconds,
         )
+        if not assessment.allowed and saved.full_auto_recovery_response == "cleanup":
+            # The worker can finish after the window has closed or the setting changed.
+            QTimer.singleShot(0, self, lambda: self._preview_space_cleanup(saved))
+        return assessment
+
+    def _preview_space_cleanup(self, saved: UserSettings) -> None:
+        if (
+            self._window._user_settings is saved
+            and saved.backup_directory
+            and not getattr(self._window, "_components_shut_down", False)
+            and (self.free_space_dialog is None or not self.free_space_dialog.isVisible())
+        ):
+            self.free_recovery_space(for_paused_run=True)
 
     def configured_spelling(self, root: Path) -> Path:
         """0.8.63: ``root`` as Settings spells the recovery folder (``_configured_spelling``)."""

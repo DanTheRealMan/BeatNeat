@@ -123,8 +123,9 @@ def test_genre_repair_agrees_about_undo_from_preview_to_write(
     assert plan["recovery"]["backups_kept"] is kept
     assert preview["recovery"]["backups_kept"] is kept
     assert result["backup_retained"] is kept
-    assert result["undo"]["available"] is kept
-    assert preview["undo"]["available"] is kept
+    assert result["undo"]["available"] and preview["undo"]["available"]
+    assert service.undo_genre_repair(result["undo"]["operation_ids"][0])["restored"]
+    assert _genre(song) == "Rock Music"
 
 
 def test_genres_report_the_scan_and_can_stop_before_planning_sources(

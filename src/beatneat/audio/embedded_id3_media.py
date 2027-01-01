@@ -53,6 +53,7 @@ from beatneat.audio.tag_support import (
     validate_preview_limit,
 )
 from beatneat.audio.user_frames import id3_user_frames_written
+from beatneat.media_reads import read_slot
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,6 +226,7 @@ class EmbeddedID3Backend:
         except (MutagenError, TypeError, ValueError, OverflowError) as exc:
             raise ID3WriteError(f"The {self.label} structure could not be verified: {exc}") from exc
 
+    @read_slot()
     def audio_payload_digest(self, path: Path) -> bytes:
         try:
             digest = hashlib.sha256(self.label.encode("ascii"))
@@ -265,7 +267,7 @@ class EmbeddedID3Backend:
                 )
             scope = tag_preservation.metadata_scope(values, inspected.metadata)
             before = tag_preservation.PreservationCheck.start(source, self.suffix, scope)
-            with source.open("rb") as reader, destination.open("xb") as writer:
+            with read_slot(), source.open("rb") as reader, destination.open("xb") as writer:
                 created = True
                 shutil.copyfileobj(reader, writer)
             shutil.copystat(source, destination)

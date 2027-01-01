@@ -148,6 +148,34 @@ def test_the_switch_opens_albums_on_needs_attention_and_is_remembered(
         assert AlbumsViewStateRepository(session).load().view == "tracks"
 
 
+def test_sort_and_size_keep_their_controls_together(qtbot: Any) -> None:
+    from beatneat.ui.albums_view import AlbumsView
+
+    view = AlbumsView()
+    qtbot.addWidget(view)
+    row = view.sort_combo.parentWidget()
+    layout = row.layout()
+    combo = view.sort_combo
+    longest = max(
+        combo.fontMetrics().horizontalAdvance(combo.itemText(i)) for i in range(combo.count())
+    )
+    assert combo.sizeHint().width() >= longest + 20
+    assert layout.hasHeightForWidth()
+    for width in (460, 530, 610, 900):
+        row.resize(width, layout.heightForWidth(width))
+        layout.setGeometry(row.rect())
+        assert (
+            abs(combo.geometry().center().y() - view.direction_button.geometry().center().y()) <= 1
+        )
+        assert (
+            abs(
+                view.tile_size_label.geometry().center().y()
+                - view.tile_slider.geometry().center().y()
+            )
+            <= 1
+        )
+
+
 def test_grid_and_list_and_the_tile_size_are_remembered(
     qtbot: Any, session_factory: SessionFactory, seeded: list[Path]
 ) -> None:
@@ -597,8 +625,8 @@ def test_choose_a_cover_opens_write_a_cover_on_the_albums_files(
         # A write marks the album Applied for the rest of the session.
         tool = page.adapter
         assert isinstance(tool, WriteCoverTool)
-        # Use the completed run, including a write with no retained backup. An Undo
-        # entry is optional and cannot establish that an album was written.
+        # History supports Undo even when the full file isn't kept. The album badge
+        # must come from the completed write, independently of the pending Undo list.
         receipt = {
             "source_path": str(seeded[0].absolute()),
             "operation_id": "receipt",
@@ -610,7 +638,9 @@ def test_choose_a_cover_opens_write_a_cover_on_the_albums_files(
             {"run_id": "covers", "status": "completed", "result": {"receipts": [receipt]}},
             lambda *_: None,
         )
-        assert outcome.count == 1 and not tool._pending_undo
+        assert outcome.count == 1 and outcome.undo_operation_id == "receipt"
+        assert tool._pending_undo == {"receipt": ("receipt", seeded[0].absolute())}
+        tool._pending_undo.clear()
         tool.on_applied(outcome)
         assert controller.selection is not None
         qtbot.waitUntil(lambda: not controller.reading, timeout=20_000)

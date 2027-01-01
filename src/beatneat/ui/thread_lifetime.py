@@ -65,6 +65,7 @@ import shiboken6
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QThread, QTimer, Slot
 
 from beatneat.application.gui_yield import desktop_task
+from beatneat.writing_authority import one_job
 
 DEFAULT_WAIT_MS: Final = 5_000
 # 0.8.4 (part B): the dynamic property ``start_worker`` records a job's start in (time.monotonic),
@@ -116,7 +117,8 @@ def start_worker(
         if not pending:
             return
         target = pending.pop()
-        with desktop_task() if asked else nullcontext():
+        # 0.9.11: once it changes files, closing and a hand-over know it until it ends.
+        with one_job(type(target).__name__), desktop_task() if asked else nullcontext():
             getattr(target, slot)()
 
     thread.started.connect(run_worker, Qt.ConnectionType.DirectConnection)

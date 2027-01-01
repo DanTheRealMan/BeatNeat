@@ -30,7 +30,6 @@ VIEWS = (
     "media-servers-folders",
     "audio-leveling-preview",
     "bpm-key-preview",
-    "format-conversion-preview",
     "status-icon",
     "earlier-commands",
     "album-picture-undo",

@@ -397,7 +397,9 @@ class ArtworkTransactionEventStore:
             return None
         return latest
 
-    def list_incomplete(self) -> tuple[ArtworkTransactionEvent, ...]:
+    def list_incomplete(
+        self, *, limit: int | None = None, after_sequence: int = 0
+    ) -> tuple[ArtworkTransactionEvent, ...]:
         """Return the latest nonterminal event for every interrupted operation.
 
         Since 0.7.15 the latest event per operation is chosen in SQL: loading every event of
@@ -414,9 +416,11 @@ class ArtworkTransactionEventStore:
                     select(ArtworkTransactionEventModel)
                     .where(
                         ArtworkTransactionEventModel.sequence.in_(latest_sequences),
+                        ArtworkTransactionEventModel.sequence > after_sequence,
                         ArtworkTransactionEventModel.event_type.not_in(_TERMINAL_EVENTS),
                     )
                     .order_by(ArtworkTransactionEventModel.sequence)
+                    .limit(limit)
                 )
             )
         return tuple(_event(model) for model in models)

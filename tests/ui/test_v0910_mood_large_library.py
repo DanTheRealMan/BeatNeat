@@ -182,7 +182,7 @@ def test_a_step_keeps_to_the_pick_it_was_pressed_for(
 
     # The same through the button: the number it named is what is saved.
     view.pick_corner("Calm")
-    assert page._apply_targets() == (page.run["run_id"], rows)
+    assert page._apply_targets() == (page.run["run_id"], rows, False)
     n = len(pane.waiting())
     assert f"{n:,}" in pane.confirm_pick_button.text()
     pane.confirm_pick_button.click()

@@ -33,6 +33,12 @@ from beatneat.application.metadata_mutation import (
     capture_file_identity,
     checked_source_status,
 )
+from beatneat.application.sound_activity import (
+    SOUND_COPY,
+    SOUND_COPY_TAGS,
+    SOUND_REPLACED,
+    sound_source,
+)
 from beatneat.db.artwork_transaction_repository import ArtworkTransactionEventStore
 from beatneat.db.companion_creation_repository import CompanionCreationEvent
 from beatneat.db.duplicate_recovery_repository import (
@@ -158,6 +164,7 @@ def check_earlier_failures(
             _read_plan,
             plans,
             processes=processes,
+            shared_reads=True,
             window=processes,
             chunk_size=1,
             minimum_items=2,
@@ -257,7 +264,15 @@ def _prepare(factory: SessionFactory, head: FailedHead) -> _Plan | None:
     return replace(plan, row=replace(plan.row, recorded_at=failed.occurred_at, outcome=outcome))
 
 
+_SOUND_ACTIONS = {
+    SOUND_COPY: "Sound workshop copy",
+    SOUND_REPLACED: "Sound workshop",
+    SOUND_COPY_TAGS: "Tags of a copy",
+}
 _INTENT = {
+    "Sound workshop copy": ("Make a copy of the song.", "Undo the copy."),
+    "Sound workshop": ("Put the new file in place of the song.", "Bring the original back."),
+    "Tags of a copy": ("Give a copy its original's new tags.", "Undo the copy's new tags."),
     "Audio leveling": ("Level the audio.", "Undo audio leveling."),
     "Conversion": ("Convert the file.", "Undo the conversion."),
     "Conversion to FLAC": ("Convert to FLAC.", "Undo the conversion."),
@@ -347,6 +362,7 @@ def _format(head: FailedHead, events: tuple[JournalEvent, ...]) -> _Plan | None:
     original = start["source_bytes"]
     proof = next((event.details for event in events if event.event_type == "STAGED"), {})
     action = "Audio leveling" if start.get("write_kind") == "audio_leveling" else "Conversion"
+    action = _SOUND_ACTIONS.get(sound_source(start) or "", action)
 
     # A single observation cannot establish a whole album, playlist or companion change.
     if (
@@ -376,7 +392,10 @@ def _judge_format(
     undo: bool,
 ) -> Finding:
     source, target = paths.source, paths.target
-    if path_present(paths.stage) or not conversion._matches_bytes(paths.backup, original):
+    if path_present(paths.stage):
+        return "uncertain"
+    # 0.9.11: a copy of the Sound workshop leaves its original where it is and has no copy of it.
+    if not (paths.original_stays or conversion._matches_bytes(paths.backup, original)):
         return "uncertain"
     if conversion._owns(target, proof):
         if paths.retire_source:

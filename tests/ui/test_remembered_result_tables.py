@@ -39,7 +39,6 @@ def test_bound_list_keys_restore_independent_records_after_restart(
         "emby-folder-mappings",
         "file-history",
         "filename-history",
-        "format-conversion-preview",
         "format-conversion-receipts",
         "full-auto-queue",
         "genre-repair-results",

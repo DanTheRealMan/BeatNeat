@@ -42,6 +42,7 @@ from beatneat.db.undo_eligibility import (
 from beatneat.db.undo_eligibility import (
     JournalHead as JournalEventHead,
 )
+from beatneat.domain.pipeline import IdentificationState
 
 JournalName = Literal["file", "bulk", "artwork", "filename", "recovery"]
 
@@ -125,6 +126,9 @@ class LibraryStatusCounts:
     artists: int
     last_scan_at: datetime | None
     size_bytes: int = 0
+    # 0.9.11: any song here was identified, so Home shows no first step, whatever Library's
+    # folders are at the moment.
+    identified: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,12 +190,18 @@ class HomeOverviewRepository:
         last_scan = self._session.scalar(
             select(func.max(ScanJobModel.finished_at)).where(ScanJobModel.status == "completed")
         )
+        identified = self._session.scalar(
+            select(record.id)
+            .where(*library, record.identification_state == IdentificationState.IDENTIFIED.value)
+            .limit(1)
+        )
         return LibraryStatusCounts(
             tracks=int(tracks),
             albums=int(albums),
             artists=int(artists),
             last_scan_at=_aware(last_scan),
             size_bytes=int(size_bytes),
+            identified=identified is not None,
         )
 
     def journal_heads(

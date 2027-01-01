@@ -165,9 +165,10 @@ from beatneat.application.overnight_measure import USER_PAUSE_NOTE as OVERNIGHT_
 from beatneat.application.run_names import RUN_KINDS, run_kind
 from beatneat.application.service_control import Job, Waiting, Work
 from beatneat.application.volume_reachability import volume_answers
-from beatneat.automation import run_owners
+from beatneat.automation import batch_failures, run_owners
 from beatneat.automation.acoustid_link_contract import ACOUSTID_LINK_OPERATIONS
 from beatneat.automation.ai_app_limits import AI_APP_CALL
+from beatneat.automation.argument_rules import check_arguments
 from beatneat.automation.desktop_versions import DESKTOP_TOOL_REQUESTS
 from beatneat.automation.writer_permit import WriterPermitRefused
 from beatneat.db.browser_apply_repository import BrowserApplyConsent, BrowserApplyScope
@@ -404,6 +405,14 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     "plex.playlists.m3u.preview": RunSpec(hooks="m3u", items=None, stop="before_write"),
     "plex.playlists.m3u.execute": RunSpec(hooks="m3u", items=None, stop="before_write"),
     "plex.playlists.m3u.undo": RunSpec(hooks="playlist_recipe", items=None, stop="before_write"),
+    # 0.9.11: Stop between two playlists leaves the finished ones as they are.
+    "library.playlists.read": RunSpec(hooks="m3u", items=None),
+    "library.playlists.arrange.preview": RunSpec(hooks="m3u", items=None, stop="between_items"),
+    "library.playlists.arrange.execute": RunSpec(hooks="m3u", items=None, stop="between_items"),
+    "library.playlists.arrange.undo": RunSpec(hooks="m3u", items=None, stop="before_write"),
+    "library.playlists.arrange.resolve": RunSpec(hooks="m3u", items=None, stop="before_write"),
+    "library.playlists.export.preview": RunSpec(hooks="m3u", items=None, stop="before_write"),
+    "library.playlists.export.execute": RunSpec(hooks="m3u", items=None, stop="before_write"),
     # 0.9.9: Cancel also ends the lookups in Plex, one request for each folder.
     "plex.playlists.recipes.preview": RunSpec(
         hooks="playlist_preview", items=None, stop="before_write"
@@ -495,6 +504,20 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     # 0.9.10: a plan reads every file it lists. Continue plans again.
     "library.convert_formats.preview": RunSpec(
         hooks="items", items=None, stop="between_items", resume="all"
+    ),
+    "library.sound.check": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
+    "library.sound.preview": RunSpec(hooks="items", items=None, stop="between_items"),
+    "library.sound.execute": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
+    "library.sound.copies.update": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
+    # Its Continue leaves the songs alone that are back already.
+    "library.sound.undo": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
     ),
     "library.convert_formats.execute": RunSpec(
         hooks="items", stop="between_items", resume="all", resume_after_stop=True
@@ -1656,6 +1679,7 @@ PLEX_UNREACHABLE = "plex_unreachable"
 # a closing window, or the writer moved to another process).
 SELF_PAUSE_REASONS = frozenset(
     {
+        batch_failures.THRESHOLD,
         SOURCE_UNREACHABLE,
         GATE_FAILED,
         PILOT_REVIEW,
@@ -3919,7 +3943,11 @@ class OperationRunManager:
                     )
                 dispatched = True
                 # 0.7.94 (part A, F9): a batch's timing is found from its run (progress).
-                with phase_timing.run_scope(state.run_id), state.scope.waits.observe():
+                with (
+                    phase_timing.run_scope(state.run_id),
+                    state.scope.waits.observe(),
+                    batch_failures.continuation(state.segments),
+                ):
                     result = self._invoke(state.operation, state.arguments, controls=state)
             except BaseException as error:
                 with state.lock:
@@ -3956,6 +3984,12 @@ class OperationRunManager:
                     raise
                 return
             paused_by_itself = self_paused(result)
+            incomplete = (
+                result.get("continue_error")
+                if state.operation == "library.full_auto.batches.execute"
+                and isinstance(result, Mapping)
+                else None
+            )
             discards = state.operation in self._discard_hooks
             with state.lock:
                 control = state.control
@@ -3968,10 +4002,16 @@ class OperationRunManager:
                 # late (its answer says so) and one asked for before is never lost.
                 if stopped:
                     state.ending = "cancelled" if control == "cancel" else "paused"
+                elif incomplete:
+                    state.ending = "failed"
                 else:
                     state.ending = "paused" if paused_by_itself is not None else "completed"
             if stopped and control is not None:
                 self._finish_stopped(state, control, result=result)
+            elif incomplete:
+                self._finish(
+                    state, "failed", result=result, error=error_document(ValueError(incomplete))
+                )
             elif paused_by_itself is not None:
                 # 0.7.93: the operation paused its own run (its storage stopped answering).
                 # 0.8.61: unless a Cancel was stored for it meanwhile.
@@ -5004,6 +5044,12 @@ class OperationRunManager:
             for state in states
         )
 
+    def writes_in_flight(self) -> tuple[str, ...]:
+        """0.9.11: the operations of this process that write now, oldest first (in memory only):
+        a program that closes waits for them before it gives writing back."""
+
+        return self._activity.writing_operations()
+
     def wait_live(self, run_id: str, wait_seconds: float) -> bool:
         """Wait up to ``wait_seconds`` for a run of this process to leave ``queued`` and
         ``running`` (in memory only); True when it did or is not live here."""
@@ -5090,6 +5136,7 @@ class OperationRunManager:
                 "writer lease while it ran). Try Continue again in a moment."
             )
         row = self._require_row(run_id)
+        check_arguments(row.operation, overrides)
         by_person = not (
             automatic
             or after_outage
@@ -5200,6 +5247,8 @@ class OperationRunManager:
             raise ValueError("Continue cannot name a schedule for the run.")
         if row.operation in {"library.leveling.measure", "library.leveling.execute"} and extra:
             raise ValueError("Continue uses the original leveling scope and settings.")
+        if row.operation in {"library.sound.execute", "library.sound.undo"} and extra:
+            raise ValueError("Continue uses the songs that were confirmed.")
         if (
             row.operation in {"library.tempo_key.batch.measure", "library.mood.batch.measure"}
             and extra
@@ -5259,6 +5308,12 @@ class OperationRunManager:
             raise ValueError(
                 "Continue keeps the original folder scope and Recycle Bin destination."
             )
+        if row.stop_reason == batch_failures.THRESHOLD and set(extra) - (
+            {"confirmation_id"} if row.operation == "library.recovery.restore.execute" else set()
+        ):
+            from beatneat.ui.messages_write_safety import FILE_SCOPE
+
+            raise ValueError(FILE_SCOPE())
         if row.stop_reason == GATE_FAILED and extra.get("continue_after_gate") is not True:
             # 0.7.94 (part A, P1): the job would stop at its gate again.
             raise ValueError(

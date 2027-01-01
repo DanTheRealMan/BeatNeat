@@ -17,7 +17,7 @@ window stays responsive while a large library is counted.
   - **Count**: tracks, albums, artists or plays.
   - **Year**: the original release year, the release's own year, or the year a track joined
     your library. It opens at the **Genre charts' year** setting (Settings > Library and
-    scanning > Folders and scanning > Advanced; the original release year unless you change it).
+    scanning > Analytics > Advanced; the original release year unless you change it).
     **Played in** places each play at the year it was played instead (see
     [Played in](#played-in)).
   - **Families** or **Styles**: the ten families, or the styles inside them.
@@ -494,7 +494,7 @@ still counts after BeatNeat changes the track's tags.
   listeners the reads showed. So a sign-in that sees only its own plays never drops anyone
   else's.
 - BeatNeat also reads all plays again on its own, early in the morning (between 02:00 and
-  06:30): every month by default. **Settings > Library and scanning > Folders and scanning >
+  06:30): every month by default. **Settings > Library and scanning > Analytics >
   Read all Plex plays again** chooses every week, every month or only when you choose it.
 - Only the program that writes to the library runs it: the desktop app or the automation
   server. If it can't run because Plex doesn't answer, or the two reads differ, it tries again
@@ -568,7 +568,7 @@ database leaves the plays file as it is.
 - The note under the chart says whose plays it counts.
 - **Every plays figure** in the explorer follows this choice: Played in, and Count = Plays on
   Streams, Grid, Lines and Families. Choosing another account changes them all together.
-- The **Whose Plex plays** setting (Settings > Library and scanning > Folders and scanning >
+- The **Whose Plex plays** setting (Settings > Library and scanning > Analytics >
   Genres over time) chooses whose plays the charts count when they open. Empty means everyone.
 - JRiver's and Kodi's plays are not per account, so they always count.
 

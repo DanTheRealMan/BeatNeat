@@ -17,7 +17,7 @@ path, the playlist's rating key). The legal transitions are enforced here and by
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import batched
@@ -535,14 +535,19 @@ class RepairJournal:
                 found.update((str(scope), int(sequence)) for scope, sequence in rows)
         return found
 
-    def scope_entries(self, scopes: Sequence[str]) -> tuple[JournalEntry, ...]:
-        """0.9.10: every entry of these scopes (songs)."""
+    def scope_entries(
+        self, scopes: Sequence[str], *, runs: Collection[str] | None = None
+    ) -> tuple[JournalEntry, ...]:
+        """0.9.10: every entry of these scopes (songs). 0.9.11: ``runs`` asks only for theirs."""
 
         entries: list[JournalEntry] = []
+        only = {} if runs is None else {f"r{n}": run for n, run in enumerate(sorted(runs))}
+        where = "" if runs is None else f" AND run_id IN ({','.join(f':{name}' for name in only)})"
         for start in range(0, len(scopes), 500):
             chunk = {f"s{n}": scope for n, scope in enumerate(scopes[start : start + 500])}
             names = ",".join(f":{name}" for name in chunk)
-            entries += _folded(self._rows(f"{self.spec.scope_column} IN ({names})", chunk))
+            found = f"{self.spec.scope_column} IN ({names}){where}"
+            entries += _folded(self._rows(found, {**chunk, **only}))
         return tuple(entries)
 
     def failed_after(self, step: str) -> tuple[tuple[JournalEntry, dict[str, Any]], ...]:
@@ -734,6 +739,9 @@ class RepairJournal:
                         f"JOIN {spec.table} head ON head.{column}=first.{column} "
                         "WHERE first.event_index=1 AND head.sequence>:cursor "
                         "AND head.event_type IN (SELECT value FROM json_each(:states)) "
+                        # Arrange has its own decisions and Undo, even for an interrupted add.
+                        "AND json_extract(first.payload_document,'$.details.source') "
+                        "IS NOT 'arrange' "
                         "AND (head.event_type!='EDITED' "
                         "OR json_extract(first.payload_document,'$.details.source')='recovery' "
                         "OR (json_extract(first.payload_document,'$.details.entry_receipts') "

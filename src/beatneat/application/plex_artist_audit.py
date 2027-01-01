@@ -25,9 +25,11 @@ import os
 import time
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import PurePath
+from threading import Event
 from typing import Any, Final, Protocol
 
 from sqlalchemy import text
@@ -35,7 +37,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application import gui_yield
 from beatneat.application.artist_names import AliasGraph, ArtistNameModel
-from beatneat.application.check_steps import CheckSteps
+from beatneat.application.batch_reads import ordered_reads
+from beatneat.application.check_steps import REPORT_SECONDS, CheckSteps
 from beatneat.application.plex_integration import PlexTrackMembership
 from beatneat.application.release_policy import VA_ORIGINAL_MARKER
 from beatneat.config import UserSettings
@@ -82,8 +85,17 @@ _GENERIC_KEYS: Final[Mapping[str, str]] = {
     "va": "variousartists",
     "unknown": "unknownartist",
 }
+# 0.9.11: what these are called, whichever of their spellings a check meets first.
+_GENERIC_NAMES: Final[Mapping[str, str]] = {
+    "variousartists": VARIOUS_ARTISTS_TITLE,
+    "unknownartist": "Unknown Artist",
+    "multipleartists": "Multiple Artists",
+    "aavv": "AA.VV.",
+}
 # 0.9.10: a check says how far it is, and sees Cancel, after this many rows of one read.
 _STEP_ROWS: Final = 500
+# 0.9.11: the files that one of several reads side by side takes at a time.
+_LANE_PATHS: Final = 250
 _BLOCKER_ACTIONS: Final[Mapping[str, str]] = {
     "duplicate_items": "plex.artists.merge.preview",
     "various_artists_container": "plex.misfiled.list",
@@ -236,12 +248,14 @@ def read_inventory_index(
     va_scope: str = "all",
     convention_albums: frozenset[str] = frozenset(),
     steps: CheckSteps | None = None,
+    library_only: bool = False,
 ) -> InventoryIndex:
     """Current inventory rows (all, or those of ``normalized_paths``) with the VA originals;
     ``va_authority`` (0.7.89) is ``plex_various_artists_tag_authority``. 0.7.90 (part A):
     ``va_scope`` is ``plex_various_artists_split_repair_scope``; under ``decided_only`` (with
     enforce) each Various Artists-tagged row knows whether its tags were decided
-    (``InventoryTrack.va_decided``; ``convention_albums`` are folded album titles)."""
+    (``InventoryTrack.va_decided``; ``convention_albums`` are folded album titles).
+    ``library_only`` (0.9.11): of ``normalized_paths`` only what the read of all rows has."""
 
     started = time.monotonic()
     index = InventoryIndex()
@@ -250,9 +264,35 @@ def read_inventory_index(
         "SELECT id, path, normalized_path, artist, album_artist, album, date, year "
         "FROM inventory_records WHERE status NOT IN ('unavailable', 'error')"
     )
-    with session_factory() as session:
-        rows: list[Any] = []
-        if wanted is None:
+    marker_query = (
+        "SELECT DISTINCT i.normalized_path FROM inventory_records i "
+        "JOIN identification_candidates c ON c.inventory_record_id = i.id "
+        "WHERE c.status = 'applied' AND instr(c.query_summary, :marker) > 0"
+    )
+
+    def read_some(paths: Sequence[str]) -> tuple[list[Any], list[str]]:
+        names = ",".join(f":p{position}" for position in range(len(paths)))
+        with session_factory() as session:
+            library, values = library_sql(session) if library_only else ("1", {})
+            found = session.execute(
+                text(f"{columns} AND normalized_path IN ({names}) AND {library}"),  # nosec B608
+                {**values, **{f"p{position}": value for position, value in enumerate(paths)}},
+            ).all()
+            # A few items' files (a preview): only their candidates, by the record ids.
+            id_names = ",".join(f":r{position}" for position in range(len(found)))
+            marked = session.execute(
+                text(f"{marker_query} AND i.id IN ({id_names})"),  # nosec B608
+                {
+                    "marker": VA_ORIGINAL_MARKER,
+                    **{f"r{position}": int(row[0]) for position, row in enumerate(found)},
+                },
+            )
+            return list(found), [str(value) for (value,) in marked]
+
+    rows: list[Any] = []
+    originals: set[str] = set()
+    if wanted is None:
+        with session_factory() as session:
             # 0.8.35 (part QB): every library row, pausing for a busy window (gui_yield).
             library, values = library_sql(session)
             for row in session.execute(text(f"{columns} AND {library}"), values):
@@ -260,40 +300,17 @@ def read_inventory_index(
                 if steps is not None and len(rows) % _STEP_ROWS == 0:
                     steps.at(len(rows) // 2, steps.songs)
                 rows.append(row)
-        else:
-            for start in range(0, len(wanted), 500):
-                chunk = wanted[start : start + 500]
-                names = ",".join(f":p{position}" for position in range(len(chunk)))
-                rows.extend(
-                    session.execute(
-                        text(f"{columns} AND normalized_path IN ({names})"),  # nosec B608
-                        {f"p{position}": value for position, value in enumerate(chunk)},
-                    )
-                )
-        originals: set[str] = set()
-        marker_query = (
-            "SELECT DISTINCT i.normalized_path FROM inventory_records i "
-            "JOIN identification_candidates c ON c.inventory_record_id = i.id "
-            "WHERE c.status = 'applied' AND instr(c.query_summary, :marker) > 0"
-        )
-        if rows and wanted is None:
-            for (value,) in session.execute(text(marker_query), {"marker": VA_ORIGINAL_MARKER}):
-                originals.add(str(value))
-        elif rows:
-            # A few items' files (a preview): only their candidates, by the record ids.
-            ids = [int(row[0]) for row in rows]
-            for start in range(0, len(ids), 500):
-                id_chunk = ids[start : start + 500]
-                id_names = ",".join(f":r{position}" for position in range(len(id_chunk)))
-                parameters: dict[str, object] = {"marker": VA_ORIGINAL_MARKER}
-                parameters.update(
-                    {f"r{position}": record for position, record in enumerate(id_chunk)}
-                )
-                for (value,) in session.execute(
-                    text(f"{marker_query} AND i.id IN ({id_names})"),  # nosec B608
-                    parameters,
-                ):
+            if rows:
+                for (value,) in session.execute(text(marker_query), {"marker": VA_ORIGINAL_MARKER}):
                     originals.add(str(value))
+    else:
+        # 0.9.11: several batches at once; on a cold start each file waits for the disk.
+        batches = [
+            wanted[start : start + _LANE_PATHS] for start in range(0, len(wanted), _LANE_PATHS)
+        ]
+        for some, marked in ordered_reads(read_some, batches):
+            rows.extend(some)
+            originals.update(marked)
     decided: frozenset[str] | None = None
     if va_authority == "enforce" and va_scope == "decided_only" and rows:
         from beatneat.application.various_artists_decisions import decided_paths
@@ -362,7 +379,7 @@ class IdentityResolver:
         own_key = artist_spelling_key(clean)
         if is_generic_artist(clean):
             key = _GENERIC_KEYS.get(own_key, own_key)
-            canonical = "Various Artists" if key == "variousartists" else clean
+            canonical = _GENERIC_NAMES.get(key) or clean.title()
             return IdentityRef(key=key, canonical=canonical, source="generic", generic=True)
         model = self._model
         if model is None:
@@ -450,6 +467,60 @@ def read_artist_catalog(
         tracks_without_artist=orphans,
         read_seconds=round(time.monotonic() - started, 3),
     )
+
+
+class CatalogReading:
+    """0.9.11: Plex's track list, read beside the rest of a check: nearly all of its time is
+    waiting for Plex. Ending the ``with`` block before :meth:`result` gives the reading up."""
+
+    def __init__(
+        self,
+        client: MembershipClient,
+        library_key: str,
+        *,
+        is_cancelled: Callable[[], bool] | None = None,
+    ) -> None:
+        self._done = 0
+        self._given_up = Event()
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="plex-tracks")
+        self._reading = self._executor.submit(
+            read_artist_catalog,
+            client,
+            library_key,
+            (),
+            is_cancelled=lambda: (
+                self._given_up.is_set() or (is_cancelled is not None and is_cancelled())
+            ),
+            progress=self._note,
+        )
+
+    def _note(self, done: int, _total: int | None, _phase: str) -> None:
+        self._done = done
+
+    def __enter__(self) -> CatalogReading:
+        return self
+
+    def __exit__(self, *_ended: object) -> None:
+        # A page still on its way is not waited for.
+        self._given_up.set()
+        self._executor.shutdown(wait=False)
+
+    def result(
+        self, artists: Sequence[PlexArtistItem], steps: CheckSteps, expected: int
+    ) -> ArtistCatalog:
+        """The catalog with these artist items, once Plex has given every page."""
+
+        while True:
+            try:
+                catalog = self._reading.result(timeout=REPORT_SECONDS)
+            except TimeoutError:
+                if self._reading.done():
+                    raise  # Plex's own time ran out, not this wait's
+                steps.stop_if_cancelled()
+                steps.at(self._done, expected)
+                continue
+            steps.stop_if_cancelled()
+            return replace(catalog, artists=tuple(artists))
 
 
 # -- the audit ----------------------------------------------------------------------------------
@@ -635,7 +706,13 @@ def item_facts(
         rating_key=artist.rating_key,
         title=name,
         guid=guid if guid is not None else artist.guid,
-        tracks=track_facts(tracks, inventory=inventory, resolver=resolver, mapper=mapper),
+        # By their keys: Plex lists one artist's tracks in another order than the library's.
+        tracks=track_facts(
+            sorted(tracks, key=lambda track: rating_key_order(track.rating_key)),
+            inventory=inventory,
+            resolver=resolver,
+            mapper=mapper,
+        ),
         album_count=artist.album_count,
         title_artist_ids=resolver.artist_ids(name),
     )
@@ -692,6 +769,7 @@ def audit_catalog(
     merge: MergeSettings | None = None,
     stale_sorts: Mapping[str, tuple[str, str]] | None = None,
     steps: CheckSteps | None = None,
+    only: Collection[str] | None = None,
 ) -> AuditResult:
     """Classify every artist item and plan its repair (pure over the read sources).
 
@@ -699,15 +777,20 @@ def audit_catalog(
     (``domain/plex_artist_merge``); ``stale_sorts`` (rating key -> (title set, previous
     title), from the repair journal) plans the sort title of an item an earlier retitle left
     sorting as its previous title.
+
+    0.9.11: ``only`` these items (rating keys) are compared and counted; the catalog still lists
+    every artist item, since the titles of the others decide what is a duplicate. The answer about
+    an item is complete when the items titled for the same artist are among them.
     """
 
     started = time.monotonic()
     by_key = {artist.rating_key: artist for artist in catalog.artists}
     facts: dict[str, ItemFacts] = {}
-    for artist in catalog.artists:
+    compared = [artist for artist in catalog.artists if only is None or artist.rating_key in only]
+    for artist in compared:
         # The songs' identities take most of this pass; the plans of the items the rest.
         if steps is not None:
-            steps.at(len(facts), 2 * len(catalog.artists))
+            steps.at(len(facts), 2 * len(compared))
         facts[artist.rating_key] = item_facts(
             artist,
             catalog.membership.get(artist.rating_key, ()),
@@ -723,7 +806,7 @@ def audit_catalog(
         classifications[key] = classify(
             item, resolver.identities, release_billing=settings.release_billing
         )
-    homes = title_homes(facts.values())
+    homes = title_homes(catalog.artists)
     for key, classification in classifications.items():
         if is_duplicate(classification, homes):
             classifications[key] = as_duplicate(classification)
@@ -884,6 +967,7 @@ def merge_spelling_choices(
 __all__ = [
     "ArtistCatalog",
     "AuditResult",
+    "CatalogReading",
     "IdentityResolver",
     "InventoryIndex",
     "InventoryTrack",

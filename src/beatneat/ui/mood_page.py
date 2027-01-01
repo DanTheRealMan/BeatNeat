@@ -116,6 +116,7 @@ class MoodPage(FillsPage):
     play_requested = Signal(object, float, float)
 
     key = "mood"
+    pilot_default = False
     measure_operation = "library.mood.batch.measure"
     write_operation = "library.mood.batch.execute"
     fill_kind = FillKind(
@@ -543,7 +544,7 @@ class MoodPage(FillsPage):
     def _apply_targets(self) -> object:
         if not self._on_map:
             return super()._apply_targets()
-        return (self.run.get("run_id"), self._map_rows)
+        return (self.run.get("run_id"), self._map_rows, self.pilot_box.isChecked())
 
     # Counted at each pick, and made into rows when Apply plans them.
     _map_rows = PickedPart(MoodPick(MoodSongs(()), frozenset()), lambda song: song.fills, _fill_row)
@@ -839,7 +840,7 @@ class MoodPage(FillsPage):
             why = words.TOOL_MOOD_PICK_FIRST()
         elif not rows:
             why = words.TOOL_MOOD_PICK_NO_FILL()
-        elif rows > now:
+        elif rows > now and not self._pilot(rows):
             why = words.TOOL_MOOD_PICK_LIMIT(limit=self.most_written)
         elif self._others:
             why = words.TOOL_MOOD_PICK_OTHERS(n=self._others)

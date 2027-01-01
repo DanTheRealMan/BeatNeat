@@ -10,12 +10,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from beatneat.messages import viewing_draft
 from beatneat.providers.acoustid_keys import (
     ACOUSTID_APPLICATION_KEY_DESCRIPTION,
     ACOUSTID_APPLICATION_KEY_LABEL,
 )
+from beatneat.ui import messages_folder_trust as trust
 from beatneat.ui import messages_full_auto as auto
 from beatneat.ui import messages_pages as pages
+from beatneat.ui import messages_write_safety as safety
 from beatneat.ui.documentation_model import (
     DocCallout,
     DocCollapsible,
@@ -84,10 +87,22 @@ class SettingReference:
         """The setting's detailed explanation (``ui/setting_details``); ``governs`` stays the
         one-line summary."""
 
+        if self.field.startswith("tool_"):
+            from beatneat.ui.setting_details.tool_defaults import ROWS, details
+
+            return details(next(row for row in ROWS if row.field == self.field))
         if self.field == "notification_sounds":
             from beatneat.ui.setting_details.notifications import sounds_details
 
             return sounds_details()
+        if self.field == "trusted_tag_folders":
+            from beatneat.ui.setting_details.integrity import folder_trust_details
+
+            return folder_trust_details()
+        if self.field == "write_confirmation_policy" and viewing_draft():
+            from beatneat.ui.setting_details.safety import question_details
+
+            return question_details(display=True)
         return SETTING_DETAILS.get(self.field)
 
     @property
@@ -116,7 +131,36 @@ def _ref(
 
 
 # Settings with controls, in the order of the forms that build their rows.
+def _tool_references() -> tuple[SettingReference, ...]:
+    from beatneat.config import UserSettings
+    from beatneat.ui.setting_details.tool_defaults import ROWS
+
+    refs = []
+    for row in ROWS:
+        default = UserSettings.model_fields[row.field].default
+        caption = next(
+            (
+                label if isinstance(label, str) else label.text
+                for key, label in row.choices
+                if key == default
+            ),
+            "On" if default else "Off",
+        )
+        refs.append(
+            _ref(
+                row.field,
+                "library",
+                row.control,
+                row.label.text,
+                caption,
+                row.note.text.split(". ")[0] + ".",
+            )
+        )
+    return tuple(refs)
+
+
 SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
+    *_tool_references(),
     # Library
     _ref(
         "default_library_location",
@@ -438,6 +482,38 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Give AAC-LC files lossless frame gain with the lossless method, or playback tags only.",
     ),
     _ref(
+        "sound_lossy_source_bits",
+        "library",
+        "soundLossySourceBitsComboBox",
+        "FLAC from lossy songs",
+        "16 bit",
+        "How many bits a lossless file has that is made from an MP3 or another lossy song.",
+    ),
+    _ref(
+        "sound_new_songs",
+        "library",
+        "soundNewSongsComboBox",
+        "Recipe on new songs",
+        "No",
+        "Whether a saved Sound workshop recipe runs on songs that are new in your Library.",
+    ),
+    _ref(
+        "sound_new_songs_recipe",
+        "library",
+        "soundNewSongsRecipeComboBox",
+        "Recipe for new songs",
+        "None",
+        "Which of your saved recipes runs on new songs.",
+    ),
+    _ref(
+        "sound_new_songs_folder",
+        "library",
+        "soundNewSongsFolderEdit",
+        "Folder for copies of new songs",
+        "None",
+        "Where the copies go when the recipe only makes copies in another folder.",
+    ),
+    _ref(
         "audio_trim_silence_seconds",
         "library",
         "audioTrimSilenceSecondsSpinBox",
@@ -519,12 +595,20 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "album move.",
     ),
     _ref(
+        "full_auto_reviewed_metadata",
+        "library",
+        "fullAutoReviewedMetadataComboBox",
+        auto.REVIEWED_METADATA.text,
+        auto.REVIEW_PROTECT.text,
+        auto.REVIEW_SUMMARY.text,
+    ),
+    _ref(
         "full_auto_moderate_evidence",
         "library",
         "fullAutoModerateEvidenceComboBox",
         "Moderate evidence",
         "Write confident fields",
-        "Choose whether Full Auto writes proven fields or holds the whole track for Review.",
+        auto.MODERATE_OPTIONS(),
     ),
     # 0.8.x (unreleased; part C): a kept album's proposal (ui/v08xc_settings.py).
     _ref(
@@ -978,6 +1062,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
     ),
     # 0.8.37 part QX: the scheduled Library manifest check and the comparison with backup
     # copies (ui/integrity_settings.py).
+    _ref(
+        "trusted_tag_folders",
+        "library",
+        "trustedTagFoldersEdit",
+        trust.FOLDER_TRUST_LABEL.text,
+        trust.FOLDER_TRUST_EMPTY.text,
+        trust.FOLDER_TRUST_SUMMARY.text,
+    ),
     _ref(
         "intake_folders",
         "library",
@@ -1670,6 +1762,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Leave out",
         "Choose whether music videos and other files with a video track take part in Duplicates.",
     ),
+    _ref(
+        "duplicate_copies_sound_workshop",
+        "library",
+        "duplicateCopiesSoundWorkshopComboBox",
+        "Copies made by the Sound workshop",
+        "Leave them alone, but show them",
+        "Choose whether copies you made in the Sound workshop count as duplicates.",
+    ),
     # The re-audit of past removals leaves churn swaps alone.
     _ref(
         "duplicate_reaudit_skip_tie_break_swaps",
@@ -1818,7 +1918,15 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "batchFailurePolicyComboBox",
         "Failed batch",
         "Pause the run",
-        "Choose whether a failed batch stops a planned run or lets the next batch start.",
+        safety.FILE_RULE.text,
+    ),
+    _ref(
+        "batch_failure_limit",
+        "library",
+        "batchFailureLimitSpinBox",
+        safety.FILE_LIMIT.text,
+        "3",
+        safety.FILE_RULE.text,
     ),
     # Fingerprinting
     _ref(
@@ -2052,6 +2160,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "After separate consent, also share drive or share names and full folder paths.",
     ),
     # 0.8.37 part AI: the AI research report and cover image reading (ui/ai_evidence_settings.py).
+    _ref(
+        "ai_evidence_monthly_ceiling_usd",
+        "providers",
+        "paidMonthlyCeiling",
+        "Combined monthly limit",
+        "No shared limit",
+        "Limit total spending on research reports, cover reading and AudD each month.",
+    ),
     _ref(
         "ai_research_report_provider",
         "providers",
@@ -5065,6 +5181,30 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Allow approved artwork to be embedded in audio files.",
     ),
     _ref(
+        "artwork_selection",
+        "artwork",
+        "artworkSelectionComboBox",
+        pages.COVER_SELECTION.text,
+        pages.COVER_RANKED.text,
+        pages.COVER_SELECTION_HELP(),
+    ),
+    _ref(
+        "artwork_replacement",
+        "artwork",
+        "artworkReplacementComboBox",
+        pages.COVER_REPLACEMENT.text,
+        pages.COVER_MATCH.text,
+        pages.COVER_REPLACEMENT_HELP(),
+    ),
+    _ref(
+        "artwork_scope",
+        "artwork",
+        "artworkScopeComboBox",
+        pages.COVER_SCOPE.text,
+        pages.COVER_ASK.text,
+        pages.COVER_SUMMARY(),
+    ),
+    _ref(
         "confirm_artwork_replacement",
         "artwork",
         "confirmArtworkReplacementCheckBox",
@@ -6388,8 +6528,8 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "integrations",
         "trancheFilenameCollisionsComboBox",
         "Taken file names",
-        "Duplicates lane or a numbered name",
-        "Choose how a batch handles a generated file name already in use.",
+        safety.NAMES_LEGACY.text,
+        safety.NAMES_DECIDES.text,
     ),
     _ref(
         "approval_conflict_seconds",
@@ -6524,6 +6664,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Choose how Full Auto handles an MP3 whose header shows the wrong playing time.",
     ),
     _ref(
+        "external_edit_response",
+        "safety",
+        "externalEditResponseComboBox",
+        safety.EDIT_LABEL.text,
+        safety.EDIT_SKIP.text,
+        safety.EDIT_SUMMARY.text,
+    ),
+    _ref(
         "approved_damage_handling",
         "safety",
         "approvedDamageHandlingComboBox",
@@ -6562,6 +6710,22 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Recovery capacity limit",
         "Files and disk space",
         "Choose which recovery limits can block a write.",
+    ),
+    _ref(
+        "full_auto_recovery_response",
+        "safety",
+        "fullAutoRecoveryResponseComboBox",
+        safety.RESPONSE.text,
+        safety.WRITES_CURRENT.text,
+        safety.RESPONSE_INFO.text,
+    ),
+    _ref(
+        "secondary_recovery_directory",
+        "safety",
+        "secondaryRecoveryDirectoryEdit",
+        safety.SECOND_FOLDER.text,
+        "Empty",
+        safety.FOLDER_INFO.text,
     ),
     _ref(
         "recovery_max_file_count",
@@ -6637,6 +6801,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Set how old eligible backups must be to show up in the manual cleanup preview.",
     ),
     _ref(
+        "write_confirmation_policy",
+        "safety",
+        "writeConfirmationPolicyComboBox",
+        safety.QUESTIONS.text,
+        safety.INDIVIDUAL.text,
+        safety.QUESTIONS_HELP.text,
+    ),
+    _ref(
         "apply_changes_immediately",
         "safety",
         "applyChangesImmediatelyCheckBox",
@@ -6705,9 +6877,9 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "tools_write_pilot_first",
         "appearance_diagnostics",
         "toolsWritePilotFirstCheckBox",
-        "Write a pilot first",
+        "Preview the first 50",
         "On",
-        "Preselect a 50-track pilot for eligible writes over 1,000 tracks.",
+        "Preview the first 50 eligible tracks in BPM and key batches over 1,000 tracks.",
     ),
     _ref(
         "navigation_history_scope",
@@ -6748,6 +6920,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Diagnostics",
         "On",
         "Keep a redacted diagnostic log on this computer.",
+    ),
+    _ref(
+        "diagnostics_file_kib",
+        "appearance_diagnostics",
+        "diagnosticsFileKiB",
+        "Size per log file",
+        "1024 KiB",
+        "Keep the current file and three older files, each with this size limit.",
     ),
     # 0.8.33: the responsiveness monitor (ui/responsiveness_settings.py).
     _ref(
@@ -7032,6 +7212,14 @@ _LEGACY_SETTINGS_REFERENCE = (
         "Former Mood switch",
         "Off",
         "Keep the older saved value for compatibility. The Mood add-on controls availability.",
+    ),
+    _ref(
+        "sound_enhanced_may_replace",
+        "library",
+        "",
+        "Enhanced songs may replace the original",
+        "Off",
+        "Whether a song with added sound may take its original's place. Asked each time.",
     ),
 )
 SETTINGS_BY_FIELD: dict[str, SettingReference] = {
@@ -8408,6 +8596,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             "full_auto_media_server_history",
             "full_auto_cue_sheets",
             "full_auto_moderate_evidence",
+            "full_auto_reviewed_metadata",
             "full_auto_reviewed_cover_on_held_tracks",
             "full_auto_reviewed_cover_store",
             "full_auto_reviewed_cover_retry",
@@ -8454,10 +8643,10 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             ("", "Full file backup (default)", "Database history only"),
             (
                 ("Verified backup during the write", "Yes", "Yes (temporary)"),
-                ("Backup kept after commit", "Yes, until manual cleanup", "No"),
-                ("File Undo", "Yes, restart-safe", "Review and Full Auto: from the old tags"),
-                ("Truncated-frame repair Undo", "Yes", "No"),
-                ("Disk use", "Grows with every write", "Minimal"),
+                ("Backup kept after commit", "Yes, until manual cleanup", "When needed for Undo"),
+                ("File Undo", "Yes, restart-safe", "Yes, from saved tags and covers or a copy"),
+                ("Truncated-frame repair Undo", "Yes", "Yes, the whole original stays"),
+                ("Disk use", "Grows with every write", "Depends on the changes"),
             ),
             caption="Settings > Backups and recovery > Backups and Undo > Backup strategy.",
             stretch=(3, 3, 3),
@@ -8755,6 +8944,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             "backup_directory",
             "truncated_frame_handling",
             "duration_header_handling",
+            "external_edit_response",
             "approved_damage_handling",
             "approved_layer_ii_handling",
             "recovery_limit_mode",
@@ -9096,6 +9286,9 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             "representative_cover_tie_in",
             "artwork_max_dimension",
             "embed_artwork",
+            "artwork_selection",
+            "artwork_replacement",
+            "artwork_scope",
             "confirm_artwork_replacement",
         ),
         # Duplicates -----------------------------------------------------------------------
@@ -9923,9 +10116,12 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             + "); each batch keeps its preview, and one that changed since is skipped; an item "
             "refused for the same reason last time is skipped while unchanged ("
             + _link("batch_skip_standing_refusals")
-            + "); a failed batch stops the run ("
+            + "). "
             + _link("batch_failure_policy")
-            + ").",
+            + " · "
+            + _link("batch_failure_limit")
+            + ". "
+            + safety.FILE_RULE.text,
             "The audio-quality analysis runs beside every write, a tranche job's included: it "
             "only reads files and keeps no profile of a file that changed while it was read.",
             _link("musicbrainz_fixed_id_cache_days")
@@ -9971,9 +10167,11 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                     "file. The tranche accuracy check compares a tranche with a Full Auto plan "
                     "made before its review. It checks unaudited files during the freeze ("
                     + _link("tranche_source_checks")
-                    + "); a taken file name goes to the duplicates lane or takes a numbered name ("
+                    + "). "
+                    + safety.NAMES_DECIDES.text
+                    + " ("
                     + _link("tranche_filename_collisions")
-                    + "); damaged sources come with replacement copies ("
+                    + "). Damaged sources come with replacement copies ("
                     + _link("tranche_damaged_source_report")
                     + ")."
                 ),

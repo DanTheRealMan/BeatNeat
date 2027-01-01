@@ -56,6 +56,7 @@ from beatneat.audio.tag_support import (
     validate_preview_limit,
     verified_image_type,
 )
+from beatneat.media_reads import read_slot
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,6 +189,7 @@ class ApeTaggedBackend:
         except (OSError, MutagenError, ValueError, TypeError, IndexError, struct.error) as exc:
             raise ID3WriteError(f"The {self.label} structure could not be verified: {exc}") from exc
 
+    @read_slot()
     def _digests(self, path: Path, *, for_write: bool) -> tuple[bytes, bytes, bytes]:
         try:
             with path.open("rb") as stream:
@@ -219,7 +221,7 @@ class ApeTaggedBackend:
             preservation = tag_preservation.PreservationCheck.start(
                 source, self.suffix, tag_preservation.metadata_scope(values, _metadata(before.tags))
             )
-            with source.open("rb") as stream, dest.open("xb") as output:
+            with read_slot(), source.open("rb") as stream, dest.open("xb") as output:
                 created = True
                 shutil.copyfileobj(stream, output)
             audio = self.load_audio(dest)

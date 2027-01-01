@@ -17,6 +17,7 @@ from typing import cast
 
 from PySide6.QtWidgets import QComboBox, QSpinBox
 
+from beatneat.ui import messages_write_safety as safety
 from beatneat.ui.settings_editor_rows import ScalarSettingRow, ScalarSettingsEditors
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
@@ -198,18 +199,30 @@ class PlannedBatchSettingsGroup(ScalarSettingsEditors):
             "batch_failure_policy",
             FAILURE_ROW,
             "batchFailurePolicyComboBox",
-            "What a planned run does after a failed batch",
+            safety.WRITES_BATCH.text,
             "choice",
-            (
-                ("Pause the run (the remaining batches can be continued)", "stop"),
-                ("Record it and run the next batch", "continue"),
+            tuple((msg.text, key) for key, msg in safety.BATCH_CHOICES.items()),
+            terms=(
+                "planned batch",
+                "failed batch",
+                "batch failures",
+                "skip",
+                "stop",
+                "pause",
+                "threshold",
             ),
-            terms=("planned batch", "failed batch"),
-            tooltip=(
-                "A batch that fails with an error (not a refusal, and not a batch skipped "
-                "because it changed since the preview) stops a planned run by default. Continue: "
-                "the failure is recorded and the next batch runs."
-            ),
+            tooltip=safety.FILE_SAFETY.text,
+        ),
+        ScalarSettingRow(
+            "batch_failure_limit",
+            safety.FILE_LIMIT.text,
+            "batchFailureLimitSpinBox",
+            safety.FILE_LIMIT.text,
+            "number",
+            minimum=1,
+            maximum=10_000,
+            terms=("failed batch", "batch failures", "pause", "threshold"),
+            tooltip=safety.FILE_RULE.text,
         ),
     )
 

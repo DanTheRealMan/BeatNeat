@@ -169,6 +169,9 @@ class ActivityRegistry:
         self.lanes = lanes
         # 0.7.96 part C (F7): research activities admitted on part of their files.
         self._narrowings: dict[str, LaneNarrowing] = {}
+        # 0.9.11: the operations that a thread of their own runs, and the outcome of those whose
+        # request ended before it.
+        self._on_threads: dict[str, str | None] = {}
         # 0.8.15: called (outside the lock) after an operation that writes ended,
         # whatever its outcome (a failed batch may have committed some files).
         self._write_listeners: list[Callable[[Activity], None]] = []
@@ -326,6 +329,9 @@ class ActivityRegistry:
     def end(self, activity_id: str, *, outcome: str = "completed") -> None:
         now = time.monotonic()
         with self._lock:
+            if activity_id in self._on_threads:
+                self._on_threads[activity_id] = outcome  # its thread still works and ends it
+                return
             activity = self._active.pop(activity_id, None)
             self._narrowings.pop(activity_id, None)
             if activity is None:
@@ -368,6 +374,23 @@ class ActivityRegistry:
             outcome = "completed"
         finally:
             self.end(activity_id, outcome=outcome)
+
+    @contextmanager
+    def on_this_thread(self, activity_id: str) -> Iterator[None]:
+        """0.9.11: this thread does the operation's work, so the operation ends no earlier than
+        here. A server that stops cancels a request that takes long, but not its thread."""
+
+        with self._lock:
+            if activity_id not in self._active:
+                raise RuntimeError("This request ended before its work began.")
+            self._on_threads[activity_id] = None
+        try:
+            yield
+        finally:
+            with self._lock:
+                outcome = self._on_threads.pop(activity_id, None)
+            if outcome is not None:
+                self.end(activity_id, outcome=outcome)
 
     def activities_in_flight(self, *, include_background: bool = True) -> int:
         """Count all work so a process with replaced code can exit after it settles (0.9.7:
@@ -421,6 +444,15 @@ class ActivityRegistry:
                 item.effect in WRITE_EFFECTS and (include_background or not item.background)
                 for item in self._active.values()
             )
+
+    def writing_operations(self) -> tuple[str, ...]:
+        """0.9.11: the registered operations that write right now, oldest first: what a program
+        that closes waits for."""
+
+        with self._lock:
+            writing = [item for item in self._active.values() if item.effect in WRITE_EFFECTS]
+        writing.sort(key=lambda item: item.started_monotonic)
+        return tuple(item.operation for item in writing)
 
     def media_writes_in_flight(self) -> int:
         """How many registered operations write media right now (0.8.14: the cover

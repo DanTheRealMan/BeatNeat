@@ -24,6 +24,7 @@ from beatneat.application.activity_feed import (
 from beatneat.application.restored_file import shown_notices
 from beatneat.automation.desktop_server import DesktopServerUnavailable
 from beatneat.automation.plex_artist_repair_operations import artist_difference
+from beatneat.ui import messages_activity as activity
 from beatneat.ui import review_messages as words
 from beatneat.ui.plex_details import forget_plex_lists, unchanged
 from beatneat.ui.program_undo import UndoAnswer
@@ -43,13 +44,20 @@ CHANGE_UNDOS: Final = frozenset({COVER_UNDO, NAMES_UNDO, FOLDER_IMAGE_UNDO, PLEX
 def change_undo_question(entry: ActivityEntry, scope: str) -> WriteConfirmationSpec:
     """Activity's one confirmation: the question of the tool's page, and which change it is."""
 
-    count = entry.undo_asked
+    count = entry.undo_targets
     if entry.undo_operation == COVER_UNDO:
         from beatneat.ui.cover_only_dialog import cover_undo_spec
 
         spec = cover_undo_spec(count)
         # A cover can have come with images in its album's folder.
-        spec = replace(spec, summary=f"{spec.summary} {words.FOLDER_ART_COMPANIONS()}")
+        spec = replace(
+            spec,
+            summary=f"{spec.summary} {words.FOLDER_ART_COMPANIONS()}",
+            problems=(
+                *spec.problems,
+                *(activity.CHANGE_UNAVAILABLE(path=part.title) for part in entry.excluded_covers),
+            ),
+        )
     elif entry.undo_operation == NAMES_UNDO:
         spec = names_question(count)
     elif entry.undo_operation == FOLDER_IMAGE_UNDO:
@@ -266,11 +274,23 @@ def _images_named(blocked: Sequence[Mapping[str, Any]]) -> str:
 
     if not blocked:
         return ""
-    taken = words.FOLDER_ART_TAKEN
+    reasons = {
+        label.text: label
+        for label in (
+            words.FOLDER_ART_TAKEN,
+            words.IMAGE_RECEIPT,
+            words.IMAGE_MISSING,
+            words.IMAGE_ALTERED,
+            words.IMAGE_FOLDER,
+            words.IMAGE_VERIFY,
+            words.IMAGE_KEPT,
+        )
+    }
     named = []
     for each in blocked[:_NAMED]:
         why = str(each.get("message") or "")
-        why = taken() if why == taken.text else why
+        if label := reasons.get(why):
+            why = label()
         name = folder_and_name(str(each.get("path") or ""))
         named.append(words.LOOK_ALIKES_NOT_BACK(name=name, why=why.rstrip(". ")))
     if len(blocked) > _NAMED:

@@ -424,7 +424,9 @@ class ResearchPage(ToolShell):
         caption.setBuddy(self.tracks_box)
         layout.addWidget(self.tracks_box)
         self.deep_box = QCheckBox(words.RESEARCH_DEEP_BOX())
+        self.deep_box.toggled.connect(self.header.refresh_effective)
         self.deep_box.setObjectName("researchDeepCheckBox")
+        self._saved_deep: bool | None = None
         self.deep_box.setToolTip(words.RESEARCH_DEEP_BOX_TIP())
         layout.addWidget(self.deep_box)
         return row
@@ -534,6 +536,7 @@ class ResearchPage(ToolShell):
         """The tracks to research (None: still being counted). ``seconds_each`` is what a track
         took before, ``limit`` how many one run takes."""
 
+        self.refresh_default()
         self.cancel_count.setVisible(scope is None)
         self._kind, self._folder, self._scope = kind, folder, scope
         self._seconds_each, self._limit = seconds_each, limit
@@ -545,6 +548,12 @@ class ResearchPage(ToolShell):
         self._show_kind()
         self._show_summary()
         self._show_steps()
+
+    def refresh_default(self) -> None:
+        settings = getattr(self.window(), "_user_settings", None)
+        if settings is not None and self._saved_deep != settings.tool_deep_after:
+            self._saved_deep = settings.tool_deep_after
+            self.deep_box.setChecked(settings.tool_deep_after)
 
     def count_progress(self, done: int) -> None:
         if self._scope is None:

@@ -308,7 +308,7 @@ def test_projection_absorbs_unprocessed_target_discovered_by_interleaved_rescan(
     assert dossier is not None and dossier.candidate.status == "applied"
 
 
-def test_projection_retires_old_decision_when_current_inventory_already_has_target(
+def test_projection_records_a_write_whose_target_a_scan_already_found(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -339,10 +339,13 @@ def test_projection_retires_old_decision_when_current_inventory_already_has_targ
 
     FileProjectionService(session_factory=setup.session_factory).project(receipt.operation_id)
 
+    # 0.9.11: the file is exactly what was written, so the change is done and keeps its Undo.
     final = setup.store.load_transaction(receipt.operation_id)[-1]
-    assert final.event_type == "RECOVERY_REQUIRED"
-    assert final.payload["recovery_resolution"] == "superseded"
-    assert final.payload["superseded_by_current_inventory"] is True
+    assert final.event_type == "COMMITTED"
+    assert "recovery_resolution" not in final.payload
+    with setup.session_factory() as session:
+        found = InventoryRepository(session).get_by_path(receipt.target_path)
+    assert found is not None and found.title == "Projected title"
 
 
 def test_projection_does_not_carry_identification_from_another_snapshot(tmp_path: Path) -> None:

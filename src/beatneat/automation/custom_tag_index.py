@@ -189,6 +189,7 @@ def index_missing_custom_tags(
                 targets,
                 processes=processes,
                 window=processes,
+                shared_reads=True,
                 minimum_items=2,
                 pause=pause_for_gui,
             )

@@ -14,6 +14,10 @@ files those are:
 - any other file changed by another program since is ``certain=False``: it may still be the same
   audio with new tags, or another recording put in its place. Then a person decides.
 
+0.9.11: :meth:`AudioOrigins.sound_of` says the same of the Sound workshop: what it did to a file
+of any format, and whose copy the file is. Its files carry a note in their tags too
+(``domain.sound_note``), for a file the journals don't know.
+
 Nothing is written, and only a FLAC file that may be one of these is opened (its header).
 """
 
@@ -32,12 +36,21 @@ from beatneat.db.audio_origin_repository import (
     AudioOriginRepository,
     ByteKey,
     ByteState,
+    CopyTagWrite,
     KnownFile,
     MadeFile,
 )
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.domain.audio_quality import LossyOrigin
 from beatneat.domain.duplicate_copies import FormatClass, format_class, lossless_suffix
+from beatneat.domain.format_conversion import ConversionTarget
+from beatneat.domain.sound_note import (
+    SAVE_STEP,
+    Mark,
+    WorkshopSound,
+    changes_beyond_format,
+    stronger,
+)
 
 # A copied file keeps its modification time: to within a hundredth of a second, or to within two
 # seconds on a file system that stores whole seconds only.
@@ -99,6 +112,14 @@ class FoundOrigin:
     certain: bool = True
 
 
+@dataclass(frozen=True, slots=True)
+class _Fit:
+    """The conversions whose file this is, newest first, and whether it is one for sure."""
+
+    files: tuple[MadeFile, ...]
+    certain: bool
+
+
 @dataclass(slots=True)
 class _Index:
     """The conversions of one library, by the files they are now."""
@@ -114,7 +135,13 @@ class _Index:
     marked: dict[int, list[MadeFile]] = field(default_factory=lambda: defaultdict(list))
     holders: dict[MadeFile, int | None] = field(default_factory=dict)
     sources: dict[MadeFile, KnownFile | None] = field(default_factory=dict)
+    # The Library's records of all these files.
+    known: dict[int, KnownFile] = field(default_factory=dict)
+    # The file that took the place of another one, by the record of that one.
+    replaced: dict[int, KnownFile] = field(default_factory=dict)
     writes: dict[ByteKey, list[ByteState]] = field(default_factory=dict)
+    # The later corrections of the workshop's copies, oldest first.
+    corrections: list[CopyTagWrite] = field(default_factory=list)
 
 
 def flac_stream(path: Path | str) -> tuple[str, float | None] | None:
@@ -138,7 +165,7 @@ def flac_stream_md5(path: Path | str) -> str | None:
     return None if stream is None else stream[0]
 
 
-def _same_time(written: int, found: int) -> bool:
+def same_time(written: int, found: int) -> bool:
     """Whether a file's modification time is the one a write of BeatNeat's left."""
 
     gap = abs(found - written)
@@ -159,7 +186,9 @@ class AudioOrigins:
         self._lock = threading.RLock()
         self._index: _Index | None = None
         self._states: dict[ByteState, dict[ByteKey, frozenset[int]]] = {}
+        self._fits: dict[tuple[int, str, int, int], _Fit | None] = {}
         self._found: dict[tuple[int, str, int, int], FoundOrigin | None] = {}
+        self._sounds: dict[tuple[int, str, int, int], WorkshopSound | None] = {}
 
     def _loaded(self) -> _Index:
         with self._lock:
@@ -177,22 +206,25 @@ class AudioOrigins:
             if not made:
                 return index
             index.writes = repository.audio_writes()
+            index.corrections = repository.copy_tag_writes()
             targets = repository.records_at(
                 [(file.target_path, file.completed_at) for file in made]
             )
             sources = repository.records_at([(file.source_path, file.started_at) for file in made])
-            known = repository.records(
+            known = index.known = repository.records(
                 record_id for record_id in (*targets, *sources) if record_id is not None
             )
         for file, target, source in zip(made, targets, sources, strict=True):
             index.holders[file] = target
             index.sources[file] = None if source is None else known.get(source)
             holder = None if target is None else known.get(target)
+            if source is not None and source != target and holder and not file.kept_source:
+                index.replaced[source] = holder
             if target is None:
                 index.by_path[file.target_path].append(file)
             else:
                 index.by_record[target].append(file)
-            if file.stream_md5 and file.stream_seconds:
+            if file.stream_md5 and file.stream_seconds and _own_audio(file):
                 index.marked[round(file.stream_seconds * 10)].append(file)
             if file.modified_time_ns is not None:
                 index.moved[(file.size_bytes, file.suffix)].append((file.modified_time_ns, file))
@@ -204,7 +236,8 @@ class AudioOrigins:
     # -- one file ------------------------------------------------------------------------------
 
     def of(self, row: LibraryFile) -> FoundOrigin | None:
-        """What a lossless file was made from (None: nothing says it came from a lossy one)."""
+        """What a file was made from (None: nothing says it came from a lossy one). A lossy file
+        has one only if the Sound workshop made it."""
 
         index = self._loaded()
         if not index.holders:
@@ -212,8 +245,22 @@ class AudioOrigins:
         key = (row.record_id, row.path, row.size_bytes, row.modified_time_ns)
         with self._lock:
             if key not in self._found:
-                self._found[key] = self._find(index, row)
+                fit = self._fit(index, row, key)
+                self._found[key] = None if fit is None else self._origin(index, fit, row)
             return self._found[key]
+
+    def sound_of(self, row: LibraryFile) -> WorkshopSound | None:
+        """What the Sound workshop did to a file (None: it didn't make it)."""
+
+        index = self._loaded()
+        if not index.holders:
+            return None
+        key = (row.record_id, row.path, row.size_bytes, row.modified_time_ns)
+        with self._lock:
+            if key not in self._sounds:
+                fit = self._fit(index, row, key)
+                self._sounds[key] = None if fit is None else self._sound(index, fit)
+            return self._sounds[key]
 
     def at(self, path: Path | str) -> LossyOrigin | None:
         """What the file at ``path`` was made from, by what the inventory holds, or last held,
@@ -233,7 +280,12 @@ class AudioOrigins:
         lossless = lossless_suffix(PureWindowsPath(path).suffix)
         return format_class(lossless and self.at(path) is None)
 
-    def _find(self, index: _Index, row: LibraryFile) -> FoundOrigin | None:
+    def _fit(self, index: _Index, row: LibraryFile, key: tuple[int, str, int, int]) -> _Fit | None:
+        if key not in self._fits:
+            self._fits[key] = self._find(index, row)
+        return self._fits[key]
+
+    def _find(self, index: _Index, row: LibraryFile) -> _Fit | None:
         candidates = [
             *index.by_record.get(row.record_id, ()),
             *index.by_path.get(normalize_path(row.path), ()),
@@ -243,10 +295,10 @@ class AudioOrigins:
             candidates = [
                 file
                 for modified, file in index.moved.get((row.size_bytes, suffix), ())
-                if _same_time(modified, row.modified_time_ns)
+                if same_time(modified, row.modified_time_ns)
             ]
         if not candidates and (copies := self._same_stream(index, row, suffix)):
-            return self._agreed(index, copies, row)
+            return _Fit(tuple(copies), certain=True)
         candidates.sort(key=lambda file: file.completed_at, reverse=True)
         known = [file for file in candidates if file.suffix == suffix]
         matching = [
@@ -258,8 +310,36 @@ class AudioOrigins:
             checksum = self._stream_md5(row.path)
             matching = [file for file in known if file.stream_md5 and file.stream_md5 == checksum]
         if matching:
-            return self._agreed(index, matching, row)
-        return self._answer(index, known[0], row, certain=False) if known else None
+            return _Fit(tuple(matching), certain=True)
+        return _Fit((known[0],), certain=False) if known else None
+
+    def _origin(self, index: _Index, fit: _Fit, row: LibraryFile) -> FoundOrigin | None:
+        if fit.certain:
+            return self._agreed(index, fit.files, row)
+        return self._answer(index, fit.files[0], row, certain=False)
+
+    def _sound(self, index: _Index, fit: _Fit) -> WorkshopSound | None:
+        """What was done to the file on its whole way here. Where several writes fit it, the most
+        that any of them did."""
+
+        found: WorkshopSound | None = None
+        for file in fit.files:
+            chain, known = self._chain(index, file)
+            said = [step for step in chain if step.sound is not None]
+            if not said:
+                continue
+            certain = fit.certain and known
+            sources = tuple(
+                dict.fromkeys(
+                    path
+                    for step in chain
+                    if (path := self._present_source(index, step)) is not None
+                )
+            )
+            original = self._original(index, said[0]) if said[0].kept_source else None
+            here = _workshop_sound(said, sources=sources, original=original, certain=certain)
+            found = here if found is None or here.rank < found.rank else found
+        return found
 
     def _agreed(
         self, index: _Index, files: Sequence[MadeFile], row: LibraryFile
@@ -277,12 +357,19 @@ class AudioOrigins:
         lowest = min(found, key=lambda answer: answer.origin.bitrate_kbps or 0.0)
         return replace(lowest, certain=False)
 
+    def _original(self, index: _Index, file: MadeFile) -> str | None:
+        """Where the song is that a copy was made from. It is still that song after new tags from
+        any program, and when a conversion put another format in its place."""
+
+        source = original_of(index, file)
+        return source.path if source is not None and source.present else None
+
     def _as_written(self, index: _Index, file: MadeFile, size: int, modified: int | None) -> bool:
         """Whether a file has the size and the modification time that one of BeatNeat's own
         writes left. The size alone says nothing: every WAV file of one length has the same."""
 
         return modified is not None and any(
-            _same_time(written, modified)
+            same_time(written, modified)
             for (length, _sha), times in self._later(index, file).items()
             if length == size
             for written in times
@@ -318,13 +405,11 @@ class AudioOrigins:
     # -- where it came from ---------------------------------------------------------------------
 
     def _chain(self, index: _Index, file: MadeFile) -> tuple[list[MadeFile], bool]:
-        """The conversions behind ``file``, newest first, down to the one from a lossy file, and
-        whether every step's bytes are known. Empty: no lossy file is behind it."""
+        """The conversions behind ``file``, newest first, and whether every step's bytes are
+        known. A step from a lossy file ends it, unless that file was made here itself."""
 
         chain, certain = [file], True
-        while not chain[-1].from_lossy:
-            if len(chain) >= _MAXIMUM_CHAIN:
-                return [], True
+        while len(chain) < _MAXIMUM_CHAIN:
             last = chain[-1]
             source = index.sources[last]
             earlier = [
@@ -337,7 +422,7 @@ class AudioOrigins:
                 if made.completed_at <= last.started_at and made not in chain
             ]
             if not earlier:
-                return [], True
+                break
             fits = [
                 made
                 for made in reversed(earlier)
@@ -347,6 +432,8 @@ class AudioOrigins:
                     else (last.source_size, last.source_sha256) in self._later(index, made)
                 )
             ]
+            if last.from_lossy and not fits:
+                break
             # Two different files that fit a size and a time prove neither.
             named = last.source_sha256 is not None or len({made.sha256 for made in fits}) == 1
             certain = certain and bool(fits) and named
@@ -357,12 +444,17 @@ class AudioOrigins:
         self, index: _Index, file: MadeFile, row: LibraryFile, *, certain: bool
     ) -> FoundOrigin | None:
         chain, known = self._chain(index, file)
-        if not chain:
+        lossy = [
+            _lossy_origin(step, index.sources[step], row.duration)
+            for step in chain
+            if step.from_lossy
+        ]
+        if not lossy:
             return None
-        first = chain[-1]
         return FoundOrigin(
             replace(
-                _lossy_origin(first, index.sources[first], row.duration),
+                # The first one, unless a later one left even more out.
+                min(reversed(lossy), key=lambda origin: origin.bitrate_kbps or 0.0),
                 sources=tuple(
                     dict.fromkeys(
                         path
@@ -388,6 +480,81 @@ class AudioOrigins:
             return None
         states = self._later_states(index, ByteState((file.source_size, file.source_sha256)))
         return source.path if any(size == source.size_bytes for size, _sha in states) else None
+
+
+def original_of(index: _Index, file: MadeFile) -> KnownFile | None:
+    """The Library's record of the song a copy was made from, or of the file that took its place
+    since. None: the Library never knew it."""
+
+    source = index.sources[file]
+    for _step in range(_MAXIMUM_CHAIN):
+        if source is None or source.present or source.record_id not in index.replaced:
+            break
+        source = index.replaced[source.record_id]
+    return source
+
+
+def _workshop_sound(
+    said: Sequence[MadeFile], *, sources: tuple[str, ...], original: str | None, certain: bool
+) -> WorkshopSound:
+    """The workshop's writes behind one file (newest first) as one."""
+
+    mark: Mark = "keeps"
+    changed = False
+    steps: dict[str, None] = {}
+    for step in reversed(said):
+        if step.sound is None:
+            continue
+        own: Mark = step.sound.mark.value
+        kinds = [str(each.get("step")) for each in step.sound.steps]
+        if changes_beyond_format(own, kinds, lossless=lossless_target(step)):
+            changed = True
+            names = zip(kinds, step.sound.step_names, strict=True)
+            steps.update((name, None) for kind, name in names if kind != SAVE_STEP)
+        mark = stronger(mark, own)
+    return WorkshopSound(
+        mark,
+        tuple(steps),
+        changed,
+        sources,
+        kept=said[0].kept_source,
+        original=original,
+        certain=certain,
+    )
+
+
+def _own_audio(file: MadeFile) -> bool:
+    """Whether the audio itself tells a file from the one it was made from. That of an unchanged
+    copy of a lossless song is the song's, and every other copy's of it."""
+
+    return file.from_lossy or (
+        file.sound is not None
+        and changes_beyond_format(
+            file.sound.mark.value,
+            [str(step.get("step")) for step in file.sound.steps],
+            lossless=lossless_target(file),
+        )
+    )
+
+
+def lossless_target(file: MadeFile) -> bool:
+    """Whether a file of the workshop was saved in a lossless format. An MP4 file says so in its
+    Save step; without one it kept the format it had."""
+
+    if file.sound is None:
+        return lossless_suffix(file.suffix)
+    target = next(
+        (str(step.get("target")) for step in file.sound.steps if step.get("step") == SAVE_STEP),
+        None,
+    )
+    if target is None:
+        return lossless_suffix(file.suffix) or (
+            file.sound.source_lossless and file.suffix == file.source_suffix
+        )
+    try:
+        return ConversionTarget(target).lossless
+    except ValueError:
+        return lossless_suffix(file.suffix)
 
 
 def _number(value: Any) -> float | None:
@@ -445,4 +612,6 @@ __all__ = [
     "conversion_mark",
     "flac_stream",
     "flac_stream_md5",
+    "original_of",
+    "same_time",
 ]

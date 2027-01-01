@@ -71,11 +71,19 @@ def test_a_tool_text_gets_its_number_before_its_translation(
             lists.read_selection(entries, index)
 
 
+def test_job_and_rename_undo_messages_have_reading_pages() -> None:
+    from scripts import reading_lists as lists
+
+    assert lists.PAGE_FOR["jobs"] == lists.PAGE_FOR["activity"]
+    assert lists.PAGE_FOR["rename"] == lists.PAGE_FOR["tools"]
+
+
 def test_new_settings_and_setup_labels_have_pages_and_prioritize_lost_undo() -> None:
     from scripts import reading_lists as lists
 
     assert lists.PAGE_FOR["settings"] == lists.PAGE_FOR["naming"]
     assert lists.PAGE_FOR["installer"] == lists.PAGE_FOR["setup"]
+    assert lists.PAGE_FOR["startup"] == lists.PAGE_FOR["home"]
     selected = lists.read_selection(catalog.extract())
     for key in (
         "settings.choice.destination.permanent",

@@ -11,6 +11,7 @@ from tests.unit.application.lossless_conversion_support import write_wav
 
 from beatneat.application.uat_seed import seed_synthetic_uat
 from beatneat.audio.lossless_codec import FfmpegCodec
+from beatneat.automation.argument_rules import ArgumentRefused
 from beatneat.automation.service import AutomationService
 
 
@@ -118,10 +119,12 @@ def test_conversion_pilot_binds_only_first_unique_candidates_and_never_writes_th
         stale_bytes = stale.read_bytes()
 
         confirmation = preview["confirmation_id"]
-        run = service.invoke(
-            "library.convert_formats.execute",
-            {"confirmation_id": confirmation, "paths": [str(remaining)]},
-        )
+        with pytest.raises(ArgumentRefused, match="paths"):
+            service.invoke(
+                "library.convert_formats.execute",
+                {"confirmation_id": confirmation, "paths": [str(remaining)]},
+            )
+        run = service.invoke("library.convert_formats.execute", {"confirmation_id": confirmation})
         results = run["result"]["items"]
         assert [item["scope"] for item in results] == [str(first), str(stale)]
         assert results[0]["state"] == "COMMITTED", results[0]["message"]

@@ -26,6 +26,7 @@ from beatneat.ui.genres_time_models import (
     NamesFigure,
     short_name,
 )
+from beatneat.ui.messages_pages import CLEAR_SEARCH
 
 
 @pytest.mark.parametrize("lang", ["de", "fr", "es"])
@@ -92,7 +93,8 @@ def test_comparison_has_readable_search_prompts_and_stable_group_keys(
         assert view.compare.placeholderText() != "Compare with another artist"
         assert view.search.placeholderText() != "Find an artist"
         for box in view.search, view.compare:
-            assert box.toolTip() == box.accessibleName() == box.placeholderText()
+            assert box.accessibleName() == box.placeholderText()
+            assert box.toolTip() == f"{box.placeholderText()} {CLEAR_SEARCH()}"
         assert view.grouping.accessibleName() != "Group songs by"
         choices: list[str] = []
         view.grouping_changed.connect(choices.append)
@@ -188,7 +190,7 @@ def test_fingerprint_hint_explanation_and_album_cell_use_the_draft(qtbot: Any, l
         view = FingerprintsView()
         qtbot.addWidget(view)
         view.set_figure(figure)
-        assert view.search.toolTip() == view.search.placeholderText()
+        assert view.search.toolTip() == f"{view.search.placeholderText()} {CLEAR_SEARCH()}"
         assert view.explanation.text() != likeness_note(len(figure.spokes))
         assert "Rock & More" in view.key_wheel.accessibleDescription()
         row = view.chart.table_model().rows[0]

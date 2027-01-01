@@ -37,6 +37,7 @@ from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_fit import explain_cut_titles
+from beatneat.ui.tool_server_service import continue_run, submit_run
 from beatneat.ui.write_access_question import GONE, SameClick
 
 if TYPE_CHECKING:
@@ -221,9 +222,9 @@ class LoudnessDialog(QDialog):
                     }
                 raise ValueError(words.AUDIO_GAIN_WRITER.text)
             if resume_id is None:
-                run = active_service.submit_operation_run(operation, arguments, transport="desktop")
+                run = submit_run(active_service, operation, arguments)
             else:
-                run = active_service.resume_operation_run(resume_id, arguments=arguments or None)
+                run = continue_run(active_service, resume_id, arguments=arguments or None)
             return active_service, _settle(active_service, run, shutdown)
 
         if self._runner.start("submit", work):

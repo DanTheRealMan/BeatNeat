@@ -78,6 +78,8 @@ class _AgentPlex:
         return {
             "ratingKey": key,
             "type": "track",
+            "librarySectionID": "1",
+            "Field": track.get("locks", []),
             "title": track["title"],
             "originalTitle": track["artist"],
             "grandparentTitle": self.artists[track["parent"]]["title"],
@@ -91,6 +93,11 @@ class _AgentPlex:
     def _update(self, query: dict[str, list[str]]) -> None:
         self.updates.append(query)
         track = self.tracks[query["id"][0]]
+        track["locks"] = [
+            {"name": name.removesuffix(".locked"), "locked": True}
+            for name, values in query.items()
+            if name.endswith(".locked") and values == ["1"]
+        ]
         if "originalTitle.value" in query:
             track["artist"] = query["originalTitle.value"][0]
         if "album.title.value" in query:
@@ -127,6 +134,8 @@ class _AgentPlex:
                 raise AssertionError(f"Unexpected Plex command: {method} {url}")
             return b""
         assert method == "GET", url
+        if parsed.path == "/":
+            return b'{"MediaContainer":{"machineIdentifier":"synthetic"}}'
         if parsed.path == "/library/sections/1/all":
             wanted = query.get("file", [None])[0]
             metadata = [

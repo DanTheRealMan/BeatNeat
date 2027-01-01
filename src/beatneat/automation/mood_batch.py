@@ -44,6 +44,8 @@ from beatneat.application.parallel_work import (
     WorkerPool,
     available_memory,
     file_read_processes,
+    read_slot,
+    submit_read,
 )
 from beatneat.application.source_revision import (
     SourceChangedError,
@@ -470,7 +472,11 @@ class _MoodMeasurer:
         for track in tracks:
             if self._should_stop():
                 return
-            yield _track_mood(track, self._roots, detector, executable, self._should_stop)
+            with read_slot(self._should_stop) as acquired:
+                if not acquired:
+                    return
+                result = _track_mood(track, self._roots, detector, executable, self._should_stop)
+            yield result
 
     def _workers(self) -> WorkerPool:
         """The run's pool: :data:`MOOD_POOL` unless another mood run uses it."""
@@ -536,7 +542,10 @@ def measure_in_workers(
         for track in islice(following, processes):
             if stopping():
                 break
-            pending.append(executor.submit(measure, track))
+            future = submit_read(partial(executor.submit, measure, track), stopping)
+            if future is None:
+                return
+            pending.append(future)
         while pending:
             result = _result(pending[0], stopping)
             if result is None:
@@ -545,7 +554,10 @@ def measure_in_workers(
             if not stopping():
                 upcoming = next(following, None)
                 if upcoming is not None:
-                    pending.append(executor.submit(measure, upcoming))
+                    future = submit_read(partial(executor.submit, measure, upcoming), stopping)
+                    if future is None:
+                        return
+                    pending.append(future)
             yield result
     except BrokenProcessPool:
         broken = True

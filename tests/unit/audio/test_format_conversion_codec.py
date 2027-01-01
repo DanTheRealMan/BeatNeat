@@ -11,8 +11,10 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
+from tests.sound_fixtures import write_tone
 
 from beatneat.audio.decoded_audio import decode_audio
+from beatneat.audio.ffmpeg_abilities import with_exact_clock
 from beatneat.audio.fingerprint import ChromaprintAdapter
 from beatneat.audio.format_conversion_codec import (
     FormatConversionCodec,
@@ -213,7 +215,10 @@ def test_each_target_encodes_and_fully_decodes_synthetic_audio(
         ConversionOptions(target),
     )
     encoded = run_streaming(
-        [ffmpeg, *recipe.arguments], timeout=20, on_stdout=None, is_cancelled=None
+        with_exact_clock(ffmpeg, [ffmpeg, *recipe.arguments]),
+        timeout=20,
+        on_stdout=None,
+        is_cancelled=None,
     )
 
     assert encoded.returncode == 0 and not encoded.stderr, encoded.stderr
@@ -261,7 +266,10 @@ def test_a_cd_song_keeps_its_treble_in_every_lossy_format(
         source, stage, ConversionSourceAudio(44_100, 1, 16, True), ConversionOptions(target)
     )
     encoded = run_streaming(
-        [ffmpeg, *recipe.arguments], timeout=20, on_stdout=None, is_cancelled=None
+        with_exact_clock(ffmpeg, [ffmpeg, *recipe.arguments]),
+        timeout=20,
+        on_stdout=None,
+        is_cancelled=None,
     )
     assert encoded.returncode == 0 and not encoded.stderr, encoded.stderr
     decoded = subprocess.run(
@@ -293,7 +301,10 @@ def test_rate_and_depth_cap_is_deterministic_and_matches_the_independent_pcm_ref
         source_sha256=source_sha256,
     )
     encoded = run_streaming(
-        [ffmpeg, *recipe.arguments], timeout=20, on_stdout=None, is_cancelled=None
+        with_exact_clock(ffmpeg, [ffmpeg, *recipe.arguments]),
+        timeout=20,
+        on_stdout=None,
+        is_cancelled=None,
     )
 
     assert encoded.returncode == 0 and not encoded.stderr, encoded.stderr
@@ -366,7 +377,10 @@ def test_lossy_stage_passes_a_real_full_decode_and_fingerprint_comparison(
         ConversionOptions(target),
     )
     encoded = run_streaming(
-        [ffmpeg, *recipe.arguments], timeout=20, on_stdout=None, is_cancelled=None
+        with_exact_clock(ffmpeg, [ffmpeg, *recipe.arguments]),
+        timeout=20,
+        on_stdout=None,
+        is_cancelled=None,
     )
     assert encoded.returncode == 0 and not encoded.stderr, encoded.stderr
     facts = codec.probe(stage, local_audio_only=True)
@@ -444,6 +458,32 @@ def test_conversion_codec_proves_the_written_stage(
     else:
         assert proof.method == "duration_and_fingerprint"
         assert proof.fingerprint_bit_error_rate is not None
+
+
+@pytest.mark.parametrize("gain_db", [None, 3.0])
+@pytest.mark.parametrize("target", [target for target in ConversionTarget if target.lossless])
+def test_a_fine_song_is_proven_in_24_bits_at_another_rate_also_where_it_clips(
+    codec: FfmpegCodec, tmp_path: Path, target: ConversionTarget, gain_db: float | None
+) -> None:
+    source = write_tone(tmp_path / "fine.wav", 1, rate=96_000, bits=24, channels=2, level_db=0)
+    converter = FormatConversionCodec(codec=codec, fingerprints=ChromaprintAdapter())
+    stage = tmp_path / f".fine{target.suffix}"
+    recipe = conversion_encoding(
+        source,
+        stage,
+        converter.probe(source),
+        ConversionOptions(target, sample_rate_cap_hz=48_000),
+        source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+        gain_db=gain_db,
+    )
+    assert recipe.with_soxr is not None and "soxr" in "".join(recipe.with_soxr.arguments)
+    converter.encode(recipe, input_path=source)
+    if gain_db is None:
+        proof = converter.verify(source, stage, recipe)
+        assert (proof.method, proof.output_frames) == ("identical_transformed_pcm", 48_000)
+    else:
+        with pytest.raises(ConversionVerificationError, match="true peak"):
+            converter.verify(source, stage, recipe)
 
 
 def test_conversion_codec_refuses_an_occupied_stage(

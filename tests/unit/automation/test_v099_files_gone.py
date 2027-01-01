@@ -554,7 +554,7 @@ _COUNTERS: dict[str, Callable[[_Library], tuple[int, int]]] = {
 # knows about its songs.
 _COUNTERS_OF: dict[str, tuple[str, ...]] = {
     "plex_sync": ("Sync to Plex",),
-    "plex_playlists": ("Plex playlists, the songs' tags",),
+    "playlists": ("Plex playlists, the songs' tags",),
     "artist_names": ("Artist names",),
     "release_ids": ("Release IDs",),
     "credits": ("Credits and Comments",),
@@ -581,7 +581,7 @@ _COUNTERS_OF: dict[str, tuple[str, ...]] = {
 _NO_COUNTER: dict[str, str] = {
     "plex_artists": "Checks Plex's list; a track that the Library can't tell about is named there.",
     "album_duplicates": "Checks Plex's list; a track without known tags is named there.",
-    "plex_playlist_repeats": "Reads the playlists of Plex, no song of the Library.",
+    "sound_workshop": "Checks the selected source files individually before making copies.",
     "plex_sidecars": "Works on one song that somebody chose, and says when it is not there.",
     "media_servers": "Tells other programs to look again; it checks no song.",
     "rolled_back_approvals": "Goes through old approvals and names each file it can't look at.",

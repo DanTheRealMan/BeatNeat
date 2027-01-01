@@ -114,7 +114,7 @@ def test_the_rewrite_aligns_only_the_frames_and_undo_restores_them(tmp_path: Pat
         "album_artist_sort",
     }
     assert result["counts"] == {"written": 3, "skipped": 0, "total": 3}
-    assert all(item["verified"] and item["backup_retained"] for item in result["written"])
+    assert all(item["verified"] and not item["backup_retained"] for item in result["written"])
     for path in written:
         frames = after[path] or {}
         assert (

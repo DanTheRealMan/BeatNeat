@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 from beatneat.domain.genre_fingerprints import FingerprintPin
 from beatneat.ui import review_messages as msg
 from beatneat.ui.genres_rows import RowButton, RowFacts, RowList
+from beatneat.ui.search_clear import enable_search_clear
 
 # The pause in the typing after which the library is searched.
 SEARCH_PAUSE_MS: Final = 250
@@ -71,13 +72,13 @@ class MusicSearch(QLineEdit):
         self.setToolTip(placeholder)
         self.setAccessibleName(placeholder)
         self.setAccessibleDescription(msg.GCARDS_DOWN())
-        self.setClearButtonEnabled(True)
         self.setMinimumWidth(240)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(SEARCH_PAUSE_MS)
         self._timer.timeout.connect(self._search)
         self.panel = QFrame(self)
+        enable_search_clear(self, busy=lambda: self.panel.isVisible() or self._timer.isActive())
         self.panel.setObjectName("genresMusicAnswers")
         self.panel.setAccessibleName(msg.GCARDS_RESULTS())
         self.panel.hide()

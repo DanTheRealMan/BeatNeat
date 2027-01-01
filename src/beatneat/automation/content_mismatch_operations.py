@@ -89,6 +89,7 @@ from beatneat.application.playlist_file_updates import (
     problems_needing_choice,
     review_library_playlist_review,
 )
+from beatneat.application.taken_names import TakenNames
 from beatneat.audio.formats import WEBM, media_format_for_path
 from beatneat.audio.matroska_media import has_only_audio_tracks
 from beatneat.audio.media import (
@@ -378,6 +379,28 @@ class ContentMismatchAudit:
                         + (f", {len(mismatched) - found:,} to name .mka." if mka else "."),
                     )
         checked, unreadable = position.checked, position.unreadable
+        policy = TakenNames(self._service.session_factory, self._service._settings())
+        if policy.explicit:
+            for item in mismatched:
+                if not item.get("suggested_path_exists") or item.get("suggested_path_unchecked"):
+                    continue
+                if not _proposed(item) and item["kind"] != MKA_KIND:
+                    continue
+                source = Path(item["path"])
+                taken = Path(item["suggested_path"])
+                alternate = policy.alternative(source, taken, source.parent)
+                if alternate is not None and not name_taken(alternate):
+                    item.update(
+                        occupied=str(taken),
+                        suggested_path=str(alternate),
+                        suggested_path_exists=False,
+                        next_step={
+                            "operation": RENAME_PREVIEW_OPERATION,
+                            "arguments": {"paths": [str(source)]},
+                        },
+                    )
+                    if item["kind"] == MKA_KIND:
+                        item["message"] = MKA_REASON
         self._settle_inventory(mismatched)
         self._settle_names(mismatched, mka=mka)
         mka_names = sum(item["kind"] == MKA_KIND for item in mismatched)
@@ -894,6 +917,18 @@ class ContentMismatchRename:
 
         if backup is None:
             return {**item, "status": "refused", "reason": "no_backup_directory"}
+        if name_taken(target):
+            settings = self._service._settings()
+            alternative = TakenNames(self._service.session_factory, settings).alternative(
+                path, target, path.parent
+            )
+            if alternative is not None:
+                item.update(
+                    occupied=str(target),
+                    target_path=str(alternative),
+                    ask=settings.tranche_filename_collisions == "ask",
+                )
+                target = alternative
         with self._service.session_factory() as session:
             occupant = InventoryRepository(session).get_by_path(target)
         if name_taken(target) or (occupant is not None and occupant.status != "unavailable"):
@@ -971,6 +1006,7 @@ class ContentMismatchRename:
             [(Path(str(item["path"])), Path(str(item["target_path"])).suffix) for item in ready],
             backup_root=backup,
             naming_template=CONTENT_EXTENSION_TEMPLATE,
+            reviewed_targets={Path(item["path"]): Path(item["target_path"]) for item in ready},
             playlist_edits=playlists.edits,
         )
         service._require_recovery_capacity(

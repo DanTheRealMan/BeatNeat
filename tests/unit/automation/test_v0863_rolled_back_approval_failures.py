@@ -151,7 +151,8 @@ def test_a_lease_lost_at_the_second_file_stops_the_run(
         with caplog.at_level(logging.INFO, LOGGER):
             result = _execute(service, preview, progress=progress)
         assert time.monotonic() - started < 10
-        lease.stop()
+        # The test goes on through this engine, as another program (0.9.11).
+        lease.stop(for_good=False)
         assert _given(result) == [first] and result["status"] == "partial"
         assert [(item["path"], item["reason"]) for item in result["left_out"]] == [
             (path, "writer_unavailable") for path in rest

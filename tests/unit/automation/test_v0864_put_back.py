@@ -344,7 +344,7 @@ def test_a_refusal_that_left_another_file_at_the_name_never_says_nothing_changed
         def fail() -> None:
             # Another program takes the name while the original is in recovery: the repair
             # keeps the original there, its entry open for Undo.
-            def publish(_staged: Path, target: Path) -> None:
+            def publish(_staged: Path, target: Path, *_more: Any) -> None:
                 target.write_bytes(b"another program's file")
                 raise FileExistsError("the name was taken")
 

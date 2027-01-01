@@ -27,6 +27,9 @@ def localized_pages(pages: dict[str, str], important: Pages, trial: Trial) -> di
         for part, name in zip(important[page], heading_ids(original), strict=True):
             text = trial.current.get(part.key)
             body = part.html if text is None else source_html(text)
+            if text is not None and part.key in {"recovery.intro", "review.intro"}:
+                # Use the translated flowchart, not the pre-rendered English SVG.
+                body = body.replace("<!-- diagram:", "<!-- translated diagram:")
             heading = HEADING.match(body)
             if not heading:
                 raise ValueError(f"Missing heading for {part.key}")

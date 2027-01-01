@@ -60,6 +60,7 @@ from typing import TYPE_CHECKING, Final, Literal, cast
 from sqlalchemy.exc import SQLAlchemyError
 
 from beatneat.application import exact_files, navidrome_moves
+from beatneat.application import filesystem_safety as safety
 from beatneat.application import recovery_availability as availability
 from beatneat.db import move_journal
 from beatneat.db.move_journal import MoveJournal, StoredMove
@@ -68,6 +69,7 @@ from beatneat.domain.path_limits import bounded_operation_name
 from beatneat.filesystem import file_identity as files
 from beatneat.filesystem import no_replace
 from beatneat.filesystem.file_identity import ObjectFacts
+from beatneat.writing_authority import changes_files
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -324,7 +326,8 @@ class _Held:
     """One source open with protection. ``facts``: right after it was checked (and read).
     ``at``: its name now. ``digest``: its SHA-256 when it was read through this handle.
     ``root``, ``root_final``: the plan's library root and its final path, against which every
-    rename of this file is proved."""
+    rename of this file is proved. ``visibility``: its Hidden and System bits, noted once, before
+    it first gets the name in between (``finish_file``)."""
 
     member: MoveMember
     fd: int
@@ -333,6 +336,7 @@ class _Held:
     digest: str = ""
     root: Path = Path()
     root_final: str = ""
+    visibility: int | None = None
 
 
 @dataclass(slots=True)
@@ -1428,6 +1432,7 @@ class MoveWithoutCopy:
             self._rename(held, step)
         return self._rename(held, member.target).changed_ns
 
+    @changes_files
     def _rename(self, held: _Held, destination: Path) -> ObjectFacts:
         """Give the held file a free name, without replacing anything, and prove it. Returns
         what a fresh open by the new name shows."""
@@ -1437,7 +1442,11 @@ class MoveWithoutCopy:
         if files.entry_spelling(destination) is not None:
             raise _Stop("destination_occupied", f'"{destination}" is already taken.', member)
         if os.name == "nt":
+            if destination.name.startswith(".") and held.visibility is None:
+                held.visibility = safety.own_visibility(origin, os.fstat(held.fd))
             exact_files._rename_handle(held.fd, destination)
+            if origin.name.startswith("."):
+                safety.finish_file(destination, os.fstat(held.fd), held.visibility or 0)
         else:
             try:
                 no_replace.move_posix(origin, destination, sys.platform)

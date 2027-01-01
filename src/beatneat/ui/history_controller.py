@@ -700,7 +700,7 @@ class HistoryController(WindowController):
             eligible,
             project_file=FileProjectionService(
                 session_factory=self._window._session_factory
-            ).project,
+            ).settle,
             project_artwork=ArtworkProjectionService(
                 session_factory=self._window._session_factory
             ).project,

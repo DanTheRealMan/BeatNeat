@@ -15,7 +15,7 @@ def tool_title(key: str, original: str) -> str:
 
 _FORM_KEYS = {
     "Sync to Plex": "plex_sync",
-    "Plex playlists": "plex_playlists",
+    "Plex playlists": "playlists",  # Build on the Playlists page
     "Full decode check": "decode_verify",
     "Read cover facts": "cover_facts",
     words.CHANGED_TITLE.text: "changed_files",
@@ -185,7 +185,6 @@ _SERVER_ADAPTERS = frozenset(
     [
         "plex_artists",
         "album_duplicates",
-        "plex_playlist_repeats",
         "plex_sidecars",
         "kodi_playlists",
         "kodi_library",

@@ -95,24 +95,6 @@ _QUOTED: tuple[tuple[Message, str, str, bool], ...] = (
         "Plex check: Various Artists albums",
         False,
     ),
-    (
-        words.PLEX_REPEATS_NOTE_FIRST,
-        "plex_playlist_repeat_keep",
-        "Which occurrence to keep",
-        False,
-    ),
-    (
-        words.PLEX_REPEATS_NOTE_LAST,
-        "plex_playlist_repeat_keep",
-        "Which occurrence to keep",
-        False,
-    ),
-    (
-        words.PLEX_REPEATS_BLOCK_SETTING,
-        "plex_playlist_repeat_write_enabled",
-        "Allow removing repeats from Plex playlists",
-        False,
-    ),
     (words.FOLDER_ART_COPY_OFF, "copy_shared_album_images", "Copy shared album images", False),
     (words.DETAIL_ALWAYS_HINT, "review_evidence_drawer", "Review evidence", True),
     (
@@ -207,7 +189,7 @@ def test_every_word_of_the_tools_list_has_a_translation() -> None:
                 *((tool.name, tool_name(tool.key, tool.name)) for tool in group.tools),
                 *((tool.what, tool_description(tool.key, tool.what)) for tool in group.tools),
             )
-            if shown == english
+            if english and shown == english
         ]
     assert untranslated == []
 

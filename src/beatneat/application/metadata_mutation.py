@@ -40,6 +40,8 @@ from beatneat.application.filesystem_safety import (
     IN_USE_WINERRORS,
     discard_created_file,
     file_in_use,
+    own_visibility,
+    visibility_at,
 )
 from beatneat.application.media_fields_set import FIELDS_SET_KEY, fields_set_by
 from beatneat.application.media_fields_set import document as fields_document
@@ -70,6 +72,7 @@ from beatneat.application.removal_settling import (
     SOURCE_REMOVAL_KEY,
     settle_removal,
 )
+from beatneat.application.taken_names import TakenNames
 from beatneat.audio.id3_writer import (
     EmbeddedArtwork,
     ID3WriteError,
@@ -93,6 +96,7 @@ from beatneat.domain.path_limits import (
 from beatneat.domain.release_identity import ReleaseIdentityPlan
 from beatneat.filesystem import path_identity
 from beatneat.logging import diagnostic_event
+from beatneat.media_reads import read_slot
 
 if TYPE_CHECKING:
     from beatneat.application.album_name_parts import AlbumYear
@@ -123,6 +127,7 @@ class MetadataMutationError(RuntimeError):
     """
 
     detail: dict[str, object] | None = None
+    refused_target: dict[str, Any] | None = None
     kind: str | None = None
     reason: str | None = None
     playlist: Path | None = None
@@ -270,6 +275,7 @@ def build_collision_safe_mutation_manifest(
     backup_root: Path,
     artwork: ManifestArtwork | None = None,
     numbered_name: Callable[[Path], bool] | None = None,
+    taken_names: TakenNames | None = None,
     carry_companions: bool = False,
     allow_folder_companions: bool = False,
     preview_intake_album: bool = False,
@@ -316,6 +322,32 @@ def build_collision_safe_mutation_manifest(
             path_identity.mapped_share_spelling(library_root, roots),
             path_identity.mapped_share_spelling(backup_root, roots),
         )
+    numbered_for = None
+    explicit = taken_names is not None and taken_names.explicit
+    claimed_by = taken_names.claims.get(requested.target_path) if taken_names is not None else None
+    if (
+        taken_names is not None
+        and explicit
+        and requested.requires_source_removal
+        and (claimed_by is not None or path_present(requested.target_path))
+    ):
+        # Pick the path *before* checking companions. A numbered song can also
+        # have lyrics, a correction file or album pictures to account for.
+        alternative = taken_names.alternative(
+            source.path, requested.target_path, library_root, claimed_by=claimed_by
+        )
+        if alternative is not None:
+            claimed_by = None
+            numbered_for = requested.target_path
+            requested = build_mutation_manifest(
+                decision_id=decision_id,
+                source=source,
+                managed_values=managed_values,
+                library_root=library_root,
+                target_relative_path=PureWindowsPath(*alternative.relative_to(library_root).parts),
+                backup_root=backup_root,
+                artwork=artwork,
+            )
     wavpack_hold = (
         wavpack_path_change_refusal(source.path, requested.target_path)
         if str(source.path) != str(requested.target_path)
@@ -330,6 +362,7 @@ def build_collision_safe_mutation_manifest(
         and wavpack_hold is None
         and carry_companions
         and requested.requires_source_removal
+        and claimed_by is None
         and not path_present(requested.target_path)
     ):
         try:
@@ -362,6 +395,7 @@ def build_collision_safe_mutation_manifest(
                     # Even an in-place tag write would consume it.
                     raise CompanionReviewRequired(requested.target_path, companions)
                 return CollisionSafeMutationManifest(
+                    numbered_for=numbered_for,
                     manifest=bind_mutation_companions(
                         requested,
                         companions=companions,
@@ -370,7 +404,7 @@ def build_collision_safe_mutation_manifest(
                         folder_departures=(
                             () if confirmed_plan is None else confirmed_plan.folder_departures
                         ),
-                    )
+                    ),
                 )
         except (CompanionFileError, ValueError) as exc:
             hold = str(exc)
@@ -392,9 +426,11 @@ def build_collision_safe_mutation_manifest(
         return CollisionSafeMutationManifest(
             manifest=retained, path_change_hold=hold, image_conflict=image_conflict
         )
-    if not requested.requires_source_removal or not requested.target_path.exists():
-        return CollisionSafeMutationManifest(manifest=requested)
-    if numbered_name is not None and numbered_name(requested.target_path):
+    if not requested.requires_source_removal or (
+        claimed_by is None and not path_present(requested.target_path)
+    ):
+        return CollisionSafeMutationManifest(manifest=requested, numbered_for=numbered_for)
+    if not explicit and numbered_name is not None and numbered_name(requested.target_path):
         relative = PureWindowsPath(target_relative_path)
         stem, suffix = PureWindowsPath(relative.name).stem, PureWindowsPath(relative.name).suffix
         for number in range(2, 100):
@@ -429,6 +465,9 @@ def build_collision_safe_mutation_manifest(
             artwork=artwork,
         )
     except ValueError:
+        if explicit:
+            # A path too long to keep must not override Skip or an inconclusive comparison.
+            raise
         # 0.8.x (unreleased): the current path cannot be kept (too long to write), so the
         # requested name is taken numbered instead ("Name (2).mp3"), shortened to fit.
         numbered = _numbered_free_manifest(
@@ -713,6 +752,7 @@ class MetadataMutationExecutor:
         from beatneat.application.companion_files import apply_path_hold
         from beatneat.application.filename_rename import CompletedMove
         from beatneat.application.intake_inbox import saved_intake_folders
+        from beatneat.application.kept_playlists import settle_or_keep
         from beatneat.application.playlist_file_transactions import (
             PLAYLIST_SWAP_EVIDENCE,
             PlaylistSwap,
@@ -721,7 +761,6 @@ class MetadataMutationExecutor:
             prepare_review_playlist_swaps,
             publish_playlist_swap,
             require_playlist_publication,
-            settle_review_playlist_swaps,
         )
         from beatneat.application.playlist_file_updates import require_playlist_roots
         from beatneat.audio.wavpack_media import wavpack_path_change_refusal
@@ -998,6 +1037,7 @@ class MetadataMutationExecutor:
                     if prepared.info.st_mtime_ns != after.modified_time_ns:
                         raise MetadataMutationError("The checked stage was replaced.")
                 _promote_without_replace(prepared, target)
+                exact_files.keep_visibility(target, own_visibility(source, source_descriptor.info))
             else:
                 os.close(source_descriptor)
                 source_open = False
@@ -1207,8 +1247,12 @@ class MetadataMutationExecutor:
                 companions_restored = compensate_companion_moves(
                     companions_moved, operation_id=operation_id, failure=exc
                 )
-                playlists_restored = not playlists_started or settle_review_playlist_swaps(
-                    playlist_swaps, operation_id, commit=False
+                playlists_restored = not playlists_started or settle_or_keep(
+                    self._event_store.session_factory,
+                    playlist_swaps,
+                    operation_id,
+                    backups=backup.parent,
+                    commit=False,
                 )
                 rollback_notes: list[str] = []
                 if (
@@ -1514,16 +1558,15 @@ class MetadataMutationExecutor:
             require_companion_layout,
         )
         from beatneat.application.filename_rename import CompletedMove
+        from beatneat.application.kept_playlists import take_undo_back
         from beatneat.application.playlist_file_transactions import (
             PLAYLIST_SWAP_EVIDENCE,
             PlaylistSwaps,
             confirm_undo_playlists,
             discard_prepared_playlist_swaps,
-            leave_changed_playlists,
             playlist_swaps_document,
             prepare_review_playlist_swaps,
             publish_undo_playlists,
-            settle_review_playlist_swaps,
         )
         from beatneat.application.playlist_file_updates import require_playlist_roots
         from beatneat.application.playlists_left import PLAYLISTS_LEFT
@@ -1700,6 +1743,7 @@ class MetadataMutationExecutor:
                         )
                     )
                     _promote_without_replace(prepared, source)
+                    exact_files.keep_visibility(source, visibility_at(target))
             else:
                 _replace_restored_path_with_retry(
                     staged=staged,
@@ -1830,8 +1874,11 @@ class MetadataMutationExecutor:
             companions_restored = compensate_companion_moves(
                 companions_moved, operation_id=operation_id, failure=exc
             )
-            playlists_restored = not playlists_started or settle_review_playlist_swaps(
-                leave_changed_playlists(playlist_swaps, commit=False), operation_id, commit=False
+            playlists_restored = not playlists_started or take_undo_back(
+                self._event_store.session_factory,
+                playlist_swaps,
+                operation_id,
+                backups=receipt.backup_path.parent,
             )
             rollback_notes: list[str] = []
             if (
@@ -2598,6 +2645,7 @@ def _rollback_undo(
                         notes.append(COPY_NAME_TAKEN)
                     return False
                 exact_files.move(stage, target, before, approved=created)
+            exact_files.keep_visibility(target, visibility_at(source))
             _retry_access_denied(lambda: _fsync_file(target))
             target_identity = _identity(target)
         if not _same_file(target_identity, before):
@@ -2833,6 +2881,7 @@ def _identity(path: Path) -> SourceIdentity:
     return _capture_identity(path, SourceIdentity)
 
 
+@read_slot()
 def _capture_identity[T: PathIdentity](path: Path, identity_type: type[T]) -> T:
     canonical = path.absolute()
     _assert_no_reparse_components(canonical)
@@ -2909,6 +2958,7 @@ def _absent(exc: OSError) -> bool:
     )
 
 
+@read_slot()
 def _copy_from_stable_handle(
     source: Path, destination: Path, *, created: Callable[[os.stat_result], None] | None = None
 ) -> exact_files.Content | None:
@@ -2988,6 +3038,7 @@ def _identity_from_open_handle(source: Path, descriptor: exact_files.Opened) -> 
     return _path_identity_from_open_handle(source, descriptor, SourceIdentity)
 
 
+@read_slot()
 def _path_identity_from_open_handle[T: PathIdentity](
     source: Path, descriptor: exact_files.Opened, identity_type: type[T]
 ) -> T:
@@ -3012,6 +3063,7 @@ def _path_identity_from_open_handle[T: PathIdentity](
     )
 
 
+@read_slot()
 def _copy_from_open_handle(source: Path, descriptor: exact_files.Opened, destination: Path) -> None:
     before = os.fstat(descriptor)
     os.lseek(descriptor, 0, os.SEEK_SET)

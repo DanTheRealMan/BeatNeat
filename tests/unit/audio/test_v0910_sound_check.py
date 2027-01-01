@@ -4,10 +4,10 @@ from dataclasses import replace
 
 import pytest
 
-from beatneat.audio.format_conversion_codec import _encoder_options, conversion_source_audio
+from beatneat.audio.format_conversion_codec import conversion_source_audio, encoder_options
 from beatneat.audio.format_conversion_verification import (
     ConversionVerificationError,
-    _require_target_shape,
+    require_target_shape,
 )
 from beatneat.audio.lossless_codec import _stream_facts
 from beatneat.domain.format_conversion import (
@@ -40,8 +40,31 @@ def _source(layout, channels):
 @pytest.mark.parametrize(("layout", "channels"), [("5.0", 5), ("6.1", 7), ("7.1", 8)])
 def test_opus_speaker_order(layout, channels):
     plan = plan_conversion_audio(_source(layout, channels), ConversionOptions(Target.OPUS))
-    args = _encoder_options(plan)
+    args = encoder_options(plan)
     assert args[args.index("-mapping_family") + 1] == "1"
+    assert plan.channel_layout == layout
+
+
+@pytest.mark.parametrize(("channels", "layout"), [(1, "mono"), (2, "stereo")])
+def test_workshop_verifies_the_requested_mix(channels, layout):
+    from beatneat.domain.format_conversion import plan_saved_audio
+
+    plan = plan_saved_audio(_source("5.1", 6), ConversionOptions(Target.WAV), channels=channels)
+    probe = _stream_facts(
+        {
+            "streams": [
+                {
+                    "codec_name": "pcm_s16le",
+                    "channels": channels,
+                    "sample_rate": 48000,
+                    "channel_layout": layout,
+                    "bits_per_sample": 16,
+                }
+            ],
+            "format": {"format_name": "wav"},
+        }
+    )
+    require_target_shape(plan, probe)
     assert plan.channel_layout == layout
 
 
@@ -62,8 +85,8 @@ def test_same_number_of_speakers_is_not_enough():
         }
     )
     with pytest.raises(ConversionVerificationError, match="speaker"):
-        _require_target_shape(plan, probe)
-    _require_target_shape(plan, replace(probe, channel_layout="5.1(side)"))
+        require_target_shape(plan, probe)
+    require_target_shape(plan, replace(probe, channel_layout="5.1(side)"))
 
 
 @pytest.mark.parametrize(
@@ -138,3 +161,21 @@ def test_a_steady_or_short_fingerprint_proves_nothing(monkeypatch):
 def test_other_unlabelled_aiff_counts_can_still_reach_the_full_check(channels):
     plan = plan_conversion_audio(_source(None, channels), ConversionOptions(Target.AIFF))
     assert plan.channels == channels
+
+
+@pytest.mark.parametrize("target", [Target.MP3, Target.OPUS, Target.ALAC, Target.AAC])
+@pytest.mark.parametrize(
+    ("source", "count", "ordinary"), [("BL+BR", 2, "stereo"), ("FL", 1, "mono")]
+)
+def test_output_proof_agrees_with_encoder_for_one_or_two_nonstandard_channels(
+    target, source, count, ordinary
+):
+    from dataclasses import replace
+
+    from beatneat.audio.sound_filters import usual_names
+
+    song = replace(_source(source, count), speakers=tuple(source.split("+")))
+    plan = plan_conversion_audio(song, ConversionOptions(target))
+    assert f"channel_layout={ordinary}" in usual_names(target, song.speakers)
+    assert plan.channel_layout == ordinary
+    assert plan_conversion_audio(song, ConversionOptions(Target.WAV)).channel_layout == source

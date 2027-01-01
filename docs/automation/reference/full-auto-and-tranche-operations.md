@@ -84,6 +84,11 @@ the preview.
 <details>
 <summary><code>library.full_auto.preview</code>: Preview the exact enabled Full Auto batch and return its immutable confirmation identifier.</summary>
 
+With `full_auto_recovery_response` set to `pause`, `cleanup` or `secondary`, insufficient space
+stops the preview with the required and free bytes. For cleanup, preview
+`maintenance.backups.preview` separately. A usable second folder is bound to the preview and shown
+in `recovery_notice`.
+
 `preview.album_review_holds` maps paths to the outcome, reason and message for songs that disagree
 with their album or have no majority. `album_years[].folder_notice` explains each album's folder
 choice. For release labels, `album_years` can explain a shared folder or an omitted label.
@@ -165,6 +170,9 @@ in place like any track.
 <a id="op-library-full_auto-execute"></a>
 <details>
 <summary><code>library.full_auto.execute</code>: Run a confirmed Full Auto batch: prepare the exact tracks through bounded rolling evidence lanes, then choose artwork, approve and apply on one serialized verified-write lane with per-file failure isolation.</summary>
+
+Full Auto rechecks the approved recovery folder. If the folder changes, preview again. A capacity
+stop returns `recovery_capacity_block` and requires a fresh preview of the unwritten songs.
 
 Songs in `preview.album_review_holds` wait for Review. When a folder pattern uses release details,
 settled albums keep their folders when only the year, edition or release type differs, even during
@@ -437,13 +445,15 @@ unchanged inventory row is a standing refusal and is skipped unless `retry_refus
 
 Items keep `cue_sheet_hold` and `companion_review` details. Get a new preview and confirmation for
 changed companion paths. A batch whose files changed since the preview is skipped (`batch_changed`)
-and the others go on; per-track events, cancel and pause work as in Full Auto (between tracks); a
-failed batch stops the run unless `batch_failure_policy` is `continue`.
+and the others go on; per-track events, cancel and pause work as in Full Auto (between tracks).
 
+The default stops after a failed batch. With a file policy, batches run in order without overlap.
 After a batch stops tracks at the recovery limit, later batches whose need does not fit are not
-attempted (`capacity_not_attempted`). With `full_auto_plex_tail` = `overlap_next_batch`, the next
-batch writes while the earlier batch's Plex tail runs, when they share no folder (one tail at a
-time; the run returns when every tail has finished).
+attempted (`capacity_not_attempted`).
+
+With `full_auto_plex_tail` = `overlap_next_batch`, the next batch writes while the earlier batch's
+Plex tail runs, when they share no folder (one tail at a time; the run returns when every tail has
+finished).
 
 - **Arguments:** `batches`, `confirmation_id`, *`artwork_choices`*, *`naming_template`*,
   *`path_update_mode`*. `batches`, `confirmation_id`, `artwork_choices`, `naming_template`,
@@ -454,9 +464,9 @@ time; the run returns when every tail has finished).
   (`tail_seconds`, `overlapped_with_batch`, `next_batch_waited_seconds`).
 - **Safety:** writes media and database; uses the network; best as an operation run that stops
   between tracks.
-- **Settings:** `batch_failure_policy`, `full_auto_plex_tail`. When songs wait in Review to protect
-  Jellyfin or Emby history, the result includes `media_server_review_count` and
-  `media_server_summary`.
+- **Settings:** `batch_failure_policy`, `batch_failure_limit`, `full_auto_plex_tail`. See
+  `file_counts` for failed, skipped and not_started. When songs wait in Review to protect Jellyfin
+  or Emby history, the result includes `media_server_review_count` and `media_server_summary`.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `preview_id`.
 - **Interfaces:** MCP `library_full_auto_batches_execute` · HTTP `POST

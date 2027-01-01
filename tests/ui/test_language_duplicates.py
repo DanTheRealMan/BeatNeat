@@ -137,21 +137,25 @@ def test_copy_evidence_is_display_only(qtbot: Any, factory: SessionFactory, lang
 def test_patterns_and_steps_keep_identifiers_and_data(qtbot: Any, language: str) -> None:
     from dataclasses import asdict
 
+    from scripts.message_catalog import waiting
     from tests.duplicate_group_fixtures import CASES
 
     from beatneat.application.duplicate_patterns import PATTERNS
-    from beatneat.ui.duplicate_patterns_view import DuplicatePatternsView
+    from beatneat.ui.duplicate_patterns_view import _PATTERNS, DuplicatePatternsView
     from beatneat.ui.duplicate_why import why_view
     from beatneat.ui.duplicate_why_panel import DuplicateWhyPanel
 
-    rows = [dict(asdict(p), groups=2000, removable_groups=1000) for p in PATTERNS]
+    # 0.9.11: a new text shows in English until its translation is there.
+    waits = {_PATTERNS[p.id][0].context for p in PATTERNS} & set(waiting())
+    patterns = [p for p in PATTERNS if _PATTERNS[p.id][0].context not in waits]
+    rows = [dict(asdict(p), groups=2000, removable_groups=1000) for p in patterns]
     custom = "label · Keep {n} <custom>"
     rows.append(dict(id="unknown", label=custom, rule=custom, groups=2, removable_groups=0))
     with using_catalog(load_catalog(language)):
         view = DuplicatePatternsView()
         qtbot.addWidget(view)
         view.set_counts(rows, "bitrate", pilot_count=300, stale=False)
-        for i, p in enumerate(PATTERNS, 1):
+        for i, p in enumerate(patterns, 1):
             cell = view.rail.item(i)
             assert cell.data(Qt.ItemDataRole.UserRole) == p.id
             assert not cell.text().startswith(p.label + "   ")

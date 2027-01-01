@@ -163,6 +163,7 @@ class BusyPlex:
             "artist": tags.artist,
             "album": self._album(tags.album_artist, tags.album, tags.date if keep_date else None),
             "date": tags.date if keep_date else None,
+            "locks": {},
         }
         return key
 
@@ -209,6 +210,8 @@ class BusyPlex:
         item: dict[str, Any] = {
             "ratingKey": key,
             "type": "track",
+            "librarySectionID": "1",
+            "Field": [{"name": name, "locked": locked} for name, locked in track["locks"].items()],
             "parentRatingKey": track["album"],
             "grandparentRatingKey": album["artist"],
             "title": track["title"],
@@ -380,6 +383,9 @@ class BusyPlex:
 
     def _edit(self, query: dict[str, list[str]]) -> None:
         track = self.tracks[query["id"][0]]
+        for key, values in query.items():
+            if key.endswith(".locked"):
+                track["locks"][key.removesuffix(".locked")] = int(values[0])
         if "title.value" in query:
             track["title"] = query["title.value"][0]
         if "originalTitle.value" in query:
@@ -617,7 +623,7 @@ def run_v0759(
             )
             _sync_row(row, sync)
         with phases.phase("exact credits") as row:
-            credits = operations._exact_plex_credits(scenario.files)
+            credits = operations._exact_plex_credits(scenario.files, "benchmark")
             row["identity_reads"] = credits.get("identity_reads")
             row["path_lookups"] = credits.get("path_lookups")
     return {"phases": phases.rows, "state": _state(plex, scenario), "requests": dict(plex.requests)}

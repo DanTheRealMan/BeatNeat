@@ -263,7 +263,8 @@ def _row_drawing(
                 else messages_review.CHECK_ROW(score=texts[CONFIDENCE_COLUMN])
             )
         if item.apply_undone:
-            painted[CONFIDENCE_COLUMN] += f" · {messages_review.UNDONE_ROW()}"
+            original = messages_review.ORIGINAL_SCORE(score=painted[CONFIDENCE_COLUMN])
+            painted[CONFIDENCE_COLUMN] = f"{original} · {messages_review.UNDONE_ROW()}"
         cells = tuple(painted), tone, cells[CELL_KEYS]
     return pair, cells, mask
 

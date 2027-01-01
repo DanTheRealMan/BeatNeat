@@ -30,9 +30,13 @@ uv run --offline --frozen python scripts\docs_site.py --python ..\guide-tools\Sc
 ```
 
 Use an output folder that does not yet exist, outside the repository. The script looks for
-`beatneat-icon-small.svg` in the app assets. On a branch without the new icon, add
-`--brand` followed by the folder containing the approved SVG. Open `index.html` in the
-output folder. Move the whole folder together so that pictures, fonts and search keep working.
+`beatneat-icon-small.svg` and `beatneat-icon-medium.svg` in the app assets. On a branch
+without the new icon, add `--brand` followed by the folder containing the approved SVGs.
+Open `index.html` in the output folder. Move the whole folder together so that pictures,
+fonts and search keep working.
+
+The other tab and home screen icons are in the theme folder. To draw them again, run
+`scripts/build_brand_assets.py --write`.
 
 ## Check the result
 

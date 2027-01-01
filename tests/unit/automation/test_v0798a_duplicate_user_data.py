@@ -111,6 +111,7 @@ class UserDataPlex(RepairingPlex):
 
     def _row(self, key: str, entry: int | None) -> dict[str, Any]:
         row = super()._row(key, entry)
+        row["librarySectionID"] = "1"
         data = self.user.get(key)
         if data:
             for name in ("userRating", "viewCount", "lastViewedAt", "skipCount"):

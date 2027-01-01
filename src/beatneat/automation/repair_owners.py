@@ -34,7 +34,7 @@ from beatneat.application import recovery_availability
 from beatneat.automation.run_owners import LEASE_SQL, holds_lease
 from beatneat.db.engine import SessionFactory
 from beatneat.db.plex_repair_journal import JournalEntry
-from beatneat.db.writer_lease import LEASE_TTL, started_lease
+from beatneat.db.writer_lease import LEASE_TTL, started_lease, writing_has_ended
 from beatneat.process_alive import process_is_running, process_started_at
 
 _HALF_DONE: Final = frozenset({"STARTED", "STAGED", "ORIGINAL_RECOVERED", "UNDO_FAILED"})
@@ -98,9 +98,11 @@ def how_it_stands(state: str, outcome: Mapping[str, Any]) -> Stands:
 def still_writing(session_factory: SessionFactory) -> bool:
     """Whether this program still holds the writing role. After a sleep another one may have it."""
 
-    lease = started_lease(session_factory.kw["bind"])
+    engine = session_factory.kw["bind"]
+    lease = started_lease(engine)
     if lease is None:
-        return True  # a maintenance script takes no lease
+        # A maintenance script takes no lease. A program that closes has had one (0.9.11).
+        return not writing_has_ended(engine)
     with session_factory() as session:
         row = session.execute(text(LEASE_SQL)).first()
     return row is not None and str(row[0]) == lease.holder

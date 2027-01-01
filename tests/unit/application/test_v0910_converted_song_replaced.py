@@ -50,11 +50,11 @@ def test_only_the_exact_original_takes_its_playlist_back(
     )
     playlist: list[str] = []
 
-    def settle(swaps: Any, _operation: str, *, commit: bool) -> bool:
+    def settle(_store: Any, swaps: Any, _operation: str, _root: Path, *, commit: bool) -> bool:
         playlist[:] = [swaps[0][int(commit)].name]
         return True
 
-    monkeypatch.setattr(conversion, "settle_review_playlist_swaps", settle)
+    monkeypatch.setattr(conversion, "_settle_playlists", settle)
     monkeypatch.setattr(conversion, "discard_prepared_playlist_swaps", lambda *_: None)
     service: Any = object.__new__(conversion._InterruptedConversionRecovery)
     service._store = SimpleNamespace(playlist_swaps=lambda *_a, **_k: [(source, target)])

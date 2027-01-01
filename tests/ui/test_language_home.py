@@ -17,7 +17,8 @@ from beatneat.messages import load_catalog, using_catalog
 from beatneat.ui import review_messages as msg
 from beatneat.ui.appearance import appearance_stylesheet
 from beatneat.ui.fonts import register_bundled_fonts
-from beatneat.ui.home_workspace import HomeWorkspace, PipelineCounts, next_step_for, status_line
+from beatneat.ui.home_workspace import HomeWorkspace, PipelineCounts, first_step_for, status_line
+from beatneat.ui.pipeline_ribbon import next_pipeline_action
 
 
 @pytest.mark.parametrize(
@@ -65,9 +66,10 @@ def test_home_tracks_approvals_and_empty_states(
         home.set_pipeline_counts(PipelineCounts(0, 0, 0, 0, 0, 0))
         assert "No tracks" not in home.status_label.text()
         assert home.changes_empty.text() != "Nothing changed yet."
-        assert home.next_step.detail != "Choose a read-only scan scope."
+        step = home.running_panel
+        assert step.step_detail.text() not in {"", "Choose a read-only scan scope."}
         with qtbot.waitSignal(home.next_step_requested) as signal:
-            home.next_step_button.click()
+            step.step_button.click()
         assert signal.args == ["add_folder"]
         assert status_line(LibraryStatusCounts(1, 1, 1, None)).startswith(one)
         home.set_overview(HomeOverview(LibraryStatusCounts(12345, 4, 2, now), (), now, 3))
@@ -154,23 +156,22 @@ def test_decision_connectors_and_review_pace_fit_the_draft(qtbot: Any, language:
 
 
 @pytest.mark.parametrize("language", ["de", "fr", "es", "pseudo"])
-def test_next_step_keeps_the_pipeline_action_and_translates_its_reason(language: str) -> None:
-    for counts in (
-        PipelineCounts(0, 0, 0, 0, 0, 1),
-        PipelineCounts(1, 1, 0, 0, 0, 1),
-        PipelineCounts(2, 0, 2, 0, 0, 1),
-        PipelineCounts(1, 0, 0, 1, 0, 1),
-        PipelineCounts(1, 0, 0, 0, 1, 1),
-        PipelineCounts(1, 0, 0, 0, 0, 1, applied=1),
-        PipelineCounts(1, 0, 0, 0, 0, 1),
+def test_first_step_keeps_the_pipeline_action_and_translates_its_reason(language: str) -> None:
+    for counts, ready in (
+        (PipelineCounts(0, 0, 0, 0, 0, 0), True),
+        (PipelineCounts(0, 0, 0, 0, 0, 1), True),
+        (PipelineCounts(1, 1, 0, 0, 0, 1), True),
+        (PipelineCounts(2, 0, 2, 0, 0, 1), True),
+        (PipelineCounts(2, 0, 2, 0, 0, 1), False),
     ):
-        english = next_step_for(counts)
+        english = first_step_for(counts, lookup_ready=ready)
+        assert english is not None
         with using_catalog(load_catalog(language)):
-            draft = next_step_for(counts)
-            assert draft.action == english.action
+            draft = first_step_for(counts, lookup_ready=ready)
+            assert draft is not None and draft.action == english.action
             assert draft.title != english.title
             assert draft.detail != english.detail
-        assert next_step_for(counts) == english
+        assert first_step_for(counts, lookup_ready=ready) == english
 
 
 @pytest.mark.parametrize("language", ["de", "fr", "es"])
@@ -277,10 +278,16 @@ def test_home_apply_warns_that_routine_changes_can_skip_the_question() -> None:
             assert msg.SETTINGS_SWITCH_APPLY_AT_ONCE() in msg.HOME_APPLY_TIP()
 
 
-def test_approved_counts_do_not_promise_a_second_confirmation() -> None:
+def test_approved_counts_do_not_promise_a_second_confirmation(qtbot: Any) -> None:
     for n in (1, 37):
         counts = PipelineCounts(n, 0, 0, 0, n, n)
-        step = next_step_for(counts)
-        assert step.action == "open_review"
-        assert "confirmation setting" in step.detail
-        assert step.detail == msg.HOME_APPROVAL_NOTE(n=n)
+        action, _button, reason = next_pipeline_action(counts)
+        assert action == "open_review"
+        assert "confirmation setting" in reason
+        home = HomeWorkspace()
+        qtbot.addWidget(home)
+        home.show()
+        qtbot.waitUntil(lambda home=home: home.decisions_panel is not None)
+        home.set_pipeline_counts(counts)
+        apply = home.findChild(QPushButton, "homeDecisionsApplyButton")
+        assert apply.isVisibleTo(home) and apply.toolTip() == msg.HOME_APPLY_TIP()

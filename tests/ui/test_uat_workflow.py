@@ -44,6 +44,37 @@ _ONE_PIXEL_PNG = base64.b64decode(
 )
 
 
+def test_the_first_undo_click_during_apply_asks_once_after_it_finishes(
+    qtbot, monkeypatch, tmp_path
+) -> None:
+    from beatneat.ui.toast import ToastHost
+
+    seeded = seed_synthetic_uat(tmp_path / "beatneat-uat-first-click")
+    original = seeded.source_path.read_bytes()
+    window = MainWindow(create_session_factory(create_database(seeded.app_paths.database_path)))
+    qtbot.addWidget(window)
+    window.show()
+    confirmations = []
+    _accept_confirmations(monkeypatch, confirmations)
+    _select_and_approve(window)
+    clicked = []
+
+    def undo(toast):
+        if not clicked and toast.undo_button is not None:
+            clicked.append(window._file_mutation_thread is not None)
+            assert seeded.source_path.read_bytes() != original
+            toast.undo_button.click()
+
+    window.findChild(ToastHost).message_shown.connect(undo)
+    window.findChild(QPushButton, "applySelectedChangesButton").click()
+    qtbot.waitUntil(lambda: bool(clicked) and window._file_mutation_thread is None, timeout=20000)
+    assert clicked == [True]
+    qtbot.waitUntil(lambda: len(confirmations) >= 2, timeout=10000)
+    qtbot.waitUntil(lambda: seeded.source_path.read_bytes() == original, timeout=20000)
+    qtbot.waitUntil(lambda: window._file_mutation_thread is None)
+    assert len(confirmations) == 2
+
+
 @pytest.mark.parametrize("late_job", [False, True], ids=["idle", "a-job-starts-before-undo"])
 def test_seeded_keep_current_apply_and_restart_undo_restore_exact_source(
     qtbot: object,

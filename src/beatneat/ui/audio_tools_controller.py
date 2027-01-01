@@ -399,11 +399,7 @@ class AudioToolsController(JobController):
             label.setToolTip("\n".join(problems))
             label.show()
             return
-        undo_text = (
-            words.AUDIO_AUDIT_BACKUP()
-            if preview["backup_strategy"] == "full_file"
-            else words.AUDIO_AUDIT_BYTES()
-        )
+        undo_text = words.AUDIO_AUDIT_BACKUP()
         # 0.8.10: the one structured write confirmation.
         title = words.AUDIO_AUDIT_REPAIR(n=count)
         repairable_items = [item for item in preview["items"] if item.get("repairable")]

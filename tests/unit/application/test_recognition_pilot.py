@@ -396,3 +396,39 @@ def test_source_over_snapshot_bound_explains_audition_limit(
     pilot = _pilot(sessions, lambda _clip: pytest.fail("the file is too large to audition"))
     with pytest.raises(RecognitionRefused, match="Tracks over 64 MiB"):
         _offer(pilot, source)
+
+
+def test_monthly_ceiling_is_rechecked_before_reserving_an_approved_clip(indexed):
+    from beatneat.config import UserSettings
+    from beatneat.db.settings_repository import UserSettingsRepository
+
+    source, sessions = indexed
+    pilot = _pilot(sessions, lambda _: lambda: pytest.fail("unexpected charge"))
+    offer = _offer(pilot, source)
+    with sessions.begin() as session:
+        UserSettingsRepository(session).save(UserSettings(ai_evidence_monthly_ceiling_usd=0.0))
+    with pytest.raises(recognition_preflight.RecognitionRefused, match="combined"):
+        pilot.submit(offer, auditioned_and_approved=True)
+    with pytest.raises(recognition_preflight.RecognitionRefused, match="combined"):
+        _offer(pilot, source)
+    with sessions() as session:
+        assert (
+            session.execute(text("SELECT count(*) FROM track_recognition_attempts")).scalar() == 0
+        )
+
+
+def test_uncertain_charge_counts_this_month_and_stays_held_next_year(indexed):
+    from datetime import UTC, datetime
+
+    from beatneat.application.ai_evidence_runs import spend_summary
+    from beatneat.config import UserSettings
+
+    source, sessions = indexed
+    pilot = _pilot(sessions, lambda _: lambda: AudDPrepaidReply("unavailable", None))
+    pilot.submit(_offer(pilot, source), auditioned_and_approved=True)
+    settings = UserSettings(ai_evidence_monthly_ceiling_usd=1.0)
+    summary = spend_summary(sessions, settings)
+    assert summary["combined"]["month_left_usd"] == 0.995
+    later = spend_summary(sessions, settings, now=lambda: datetime(2099, 1, 1, tzinfo=UTC))
+    assert later["combined"]["month_left_usd"] == 1.0
+    assert later["audd"]["held_usd"] == 0.005

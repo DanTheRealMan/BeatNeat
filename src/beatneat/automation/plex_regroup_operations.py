@@ -86,6 +86,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from beatneat.application.home_overview import plural
+from beatneat.application.plex_fields import recording, undo_fields
 from beatneat.application.plex_integration import PlexIntegrationError
 from beatneat.db.plex_repair_journal import (
     REGROUP_SPEC,
@@ -835,6 +836,7 @@ class PlexRegroupOperations:
         library_key = str(settings.plex_library_key)
         moved: list[dict[str, Any]] = []
         failed: list[dict[str, Any]] = []
+        client = recording(client, service.session_factory, regroup_id)
         for move in plan.get("moves") or ():
             try:
                 service._run_plex_mutation(
@@ -1143,7 +1145,7 @@ class PlexRegroupOperations:
             for move in entry.started.get("moves") or ():
                 if done_moves and str(move.get("rating_key")) not in done_moves:
                     continue
-                problem = self._undo_move(client, library_key, move)
+                problem = self._undo_move(client, library_key, move, entry.entry_id)
                 if problem:
                     break
                 moved.append({"rating_key": move["rating_key"], "album": move["from"]["title"]})
@@ -1156,7 +1158,9 @@ class PlexRegroupOperations:
                 for track in container.get("tracks") or ():
                     try:
                         self._service._run_plex_mutation(
-                            client.update_track_metadata,
+                            recording(
+                                client, self._service.session_factory, uuid.uuid4().hex
+                            ).update_track_metadata,
                             library_key,
                             str(track["rating_key"]),
                             values={"album": str(title), "album_artist": str(artist)},
@@ -1183,48 +1187,28 @@ class PlexRegroupOperations:
             results.append({"regroup_id": entry.entry_id, "state": state, "moved": moved})
         return {"results": results, "count": len(results), "media_changed": False}
 
-    def _undo_move(self, client: Any, library_key: str, move: Mapping[str, Any]) -> str | None:
+    def _undo_move(
+        self, client: Any, library_key: str, move: Mapping[str, Any], operation: str
+    ) -> str | None:
         """Put one moved track back into a container named as before (the album, album
         artist and date it had in Plex), or say why not."""
 
         source = move.get("from") or {}
         if not source.get("title") or not source.get("artist"):
             return f"{move.get('rating_key')}: the container it left had no title or artist"
-        values, clear_date = _former_values(move)
-        try:
-            self._service._run_plex_mutation(
-                client.update_track_metadata,
-                library_key,
-                str(move["rating_key"]),
-                values=values,
-            )
-            if clear_date:
-                self._service._run_plex_mutation(
-                    client.clear_track_metadata,
-                    library_key,
-                    str(move["rating_key"]),
-                    fields=["date"],
-                )
-        except (PlexIntegrationError, ValueError) as error:
-            return f"{move.get('rating_key')}: {error}"[:300]
+        from beatneat.ui.plex_undo import field_result
+
+        fields = self._service._run_plex_mutation(
+            undo_fields,
+            self._service.session_factory,
+            client,
+            library_key,
+            operation,
+            only_item=str(move["rating_key"]),
+        )
+        if fields["unknown"] or fields["left"]:
+            return field_result(fields)
         return None
-
-
-def _former_values(move: Mapping[str, Any]) -> tuple[dict[str, str], bool]:
-    """The reparenting values that put a moved track back, and whether its date is cleared
-    (Plex had none)."""
-
-    source = move.get("from") or {}
-    values = {"album": str(source.get("title")), "album_artist": str(source.get("artist"))}
-    former = move.get("former") or {}
-    clear_date = False
-    if "date" in (move.get("values") or {}):
-        date = _release_date(former.get("date"))
-        if date is not None:
-            values["date"] = date
-        else:
-            clear_date = True
-    return values, clear_date
 
 
 def _summary(preview: Mapping[str, Any]) -> dict[str, Any]:

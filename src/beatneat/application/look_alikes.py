@@ -19,6 +19,7 @@ from beatneat.application.duplicate_service import (
     LookAlikeScope,
     group_key,
     keep_order,
+    left_alone,
     stores_lossless,
     unproven_keeper,
 )
@@ -95,6 +96,8 @@ class LookAlike:
     differs: Mapping[Fact, frozenset[int]]
     # The song's name as the best copy has it, else its file name.
     song: str
+    # 0.9.11: the copies the person made, which the setting leaves alone, each with its song.
+    own: Mapping[Path, str] = field(default_factory=dict)
 
     @property
     def key(self) -> str:
@@ -139,6 +142,14 @@ class LookAlike:
     def others(self, keep: Path) -> frozenset[Path]:
         return frozenset(member.path for member in self.members if member.path != keep)
 
+    @property
+    def goes_for_suggested(self) -> frozenset[Path]:
+        """What the suggestion marks: every other copy but those the setting leaves alone."""
+
+        if self.suggested is None:
+            return frozenset()
+        return self.others(self.suggested) - self.own.keys()
+
 
 def known_name(member: DuplicateCandidateMember, name: Literal["title", "artist", "album"]) -> str:
     """The name the identification gave, else the file's tag; empty when neither is known."""
@@ -172,23 +183,31 @@ def _held(order: Sequence[DuplicateCandidateMember], settings: UserSettings) -> 
     """Why no copy goes for the best one without a person's decision."""
 
     best, *others = order
+    others = [member for member in others if not left_alone(member, settings)]
+    if not others:
+        return "own_copies"
     codes = (unproven_keeper(best, member, settings) for member in others)
     return next((code for code in codes if code is not None), None)
 
 
 def _doubts(
-    group: DuplicateCandidateGroup, held: str | None, tolerance_seconds: float
+    group: DuplicateCandidateGroup,
+    members: Sequence[DuplicateCandidateMember],
+    held: str | None,
+    tolerance_seconds: float,
 ) -> tuple[Doubt, ...]:
+    """``members``: the copies that are compared, all or all but the person's own."""
+
     found: list[Doubt] = []
     if held == "kept_copy_damaged":
         found.append(Doubt("damaged"))
-    if _mixed_formats(group.members):
+    if _mixed_formats(members):
         found.append(Doubt("format"))
     elif held is not None and not found:
         found.append(Doubt("held"))
     if group.members_truncated:
         found.append(Doubt("too_many"))
-    lengths = [member.duration_seconds for member in group.members]
+    lengths = [member.duration_seconds for member in members]
     known = [length for length in lengths if length is not None]
     if len(known) < len(lengths):
         found.append(Doubt("length_unknown"))
@@ -197,7 +216,7 @@ def _doubts(
         found.append(Doubt("length", spread))
     names: tuple[Literal["title", "artist", "album"], ...] = ("title", "artist", "album")
     for name in names:
-        values = {_name_key(known_name(member, name)) for member in group.members} - {""}
+        values = {_name_key(known_name(member, name)) for member in members} - {""}
         if len(values) > 1:
             found.append(Doubt(name))
     return tuple(found)
@@ -325,13 +344,25 @@ def look_alike(group: DuplicateCandidateGroup, settings: UserSettings) -> LookAl
     held = _held(order.members, settings)
     best = order.members[0]
     names = known_name(best, "title") or best.path.stem, known_name(best, "artist")
+    own = {
+        member.path: str(member.own_copy_of)
+        for member in order.members
+        if left_alone(member, settings)
+    }
+    compared = [member for member in order.members if member.path not in own]
     return LookAlike(
         group=group,
         order=tuple(member.path for member in order.members),
         decided_by=order.decided_by,
         suggested=None if held else best.path,
         held=held,
-        doubts=_doubts(group, held, settings.duplicate_copies_duration_tolerance_seconds),
+        doubts=_doubts(
+            group,
+            compared if len(compared) > 1 else group.members,
+            held,
+            settings.duplicate_copies_duration_tolerance_seconds,
+        ),
+        own=own,
         differs=_differences(group),
         song=" · ".join(name for name in names if name),
     )

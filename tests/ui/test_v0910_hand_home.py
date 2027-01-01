@@ -195,6 +195,10 @@ def test_home_opens_all_decode_findings_without_changing_library_ticks(
     window.show()
     service = _Service()
     monkeypatch.setattr(window, "_create_ui_automation_service", lambda: service)
+    # The saved findings have synthetic names, not files to inspect for repairs.
+    monkeypatch.setattr(
+        window.integrity_recheck(), "fitting_repairs", lambda paths: {str(p): () for p in paths}
+    )
     window.navigation.setCurrentRow(Workspace.LIBRARY)
     window.library_page.inventory_table.selectAll()
     chosen = window.library_actions_controller.selected_inventory_paths

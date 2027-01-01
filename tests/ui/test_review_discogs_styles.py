@@ -90,7 +90,9 @@ def test_discogs_styles_opens_passively_from_one_review_track(
     assert action.text() == "Discogs styles…"
     assert action.isEnabled()
     spec = window.track_menu_controller.review_menu()
-    assert spec is not None and any(item.key == "discogs_styles" for item in spec.shown_items())
+    assert spec is not None
+    research = next(item for item in spec.shown_items() if item.key == "review_research")
+    assert any(item.key == "discogs_styles" for item in research.children)
     action.trigger()
     dialog = window.findChild(QDialog, "reviewDiscogsStylesDialog")
     assert dialog is not None and dialog.isVisible()

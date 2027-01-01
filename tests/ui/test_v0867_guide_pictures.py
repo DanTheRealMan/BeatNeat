@@ -18,10 +18,11 @@ def test_bpm_picture_shows_one_selected_measurement(qtbot) -> None:
         if name != "bpm-key-preview":
             return
         pictures.append(name)
-        assert isinstance(widget, TempoKeyWorkbench)
-        assert widget.isVisible() and widget.stage == "review"
+        # The picture shows the page in the window behind it.
+        page = widget.findChild(TempoKeyWorkbench)
+        assert page is not None and page.isVisible() and page.stage == "review"
         track = PureWindowsPath(str(guide_widgets._TRACKS[0])).name
-        assert listed(widget) == [
+        assert listed(page) == [
             (track, "(empty) \u2192 124", "(empty) \u2192 Cm", "BPM 3, key 2 of 3")
         ]
 

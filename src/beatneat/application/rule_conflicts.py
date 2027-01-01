@@ -1389,7 +1389,10 @@ _V0797A_PAIRS: Final[tuple[_Pair, ...]] = (
         "same_audio_name_is_a_duplicate",
         "copies",
         ("Filename collisions", "(dh)"),
-        lambda s: s.title_repeat_suffix == "numbered",
+        lambda s: (
+            s.title_repeat_suffix == "numbered"
+            and s.tranche_filename_collisions in ("report_duplicates", "attention_only")
+        ),
         lambda _s: "Filename collisions",
         "same audio, a duplicate (Taken file names) > repeated title (Repeated titles)",
         lambda s: (

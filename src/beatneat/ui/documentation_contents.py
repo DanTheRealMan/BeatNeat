@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable, Iterator
+from html import unescape
 from typing import cast
 
 from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QSignalBlocker, Qt, Signal
@@ -13,7 +16,18 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem,
 )
 
-from beatneat.ui.documentation_model import DocHeading, DocumentationSection
+from beatneat.ui.documentation_model import (
+    DocCallout,
+    DocCode,
+    DocCollapsible,
+    DocDiagram,
+    DocHeading,
+    DocItem,
+    DocList,
+    DocTable,
+    DocText,
+    DocumentationSection,
+)
 from beatneat.ui.documentation_rendering import documentation_theme
 from beatneat.ui.theme import THEME_TOKENS
 
@@ -117,6 +131,42 @@ class _ContentsDelegate(QStyledItemDelegate):
         painter.fillRect(rect.left(), rect.top() + 4, 2, rect.height() - 8, colour)
 
 
+def _entries(items: Iterable[DocItem]) -> Iterator[str]:
+    for item in items:
+        yield item.text
+        yield from _entries(item.children)
+
+
+def _paragraphs(blocks: Iterable[object]) -> Iterator[str]:
+    for block in blocks:
+        if isinstance(block, (DocText, DocCode, DocCallout)):
+            if isinstance(block, DocCallout):
+                yield block.title
+            yield block.text
+        elif isinstance(block, DocList):
+            yield from _entries(block.items)
+        elif isinstance(block, DocTable):
+            yield block.caption
+            yield from block.headers
+            for row in block.rows:
+                yield " ".join(row)
+        elif isinstance(block, DocCollapsible):
+            yield block.title
+            yield block.summary
+            yield from _paragraphs(block.blocks)
+        elif isinstance(block, DocDiagram):
+            yield block.title
+            yield block.description
+
+
+def _sentences(section: DocumentationSection) -> tuple[str, ...]:
+    result = []
+    for part in (section.summary, *section.details, *_paragraphs(section.blocks)):
+        plain = " ".join(unescape(re.sub(r"<[^>]+>", "", part)).split())
+        result.extend(re.split(r"(?<=[.!?]) +", plain))
+    return tuple(result)
+
+
 class DocumentationContents(QTreeWidget):
     """Browse or filter chapters without moving the guide until a destination is activated."""
 
@@ -141,6 +191,8 @@ class DocumentationContents(QTreeWidget):
         self.itemExpanded.connect(self._remember_expansion)
         self.itemCollapsed.connect(self._remember_expansion)
         self._chapters: dict[str, QTreeWidgetItem] = {}
+        self._sections: dict[str, DocumentationSection] = {}
+        self._body: dict[str, tuple[str, ...]] = {}
         self._items: dict[str, QTreeWidgetItem] = {}
         self._expanded: set[str] = {DOCUMENTATION_CHAPTERS[0][0]}
         self._collapsed_sections: set[str] = set()
@@ -149,7 +201,7 @@ class DocumentationContents(QTreeWidget):
         self._reading_section: QTreeWidgetItem | None = None
 
     def populate(self, sections: tuple[DocumentationSection, ...]) -> None:
-        by_id = {section.section_id: section for section in sections}
+        by_id = self._sections = {section.section_id: section for section in sections}
         for title, section_ids in DOCUMENTATION_CHAPTERS:
             chapter = _contents_item(self, title)
             chapter.setData(0, _CHAPTER, True)
@@ -195,8 +247,34 @@ class DocumentationContents(QTreeWidget):
         terms = tuple(text.casefold().split())
         if terms == self._terms:
             return
+        self.setUniformRowHeights(not terms)
+        self.setWordWrap(bool(terms))
         self._terms = terms
         self._apply_visibility()
+
+    def found(self) -> list[QTreeWidgetItem]:
+        """The pages and headings that the search shows, in the order of the contents."""
+
+        return [
+            item
+            for item in self._items.values()
+            if not item.isHidden() and self._matches(item.text(0))
+        ]
+
+    def best(self, found: Iterable[QTreeWidgetItem]) -> QTreeWidgetItem:
+        """The one to open first: a page by its name, then a heading, then a sentence."""
+
+        return min(found, key=self._rank)
+
+    def _rank(self, item: QTreeWidgetItem) -> int:
+        name = item.text(0).partition("\n")[0]
+        if not self._matches(name):
+            return 4
+        parent = item.parent()
+        if parent is None or not parent.data(0, _CHAPTER):
+            return 3
+        phrase, name = " ".join(self._terms), name.casefold()
+        return 0 if name == phrase else 1 if name.startswith(phrase) else 2
 
     def _matches(self, text: str) -> bool:
         normalized = text.casefold()
@@ -212,7 +290,21 @@ class DocumentationContents(QTreeWidget):
                 for row in range(chapter.childCount()):
                     section = cast(QTreeWidgetItem, chapter.child(row))
                     own_headings = section is self._reading_section
-                    title_matches = chapter_matches or self._matches(section.text(0))
+                    address = section.data(0, _ADDRESS)
+                    topic = self._sections[address]
+                    title_matches = chapter_matches or self._matches(topic.title)
+                    sentence = ""
+                    if not title_matches:
+                        if address not in self._body:
+                            self._body[address] = _sentences(topic)
+                        sentence = next(filter(self._matches, self._body[address]), "")
+                    label = f"{topic.title}\n{sentence}" if sentence else topic.title
+                    if section.text(0) != label:
+                        section.setText(0, label)
+                        section.setData(0, Qt.ItemDataRole.AccessibleTextRole, label)
+                        section.setToolTip(
+                            0, label if sentence else f"{topic.title}\n{topic.summary}"
+                        )
                     visible_headings = 0
                     for index in range(section.childCount()):
                         heading = cast(QTreeWidgetItem, section.child(index))
@@ -221,7 +313,7 @@ class DocumentationContents(QTreeWidget):
                         )
                         heading.setHidden(not show)
                         visible_headings += show
-                    visible = title_matches or visible_headings > 0
+                    visible = title_matches or bool(sentence) or visible_headings > 0
                     section.setHidden(not visible)
                     section.setChildIndicatorPolicy(
                         QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator

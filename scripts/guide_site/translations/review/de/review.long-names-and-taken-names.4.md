@@ -22,4 +22,13 @@
 
 **Einstellungen > Tags und Namen > File and folder names (Datei- und Ordnernamen) > Update playlist files when BeatNeat moves or removes files (Wiedergabelisten aktualisieren, wenn BeatNeat Dateien verschiebt oder entfernt)** ist standardmäßig eingeschaltet. Die Einstellung gilt für lokale Dateien. Für die Übernahme von Plex-Wiedergabelisten gibt es eigene Einstellungen.
 
-**Ein bereits belegter standardisierter Name.** Trägt eine andere Datei bereits den Namen, den die Namenseinstellungen für einen geschriebenen Titel vorsehen, behält der Titel seinen bisherigen Namen. Oft ist die andere Datei eine früher geschriebene, bytegleiche Kopie. Das Ergebnis nennt die andere Datei und gibt an, ob sie bytegleich ist, ob sie dieselben Audiodaten mit anderen Tags enthält oder ob sich die Audiodaten unterscheiden. Keine der beiden Dateien wird gelöscht, verschoben oder umbenannt. BeatNeat vergibt auch keinen nummerierten Namen. Entscheiden Sie unter **Duplikate**, wie Sie mit dem Duplikat verfahren möchten. „Anwenden“ unter „Prüfen“, „Stapel anwenden“ und die Vollautomatik melden dies auf dieselbe Weise. Bei einer Aufgabe für eine Teilmenge entscheidet stattdessen **Taken file names (Belegte Dateinamen)** (`tranche_filename_collisions`). Siehe [Eine Teilmenge planen und anschließend verarbeiten](full-auto.md#plan-a-tranche-then-run-it).
+**Bereits vergebene Dateinamen.** Öffnen Sie **Einstellungen > Tags und Namen > Datei- und Ordnernamen > Erweitert** oder folgen Sie dem Link unter **Schreiben**. Ihre Auswahl bleibt gespeichert. Standardmäßig können automatische Tagänderungen unterschiedliche Titel nummerieren. Beim Prüfen und Umbenennen bleibt der Name in diesem Fall gleich. **Zur Prüfung markieren** behält die bisherigen Markierungen und die Einstellung für wiederholte Titel bei.
+
+| Gemeinsame Auswahl | Wenn der Name belegt ist |
+| --- | --- |
+| Umbenennen überspringen | behält den Pfad bei. Bestätigte Tags können sich ändern. Ist der Pfad zu lang, wird die Datei ausgelassen. |
+| Neuen Namen nummerieren | schlägt auch bei Kopien die erste freie Zahl von 2 bis 99 vor. |
+| Duplikate vergleichen und andere Titel nummerieren | nummeriert nur unterschiedliche Aufnahmen. Kopien und unsichere Treffer behalten ihren Namen. |
+| Vor dem Nummerieren fragen | zeigt den neuen Pfad vor der Bestätigung. Abbrechen lässt alles unverändert. Die Vollautomatik überlässt Ihnen das Umbenennen unter Prüfen oder Umbenennen. |
+
+Sind `Song.mp3` und `Song (2).mp3` belegt, kann die Vorschau `Song (3).mp3` anbieten. Prüfen Sie auch den Ordner. Wird der Name inzwischen belegt, öffnen Sie die Vorschau erneut. Die andere Datei und das Titelfeld bleiben unverändert. Zum Rückgängigmachen muss der alte Pfad frei sein. Für Formatänderungen gelten eigene Prüfungen.

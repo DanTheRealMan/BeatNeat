@@ -7,19 +7,21 @@ from unittest.mock import Mock
 import pytest
 
 
-@pytest.mark.parametrize("size,file,limit", [(501, True, "500"), (1000001, False, "1,000,000")])
+@pytest.mark.parametrize(
+    "size,file,limit", [(1000001, True, "1,000,000"), (1000001, False, "1,000,000")]
+)
 def test_recipe_limit_before_lookup(size, file, limit):
     from beatneat.ui import plex_playlists_dialog as playlists
 
     editor = Mock(_track_ids=range(1, size + 1))
     editor.destination.kind = playlists.TO_FILE if file else "plex"
     editor.source.value.return_value = playlists.SELECTED
+    editor.order.incomplete.return_value = False
     editor.order.value.return_value = (playlists.LISTED, False)
     with pytest.raises(ValueError, match=limit + ".*smaller"):
         playlists.PlexPlaylistsDialog._document(editor)
-    assert playlists._playlist_note("The recipe matches more than 500 tracks.").endswith(
-        "smaller playlists or choose Plex."
-    )
+    editor._track_ids = range(1, 100_001)
+    assert playlists.PlexPlaylistsDialog._document(editor)["track_ids"] == list(editor._track_ids)
 
 
 def test_oversized_album_keeps_every_song_together_and_explains_rename(monkeypatch):
@@ -195,7 +197,7 @@ def test_large_cover_question_keeps_ticks_across_pages(qtbot):
     assert not panel.choice_boxes["0"].isChecked() and len(panel.chosen_keys()) == 499
 
 
-def test_no_cover_write_starts_checked_without_undo():
+def test_verified_history_provides_undo_even_when_the_full_backup_is_released():
     from beatneat.ui.mixed_covers_flow import mixed_covers_spec
 
     album = {
@@ -213,7 +215,8 @@ def test_no_cover_write_starts_checked_without_undo():
         "odd_tracks": [{"record_id": 2, "path": "two.mp3", "checked": True}],
     }
     spec = mixed_covers_spec({"albums": [album], "backup_retained": False}, {})
-    assert spec.no_undo and not spec.cover_sections[0].choices[0].checked
+    assert not spec.no_undo and "Undo restores the old tags and covers" in spec.reversibility
+    assert spec.cover_sections[0].choices[0].checked
 
 
 def test_all_selected_folders_reach_both_extra_actions(monkeypatch):

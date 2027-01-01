@@ -1,5 +1,7 @@
 ## Die Warteschlange unter „Prüfen“
 
+Wenn neben der Hilfe wenig Platz ist, wechseln Sie mit **Liste einblenden** und **Liste ausblenden** zwischen der Liste und dem Vorschlag. Haben Sie die Änderung rückgängig gemacht, zeigt **Ursprüngliche Übereinstimmung**, wie gut der Treffer vor der Änderung zum Lied passte.
+
 Wenn Sie ein Genre oder ein anderes Tag ändern, bleiben die übrigen Vorschläge für das Lied unter „Prüfen“. **Jetzt** zeigt die aktuellen Tags. Stimmen sie schon überein, steht in der Zeile **Stimmt bereits überein**. Wählen Sie ein Cover, auch eines von einem anderen Lied des Albums, um das Lied auf **Offen** zu setzen. **Freigeben** speichert nur das Cover. Behalten Sie das aktuelle Cover, entfällt diese Änderung. „Anwenden“ bittet vor dem Schreiben weiter um Bestätigung. Haben sich freigegebene Werte geändert, steht der Vorschlag wieder unter **Offen**. Prüfen Sie die neuen Werte vor der erneuten Freigabe. Wenn Sie die Bearbeitung rückgängig machen, gilt die frühere Freigabe wieder, sofern Sie seither keine andere Entscheidung getroffen haben.
 
 Nach einer externen Änderung vergleicht ein Scan den Ton, sofern ein Fingerabdruck vorliegt. **Wird erneut recherchiert** bedeutet, dass die Aufnahme noch geprüft werden muss. Fehlt das Werkzeug für Fingerabdrücke oder ist ein Dienst offline, kann sich das verzögern. Beim Entfernen von Kopien zählen Frage und Ergebnis die Vorschläge, die mit ihnen wegfallen.
@@ -19,13 +21,7 @@ rechts den ausgewählten Vorschlag mit den möglichen Entscheidungen. Freigegebe
 **Die Titelzeile.**
 
 - Die **Statusauswahl** zeigt für jeden Status die Anzahl an. Sie sehen **Offen**, **Freigegeben** (freigegeben, noch nicht geschrieben), **Angewendet**, **Belassen** (Titel, die Sie so gelassen haben) und **Übersprungen** (in dieser Sitzung übersprungene Vorschläge). Wählen Sie einen Status aus, um nur die zugehörigen Vorschläge zu sehen. Wählen Sie ihn erneut aus, um wieder alle zu sehen. „Prüfen“ öffnet sich mit **Offen**. Unter **Einstellungen > Erkennung und Recherche > Prüfen > Startansicht von „Prüfen“** können Sie festlegen, dass Sie gleich alle Vorschläge sehen. Wechselt ein Vorschlag den Status, ändern sich Liste und Zähler gleichzeitig. **Belassen** zeigt anstelle der Vorschlagsliste die unverändert belassenen Titel an, die neuesten zuerst, mit der Option **In Bibliothek anzeigen**. Da ihre Vorschläge „Prüfen“ verlassen haben, stehen diese Titel in einer eigenen Liste. Der Zähler erfasst alle belassenen Titel. Um die Entscheidung **Beibehalten** zurückzunehmen, wählen Sie den Titel unter **Belassen** und dann **Beibehalten rückgängig machen**. Der Vorschlag erscheint wieder unter **Offen**. Die Datei bleibt unverändert und Sie geben nichts frei. Im Browser können Sie die gesamte Liste durchsuchen.
-- Wählen Sie unter **Angewendet** einen Titel aus. Soweit der Verlauf vorliegt, sehen Sie die beim Abgleich gespeicherten Werte neben den freigegebenen Änderungen. **In Aktivität anzeigen** führt zum Schreibvorgang und zu den Möglichkeiten, ihn rückgängig zu machen. Zwischen Abgleich und Schreiben kann sich die Datei geändert haben.
-  Wenn Sie in BeatNeat Tags bearbeiten, die Datei umbenennen oder ein Cover hinzufügen,
-  bleibt der Titel unter **Angewendet**. Das gilt auch, wenn die Recherche keinen neuen
-  Vorschlag ergibt. Erkennt ein Scan eine Änderung außerhalb von BeatNeat, verschwindet
-  der Titel aus **Angewendet** und zählt nicht mehr als entschieden. Unter „Aktivität“
-  bleibt die frühere Entscheidung erhalten. Mit einem neuen Vorschlag kann der Titel
-  wieder unter **Offen** erscheinen.
+- Wählen Sie unter **Angewendet** einen Titel aus. Soweit der Verlauf vorliegt, sehen Sie die beim Abgleich gespeicherten Werte neben den freigegebenen Änderungen. **In Aktivität anzeigen** führt zum Schreibvorgang und zu den Möglichkeiten, ihn rückgängig zu machen. Zwischen Abgleich und Schreiben kann sich die Datei geändert haben. Wenn Sie in BeatNeat Tags ändern, eine Datei umbenennen oder ein Cover hinzufügen, bleibt der Titel unter **Angewendet**. Das gilt auch, wenn die Recherche keinen neuen Vorschlag ergibt. Erkennt ein Scan eine Änderung außerhalb von BeatNeat, verschwindet der Titel aus **Angewendet** und zählt nicht mehr als entschieden. Unter „Aktivität“ sehen Sie Ihre Entscheidung und den Hinweis auf die geänderte Datei. Ein neuer Vorschlag kann den Titel wieder unter **Offen** anzeigen.
 - Die Fortschrittszeile zeigt, wie weit Sie sind, zum Beispiel „37 von 214 entschieden · etwa 20 min · im Stapel 5 min“. Als entschieden gelten freigegebene, angewendete oder unverändert belassene Vorschläge. Für die Restzeit verwendet BeatNeat die beiden Werte für Ihr Freigabetempo, die Sie unter „Start“ sehen.
   - Bei Einzelentscheidungen multipliziert BeatNeat die Anzahl der übrigen Vorschläge
     mit Ihrer üblichen Zeit pro Entscheidung.
@@ -44,11 +40,24 @@ während der Rest der Warteschlange geladen wird. Sie können die sichtbaren Vor
 ansehen. Die Zähler und die Entscheidungsmöglichkeiten stehen bereit, sobald die
 gesamte Warteschlange geladen ist.
 
+Wählen Sie in einem schmalen Fenster **Filter**. Bei wenig Platz wählen Sie unter **Status** einen Status oder mit **Alle Vorschläge** wieder alle. In der Schreibvorschau grenzt **Änderungen anzeigen** die Liste ein. Die Auswahl der zu schreibenden Dateien bleibt gleich.
+Bei geöffneter Hilfe können die Belege unter dem Vorschlag stehen, damit beides lesbar bleibt.
+Klicken Sie auf eine Gruppenüberschrift oder drücken Sie dort die Eingabe- oder Leertaste, um die Gruppe einzuklappen. Ihre Auswahl bleibt erhalten. Die Zahl neben der Überschrift einer eingeklappten Gruppe zeigt, wie viele Filter aktiv sind. BeatNeat merkt sich, welche Gruppen Sie eingeklappt haben.
+Unter **Weitere Listen** finden Sie **Verlorene Freigaben wiederherstellen**. Prüfen Sie die wiederhergestellten Einträge unter **Freigegeben**, bevor Sie Änderungen anwenden.
+
 **Die Filterleiste** befindet sich links. An jedem Eintrag sehen Sie, wie viele Vorschläge
 er zusammen mit den anderen Filtern anzeigen würde. Dabei werden der gewählte Status,
-die Suche und die übrigen Filter berücksichtigt.
+die Suche und die übrigen Filter berücksichtigt. Ein gewählter Eintrag hat ein Häkchen.
+Wählen Sie ihn erneut, um ihn wieder aufzuheben.
 
-- Unter **GESPEICHERTE LISTEN** finden Sie **Sicher und bereit** für schnelle Freigaben (zuverlässige Vorschläge mit Änderungen und ohne Probleme), **Näher prüfen** für Vorschläge unterhalb der eingestellten Verlässlichkeitsschwelle, beschädigte Quellen, Warnungen, rückgängig gemachte Änderungen, erneute Prüfungen und Titel, die auch für eine andere Datei vorgeschlagen wurden, sowie **Alben mit Konflikten** für Titel im selben Albumordner, deren Vorschläge verschiedene Alben nennen. Im Albummodus entscheiden Sie gemeinsam über diese Titel. Mit **+ Diese Filter speichern…** geben Sie der Kombination aus aktuellem Status, Suche und Filtern einen Namen. Wählen Sie eine gespeicherte Vorlage und **Filter anwenden**, um die Auswahl auf die aktuelle Warteschlange anzuwenden.
+Filter ohne Treffer in der angezeigten Liste sind ausgeblendet. Bleibt in einer Gruppe
+keiner übrig, fehlt auch sie.
+Haken Sie unter den Gruppen **Alle Filter zeigen** an, um auch sie zu sehen. BeatNeat merkt sich den
+Haken. Ein gewählter Filter und Ihre gespeicherten Filter bleiben immer sichtbar. Fällt ein Eintrag
+während der Arbeit auf 0, ist er grau und bleibt an seinem Platz, bis Sie „Prüfen“ erneut
+öffnen oder einen anderen Status wählen.
+
+- Unter **GESPEICHERTE LISTEN** finden Sie **Sicher und bereit** für schnelle Freigaben (zuverlässige Vorschläge mit Änderungen und ohne Probleme), **Näher prüfen** für Vorschläge unterhalb der eingestellten Verlässlichkeitsschwelle, beschädigte Quellen, Warnungen, rückgängig gemachte Änderungen, erneute Prüfungen und Titel, die auch für eine andere Datei vorgeschlagen wurden, sowie **Alben mit Konflikten** für Titel im selben Albumordner, deren Vorschläge verschiedene Alben nennen. Im Albummodus entscheiden Sie gemeinsam über diese Titel.
 - Unter **PROBLEME** finden Sie **Beschädigte Quelle**, **Mit älterer Version geprüft** (eine ältere Version der Integritätsprüfung
   hat die Datei geprüft, der Eintrag zählt getrennt von Schäden und erscheint nur bei
   entsprechenden Vorschlägen), **Weitere Kopie vorhanden** (für eine
@@ -66,13 +75,14 @@ die Suche und die übrigen Filter berücksichtigt.
   **Discogs** und die übrigen Arten von Belegen für die Vorschläge (Onlineshop, Wikidata,
   Dateilänge, Tags und Name der Datei, Liedtexte, Live Music Archive, Sicherungskopie,
   Titellängen im Ordner und frühere Entscheidungen von Ihnen).
+- Mit **+ Diese Filter speichern…** geben Sie der Kombination aus aktuellem Status, Suche und Filtern einen Namen. Wählen Sie eine gespeicherte Vorlage und **Filter anwenden**, um die Auswahl auf die aktuelle Warteschlange anzuwenden.
 - Sie können Filter kombinieren. Innerhalb einer Gruppe genügt ein ausgewählter Eintrag,
   bei mehreren Gruppen muss der Vorschlag in jeder Gruppe einen Treffer haben. Über der
   Liste sehen Sie jeden gewählten Filter. Mit dem **✕** entfernen Sie ihn.
   **Filter zurücksetzen** setzt die Suche, den Status und alle Filter zurück.
 - Unter **WEITERE LISTEN** öffnen Sie anstelle der Vorschlagsliste
   **Beschädigte Dateien** (alle zur manuellen Prüfung zurückgestellten
-  beschädigten Quellen mit oder ohne Vorschlag, siehe [Beschädigte Quellen](#damaged-sources-manual-review)),
+  beschädigten Quellen mit oder ohne Vorschlag, ausgeblendet, solange es keine gibt, siehe [Beschädigte Quellen](#damaged-sources-manual-review)),
   **Ihre Entscheidungen** (siehe [Ihre Entscheidungen](#reviewer-decisions-0771))
   und **Musikeingang**. Mit **← Vorschläge**
   kehren Sie zurück.

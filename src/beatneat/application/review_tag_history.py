@@ -1,6 +1,7 @@
-"""Recreate a Review backup for Undo from its old tags and unchanged song bytes.
+"""Recreate a backup for Undo from old tags, embedded covers and unchanged song bytes.
 
-0.9.10: every Apply that releases its backups keeps this history first, whatever its size.
+Every write captures a verified original first. Only a committed, projected write
+may exchange that copy for a proven reconstruction.
 
 The journal supplies both identities and every path. The history record supplies only
 bytes, never write authority. If we cannot prove a compact reversal, keep the copy.
@@ -16,12 +17,14 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from itertools import batched
+from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy import LargeBinary, cast, delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application import exact_files
+from beatneat.application.artwork_mutation import ArtworkMutationExecutor, ArtworkMutationReceipt
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
     MetadataMutationReceipt,
@@ -32,7 +35,8 @@ from beatneat.application.metadata_mutation import (
 )
 from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
-from beatneat.db.models import AppSettingModel
+from beatneat.db.models import AppSettingModel, ArtworkTransactionEventModel
+from beatneat.media_reads import read_slot
 from beatneat.ui import messages_review as run_words
 
 HISTORY_PREFIX = "review.tags."
@@ -40,14 +44,29 @@ _MAX = 8 * 1024**2
 _BLOCK = 128 * 1024
 
 
-def remember(sessions: sessionmaker[Session], receipt: MetadataMutationReceipt) -> bool:
+type Write = MetadataMutationReceipt | ArtworkMutationReceipt
+
+
+def _original(receipt: Write) -> str:
+    if isinstance(receipt, ArtworkMutationReceipt):
+        return receipt.before.sha256
+    return receipt.before.sha256_hex
+
+
+def _target(receipt: Write) -> Path:
+    if isinstance(receipt, ArtworkMutationReceipt):
+        return receipt.source_path
+    return receipt.target_path
+
+
+def remember(sessions: sessionmaker[Session], receipt: Write) -> bool:
     """Keep a changed prefix only when the remaining bytes prove an exact reversal."""
     before, after = receipt.before, receipt.after
-    old, new = receipt.backup_path, receipt.target_path
+    old, new = receipt.backup_path, _target(receipt)
     try:
         _assert_no_reparse_components(old)
         _assert_no_reparse_components(new)
-        with old.open("rb") as original, new.open("rb") as written:
+        with read_slot(), old.open("rb") as original, new.open("rb") as written:
             # Locate the common suffix without loading the song into memory.
             old_size, new_size = before.size_bytes, after.size_bytes
             shared = 0
@@ -69,19 +88,46 @@ def remember(sessions: sessionmaker[Session], receipt: MetadataMutationReceipt) 
             written.seek(new_size - shared)
             while block := written.read(_BLOCK):
                 check.update(block)
-            if check.hexdigest() != before.sha256_hex:
+            if check.hexdigest() != _original(receipt):
                 return False
+        value = base64.b64encode(zlib.compress(prefix)).decode("ascii")
         with sessions.begin() as session:
+            key = HISTORY_PREFIX + receipt.operation_id
+            # A resumed write may have stopped between saving the proof and releasing
+            # the copy. Never overwrite a different history for the same operation.
+            existing = session.get(AppSettingModel, key)
+            if existing is not None:
+                return existing.value == value
             session.add(
                 AppSettingModel(
-                    key=HISTORY_PREFIX + receipt.operation_id,
-                    value=base64.b64encode(zlib.compress(prefix)).decode("ascii"),
+                    key=key,
+                    value=value,
                     updated_at=datetime.now(UTC),
                 )
             )
         return True
     except OSError:
         return False
+
+
+def finish_tag_writes(
+    sessions: sessionmaker[Session],
+    receipts: Iterable[MetadataMutationReceipt],
+    *,
+    history: bool,
+) -> None:
+    """After projection, release only copies we can reproduce exactly for Undo."""
+    from beatneat.application.backup_policy import (
+        full_backups_are_on,
+        release_after_write,
+        requires_review_backup,
+    )
+
+    if not history or full_backups_are_on(sessions):
+        return
+    for receipt in receipts:
+        if not requires_review_backup(receipt.manifest) and remember(sessions, receipt):
+            release_after_write(receipt, receipt.backup_path.parent.parent)
 
 
 def history_bytes(sessions: sessionmaker[Session]) -> int:
@@ -127,7 +173,22 @@ def forget_undone(sessions: sessionmaker[Session], members: Iterable[str] | None
                     )
                 )
             ]
-    restored = BulkWriteRuns(sessions).undone_operations(list(members))
+    ids = list(members)
+    restored = BulkWriteRuns(sessions).undone_operations(ids)
+    event = ArtworkTransactionEventModel
+    with sessions() as session:
+        for group in batched(set(ids) - restored, 500):
+            restored.update(
+                parent
+                for parent in session.scalars(
+                    select(event.parent_operation_id).where(
+                        event.parent_operation_id.in_(group),
+                        event.transaction_kind == "artwork_undo",
+                        event.event_type.in_(("COMMITTED", "RECOVERED_COMMITTED")),
+                    )
+                )
+                if parent is not None
+            )
     if restored:
         with sessions.begin() as session:
             for group in batched(restored - open_group_members(sessions), 500):
@@ -154,12 +215,17 @@ def can_go_back(
     return True
 
 
-def _restore(receipt: MetadataMutationReceipt, encoded: str) -> os.stat_result:
+def _restore(receipt: Write, encoded: str) -> os.stat_result:
     before, after = receipt.before, receipt.after
-    target, backup = receipt.target_path, receipt.backup_path
-    if backup != receipt.manifest.backup_path or target != receipt.manifest.target_path:
-        raise ValueError(run_words.RUN_NAMES_CHANGED.text)
-    require_undo_target(receipt)
+    target, backup = _target(receipt), receipt.backup_path
+    if isinstance(receipt, ArtworkMutationReceipt):
+        if backup.parent.name != receipt.operation_id or backup.name != target.name:
+            raise ValueError(run_words.RUN_NAMES_CHANGED.text)
+        ArtworkMutationExecutor.require_undo_source(receipt)
+    else:
+        if backup != receipt.manifest.backup_path or target != receipt.manifest.target_path:
+            raise ValueError(run_words.RUN_NAMES_CHANGED.text)
+        require_undo_target(receipt)
     incomplete = run_words.RUN_TAGS_INCOMPLETE.text
     try:
         reader = zlib.decompressobj()
@@ -178,17 +244,17 @@ def _restore(receipt: MetadataMutationReceipt, encoded: str) -> os.stat_result:
     # verifies the finished copy independently in case the source changes meanwhile.
     _assert_no_reparse_components(target)
     check = hashlib.sha256(prefix)
-    with target.open("rb") as source:
+    with read_slot(), target.open("rb") as source:
         source.seek(offset)
         while block := source.read(_BLOCK):
             check.update(block)
-    if check.hexdigest() != before.sha256_hex:
+    if check.hexdigest() != _original(receipt):
         raise ValueError(incomplete)
     _assert_no_reparse_components(backup)
     backup.parent.mkdir(exist_ok=True)
     _assert_no_reparse_components(backup)
     stage = backup.with_name(uuid4().hex + ".tmp")
-    with target.open("rb") as source, stage.open("xb") as output:
+    with read_slot(), target.open("rb") as source, stage.open("xb") as output:
         output.write(prefix)
         source.seek(offset)
         while block := source.read(_BLOCK):
@@ -197,9 +263,38 @@ def _restore(receipt: MetadataMutationReceipt, encoded: str) -> os.stat_result:
         os.fsync(output.fileno())
         made = os.fstat(output.fileno())
     exact_files.move(
-        stage, backup, (before.size_bytes, before.sha256_hex), approved=made, require_object=True
+        stage, backup, (before.size_bytes, _original(receipt)), approved=made, require_object=True
     )
     return made
+
+
+def _rebuild(sessions: sessionmaker[Session], receipt: Write) -> os.stat_result | None:
+    if receipt.backup_path.exists():
+        return None
+    with sessions() as session:
+        record = session.get(AppSettingModel, HISTORY_PREFIX + receipt.operation_id)
+        if record is None:
+            return None
+        encoded = record.value
+    return _restore(receipt, encoded)
+
+
+def _retire(receipt: Write, made: os.stat_result) -> None:
+    expected = receipt.before.size_bytes, _original(receipt)
+    if exact_files.named_content(receipt.source_path) == expected:
+        exact_files.retire(receipt.backup_path, expected, approved=made, require_object=True)
+
+
+@contextmanager
+def recovered_cover(
+    sessions: sessionmaker[Session], receipt: ArtworkMutationReceipt
+) -> Iterator[None]:
+    """Use the committed artwork journal and the same verified reconstruction as tags."""
+    made = _rebuild(sessions, receipt)
+    yield
+    # History stays until the Undo projection commits, also after a restart.
+    if made is not None:
+        _retire(receipt, made)
 
 
 @contextmanager
@@ -223,21 +318,14 @@ def recovered_members(sessions: sessionmaker[Session], ids: list[str]) -> Iterat
     for member in ids:
         if member not in known:
             continue
-        with sessions() as session:
-            record = session.get(AppSettingModel, HISTORY_PREFIX + member)
-            if record is None:
-                continue
-            encoded = record.value
         journal = store.load_transaction(member)
         if not journal or journal[-1].event_type not in {"COMMITTED", "RECOVERED_COMMITTED"}:
             raise ValueError(run_words.RUN_CHECK_LAST.text)
         receipt = receipt_from_event(journal[-1], verify_current_files=False)
-        if not receipt.backup_path.exists():
-            created.append((receipt, _restore(receipt, encoded)))
+        if (made := _rebuild(sessions, receipt)) is not None:
+            created.append((receipt, made))
     yield
     if known:
         forget_undone(sessions, known)
     for receipt, made in created:
-        expected = (receipt.before.size_bytes, receipt.before.sha256_hex)
-        if exact_files.named_content(receipt.source_path) == expected:
-            exact_files.retire(receipt.backup_path, expected, approved=made, require_object=True)
+        _retire(receipt, made)

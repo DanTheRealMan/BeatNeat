@@ -51,10 +51,12 @@ from beatneat.application.batch_planning import plan_digest
 from beatneat.application.plex_artist_audit import read_inventory_index
 from beatneat.application.plex_check import is_generic
 from beatneat.application.plex_integration import PlexIntegrationError
+from beatneat.application.plex_sync_reply import sync_reply
 from beatneat.application.various_artists_decisions import (
     NEEDS_RESEARCH_NOTE,
     convention_albums,
 )
+from beatneat.automation.batch_failures import BatchFailures, policy_settings, unsafe
 from beatneat.automation.plex_album_duplicate_operations import invalidate_album_catalog_cache
 from beatneat.automation.plex_check_operations import (
     MAX_COMPILATION_READS,
@@ -481,7 +483,7 @@ class PlexVariousArtistsSplitOperations:
         return {
             "plex_check_resync_batch_size": settings.plex_check_resync_batch_size,
             "plex_check_resync_pause_seconds": settings.plex_check_resync_pause_seconds,
-            "batch_failure_policy": settings.batch_failure_policy,
+            **policy_settings(settings),
             "plex_various_artists_tag_authority": settings.plex_various_artists_tag_authority,
             "plex_merge_sync_album_splits": settings.plex_merge_sync_album_splits,
             # 0.7.90 (part A): which splits the repair may touch.
@@ -528,7 +530,9 @@ class PlexVariousArtistsSplitOperations:
         units = self._filtered(snapshot.units, folders)
         chosen = select_units(units, None if limit is None else int(limit))
         paths = [path for unit in chosen for path in unit.paths]
-        batches = PlexCheckOperations.folder_batches(paths, settings.plex_check_resync_batch_size)
+        batches, pauses = BatchFailures(settings, len(paths), "va_repair").plex_steps(
+            PlexCheckOperations.folder_batches(paths, settings.plex_check_resync_batch_size)
+        )
         authority = self._authority(paths)
         confirmation = plan_digest(authority) if paths else None
         pause = settings.plex_check_resync_pause_seconds
@@ -556,7 +560,7 @@ class PlexVariousArtistsSplitOperations:
             ],
             "batch_count": len(batches),
             "pause_seconds": pause,
-            "estimated_pause_seconds": pause * max(0, len(batches) - 1),
+            "estimated_pause_seconds": pause * len(pauses),
             "settings": authority["settings"],
             "audit_counts": dict(snapshot.counts),
             # 0.7.90 (part A): never selected; research them first.
@@ -600,7 +604,11 @@ class PlexVariousArtistsSplitOperations:
         check = self._service._plex_check()
         batches = PlexCheckOperations.folder_batches(names, settings.plex_check_resync_batch_size)
         pause_seconds = float(settings.plex_check_resync_pause_seconds)
-        stop_on_failure = settings.batch_failure_policy == "stop"
+        report = BatchFailures(settings, sum(map(len, batches)), "va_repair")
+        batches, pauses = report.plex_steps(batches)
+        if report.start:
+            batches = batches[report.start :]
+            pauses = {pos - report.start for pos in pauses if pos > report.start}
         tally = {
             "repaired": 0,
             "unverified": 0,
@@ -612,13 +620,14 @@ class PlexVariousArtistsSplitOperations:
             "needs_research": 0,
         }
         outcomes: list[dict[str, Any]] = []
+        remaining: list[dict[str, Any]] = []
         stopped: str | None = None
         done = 0
         for position, batch in enumerate(batches):
             if _cancelled(is_cancelled):
                 stopped = "cancelled"
                 break
-            if position and pause_seconds > 0:
+            if position in pauses and pause_seconds > 0:
                 deadline = time.monotonic() + pause_seconds
                 while time.monotonic() < deadline and not _cancelled(is_cancelled):
                     sleep(min(0.5, max(0.0, deadline - time.monotonic())))
@@ -639,13 +648,28 @@ class PlexVariousArtistsSplitOperations:
                 # 0.9.9: the batch moved tracks into other albums and removed emptied ones.
                 invalidate_album_catalog_cache()
             outcomes.append(outcome)
+            if outcome["status"] in {"failed", "cancelled", "partial"}:
+                remaining.append(
+                    {"index": position, "paths": outcome.pop("remaining_paths", batch)}
+                )
             done += len(batch)
             if progress is not None:
                 progress(
                     done, len(names), f"Various Artists repair batch {position + 1}/{len(batches)}"
                 )
-            if outcome.get("status") == "failed" and stop_on_failure:
-                stopped = "batch_failed"
+            if outcome.get("status") == "cancelled":
+                stopped = "cancelled"
+                break
+            split = int(outcome.get("split_count", len(batch)))
+            report.record(skipped=True, count=len(batch) - split)
+            errors = split - int(outcome.get("repaired_count") or 0)
+            if outcome.get("status") == "failed":
+                errors = split
+            if errors:
+                report.record(outcome, count=errors, batch=outcome.get("status") == "failed")
+            report.record(count=split - errors)
+            if report.reason:
+                stopped = report.reason
                 break
         failed_batches = sum(outcome.get("status") == "failed" for outcome in outcomes)
         status = (
@@ -654,12 +678,11 @@ class PlexVariousArtistsSplitOperations:
             else "failed"
             if failed_batches and failed_batches == len(outcomes)
             else "partial"
-            if failed_batches or stopped or tally["unverified"]
+            if failed_batches or stopped or tally["unverified"] or tally["failed"]
             else "completed"
         )
         return {
-            "status": status,
-            "stop_reason": stopped,
+            **report.document(status, stopped),
             "run_id": run_id,
             "operation_id": run_id,
             "confirmation_id": confirmation_id,
@@ -667,10 +690,10 @@ class PlexVariousArtistsSplitOperations:
             "batches": outcomes,
             "batch_count": len(batches),
             "batches_run": len(outcomes),
-            "remaining_batches": [
-                {"index": index, "paths": batch}
-                for index, batch in enumerate(batches)
-                if index >= len(outcomes)
+            "remaining_batches": remaining
+            + [
+                {"index": index, "paths": batches[index]}
+                for index in range(len(outcomes), len(batches))
             ],
             "journal": {"operation": JOURNAL_OPERATION, "arguments": {"run_id": run_id}},
             "note": NOTE,
@@ -695,6 +718,8 @@ class PlexVariousArtistsSplitOperations:
             )
         except Exception as exc:  # recorded per batch; the policy decides whether to go on
             outcome.update(status="failed", message=f"check: {str(exc) or type(exc).__name__}")
+            if reason := unsafe(exc):
+                outcome["code"] = reason
             return outcome
         if before.get("cancelled"):
             outcome["status"] = "cancelled"
@@ -772,7 +797,11 @@ class PlexVariousArtistsSplitOperations:
             )
             tally["failed"] += len(split_paths)
             outcome.update(status="failed", message=message)
+            if reason := unsafe(exc):
+                outcome["code"] = reason
             return outcome
+        if reason := unsafe(executed.get("failed_items")):
+            outcome["code"] = reason
         outcome["sync"] = {
             key: executed.get(key)
             for key in (
@@ -806,7 +835,9 @@ class PlexVariousArtistsSplitOperations:
         except Exception as exc:  # the sync stands; only its check did not run
             after_items = {}
             outcome["verification_error"] = str(exc) or type(exc).__name__
+        reply = sync_reply(split_paths, executed)
         events: list[NewJournalEvent] = []
+        retry: list[str] = []
         repaired = unverified = 0
         for path in split_paths:
             item = after_items.get(normalize_path(path)) or {}
@@ -821,7 +852,21 @@ class PlexVariousArtistsSplitOperations:
                 "album": item.get("album"),
                 "sync_operation_id": executed.get("operation_id"),
             }
-            if fixed:
+            if path in reply.failed:
+                from beatneat.ui.messages_tools_plex import PLEX_SYNC_DONE_FAILED
+
+                retry.append(str(path))
+                events.append(
+                    NewJournalEvent(
+                        entry_id=entries[str(path)],
+                        event_type="FAILED",
+                        run_id=run_id,
+                        scope=str(path),
+                        message=PLEX_SYNC_DONE_FAILED(n=1),
+                        details=details,
+                    )
+                )
+            elif fixed and path not in reply.unconfirmed:
                 repaired += 1
                 events.append(
                     NewJournalEvent(
@@ -838,6 +883,7 @@ class PlexVariousArtistsSplitOperations:
                 )
             else:
                 unverified += 1
+                retry.append(str(path))
                 events.append(
                     NewJournalEvent(
                         entry_id=entries[str(path)],
@@ -854,8 +900,14 @@ class PlexVariousArtistsSplitOperations:
         journal.append_many(events)
         tally["repaired"] += repaired
         tally["unverified"] += unverified
+        tally["failed"] += len(reply.failed)
         outcome.update(
-            status="completed" if not unverified else "partial",
+            status="failed"
+            if len(reply.failed) == len(split_paths)
+            else "partial"
+            if retry
+            else "completed",
+            remaining_paths=retry,
             repaired_count=repaired,
             unverified_count=unverified,
         )

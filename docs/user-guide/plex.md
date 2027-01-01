@@ -9,54 +9,138 @@ Plex's library-wide preferences.
 
 For Jellyfin, Emby, Navidrome and Lidarr, see [Other media servers](media-servers.md).
 
+## The Playlists page
+
+**Tools > Plex > Playlists** puts a playlist in a better order. It takes playlists in Plex and
+playlist files in your music folders. Your music files are never changed.
+
+You can rearrange M3U and M3U8 files in place. For a PLS or XSPF file with one local path
+per song, choose **Save as M3U8**. The original stays as it is. Titles and player options
+from the original format do not carry over. Use **Check for new playlists in Settings**
+beside **Read again** to find files added since the last check.
+
+If Plex stops while changing a playlist, look on Home or Arrange. The message names the
+copy when one was made. Choose **Continue** to finish or **Put the old order back**.
+Leave the copy in Plex until the change has finished.
+
+1. **Pick.** Tick one or more playlists and choose **Arrange playlist**. Enter or a double-click on a
+   row opens that one. **Good to know** says why a playlist can't be changed.
+2. **Turn on what you want**, one switch or all three:
+
+   | Switch | What it does |
+   |---|---|
+   | **Remove repeats** | The same song again leaves. The first one stays. |
+   | **Shuffle** | A random order. It stays the same until you choose **Shuffle again**. |
+   | **Spread** | Keeps songs by one artist apart. You can also spread by album, genre, decade or mood. The slider goes from **Keep my order** to **As far as possible**. |
+
+3. **Look.** The picture shows the order now and after. The numbers under it say how many songs
+   get a different number and how often one artist comes twice in a row.
+4. **Keep a song where it is.** Tick **Keep here** beside it. It holds its number through repeat
+   removal, Shuffle and Spread. If the shorter playlist no longer has that number, the page names
+   the song and shows its new number before you make the change.
+5. **Change playlist…** asks once and names the repeats that leave. Nothing changes before you say
+   yes. If the playlist changed in the meantime, nothing is written.
+6. **Undo…** puts the old order back. It works as long as nobody changes the playlist in between.
+
+**What else helps:**
+
+- **Several playlists:** each one is arranged by itself. Songs never move between them.
+- **Another version of a song** is not a repeat. Only the same song leaves by itself.
+- **Parts of a recording** can have their own titles and start and stop times. The page shows
+  the times in seconds. Different playback options keep two parts of the same file separate.
+  Changing the order moves each part with its instructions.
+- **Plex** uses its own song number when an item has several files. BeatNeat won't choose a file
+  for you or call another item a repeat just because it shares one of those files.
+- **Spread at 70 %** aims for 70 % of the biggest gap possible without locks, rounded to the
+  nearest whole song with halves rounded up. It aims for at least one song between when possible
+  and keeps a bigger gap if you already have one.
+- **More than half** can still work. Three songs by one artist and two by others can alternate.
+  Two songs by that artist must sit together only if the artist has at least two more songs than
+  all the others combined, or if locked positions force it.
+- **Locked songs and guests** can leave less room. Spread tries to separate the main artists as
+  far as the locks allow, then tries to separate guests without bringing the main artists closer.
+  It can miss a better order. The page shows the gap it found for the main artists.
+- **Songs BeatNeat doesn't know:** the page counts them. They are not kept apart.
+- **Playlist files:** the page says when BeatNeat last looked for them. **Check for new playlists
+  now** in **Settings > Tags and names > File and folder names** finds newer ones.
+
+### When the page offers a copy instead
+
+**Save as a new playlist…** leaves your playlist alone and makes an ordinary one in the new order.
+For these two, it is the only way:
+
+- **A smart playlist:** Plex fills it by its own rules.
+- **A playlist that a saved rule fills:** the next update of the rule would undo your order. You can
+  also change the order in the rule, under **Build**.
+
+### A playlist as a file, or in Kodi and Navidrome
+
+Open a playlist and look in **More**:
+
+- **Save as a file…** writes M3U8, M3U, PLS, XSPF or CSV.
+- **Copy to Kodi or Navidrome…** writes a playlist file where the other program finds it. Navidrome
+  shows it after its next scan. [Set the program up](media-servers.md) first.
+
+Both ask whether to use the new order or the order as it is now. They name every song that can't go
+along, with the reason. The file does not follow later changes, so save it again after one.
+
+If you replace an existing file, BeatNeat saves and checks a copy first. Choose **Undo** in
+**Playlists > History** to restore it. If another program has changed the file, Undo leaves it alone.
+Save exports outside the recovery folder. You can save a playlist beside that folder.
+The old file can be larger than 8 MB. If the new file is larger than 8 MB, choose a new
+name because History cannot record a replacement of that size for Undo.
+If the recovery copy is missing or has changed, History explains why Undo is unavailable.
+After you reconnect a missing drive, open History again.
+
+When exporting or copying, BeatNeat checks for files on this computer. It treats network
+shares as unavailable without contacting them. Choose
+**Leave out** or **Keep the line** for missing files. The count describes paths in the
+copy. It cannot tell you whether the other player can play them.
+
+Choose **M3U8** for most players. **M3U** is for older players that read Windows-1252. A player
+that ignores the file's encoding can show different letters or miss a song. The preview names
+paths that are too long to read back, songs M3U can't include and titles that lose letters.
+
+M3U8 and M3U files keep the titles and numeric VLC start and stop times. Choose a player that
+understands those times. Other playback options stay in the original playlist. PLS, XSPF, CSV
+and copies for Kodi or Navidrome lose the times. The preview names the entries that would play
+the whole recording.
+
+For a table in Excel, use **Data > From Text/CSV**, select **UTF-8** and choose **Comma** as the
+delimiter. Import the columns as text. BeatNeat quotes each field and guards a formula at the
+start of a cell. A semicolon inside a title belongs to the title.
+
+### When a change stops in the middle
+
+Nothing goes on by itself. The page shows it first when you open it, and **History** lists it. The
+message says what the playlist holds now. Choose one:
+
+- **Continue** brings the playlist into the new order.
+- **Put the old order back…** brings back what was there before.
+- **Keep it as it is…** leaves everything alone and closes the change.
+
+A long playlist in Plex is emptied and filled again, because that is much faster than moving each
+song. **Don't change that playlist in Plex until BeatNeat is done.** The question reminds you.
+
+**History** also has the playlists you made under **Build**. The changes are in
+[Activity](activity-undo-and-recovery.md) too.
+
 ## Repeated tracks in Plex playlists
 
-**Tools > Plex > Plex playlist repeats** finds tracks that appear more than once in a playlist and
-removes the repeats, one playlist at a time. It uses [the new tool
-page](tools.md#the-new-tool-page).
+Open a playlist on [the Playlists page](#the-playlists-page) and turn on **Remove repeats**. The
+number beside the switch says how many there are. **Leave** above the list shows only those.
 
-1. **Check** reads every playlist that is not a smart playlist. Nothing changes. **With repeats**
-   and **No repeats** above the list show one kind at a time, each with its count.
-2. Select a playlist by its name or the circle beside it. The highlighted row shows which
-   playlist you chose. Its details list repeated tracks and their places, such as *Stays at place 3. Removed at
-   places 17, 22.*. **More > Read original playlist order** lists every entry with its Plex ID.
-3. Choose **one** playlist and choose **Remove repeats…**. The question names every entry that goes
-   and shows the order before and after. Nothing changes before you confirm.
-   If you stop after removing a repeat, select the playlist again to remove any that remain.
-   If nothing was removed, the playlist stays selected.
-4. **Undo** puts the repeats back at their places. It works immediately, even if the playlist
-   moved to **No repeats**. The confirmation names the playlist. For a change from an earlier
-   session, select the playlist marked *Can be restored* first.
-5. Did you change more than one playlist? The button restores the newest change. For the others,
-   select the playlist and choose **More > Restore repeats…**.
-
-A playlist that Plex did not return is named in the heading (*1 could not be read*) and is in
-neither list. **Show only what is left open** beside the heading lists it.
-
-In Plex settings, **Which occurrence to keep** decides which entry stays: the first (default) or
-the last.
-
-### Before the first removal
-
-Two things can be missing:
-
-- **Allow removing repeats from Plex playlists** in Plex settings starts off. The line above the
-  results says so. Turn it on.
-- Plex must show once that it can put a repeat back at its place. Choose
-  **Test Plex and remove repeats…** on a list with at least two different songs. One question
-  covers both steps. BeatNeat creates a small test playlist, checks it and deletes it.
-  It removes repeats only if the test succeeds and the list still matches your review.
-  **More > Verify repeat restoration…** runs just the test.
-- After a Plex update, verify again before you remove or restore.
-
-**Cancel…** during a removal waits for the entry being removed. Check again to go on with the
-rest. Check, the full order and Restore also work while the removal setting is off. Plex gives
-restored entries new IDs.
+- The first one stays, the others leave. Tick **Keep here** on a repeat to keep it too.
+- Your former removals are still in [Activity](activity-undo-and-recovery.md) with their Undo.
+- If a removal stops, the preview shows the playlist name and where it stopped. On the Playlists
+  page, choose **Bring back the list as it was before** to restore the saved order, or **Leave it
+  as it is** to keep the current list. After you confirm, preview again to see the repeats left.
+- The Tools search still finds *Plex playlist repeats*. It opens the page with the switch turned on.
 
 ## Make a Plex playlist from an M3U file
 
-Open **Tools > Plex > Plex playlists**. If the page asks you to connect Plex,
-choose **Set up Plex** to open the integration setting.
+Open **Tools > Plex > Playlists** and choose **Build or update** at the top. If the page asks you to connect
+Plex, choose **Set up Plex** to open the integration setting.
 
 1. Under **1 · Source**, choose **M3U file**. Then select **Open an M3U file…**
    or drop one local `.m3u` or `.m3u8` file on the page.
@@ -90,7 +174,7 @@ its scan and check again.
 If a song is missing, the check shows the encoding. M3U8 uses UTF-8. M3U accepts the Windows code
 page and UTF-16 with a byte order mark.
 
-A file can be up to 8 MB with 20,000 song lines. A new playlist can have up to 10,000
+BeatNeat reads files up to 8 MB and can create a Plex playlist with up to 1,000,000
 different songs. BeatNeat refuses a larger list without shortening it. A check lasts
 an hour. Check again if anything changes.
 
@@ -114,18 +198,31 @@ the change. Finish any other open playlist change on that server first.
 
 ## Rule-based Plex playlists
 
-If the destination already holds a song more than once, choose **Open Playlist repeats**.
-BeatNeat highlights that playlist by its Plex ID. Review the places before removing any
-repeats, then return and check the recipe again. An ordinary update cannot guarantee that
-Undo could put repeated entries back.
+If an update stopped and someone edited the playlist, you can still choose **Bring back the list
+as it was before** or **Leave it as it is**. Check the song counts before you confirm a restore.
+Undo brings back the order you saw before restoring. **Keep it as it is** also closes the update.
 
-**Tools > Plex > Plex playlists** builds a playlist from top to bottom:
+Selected tracks are a snapshot. Choose **Use current Library selection** to replace them
+without retyping your edits. Sorting by BPM shows which tracks have no tempo.
+**Same relative order** means songs kept their order among one another. Their numbers
+may have changed. If Plex cannot match some files, review their names and choose
+**Sync to Plex** or confirm just the matches. With no matches, nothing can be written.
 
-1. **Source**: rules, the tracks selected in Library, or an [M3U
-   file](#make-a-plex-playlist-from-an-m3u-file).
-2. **Rules**: all of them must match.
-3. **Order**: as listed, random, by key and energy, or by a field.
-4. **Save to**: a new Plex playlist, a playlist in Plex, or a playlist file for Navidrome.
+Choose **Build or update** on [the Playlists page](#the-playlists-page).
+
+1. Choose a destination. Create a Plex playlist, pick an existing one by name and number,
+   or export a playlist file for Navidrome. Typing filters the list. Choose the entry yourself.
+2. Choose **Source**. Use rules, the tracks selected in Library, or an [M3U
+   file](#make-a-plex-playlist-from-an-m3u-file). Importing a file has its own Plex preview.
+3. For **Rules**, every rule must match. Type part of a name in a text field to see Library
+   values and their track counts. You can also type a value of your own.
+4. Choose **Order**. When sorting by a field, type to find it. Use **Then by** to break ties.
+   Each field has its own direction. Missing values come last, and songs tied on both keep
+   their original order. **Smooth transitions** chooses the next song using measurements.
+
+**Change default order** opens **Playlist defaults**. A new recipe starts with this choice
+when the source supports it. Existing recipes keep their own order. **Check Plex repeats**
+opens the repeat controls. The link beside it opens the saved Plex repeat rules.
 
 Beside it, the page compares the playlist as it is **now** with how it is **after**. This
 preview follows every edit and writes nothing, also in a read-only window. Songs that arrive,
@@ -142,6 +239,8 @@ ends a preview that runs. **Check again** asks Plex about every song anew.
 - Choose a saved recipe at the top, or build a new one. The recipe starts as a new playlist.
   When you choose an existing playlist for a new recipe, the recipe takes its name until
   you type one. A saved recipe keeps its own name.
+  Type part of a playlist name to narrow the list. Click a result or use the arrows
+  and press Enter to choose it. Tab leaves the destination unselected after typing.
 - **Plex playlists** in the Library or Review track menu opens it with those tracks. Selected
   songs become a fixed list in the displayed order. With nothing selected, the accepted Library
   or Review filter becomes a rule.
@@ -176,9 +275,16 @@ Only songs with a single match go into Plex. Check the songs that will leave an 
 Large Plex playlists may take a long time to fill and may be slow in Plex apps.
 **Cancel** stops between parts. If Plex has already changed, open **History** and choose
 **Undo** to return to the original order or remove the unfinished new playlist.
-A playlist file for Navidrome holds up to 500 songs. For more songs, make smaller playlists
-or choose Plex. A recipe can match up to 1,000,000 songs. Narrow its rules or split it into
-smaller playlists if you reach that limit.
+
+There is no need to split a playlist at 500 songs. BeatNeat checks the saved order before
+changing Plex. For a small change, it keeps the entries that can stay in place and moves
+only the others. If somebody else edits the playlist, check the current order in Plex
+before trying again. Use **Arrange** to change the order of songs that appear more than once.
+Refreshing a recipe still needs a list without repeats.
+
+The same selection from Library or Review can go to a file for Navidrome. BeatNeat checks
+the file size in the preview. The file can hold up to 8 MB of paths. A recipe can match
+up to 1,000,000 songs. If a selection is too large to save, try a rule instead.
 
 **Change the playlist.** **Update playlist…** (or **Create playlist…**, **Write playlist file…**)
 asks once. With unsaved edits it is called **Save and update playlist…** and saves the recipe
@@ -231,13 +337,18 @@ A track without a BPM, key or mood tag uses BeatNeat's own measurement, when the
 ([Mood, tempo and key overnight](tools.md#mood-tempo-and-key-overnight)). A tag always wins over
 a measurement.
 
+An older BPM rule may miss songs after a new measurement. For example, a song you
+count at 180 BPM may now show 90. Open the BPM rule and choose **Include half and
+double tempo** to try both counts in the preview. This leaves the measured tempo
+and the sort order alone. Saved rules keep their original limits until you edit them.
+
 Until every track that could match is read, the preview counts the tracks still waiting, and the
 playlist cannot be changed. To read them at once, choose **Read BPM, key and mood tags** beside
 the warning. If the background read is running, the button makes it read every waiting song at
 full speed. The rules wait while the page reads; **Cancel** stops it. Rescan any files the read
 could not open after making them accessible again.
 
-With **Rules**, choose **Order > By key and energy** to arrange matching tracks. The order starts
+With **Rules**, choose **Order > Smooth transitions** to arrange matching tracks. The order starts
 at the first track with all three measurements. It favors the same key, a neighboring key on the
 same side of the Camelot wheel, or the relative major or minor. Among nearby choices, it favors
 gradual changes in BPM and Energy. **As listed** keeps the usual order.
@@ -391,13 +502,32 @@ still makes a live token and server preflight before it contacts track endpoints
 | Mode | What happens |
 |---|---|
 | **Manual** (default) | You start every comparison and synchronization. |
+| **Prepare and show me** | BeatNeat compares the songs it changed and waits for you to confirm in Sync to Plex. |
 | **Automatic** (opt-in) | After a verified metadata or artwork Apply, the same immutable preview and selective synchronization run by themselves. |
+
+Choose **Prepare and show me** under **Settings > Plex and media servers > Sync**.
+After a write or Undo, open the reminder on **Home**. It remembers the songs even after
+you close BeatNeat. A rename uses the new name. A removed copy has no song to compare.
+The reminder opens **Sync to Plex** with just those songs, whatever you selected in Library.
+These changes start unticked. Tick what you want to send. BeatNeat compares the
+selection again before asking once. A split album stays separate unless you tick its merge.
+If Plex was unavailable, open the same reminder to try the comparison again.
+If you edit a waiting song in another program, rescan it. BeatNeat compares the new
+version and keeps the song in the reminder until it matches. Each song leaves the
+list separately, even if other songs still need your attention.
+Changing the mode or the Plex connection starts a new list.
 
 **When media is blank** decides what happens to values that exist only in Plex:
 
 - **Preserve Existing Plex Value** (the safe default) keeps them.
 - **Flag Plex Value for Review** reports the value without overwriting either side.
 - **Clear Supported Plex Album/Date Fields** explicitly clears only those two fields.
+
+In a [trusted folder](scanning-and-the-library.md#trust-tags-by-folder), a blank always
+leaves the Plex value for review, even if you normally clear albums or dates. Plex needs both
+the album and album artist to move a song. A trusted embedded cover takes priority over
+a folder image or an ordinary majority. If trusted songs on the same album disagree, the
+poster stays in place. Check the covers in Review before comparing again.
 
 An empty Title or Artist and a deleted artwork are always preserved.
 
@@ -407,14 +537,28 @@ and open [**Sync to Plex**](tools.md#sync-to-plex), or choose the folders on its
 compares the songs in parts. The [sync service](../automation/plex.md) can check a large
 selection under one confirmation. An HTTP request can name up to 1,000,000 paths.
 
+For a manual comparison, start with **Covers only**, **Tags only**, **Both** or
+**Custom fields**. Custom fields starts with no changes ticked. A merge always needs
+its own choice. Check the excluded fields and any linked album covers before deciding.
+A Plex refresh can change an unticked field. BeatNeat compares the values read back
+from Plex with the earlier comparison and reports changes it can verify. A field
+that could not be checked needs a fresh comparison.
+
 In Automatic mode a multi-file or Full Auto result is coalesced into one Plex job. Path changes
 trigger scans of the affected folders. Metadata-only files can update in the same job without
 adding their folders to the scan.
 
-After a local Review, artwork or filename Undo, Automatic asks Plex to update the restored
-files. Choose **Sync to Plex** on the result to compare those files, including when Automatic
-is off. A restored file alone cannot tell you what Plex now shows. Plex can keep field locks
-after Undo. BeatNeat cannot tell from the track receipt who set a lock.
+In **Activity**, choose **Undo** on a sync to restore verified fields in Plex. Before you
+confirm, you can see the total and check every field, including its old and new lock.
+BeatNeat checks the server, library, song or artist, value and
+lock again. It removes only locks it added. Later edits and earlier locks stay in place.
+The result lists fields left alone or still unverified. Covers and merges stay as they are.
+
+In Automatic mode a file Undo also checks the Plex fields that Apply updated itself.
+A separate sync of the same song keeps its own Undo in Activity. A restored
+file on its own cannot prove who set a lock. For an earlier sync without a saved copy,
+BeatNeat doesn't know whether it was locked before and leaves Plex alone. Choose **Sync to
+Plex** to compare restored files yourself, including when Automatic is off.
 
 The desktop's automatic sync (after a Review apply, a cover write, a rename) starts once the write
 and any Apply queued behind it have finished. Apply, Bulk Apply, Approve all and Approve & Apply
@@ -711,6 +855,10 @@ that holds two files or a file's old name is read part by part.
 The result's `resync_paths` are what a re-sync fixes: **`plex.check.resync.preview`**, then
 **`plex.check.resync.execute`** with its confirmation, runs the usual Plex sync over them in paced
 batches of whole folders and checks them again. Media files are never written.
+With **Pause the run**, if every song in a batch fails, BeatNeat stops before the next batch.
+**Continue** starts with the next song. Earlier failures stay in the count and on the retry
+list through later pauses. If Plex leaves it unclear which songs failed, BeatNeat
+keeps the whole batch on the list so you can compare it again.
 
 - **`plex.misfiled.audit`** lists the files Plex holds under an artist their tags do not name, for
   the artists you name, the artists Plex added since a date (an online match to an unrelated name
@@ -752,7 +900,9 @@ own cover; only Plex changes, never a media file.
   placeholder such as "[Unknown Album]", or a folder artist the tags do not name) for research.
   A folder named in **Library container folders** (generic names such as Music, Unsorted or
   Downloads by default) is never read as an artist: add the folders your library keeps albums
-  in directly, so they are not reported as an artist the tags do not name.
+  in directly, so they are not reported as an artist the tags do not name. Open **Folders
+  that aren't artists** in Posters or Research to edit the shared list in **Settings >
+  Library and scanning > Folders and scanning > Advanced**.
 - **The poster repair.** `plex.posters.repair.preview` shows, for up to 500 albums, the cover most
   of their tracks embed, with its source file, size and votes, for you to check;
   `plex.posters.repair.execute` uploads it with the preview's confirmation and verifies it, and
@@ -769,7 +919,7 @@ own cover; only Plex changes, never a media file.
 | Plex poster copy: JPEG quality | `plex_poster_upload_jpeg_quality` | 90 (50-100) |
 | Plex poster audit: fetches at once | `plex_poster_audit_workers` | 4 (1-16) |
 | Plex poster audit: misidentified albums | `plex_poster_misidentified_check` | Folder and placeholder tags (or: placeholder tags only, off) |
-| Library container folders | `library_container_folders` | Music, My Music, Unsorted, Downloads, Backups (folder names, one per line) |
+| Library container folders (under Library and scanning) | `library_container_folders` | Music, My Music, Unsorted, Downloads, Backups (folder names, one per line) |
 | Plex poster repair: cover choice | `plex_poster_repair_cover_choice` | Strict majority: more than half of the covered tracks (or: the most common cover) |
 
 ## Tracks Plex lists under the wrong artist

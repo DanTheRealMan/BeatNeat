@@ -49,6 +49,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from beatneat.application.genre_policy import cached_genre_counts, genre_policy
 from beatneat.application.write_history_progress import history_row
 from beatneat.db.compressed_text import journal_document_sql, sql_text
+from beatneat.db.folded_text import folded_text
 from beatneat.db.inventory_scope import library_sql
 from beatneat.db.left_out_files import left_out_files
 from beatneat.domain.genre import select_preferred_genre
@@ -387,9 +388,11 @@ def artist_genre_counts(session: Session, policy: GenrePolicy) -> dict[str, dict
     library, values = library_sql(session)
     for artist, genre, count in session.execute(
         text(
-            "SELECT lower(artist), genre, count(*) FROM inventory_records WHERE status = 'ok' "  # nosec B608
+            "SELECT mp3_cleaner_text_key(artist), genre, count(*) "  # nosec B608
+            "FROM inventory_records "
+            "WHERE status = 'ok' "
             f"AND artist IS NOT NULL AND genre IS NOT NULL AND {library} "
-            "GROUP BY lower(artist), genre"
+            "GROUP BY mp3_cleaner_text_key(artist), genre"
         ),
         values,
     ):
@@ -1047,7 +1050,7 @@ def plan_genre_repair(
         recording and release first, then the artist's other files, then the library."""
 
         brainz = musicbrainz.weights(target) if musicbrainz is not None else {}
-        artist = artists.get((target.artist or "").lower(), {})
+        artist = artists.get(folded_text(target.artist or ""), {})
 
         def choose(parts: tuple[str, ...]) -> str:
             return max(parts, key=lambda value: _support(value, brainz, artist, library))
@@ -1056,7 +1059,7 @@ def plan_genre_repair(
 
     def applicability(target: RepairTarget, parts: tuple[str, ...]) -> dict[str, Any]:
         brainz = musicbrainz.weights(target) if musicbrainz is not None else {}
-        artist = artists.get((target.artist or "").lower(), {})
+        artist = artists.get(folded_text(target.artist or ""), {})
         ordered = sorted(
             parts, key=lambda value: _support(value, brainz, artist, library), reverse=True
         )

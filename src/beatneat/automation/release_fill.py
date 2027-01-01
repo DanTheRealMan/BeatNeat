@@ -52,6 +52,7 @@ from beatneat.application.mutation_plan import (
 from beatneat.application.path_readiness import settings_backup_root
 from beatneat.application.recovery_capacity import RecoveryCapacityError
 from beatneat.application.recovery_reservation import BatchReservation
+from beatneat.application.review_tag_history import remember
 from beatneat.application.song_artists import song_artist_preview
 from beatneat.audio.id3_writer import ID3WriteError
 from beatneat.automation import tag_editor_batches as batches
@@ -69,7 +70,7 @@ from beatneat.automation.tag_editor import (
     refusal_row,
 )
 from beatneat.config import UserSettings
-from beatneat.db.bulk_write_runs import FILL_HISTORY, FILL_RETAINED, BulkWriteRuns
+from beatneat.db.bulk_write_runs import FILL_RETAINED, BulkWriteRuns
 from beatneat.db.engine import SessionFactory
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.inventory_scope import scope_expressions
@@ -884,7 +885,9 @@ def write_song(
             run_id=run,
             position=position,
             chunk_operation_id=operation,
-            provider=FILL_RETAINED if header["release_fill"]["retained"] else FILL_HISTORY,
+            # New runs retain Undo evidence with either setting. The old
+            # release-fill-history provider identifies pre-history, irreversible runs.
+            provider=FILL_RETAINED,
             file_count=1,
         )
     notice = None
@@ -895,6 +898,6 @@ def write_song(
             notice = f'{error} BeatNeat left the backup at "{receipt.backup_path}".'
         else:
             _require_writer(batch, epoch)
-            if not full_backups_are_on(batch.sessions):
+            if not full_backups_are_on(batch.sessions) and remember(batch.sessions, receipt):
                 notice = release_after_write(receipt, manifest.backup_path.parent.parent)
     return {"written": 1, "operation_id": operation, "left_out": [], "notice": notice}

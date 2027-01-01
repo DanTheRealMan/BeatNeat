@@ -758,7 +758,7 @@ A value other than the default adds an album-choice segment to the research stam
 
 **Example.** Grateful Dead, Barton Hall, Cornell 1977-05-08: "Saint Stephen" twice; the second is written "Saint Stephen (2)" and named "Grateful Dead - Saint Stephen (2)". A show with "Jam" five times gets Jam, Jam (2) ... Jam (5).
 
-**Works with other settings.** Settings \> Albums and releases \> Rule conflicts: the rule numbers a reviewer's repeated title even under Reviewer values set to Write them as given, and a copy of the same audio holding the name is a duplicate, never numbered (Taken file names).
+**Works with other settings.** Settings \> Albums and releases \> Rule conflicts: the rule numbers a reviewer's repeated title even under Reviewer values set to Write them as given. Choose what to do when another song already has the proposed file name.
 
 **When to change it.** Choose Leave them only for albums whose repeated titles are distinct songs the reviewers name themselves.
 

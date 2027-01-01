@@ -228,22 +228,24 @@ def test_one_confirmed_fill_skips_changed_songs_and_one_undo_skips_a_later_edit(
     assert paths[3].read_bytes() == later and paths[0].read_bytes() == before[0]
 
 
-def test_history_only_confirmation_has_a_warning_and_keeps_no_permanent_original(finished):
+def test_history_only_keeps_the_old_tags_for_undo(finished):
     service, tracks, flags, _ = finished
     plan = preview(service, tracks=tracks[:1])
     flags["backup_strategy"] = "database_history"
     with pytest.raises(ValueError, match="backup choice"):
         apply(service, plan)
     plan = preview(service, tracks=tracks[:1])
-    assert plan["backup_retained"] is False and "cannot be undone" in plan["backup_note"]
+    path = Path(plan["items"][0]["path"])
+    before = path.read_bytes()
+    assert plan["backup_retained"] is False and "undo" in plan["backup_note"].lower()
     result = apply(service, plan)
-    assert result["written"] == 1 and not result.get("undo_operation")
+    assert result["written"] == 1 and result["undo_operation"] == batches.TAG_UNDO
     assert not Path(plan["items"][0]["backup_path"]).exists()
     rows = service.invoke("history.activity", {"filter": "tools"})["entries"]
     edit = next(row for row in rows if row["source"] == "tag-editor")
-    assert edit["undo_operation"] is None and edit["undo_operation_id"] is None
-    with pytest.raises(ValueError):
-        service.invoke(batches.TAG_UNDO, {"operation_id": result["operation_id"]})
+    assert edit["undo_operation"] == batches.TAG_UNDO
+    service.invoke(batches.TAG_UNDO, {"operation_id": edit["undo_operation_id"]})
+    assert path.read_bytes() == before
 
 
 def test_history_detail_lists_exactly_the_added_fields_for_each_finished_song(finished):

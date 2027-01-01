@@ -157,6 +157,14 @@ def plex_words(result: Mapping[str, Any]) -> str:
     return " ".join(part.strip() for part in parts if part)
 
 
+def start_cover_batch(service: ToolService, albums: object, **options: Any) -> dict[str, Any]:
+    """Only the writer knows the bundle id. Never guess from paths or submit it twice."""
+    try:
+        return service.execute_cover_only_batch(albums, **options)
+    except (DesktopServerDisconnected, DesktopRunUnconfirmed) as error:
+        raise type(error)(f"{error} {words.COVER_RUN_LOST()}") from error
+
+
 def wait_for_cover_run(
     service: ToolService,
     run: dict[str, Any],

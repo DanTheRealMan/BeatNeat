@@ -638,10 +638,11 @@ def test_library_more_and_tools_open_the_same_tools(
         # 0.9.1: finds songs to trim in the whole Library or a folder (Tools only).
         "audio_trim",
         "changed_files",
-        "plex_playlists",
-        # 0.8.60: repeated tracks inside one Plex playlist.
-        "plex_playlist_repeats",
+        # 0.9.11: took in Plex playlists and Plex playlist repeats (their old keys still open it).
+        "playlists",
         "plex_sync",
+        # 0.9.11: opens from Tools and from the right-click menu of tracks.
+        "sound_workshop",
     }
 
     # These Library > More shortcuts share the same tool page as their Tools entries.

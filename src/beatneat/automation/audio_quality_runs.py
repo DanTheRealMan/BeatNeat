@@ -56,7 +56,7 @@ from beatneat.application.audio_quality import (
 )
 from beatneat.application.gui_yield import pause_for_gui
 from beatneat.application.home_overview import plural
-from beatneat.application.parallel_work import WORKER_LOST, ordered_map
+from beatneat.application.parallel_work import WORKER_LOST, ordered_map, read_slot
 from beatneat.audio.formats import SUPPORTED_MEDIA_SUFFIXES
 from beatneat.audio.quality_analysis import (
     AnalysisCancelled,
@@ -768,7 +768,9 @@ class _Analyser:
 
         if self.processes <= 1 or len(paths) < 2:
             for path in paths:
-                yield self._inline(path)
+                with read_slot():
+                    result = self._inline(path)
+                yield result
             return
         outcomes = ordered_map(
             partial(
@@ -777,6 +779,7 @@ class _Analyser:
             paths,
             processes=self.processes,
             window=self.processes,
+            shared_reads=True,
             chunk_size=1,
             minimum_items=2,
             pause=pause_for_gui,

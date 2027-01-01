@@ -122,7 +122,7 @@ def test_every_setting_has_a_short_answer_without_its_script_name() -> None:
     # characters gives way to the one-line summary.
     assert (
         setting_answer(PLEX_SYNC)
-        == "Manual preview and confirm, or automatic after every committed Apply."
+        == "Choose when to compare changed songs with Plex and whether to ask before sending."
     )
 
 
@@ -290,6 +290,7 @@ def test_a_setting_shows_now_default_profile_choices_and_folds(
     choices = panel.content.findChildren(ChoiceCard)
     assert [(choice.name, choice.current) for choice in choices] == [
         ("Manual", False),
+        ("Prepare and show me", False),
         ("Automatic after a committed Apply", True),
     ]
     assert _texts(choices[0], "helpChoiceTag") == ["Recommended while testing"]

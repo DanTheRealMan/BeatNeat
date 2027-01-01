@@ -19,9 +19,9 @@ from beatneat.ui.kodi_playlist_tool import KodiPlaylistTool, _Playlist
 from beatneat.ui.media_servers_tool import MediaServersTool, _RefreshPlan
 from beatneat.ui.plex_artists_tool import PlexArtistsTool, merge_preview
 from beatneat.ui.plex_nfo_dialog import PlexNfoDialog
-from beatneat.ui.plex_playlist_repeats_tool import PlexPlaylistRepeatsTool
 from beatneat.ui.plex_sync_form import PlexSyncForm
 from beatneat.ui.plex_sync_rows import sync_review
+from beatneat.ui.tool_catalog import ADAPTERS
 from beatneat.ui.tool_model import Change
 from beatneat.ui.tool_run import ApplyOutcome, PreviewOutcome, ToolRow, ToolRunPage
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
@@ -219,7 +219,6 @@ def _server_previews(tmp_path: Path) -> tuple[PreviewOutcome, ...]:
         ),
         KodiAlbumCoverTool().preview(service, [replace(row, payload=_Cover.read(name, cover))]),
         MediaServersTool().preview(refresh, [replace(row, payload=write)]),
-        PlexPlaylistRepeatsTool().preview(service, [row]),
         PlexArtistsTool().preview(service, [replace(row, payload={"kind": "title"})]),
         AlbumDuplicatesTool().preview(service, [replace(row, payload={"item": copies})]),
         merge_preview(
@@ -249,8 +248,7 @@ def test_preview_language_preserves_targets_authority_and_evidence(
         drafts = list(_server_previews(tmp_path))
     # 0.9.9: a redesigned tool's new texts are English until the release's join adds the drafts.
     waits = language != "pseudo" and any(
-        name.startswith(("tools.plex_artists.", "tools.album_duplicates.", "tools.plex_repeats."))
-        for name in waiting()
+        name.startswith(("tools.plex_artists.", "tools.album_duplicates.")) for name in waiting()
     )
     redesigned = slice(5, None)
     if waits:
@@ -296,7 +294,8 @@ def test_preview_language_preserves_targets_authority_and_evidence(
                 assert step.startswith(f"{name} · ")
             continue
         assert spec.rows[0].field != before.spec.rows[0].field
-    assert waits or "Artist & {label}" in {draft.spec.scope for draft in drafts if draft.spec}
+    scopes = [draft.spec.scope for draft in drafts if draft.spec]
+    assert waits or any(scope.startswith("Artist & {label}") for scope in scopes)
 
 
 def test_repair_blockers_and_undo_keep_existing_scope() -> None:
@@ -306,7 +305,7 @@ def test_repair_blockers_and_undo_keep_existing_scope() -> None:
     )
     tool = KodiPlaylistTool()
     outcome = ApplyOutcome("unmodified", "operation", count=2)
-    adapters = (tool, JRiverPlaylistsTool(), PlexArtistsTool(), PlexPlaylistRepeatsTool())
+    adapters = (tool, JRiverPlaylistsTool(), PlexArtistsTool())
     with using_catalog(load_catalog("pseudo")):
         blocker = tool.preview(object(), [row])
         undos = [adapter.undo_spec(outcome) for adapter in adapters]
@@ -470,9 +469,11 @@ def test_secondary_action_progress_names_the_library_being_updated(
     with using_catalog(load_catalog(language)):
         page = ToolRunPage(object, confirm=lambda *_: True)
         qtbot.addWidget(page)
-        page.open_tool(PlexPlaylistRepeatsTool(), last_audit=None)
+        page.open_tool(ADAPTERS["folder_art"], last_audit=None)
         action = next(
-            item for item in page.more_menu.actions() if item.property("toolActionKey") == "verify"
+            item
+            for item in page.more_menu.actions()
+            if item.property("toolActionKey") == "plex_posters"
         )
         plan = PreviewOutcome(
             WriteConfirmationSpec("Check", "", (), (), kind="change"), 1, "", "example"
@@ -480,7 +481,7 @@ def test_secondary_action_progress_names_the_library_being_updated(
         monkeypatch.setattr(
             page, "_start", lambda phase, text, _work, *, unit: started.append((phase, text, unit))
         )
-        page._write_action("verify", plan)
+        page._write_action("plex_posters", plan)
         assert len(started) == 1 and started[0][0] == "action_apply"
         assert started[0][2] == ""
         assert action.text()

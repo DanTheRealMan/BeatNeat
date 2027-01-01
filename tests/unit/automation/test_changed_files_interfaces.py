@@ -39,17 +39,21 @@ def test_all_interfaces_use_the_same_read_only_library_files(tmp_path, monkeypat
                 {"speed": "unknown"},
                 {"hours": True},
                 {"remember": "yes"},
-                {"paths": [str(path)]},
+                {"paths": []},
             ):
                 assert client.post(api + "run", headers=headers, json=bad).status_code == 422
                 with pytest.raises(ValueError):
                     service.invoke(OP + "run", bad)
             assert client.post(api + "preview", headers=headers, json={}).json() == expected
-            result = client.post(api + "run", headers=headers, json={"remember": True}).json()
+            scope = {"paths": [str(path)]}
+            assert client.post(api + "preview", headers=headers, json=scope).json() == expected
+            result = client.post(
+                api + "run", headers=headers, json={**scope, "remember": True}
+            ).json()
             assert result["counts"] == {"remembered": 1}
             rows = client.post(api + "results", headers=headers, json={"limit": 1}).json()
         assert rows["items"][0]["result"] == "Remembered for next time"
-        assert _mcp_call(service, "library_changed_files_results", {}) == rows
+        assert _mcp_call(service, "library_changed_files_results", scope) == rows
         assert _mcp_call(service, "library_changed_files_preview", {})["whole"] == 1
         assert (
             _mcp_call(service, "library_changed_files_results", {"outcome": "everything"}) == rows

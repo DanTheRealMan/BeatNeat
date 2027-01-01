@@ -10,6 +10,8 @@ from __future__ import annotations
 from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtWidgets import QLayout, QLayoutItem, QSizePolicy, QSpacerItem, QWidget
 
+from beatneat.ui.wrapping_check_box import WrappingCheckBox
+
 
 class WrappingRowLayout(QLayout):
     """Left to right, starting a new line when the width runs out.
@@ -169,6 +171,9 @@ class WrappingRowLayout(QLayout):
             size = hint
             if hint.width() > width and item.hasHeightForWidth():
                 size = QSize(width, item.heightForWidth(width))
+            elif isinstance(item.widget(), WrappingCheckBox):
+                # Its hint has the height for the width it had until now.
+                size = QSize(hint.width(), item.heightForWidth(hint.width()))
             line = lines[-1]
             solid = [entry for entry in line if entry[0].spacerItem() is None]
             needed = size.width() + (self._spacing if solid and not spacer else 0)
@@ -185,12 +190,12 @@ class WrappingRowLayout(QLayout):
         top = area.top()
         between = self._spacing if self._line_spacing is None else self._line_spacing
         for line, line_used in zip(lines, used, strict=True):
+            line, line_used = self._shrunk(line, line_used, width)
             solid_sizes = [size for item, size in line if item.spacerItem() is None]
             if not solid_sizes:
                 continue
             height = max(size.height() for size in solid_sizes)
             if apply:
-                line, line_used = self._shrunk(line, line_used, width)
                 spacers = sum(1 for item, _size in line if item.spacerItem() is not None)
                 spare = max(0, width - line_used)
                 growing = sum(1 for item, _size in line if _grows(item))
@@ -248,7 +253,11 @@ class WrappingRowLayout(QLayout):
         for item, size in line:
             taken = min(self._slack(item, size), max(0, used - width))
             used -= taken
-            shrunk.append((item, QSize(size.width() - taken, size.height())))
+            remaining = size.width() - taken
+            height = size.height()
+            if taken and item.hasHeightForWidth():
+                height = max(height, item.heightForWidth(remaining))
+            shrunk.append((item, QSize(remaining, height)))
         return shrunk, used
 
 

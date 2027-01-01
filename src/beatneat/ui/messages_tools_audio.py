@@ -349,6 +349,24 @@ LOOK_ALIKES_SURE_WHY = Message(
     "Same fingerprint, format and length, and no names that disagree.",
     "Why a group is sure.",
 )
+LOOK_ALIKES_OWN_WHY = Message(
+    "tools.look_alikes.own_why",
+    "You made the other copies in the Sound workshop, so nothing is suggested.",
+    "Why a group has no suggestion.",
+)
+LOOK_ALIKES_OWN_COPY = Message(
+    "tools.look_alikes.own_copy",
+    "Your copy of {name}",
+    "Badge on a copy that the person made in the Sound workshop. name: the song's file name.",
+    fields={"name": "text"},
+)
+LOOK_ALIKES_OWN_COPY_TIP = Message(
+    "tools.look_alikes.own_copy_tip",
+    "You made this copy in the Sound workshop of {path}. BeatNeat never marks it by itself. You "
+    "can.",
+    "Tooltip of the badge Your copy of ….",
+    fields={"path": "text"},
+)
 LOOK_ALIKES_EAR_WHY = Message(
     "tools.look_alikes.ear_why",
     "Listen first: {reasons}.",
@@ -488,7 +506,8 @@ LOOK_ALIKES_KEEP_SUGGESTED = Message(
 )
 LOOK_ALIKES_KEEP_SUGGESTED_TIP = Message(
     "tools.look_alikes.keep_suggested_tip",
-    "Keep the suggested copy, mark the others for removal and go to the next group. (A)",
+    "Keep the suggested copy, mark the others for removal and go to the next group. Copies you "
+    "made in the Sound workshop stay. (A)",
     "Tooltip. The key stays A.",
 )
 LOOK_ALIKES_KEEP_ALL = Message("tools.look_alikes.keep_all", "Keep all copies", "Button.")
@@ -847,6 +866,11 @@ LOOK_ALIKES_PLAYLIST_BUSY = Message(
     "tools.look_alikes.playlist_busy",
     "another program may be using it",
     "Why a playlist can't be opened now.",
+)
+LOOK_ALIKES_PLAYLIST_READ_ONLY = Message(
+    "tools.look_alikes.playlist_read_only",
+    "it is read-only. Allow changes and try again",
+    "Why a playlist can't be changed now.",
 )
 LOOK_ALIKES_PLAYLIST_AWAY = Message(
     "tools.look_alikes.playlist_away",
@@ -3000,14 +3024,14 @@ TOOL_MEASURE_TICK_ALL = Message(
 )
 TOOL_MEASURE_PILOT = Message(
     "tools.measure.pilot",
-    "Write the first {n} track first",
+    "Preview the first {n} track",
     "Check box above the bar, when very many songs are ticked.",
-    plural="Write the first {n} tracks first",
+    plural="Preview the first {n} tracks",
     fields={"n": "number"},
 )
 TOOL_MEASURE_PILOT_TIP = Message(
     "tools.measure.pilot_tip",
-    "Look at the result in a few songs before you change the others. They stay ticked.",
+    "Each group of changes needs its own preview and confirmation.",
     "Tooltip.",
 )
 TOOL_MEASURE_NEEDS_WRITER = Message(
@@ -3695,6 +3719,958 @@ TOOL_LEVEL_WHOLE_ALBUM = Message(
     "tools.level.whole_album",
     "Its album shares one gain. Tick every track of the album.",
     _LEVEL_LIST,
+)
+
+# Sound workshop -----------------------------------------------------------------------------------
+
+_SOUND = "Sound workshop: change how songs sound, or save them in another format."
+_SOUND_GOAL = "Sound workshop. A card on its first view: what a person wants to do."
+_SOUND_GOAL_NOTE = "Sound workshop. What the goal on this card does, in one sentence."
+_SOUND_STEP = "Sound workshop. The name of a step. Several steps make one new file."
+_SOUND_FACT = "Sound workshop. The setting of a step, in very few words on its card."
+_SOUND_SETTING = "Sound workshop. A setting of the step that is open."
+_SOUND_SONGS = (
+    "Sound workshop. Which songs: {songs} in the sentence “Take {songs} and lift the quiet parts.”"
+)
+_SOUND_CLAUSE = (
+    "Sound workshop. One thing that happens to the songs, in the sentence “Take all songs, lift "
+    "the quiet parts and save MP3 copies beside the originals.” Starts with a verb, as a request."
+)
+SOUND_TITLE = Message("tools.sound.title", "Sound workshop", "The name of the tool.")
+SOUND_DESCRIPTION = Message(
+    "tools.sound.description",
+    "Change how your songs sound, or save them in another format.",
+    "Under the title of the tool.",
+)
+SOUND_GOALS = Message("tools.sound.goals", "What do you want to do?", "Above the goals.")
+SOUND_RECIPES = Message("tools.sound.recipes", "Your recipes", "Above the saved recipes.")
+SOUND_ANOTHER = Message(
+    "tools.sound.another", "Another goal", "Button: back to the cards with the goals."
+)
+SOUND_STEPS = Message("tools.sound.steps", "Steps", "Screen reader: the row of steps.")
+SOUND_MARK_KEEPS = Message(
+    "tools.sound.mark_keeps",
+    "Keeps the sound",
+    "Sound workshop. A mark on a step or a song: what you hear stays the same.",
+)
+SOUND_MARK_CHANGES = Message(
+    "tools.sound.mark_changes", "Changes the sound", "Sound workshop. A mark on a step or a song."
+)
+SOUND_MARK_ADDS = Message(
+    "tools.sound.mark_adds",
+    "Adds new sound",
+    "Sound workshop. A mark on a step or a song: it holds sound that was not recorded.",
+)
+SOUND_MARK_KEEPS_TIP = Message(
+    "tools.sound.mark_keeps_tip",
+    "The music in the new file is exactly that of the original.",
+    "Tooltip of the mark Keeps the sound.",
+)
+SOUND_MARK_CHANGES_TIP = Message(
+    "tools.sound.mark_changes_tip",
+    "The music in the new file is no longer exactly that of the original.",
+    "Tooltip of the mark Changes the sound.",
+)
+SOUND_MARK_ADDS_TIP = Message(
+    "tools.sound.mark_adds_tip",
+    "The new file holds sound that was never recorded.",
+    "Tooltip of the mark Adds new sound.",
+)
+
+SOUND_GOAL_EVEN = Message("tools.sound.goal_even", "Same loudness everywhere", _SOUND_GOAL)
+SOUND_GOAL_EVEN_NOTE = Message(
+    "tools.sound.goal_even_note",
+    "Writes loudness tags. Players turn each song up or down with them.",
+    _SOUND_GOAL_NOTE,
+)
+SOUND_GOAL_CAR = Message("tools.sound.goal_car", "Copies for the car", _SOUND_GOAL)
+SOUND_GOAL_CAR_NOTE = Message(
+    "tools.sound.goal_car_note",
+    "MP3 files, equally loud, with the quiet parts lifted.",
+    _SOUND_GOAL_NOTE,
+)
+SOUND_GOAL_PHONE = Message("tools.sound.goal_phone", "Copies for a phone", _SOUND_GOAL)
+SOUND_GOAL_PHONE_NOTE = Message(
+    "tools.sound.goal_phone_note", "Small MP3 files in a folder of their own.", _SOUND_GOAL_NOTE
+)
+SOUND_GOAL_FORMAT = Message("tools.sound.goal_format", "Another format", _SOUND_GOAL)
+SOUND_GOAL_FORMAT_NOTE = Message(
+    "tools.sound.goal_format_note",
+    "FLAC copies beside the originals, or any other format.",
+    _SOUND_GOAL_NOTE,
+)
+SOUND_GOAL_SILENCE = Message("tools.sound.goal_silence", "Cut silence", _SOUND_GOAL)
+SOUND_GOAL_SILENCE_NOTE = Message(
+    "tools.sound.goal_silence_note",
+    "Takes long silence away at the start and the end of a song.",
+    _SOUND_GOAL_NOTE,
+)
+SOUND_GOAL_RECORDS = Message("tools.sound.goal_records", "Records and tapes", _SOUND_GOAL)
+SOUND_GOAL_RECORDS_NOTE = Message(
+    "tools.sound.goal_records_note",
+    "Takes away rumble and silence, as FLAC. Clicks and hiss stay.",
+    _SOUND_GOAL_NOTE,
+)
+SOUND_GOAL_DJ = Message("tools.sound.goal_dj", "Ready for DJ players", _SOUND_GOAL)
+SOUND_GOAL_DJ_NOTE = Message(
+    "tools.sound.goal_dj_note",
+    "AIFF files, equally loud and without silence at the start.",
+    _SOUND_GOAL_NOTE,
+)
+SOUND_GOAL_OWN = Message("tools.sound.goal_own", "Build my own", _SOUND_GOAL)
+SOUND_GOAL_OWN_NOTE = Message(
+    "tools.sound.goal_own_note", "Start empty and add the steps you want.", _SOUND_GOAL_NOTE
+)
+
+SOUND_SENTENCE = Message(
+    "tools.sound.sentence",
+    "Take {songs}, {steps}.",
+    "Sound workshop. What will happen, for example: Take all songs, lift the quiet parts and save "
+    "MP3 copies beside the originals. {steps} are two or more parts.",
+    fields={"songs": "text", "steps": "text"},
+)
+SOUND_SENTENCE_ONE = Message(
+    "tools.sound.sentence_one",
+    "Take {songs} and {step}.",
+    "Sound workshop. What will happen, when it is one thing: Take all songs and cut silence at "
+    "the start and the end.",
+    fields={"songs": "text", "step": "text"},
+)
+SOUND_SENTENCE_NONE = Message(
+    "tools.sound.sentence_none",
+    "Add the first step.",
+    "Sound workshop. In place of the sentence that says what will happen.",
+)
+SOUND_AND = Message(
+    "tools.sound.and",
+    "{first} and {last}",
+    "Sound workshop. Joins the parts of a sentence. {first} may hold several, with commas.",
+    fields={"first": "text", "last": "text"},
+)
+SOUND_SONGS_SELECTED = Message(
+    "tools.sound.songs_selected",
+    "the {n} song selected in Library",
+    _SOUND_SONGS,
+    plural="the {n} songs selected in Library",
+    fields={"n": "number"},
+)
+SOUND_SONGS_ALBUM = Message(
+    "tools.sound.songs_album", "the album {name}", _SOUND_SONGS, fields={"name": "text"}
+)
+SOUND_SONGS_FOLDER = Message(
+    "tools.sound.songs_folder",
+    "the songs in {folder}",
+    _SOUND_SONGS,
+    fields={"folder": "text"},
+)
+SOUND_SONGS_ALL = Message("tools.sound.songs_all", "all songs in the Library", _SOUND_SONGS)
+SOUND_SONGS_NONE = Message("tools.sound.songs_none", "the songs you choose", _SOUND_SONGS)
+
+SOUND_DO_CUT = Message("tools.sound.do_cut", "cut silence at the start and the end", _SOUND_CLAUSE)
+SOUND_DO_MONO = Message("tools.sound.do_mono", "mix them down to mono", _SOUND_CLAUSE)
+SOUND_DO_STEREO = Message("tools.sound.do_stereo", "mix them down to stereo", _SOUND_CLAUSE)
+SOUND_DO_RUMBLE = Message(
+    "tools.sound.do_rumble",
+    "take away what is below {hz} Hz",
+    _SOUND_CLAUSE,
+    fields={"hz": "number"},
+)
+SOUND_DO_BASS = Message("tools.sound.do_bass", "take away some bass", _SOUND_CLAUSE)
+SOUND_DO_WARMER = Message("tools.sound.do_warmer", "make them sound warmer", _SOUND_CLAUSE)
+SOUND_DO_CLEARER = Message("tools.sound.do_clearer", "make them sound clearer", _SOUND_CLAUSE)
+SOUND_DO_TONE = Message("tools.sound.do_tone", "change their tone", _SOUND_CLAUSE)
+SOUND_DO_RANGE = Message("tools.sound.do_range", "lift the quiet parts", _SOUND_CLAUSE)
+SOUND_DO_LOUDNESS = Message("tools.sound.do_loudness", "make all songs equally loud", _SOUND_CLAUSE)
+SOUND_DO_LOUDNESS_ALBUM = Message(
+    "tools.sound.do_loudness_album", "make all albums equally loud", _SOUND_CLAUSE
+)
+SOUND_DO_TAGS = Message(
+    "tools.sound.do_tags",
+    "write tags that make players play them equally loud",
+    _SOUND_CLAUSE,
+)
+SOUND_DO_LIMITER = Message(
+    "tools.sound.do_limiter",
+    "keep the peaks below {db} dB",
+    _SOUND_CLAUSE,
+    fields={"db": "text"},
+)
+SOUND_DO_BESIDE = Message(
+    "tools.sound.do_beside", "save copies beside the originals", _SOUND_CLAUSE
+)
+SOUND_DO_BESIDE_AS = Message(
+    "tools.sound.do_beside_as",
+    "save {format} copies beside the originals",
+    _SOUND_CLAUSE,
+    fields={"format": "text"},
+)
+SOUND_DO_FOLDER = Message(
+    "tools.sound.do_folder", "save copies in {folder}", _SOUND_CLAUSE, fields={"folder": "text"}
+)
+SOUND_DO_FOLDER_AS = Message(
+    "tools.sound.do_folder_as",
+    "save {format} copies in {folder}",
+    _SOUND_CLAUSE,
+    fields={"format": "text", "folder": "text"},
+)
+SOUND_DO_REPLACE = Message(
+    "tools.sound.do_replace", "put the results in place of the originals", _SOUND_CLAUSE
+)
+SOUND_DO_REPLACE_AS = Message(
+    "tools.sound.do_replace_as",
+    "put {format} files in place of the originals",
+    _SOUND_CLAUSE,
+    fields={"format": "text"},
+)
+SOUND_DO_EXPORT = Message(
+    "tools.sound.do_export",
+    "export copies to {folder}",
+    _SOUND_CLAUSE,
+    fields={"folder": "text"},
+)
+SOUND_DO_EXPORT_AS = Message(
+    "tools.sound.do_export_as",
+    "export {format} copies to {folder}",
+    _SOUND_CLAUSE,
+    fields={"format": "text", "folder": "text"},
+)
+SOUND_NO_FOLDER = Message(
+    "tools.sound.no_folder",
+    "a folder you choose",
+    "Sound workshop. {folder} in “save MP3 copies in {folder}”, while no folder is chosen.",
+)
+
+SOUND_STEP_CUT = Message("tools.sound.step_cut", "Cut silence", _SOUND_STEP)
+SOUND_STEP_CHANNELS = Message("tools.sound.step_channels", "Mono or stereo", _SOUND_STEP)
+SOUND_STEP_RUMBLE = Message("tools.sound.step_rumble", "Take away rumble", _SOUND_STEP)
+SOUND_STEP_TONE = Message("tools.sound.step_tone", "Tone", _SOUND_STEP)
+SOUND_STEP_RANGE = Message("tools.sound.step_range", "Lift quiet parts", _SOUND_STEP)
+SOUND_STEP_LOUDNESS = Message("tools.sound.step_loudness", "Same loudness", _SOUND_STEP)
+SOUND_STEP_LIMITER = Message("tools.sound.step_limiter", "Peak limit", _SOUND_STEP)
+SOUND_STEP_SAVE = Message("tools.sound.step_save", "Save as", _SOUND_STEP)
+SOUND_ADD = Message("tools.sound.add", "Add a step", "Sound workshop. Button with a menu.")
+SOUND_ADD_TIP = Message(
+    "tools.sound.add_tip",
+    "BeatNeat puts the steps into the order that is best for the sound.",
+    "Tooltip of the button Add a step.",
+)
+SOUND_TAKE_OUT = Message(
+    "tools.sound.take_out", "Take out this step", "Sound workshop. Button below a step's settings."
+)
+SOUND_STEP_SPOKEN = Message(
+    "tools.sound.step_spoken",
+    "{name}. {setting}. {mark}.",
+    "Screen reader, a step: its name, its setting and what it does to the sound.",
+    fields={"name": "text", "setting": "text", "mark": "text"},
+)
+
+SOUND_FACT_CUT = Message(
+    "tools.sound.fact_cut",
+    "From {n} second on",
+    _SOUND_FACT,
+    plural="From {n} seconds on",
+    fields={"n": "number"},
+)
+SOUND_MONO = Message("tools.sound.mono", "Mono", _SOUND_SETTING)
+SOUND_STEREO = Message("tools.sound.stereo", "Stereo", _SOUND_SETTING)
+SOUND_BELOW_HZ = Message(
+    "tools.sound.below_hz", "Below {hz} Hz", _SOUND_SETTING, fields={"hz": "number"}
+)
+SOUND_TONE_BASS = Message("tools.sound.tone_bass", "Less bass", _SOUND_SETTING)
+SOUND_TONE_WARMER = Message("tools.sound.tone_warmer", "Warmer", _SOUND_SETTING)
+SOUND_TONE_CLEARER = Message("tools.sound.tone_clearer", "Clearer", _SOUND_SETTING)
+SOUND_TONE_OWN = Message("tools.sound.tone_own", "Own", _SOUND_SETTING)
+SOUND_FACT_RANGE = Message(
+    "tools.sound.fact_range",
+    "Songs over {number} LU",
+    _SOUND_FACT + " LU: how far quiet and loud are apart.",
+    fields={"number": "text"},
+)
+SOUND_FACT_RANGE_ALL = Message("tools.sound.fact_range_all", "Every song", _SOUND_FACT)
+SOUND_FACT_LOUDNESS = Message(
+    "tools.sound.fact_loudness", "{number} LUFS", _SOUND_FACT, fields={"number": "text"}
+)
+SOUND_FACT_LIMITER = Message(
+    "tools.sound.fact_limiter", "{db} dBTP", _SOUND_FACT, fields={"db": "text"}
+)
+SOUND_FACT_RATE = Message(
+    "tools.sound.fact_rate",
+    "{format}, {rate} kHz",
+    _SOUND_FACT,
+    fields={"format": "text", "rate": "text"},
+)
+SOUND_FACT_KBPS = Message(
+    "tools.sound.fact_kbps",
+    "{format} {rate} kbps",
+    _SOUND_FACT,
+    fields={"format": "text", "rate": "number"},
+)
+SOUND_FACT_QUALITY = Message(
+    "tools.sound.fact_quality",
+    "{format}, quality {number}",
+    _SOUND_FACT,
+    fields={"format": "text", "number": "text"},
+)
+SOUND_FACT_BITS = Message(
+    "tools.sound.fact_bits",
+    "{format}, {bits} bit",
+    _SOUND_FACT,
+    fields={"format": "text", "bits": "number"},
+)
+
+SOUND_CUT_LEAST = Message("tools.sound.cut_least", "Shortest silence to cut", _SOUND_SETTING)
+SOUND_CUT_KEEP = Message("tools.sound.cut_keep", "Silence that stays", _SOUND_SETTING)
+SOUND_CUT_LEVEL = Message("tools.sound.cut_level", "Loudest background noise", _SOUND_SETTING)
+SOUND_CUT_NOTE = Message(
+    "tools.sound.cut_note",
+    "Silence inside a song stays. So does a song's own fade-out.",
+    _SOUND_SETTING,
+)
+SOUND_CHANNELS_NOTE = Message(
+    "tools.sound.channels_note",
+    "Songs with the chosen number of channels or fewer stay as they are.",
+    _SOUND_SETTING,
+)
+SOUND_RUMBLE_NOTE = Message(
+    "tools.sound.rumble_note",
+    "20 Hz is below the music. 35 Hz takes more rumble away, and the deepest bass with it.",
+    _SOUND_SETTING,
+)
+SOUND_TONE_LOW = Message("tools.sound.tone_low", "Bass", _SOUND_SETTING)
+SOUND_TONE_MIDDLE = Message("tools.sound.tone_middle", "Middle", _SOUND_SETTING)
+SOUND_TONE_HIGH = Message("tools.sound.tone_high", "Treble", _SOUND_SETTING)
+SOUND_TONE_KEPT = Message(
+    "tools.sound.tone_kept",
+    "A curve with {n} bend. Bass, Middle and Treble replace it.",
+    _SOUND_SETTING + " A curve that this page did not make.",
+    plural="A curve with {n} bends. Bass, Middle and Treble replace it.",
+    fields={"n": "number"},
+)
+SOUND_TONE_CURVE = Message(
+    "tools.sound.tone_curve",
+    "Tone curve: {low} dB at 60 Hz, {middle} dB at 1,000 Hz, {high} dB at 10,000 Hz",
+    "Screen reader: the picture of a tone curve.",
+    fields={"low": "text", "middle": "text", "high": "text"},
+)
+SOUND_RANGE_HOW = Message("tools.sound.range_how", "How much", _SOUND_SETTING)
+SOUND_RANGE_HALF = Message("tools.sound.range_half", "Some", _SOUND_SETTING)
+SOUND_RANGE_THIRD = Message("tools.sound.range_third", "A lot", _SOUND_SETTING)
+SOUND_RANGE_OVER = Message("tools.sound.range_over", "Only songs over", _SOUND_SETTING)
+SOUND_RANGE_NOTE = Message(
+    "tools.sound.range_note",
+    "Brings quiet and loud closer together. LU says how far they are apart: classical music "
+    "often has 15 LU, pop 6. With 0 LU every song is changed.",
+    _SOUND_SETTING,
+)
+SOUND_LOUDNESS_OFF = Message("tools.sound.loudness_off", "Leave songs closer than", _SOUND_SETTING)
+SOUND_LOUDNESS_NOTE = Message(
+    "tools.sound.loudness_note",
+    "The new files hold the new loudness themselves, so every player plays them alike.",
+    _SOUND_SETTING,
+)
+SOUND_LIMITER_NOTE = Message(
+    "tools.sound.limiter_note",
+    "Turns only the loudest moments down, so that a louder song doesn't clip.",
+    _SOUND_SETTING,
+)
+SOUND_SAVE_FORMAT = Message("tools.sound.save_format", "Format", _SOUND_SETTING)
+SOUND_SAVE_QUALITY = Message("tools.sound.save_quality", "Quality", _SOUND_SETTING)
+SOUND_SAVE_USUAL = Message("tools.sound.save_usual", "The usual one", _SOUND_SETTING)
+SOUND_SAVE_KBPS = Message(
+    "tools.sound.save_kbps", "{rate} kbps", _SOUND_SETTING, fields={"rate": "number"}
+)
+SOUND_SAVE_RATE = Message("tools.sound.save_rate", "Sample rate", _SOUND_SETTING)
+SOUND_SAVE_BITS = Message("tools.sound.save_bits", "Bit depth", _SOUND_SETTING)
+SOUND_SAVE_KEEP = Message("tools.sound.save_keep", "As the original", _SOUND_SETTING)
+SOUND_SAVE_CAP = Message(
+    "tools.sound.save_cap", "{rate} kHz at most", _SOUND_SETTING, fields={"rate": "text"}
+)
+SOUND_SAVE_RAISE = Message(
+    "tools.sound.save_raise", "Raise to {rate} kHz", _SOUND_SETTING, fields={"rate": "text"}
+)
+SOUND_SAVE_BITS_CAP = Message(
+    "tools.sound.save_bits_cap", "{bits} bit at most", _SOUND_SETTING, fields={"bits": "number"}
+)
+SOUND_SAVE_RAISE_NOTE = Message(
+    "tools.sound.save_raise_note",
+    "A higher sample rate makes larger files. It adds no detail.",
+    _SOUND_SETTING,
+)
+SOUND_SAVE_LOSSY_NOTE = Message(
+    "tools.sound.save_lossy_note",
+    "Smaller files. They no longer hold every detail of the original.",
+    _SOUND_SETTING,
+)
+SOUND_SAVE_LOSSLESS_NOTE = Message(
+    "tools.sound.save_lossless_note",
+    "Holds everything the original has. It can't bring back what an MP3 left out.",
+    _SOUND_SETTING,
+)
+
+SOUND_WHERE = Message("tools.sound.where", "Where the result goes", _SOUND_SETTING)
+SOUND_WHERE_BESIDE = Message("tools.sound.where_beside", "Beside the originals", _SOUND_SETTING)
+SOUND_WHERE_FOLDER = Message("tools.sound.where_folder", "In another folder", _SOUND_SETTING)
+SOUND_WHERE_REPLACE = Message(
+    "tools.sound.where_replace", "In place of the originals", _SOUND_SETTING
+)
+SOUND_WHERE_EXPORT = Message(
+    "tools.sound.where_export", "Exported, outside the Library", _SOUND_SETTING
+)
+SOUND_WHERE_BESIDE_NOTE = Message(
+    "tools.sound.where_beside_note", "The originals stay as they are.", _SOUND_SETTING
+)
+SOUND_WHERE_FOLDER_NOTE = Message(
+    "tools.sound.where_folder_note",
+    "In the same subfolders as in the Library. The originals stay as they are.",
+    _SOUND_SETTING,
+)
+SOUND_WHERE_REPLACE_NOTE = Message(
+    "tools.sound.where_replace_note",
+    "BeatNeat backs each original up first.",
+    _SOUND_SETTING,
+)
+SOUND_WHERE_EXPORT_NOTE = Message(
+    "tools.sound.where_export_note",
+    "The Library doesn't list these copies. The originals stay as they are.",
+    _SOUND_SETTING,
+)
+SOUND_WHERE_ALBUMS = Message(
+    "tools.sound.where_albums", "Folders by artist and album", _SOUND_SETTING
+)
+SOUND_FOLDER = Message("tools.sound.folder", "Folder for the new files", _SOUND_SETTING)
+SOUND_WHICH = Message("tools.sound.which", "Which songs", "Heading of the settings.")
+SOUND_CHOOSE = Message(
+    "tools.sound.choose",
+    "Choose a folder or an album, or all songs.",
+    "Beside Check, which is off.",
+)
+SOUND_FOLDER_MISSING = Message(
+    "tools.sound.folder_missing", "Choose the folder for the new files.", "Refusal at Check."
+)
+# Sentences of the service. The page finds them by their English words (sound_words.py), so both
+# places have to say the same.
+SOUND_SAID_REACH = Message(
+    "tools.sound.said_reach",
+    "BeatNeat can't reach {place}. Turn on the drive or the share, or choose another folder.",
+    "Sound workshop. Beside Check, which is off. The place is a drive such as E:\\ or a share.",
+    fields={"place": "text"},
+)
+SOUND_SAID_GONE = Message(
+    "tools.sound.said_gone",
+    "The file isn't there now. Turn on its drive or share, or scan its folder if you moved the "
+    "file.",
+    "Sound workshop. Why a song can't be done.",
+)
+SOUND_SAID_CHANNELS = Message(
+    "tools.sound.said_channels",
+    "{format} holds {most} channels and this song has {channels}. Add “Mono or stereo”.",
+    "Sound workshop. Why a song can't be done, such as one with 5.1 sound as MP3. The quoted words "
+    "are the name of a step.",
+    fields={"format": "text", "most": "text", "channels": "text"},
+)
+
+SOUND_RECIPE = Message(
+    "tools.sound.recipe", "Recipe", "Sound workshop. Button with a menu: save or delete a recipe."
+)
+SOUND_RECIPE_SAVE = Message(
+    "tools.sound.recipe_save", "Save these steps as a recipe…", "Menu entry."
+)
+SOUND_RECIPE_UPDATE = Message(
+    "tools.sound.recipe_update", "Save into “{name}”", "Menu entry.", fields={"name": "text"}
+)
+SOUND_RECIPE_DELETE = Message(
+    "tools.sound.recipe_delete", "Delete “{name}”…", "Menu entry.", fields={"name": "text"}
+)
+SOUND_RECIPE_NAME = Message("tools.sound.recipe_name", "Name of the recipe", "Small window.")
+SOUND_RECIPE_SAVED = Message(
+    "tools.sound.recipe_saved",
+    "Saved as “{name}”.",
+    "Card above the songs.",
+    fields={"name": "text"},
+)
+SOUND_RECIPE_DELETED = Message(
+    "tools.sound.recipe_deleted",
+    "Deleted “{name}”. No song changed.",
+    "Card above the songs.",
+    fields={"name": "text"},
+)
+SOUND_RECIPE_DELETE_ASK = Message(
+    "tools.sound.recipe_delete_ask",
+    "Delete the recipe “{name}”? Songs made with it stay.",
+    "Question.",
+    fields={"name": "text"},
+)
+SOUND_RECIPE_EXISTS = Message(
+    "tools.sound.recipe_exists",
+    "There is a recipe “{name}” already. Choose another name.",
+    "Red card.",
+    fields={"name": "text"},
+)
+SOUND_RECIPE_BROKEN = Message(
+    "tools.sound.recipe_broken",
+    "This recipe can't be read. Choose it to delete it.",
+    "On the card of a saved recipe, below its name.",
+)
+SOUND_RECIPES_UNREAD = Message(
+    "tools.sound.recipes_unread",
+    "Your recipes could not be read: {detail}",
+    "Below the goals.",
+    fields={"detail": "text"},
+)
+SOUND_RECIPE_FAILED = Message(
+    "tools.sound.recipe_failed",
+    "The recipe was not changed: {detail}",
+    "Red card.",
+    fields={"detail": "text"},
+)
+SOUND_RECIPE_DELETE_NOW = Message("tools.sound.recipe_delete_now", "Delete recipe", "Button.")
+SOUND_STEP_MISSING = Message(
+    "tools.sound.step_missing",
+    "{name} (not with this FFmpeg)",
+    "Sound workshop. A menu entry that is off: the ffmpeg of this computer lacks a part.",
+    fields={"name": "text"},
+)
+SOUND_STEPS_MISSING = Message(
+    "tools.sound.steps_missing",
+    "The FFmpeg on this computer can't do this: {steps}.",
+    "Beside Check, which is off. {steps} are names of steps.",
+    fields={"steps": "text"},
+)
+
+_SOUND_SONG = "Sound workshop. The songs that were checked."
+_SOUND_ASK = "Sound workshop. The question before anything is written."
+_SOUND_PICTURE = "Sound workshop. The picture of one song, now and after."
+SOUND_COUNT = Message(
+    "tools.sound.count",
+    "{n} song chosen",
+    "Before the check.",
+    plural="{n} songs chosen",
+    fields={"n": "number"},
+)
+SOUND_COUNT_SAME = Message(
+    "tools.sound.count_same",
+    "{n} has this format already",
+    "Before the check, after: 12 songs chosen.",
+    plural="{n} have this format already",
+    fields={"n": "number"},
+)
+SOUND_COUNT_SURROUND = Message(
+    "tools.sound.count_surround",
+    "{n} song has more than two channels. This FFmpeg can do “{step}” only if the song says which "
+    "loudspeakers they belong to. If not, it stays as it is.",
+    "Before the check, beside the button. Step: Lift quiet parts.",
+    plural="{n} songs have more than two channels. This FFmpeg can do “{step}” only in songs that "
+    "say which loudspeakers they belong to. The others stay as they are.",
+    fields={"n": "number", "step": "text"},
+)
+SOUND_ALL_SAME = Message(
+    "tools.sound.all_same",
+    "These songs have this format already. There is nothing to do.",
+    "Beside Check, which is off.",
+)
+WORKSHOP_EMPTY = Message(
+    "tools.sound.empty",
+    "Choose the songs, then press Check. Each one is listed here with what happens to it.",
+    "In the empty table.",
+)
+SOUND_WAITING = Message(
+    "tools.sound.waiting", "The first songs appear in a moment.", "In the empty table."
+)
+SOUND_LISTING = Message("tools.sound.listing", "Listing the songs…", "For a moment.")
+SOUND_NOT_LISTED = Message(
+    "tools.sound.not_listed",
+    "The songs could not be listed: {detail}",
+    "Red card.",
+    fields={"detail": "text"},
+)
+SOUND_NOT_CHECKED = Message(
+    "tools.sound.not_checked", "Not checked yet", "Headline above the songs."
+)
+SOUND_NOTE = Message(
+    "tools.sound.note", "The check reads your songs. No file changes.", "Under the headline."
+)
+SOUND_CHECK = Message("tools.sound.check", "Check", "Button: reads the songs, writes nothing.")
+SOUND_CHECK_AGAIN = Message("tools.sound.check_again", "Check again", "Button.")
+SOUND_CHECK_TIP = Message(
+    "tools.sound.check_tip",
+    "Works out what happens to each song. No file changes.",
+    "Tooltip of Check.",
+)
+SOUND_CHECKING = Message("tools.sound.checking", "Checking the songs", _SOUND)
+SOUND_PAUSED = Message("tools.sound.paused", "The check is paused", _SOUND)
+SOUND_CANCELLED = Message(
+    "tools.sound.cancelled", "The check was cancelled. No file changed.", _SOUND
+)
+SOUND_CHECKED = Message(
+    "tools.sound.checked",
+    "{n} song checked",
+    "Headline above the songs.",
+    plural="{n} songs checked",
+    fields={"n": "number"},
+)
+SOUND_CHECKED_WHEN = Message(
+    "tools.sound.checked_when",
+    "Checked {when}",
+    "Under the headline. For example: Checked 3 days ago.",
+    fields={"when": "text"},
+)
+SOUND_LATEST = Message("tools.sound.latest", "Show the last check", "Button below the settings.")
+SOUND_LATEST_TIP = Message(
+    "tools.sound.latest_tip",
+    "BeatNeat keeps what it found. Open it without checking again.",
+    "Tooltip.",
+)
+SOUND_NO_LATEST = Message("tools.sound.no_latest", "Nothing was checked yet.", "Card.")
+SOUND_NEWER = Message(
+    "tools.sound.newer",
+    "A newer check is not finished.",
+    "Card above an older check, with a button that opens the newer one.",
+)
+SOUND_FIRST = Message(
+    "tools.sound.first",
+    "Check first to see what happens to each song.",
+    "Beside the button that writes, which is off.",
+)
+SOUND_OTHER_SONGS = Message(
+    "tools.sound.other_songs",
+    "You chose other songs. Check them, or go back to the songs in the list.",
+    "Beside the button that writes, which is off.",
+)
+SOUND_OTHER_STEPS = Message(
+    "tools.sound.other_steps",
+    "The steps changed. Check again to see what they do now.",
+    "Beside the button that writes, which is off.",
+)
+SOUND_TRIM_LENGTHS = Message(
+    "tools.sound.trim_lengths",
+    "Silence of {least} s or more is cut to {keep} s. Quieter than {level} dB counts as silence. "
+    "Settings has these values.",
+    "Sound workshop, cutting silence in place: below the choice of songs.",
+    fields={"least": "text", "keep": "text", "level": "text"},
+)
+SOUND_TRIM_OTHER_LENGTHS = Message(
+    "tools.sound.trim_other_lengths",
+    "The values of these steps are for new files only.",
+    "Sound workshop, after the values that Settings has: the chosen steps have others.",
+)
+SOUND_TRIM_UNREAD = Message(
+    "tools.sound.trim_unread",
+    "Only the {n} file that could not be read last time",
+    "Sound workshop, cutting silence in place: a tick box below the choice of songs.",
+    plural="Only the {n} files that could not be read last time",
+    fields={"n": "number"},
+)
+SOUND_TRIM_NONE = Message(
+    "tools.sound.trim_none",
+    "No MP3, FLAC, WAV or AIFF file is among these songs. Other formats need “Save as” as a "
+    "step too.",
+    "Sound workshop, cutting silence in place: why nothing is read.",
+)
+SOUND_ELSEWHERE = Message(
+    "tools.sound.elsewhere",
+    "Audio leveling or Trim does this. Open it from the list of tools, or add another step.",
+    "Beside Check, which is off.",
+)
+SOUND_NOTHING_READ = Message(
+    "tools.sound.nothing_read",
+    "No song could be checked.",
+    "Beside the button that writes, which is off.",
+)
+SOUND_NOTHING_THERE = Message(
+    "tools.sound.nothing_there",
+    "Nothing to do for the {n} song that was checked.",
+    "Beside the button that writes, which is off, when other songs could not be checked.",
+    plural="Nothing to do for the {n} songs that were checked.",
+    fields={"n": "number"},
+)
+SOUND_ESTIMATE_NEW = Message(
+    "tools.sound.estimate_new",
+    "About {size} in new files",
+    "Sound workshop. A part of a line, such as: 3 of 3 songs can be checked · about 42 MB in "
+    "new files.",
+    fields={"size": "text"},
+)
+
+SOUND_COLUMN_SONG = Message("tools.sound.column_song", "Song", _SOUND_SONG)
+SOUND_COLUMN_NOW = Message("tools.sound.column_now", "Now", _SOUND_SONG)
+SOUND_COLUMN_DONE = Message("tools.sound.column_done", "What happens", _SOUND_SONG)
+SOUND_COLUMN_NEW = Message("tools.sound.column_new", "New file", _SOUND_SONG)
+SOUND_COLUMN_MARK = Message("tools.sound.column_mark", "Sound", _SOUND_SONG)
+SOUND_CHIP_WRITE = Message("tools.sound.chip_write", "To save", _SOUND_SONG)
+SOUND_CHIP_WRITE_TIP = Message(
+    "tools.sound.chip_write_tip", "Songs that get a new file.", "Tooltip."
+)
+SOUND_CHIP_COPY = Message("tools.sound.chip_copy", "Copied as they are", _SOUND_SONG)
+SOUND_CHIP_COPY_TIP = Message(
+    "tools.sound.chip_copy_tip",
+    "The steps have nothing to do here. The new file is an exact copy.",
+    "Tooltip.",
+)
+SOUND_CHIP_HELD = Message("tools.sound.chip_held", "Held back", _SOUND_SONG)
+SOUND_CHIP_HELD_TIP = Message(
+    "tools.sound.chip_held_tip", "Something has to be settled first. Each says what.", "Tooltip."
+)
+SOUND_CHIP_REFUSED = Message("tools.sound.chip_refused", "Can't be done", _SOUND_SONG)
+SOUND_CHIP_REFUSED_TIP = Message("tools.sound.chip_refused_tip", "Each song says why.", "Tooltip.")
+SOUND_CHIP_UNNEEDED = Message("tools.sound.chip_unneeded", "Nothing to do", _SOUND_SONG)
+SOUND_CHIP_UNNEEDED_TIP = Message(
+    "tools.sound.chip_unneeded_tip",
+    "These songs stay as they are. A very large check only counts them.",
+    "Tooltip.",
+)
+SOUND_CHIP_WRITTEN = Message("tools.sound.chip_written", "Saved", _SOUND_SONG)
+SOUND_CHIP_WRITTEN_TIP = Message(
+    "tools.sound.chip_written_tip", "Written on this page.", "Tooltip."
+)
+SOUND_LEFT_HELD = Message(
+    "tools.sound.left_held",
+    "{n} held back",
+    "Under the headline.",
+    plural="{n} held back",
+    fields={"n": "number"},
+)
+SOUND_LEFT_REFUSED = Message(
+    "tools.sound.left_refused",
+    "{n} can't be done",
+    "Under the headline.",
+    plural="{n} can't be done",
+    fields={"n": "number"},
+)
+SOUND_COPIED = Message("tools.sound.copied", "Copied as it is", _SOUND_SONG)
+SOUND_SAVED = Message("tools.sound.saved", "Saved", _SOUND_SONG)
+SOUND_NEW_SIZE = Message(
+    "tools.sound.new_size",
+    "{format}, about {size}",
+    _SOUND_SONG,
+    fields={"format": "text", "size": "text"},
+)
+SOUND_BITS_RATE = Message(
+    "tools.sound.bits_rate",
+    "{bits} bit, {rate} kHz",
+    _SOUND_SONG,
+    fields={"bits": "number", "rate": "text"},
+)
+SOUND_FACT_FORMAT = Message("tools.sound.fact_format", "Format", _SOUND_SONG)
+SOUND_FACT_FILE = Message("tools.sound.fact_file", "New file", _SOUND_SONG)
+SOUND_FACT_SOUND = Message("tools.sound.fact_sound", "Sound", _SOUND_SONG)
+SOUND_FACT_LEFT = Message(
+    "tools.sound.fact_left",
+    "Left out: {reason}",
+    _SOUND_SONG + " Beside the name of a step that is not done to this song.",
+    fields={"reason": "text"},
+)
+SOUND_SONG_NO_UNDO = Message(
+    "tools.sound.song_no_undo", "There is no Undo for this song.", _SOUND_SONG
+)
+SOUND_PLAY_NEW = Message("tools.sound.play_new", "Play the new file", "Button.")
+
+SOUND_SILENT_SONG = Message("tools.sound.silent_song", "This song is silent.", _SOUND_PICTURE)
+SOUND_LOST_MIX = Message(
+    "tools.sound.lost_mix",
+    "Mixing the channels would leave this song almost silent.",
+    _SOUND_PICTURE,
+)
+SOUND_MISSED = Message(
+    "tools.sound.missed",
+    "The target can't be reached. The result is {level} LUFS.",
+    _SOUND_PICTURE,
+    fields={"level": "text"},
+)
+SOUND_ESTIMATES = Message(
+    "tools.sound.estimates",
+    "The new sound levels are estimates until the file is saved.",
+    _SOUND_PICTURE,
+)
+SOUND_RETRY = Message(
+    "tools.sound.retry",
+    "Saved {db} dB quieter to keep peaks below the limit.",
+    _SOUND_PICTURE,
+    fields={"db": "text"},
+)
+WORKSHOP_UNKNOWN = Message("tools.sound.unknown", "Not known", _SOUND_PICTURE)
+SOUND_PICTURE_LOUDNESS = Message("tools.sound.picture_loudness", "Loudness", _SOUND_PICTURE)
+SOUND_PICTURE_PEAK = Message("tools.sound.picture_peak", "Highest peak", _SOUND_PICTURE)
+SOUND_PICTURE_RANGE = Message("tools.sound.picture_range", "Quiet to loud", _SOUND_PICTURE)
+SOUND_PICTURE_LENGTH = Message("tools.sound.picture_length", "Length", _SOUND_PICTURE)
+SOUND_PICTURE_SPOKEN = Message(
+    "tools.sound.picture_spoken",
+    "{name}: {now}, then {after}",
+    "Screen reader: one value of a song, now and after. Loudness: -23 LUFS, then -14 LUFS",
+    fields={"name": "text", "now": "text", "after": "text"},
+)
+SOUND_PICTURE_ONLY = Message(
+    "tools.sound.picture_only",
+    "{name}: {now}",
+    "Screen reader: one value of a song now. The new one is not known yet.",
+    fields={"name": "text", "now": "text"},
+)
+
+SOUND_ASK_COPIES = Message(
+    "tools.sound.ask_copies",
+    "Save {n} new file?",
+    _SOUND_ASK,
+    plural="Save {n} new files?",
+    fields={"n": "number"},
+)
+SOUND_ASK_REPLACE = Message(
+    "tools.sound.ask_replace",
+    "Replace {n} song?",
+    _SOUND_ASK,
+    plural="Replace {n} songs?",
+    fields={"n": "number"},
+)
+SOUND_ASK_ROOM = Message(
+    "tools.sound.ask_room",
+    "About {new} in new files. {free} are free there.",
+    _SOUND_ASK,
+    fields={"new": "text", "free": "text"},
+)
+SOUND_ASK_NEW = Message(
+    "tools.sound.ask_new", "About {new} in new files.", _SOUND_ASK, fields={"new": "text"}
+)
+SOUND_ASK_BACKUPS = Message(
+    "tools.sound.ask_backups",
+    "About {size} in backups of the originals.",
+    _SOUND_ASK,
+    fields={"size": "text"},
+)
+SOUND_ASK_NO_ROOM = Message(
+    "tools.sound.ask_no_room",
+    "There may not be enough room: about {need} are needed and {free} are free.",
+    _SOUND_ASK,
+    fields={"need": "text", "free": "text"},
+)
+SOUND_ASK_CHANGES = Message(
+    "tools.sound.ask_changes",
+    "{n} song sounds different after this.",
+    _SOUND_ASK,
+    plural="{n} songs sound different after this.",
+    fields={"n": "number"},
+)
+SOUND_ASK_ADDS = Message(
+    "tools.sound.ask_adds",
+    "{n} song gets sound that was never recorded.",
+    _SOUND_ASK,
+    plural="{n} songs get sound that was never recorded.",
+    fields={"n": "number"},
+)
+SOUND_ASK_NOTE = Message(
+    "tools.sound.ask_note",
+    "{n} song: {detail}",
+    _SOUND_ASK + " {detail} is a sentence, such as: The chapters can't go along.",
+    plural="{n} songs: {detail}",
+    fields={"n": "number", "detail": "text"},
+)
+SOUND_ASK_MORE_NOTES = Message(
+    "tools.sound.ask_more_notes",
+    "{n} more kind of note: each song in the list says its own.",
+    _SOUND_ASK,
+    plural="{n} more kinds of notes: each song in the list says its own.",
+    fields={"n": "number"},
+)
+SOUND_ASK_BACKUP = Message(
+    "tools.sound.ask_backup", "Keep a verified copy of each original.", _SOUND_ASK
+)
+SOUND_ASK_VERIFY = Message(
+    "tools.sound.ask_verify",
+    "Read each new file again and compare it before it takes its place.",
+    _SOUND_ASK,
+)
+SOUND_ASK_UNDO_REPLACE = Message(
+    "tools.sound.ask_undo_replace", "Undo brings the originals back.", _SOUND_ASK
+)
+SOUND_ASK_UNDO_COPIES = Message(
+    "tools.sound.ask_undo_copies",
+    "Undo takes the new files away. The originals stay as they are.",
+    _SOUND_ASK,
+)
+SOUND_ASK_UNDO_SOME = Message(
+    "tools.sound.ask_undo_some",
+    "{n} of these songs has no Undo.",
+    _SOUND_ASK,
+    plural="{n} of these songs have no Undo.",
+    fields={"n": "number"},
+)
+SOUND_ASK_UNDO_NOT_ALL = Message(
+    "tools.sound.ask_undo_not_all", "Not all of these songs have an Undo.", _SOUND_ASK
+)
+SOUND_ASK_UNDO_NONE = Message("tools.sound.ask_undo_none", "There is no Undo for this.", _SOUND_ASK)
+SOUND_APPLY_COPIES = Message(
+    "tools.sound.apply_copies",
+    "Save {n} new file…",
+    "Button. It asks before anything is written.",
+    plural="Save {n} new files…",
+    fields={"n": "number"},
+)
+SOUND_APPLY_REPLACE = Message(
+    "tools.sound.apply_replace",
+    "Replace {n} song…",
+    "Button. It asks before anything is written.",
+    plural="Replace {n} songs…",
+    fields={"n": "number"},
+)
+SOUND_APPLY_NOTE = Message(
+    "tools.sound.apply_note", "You see everything once more before it is written.", "Beside it."
+)
+SOUND_APPLY_NO_UNDO = Message(
+    "tools.sound.apply_no_undo",
+    "{n} of the ticked songs has no Undo.",
+    "Beside the button that writes.",
+    plural="{n} of the ticked songs have no Undo.",
+    fields={"n": "number"},
+)
+SOUND_NOTHING = Message(
+    "tools.sound.nothing",
+    "None of the ticked songs can be written now. No file changed.",
+    "Red card.",
+)
+SOUND_DONE_COPIES = Message(
+    "tools.sound.done_copies",
+    "Saved {n} new file.",
+    "Card after writing.",
+    plural="Saved {n} new files.",
+    fields={"n": "number"},
+)
+SOUND_DONE_REPLACE = Message(
+    "tools.sound.done_replace",
+    "Replaced {n} song.",
+    "Card after writing.",
+    plural="Replaced {n} songs.",
+    fields={"n": "number"},
+)
+SOUND_UNDO_ASK_REPLACE = Message(
+    "tools.sound.undo_ask_replace",
+    "{n} original comes back, exactly as it was.",
+    "Question before Undo.",
+    plural="{n} originals come back, exactly as they were.",
+    fields={"n": "number"},
+)
+SOUND_UNDOING = Message("tools.sound.undoing", "Undoing", "Above the bar while Undo runs.")
+SOUND_UNDONE_COPIES = Message(
+    "tools.sound.undone_copies",
+    "Took {n} new file away.",
+    "Card after Undo.",
+    plural="Took {n} new files away.",
+    fields={"n": "number"},
+)
+SOUND_UNDONE_REPLACE = Message(
+    "tools.sound.undone_replace",
+    "Brought {n} original back.",
+    "Card after Undo.",
+    plural="Brought {n} originals back.",
+    fields={"n": "number"},
+)
+SOUND_UNDO_ASK_COPIES = Message(
+    "tools.sound.undo_ask_copies",
+    "{n} new file goes away. Its original stays as it is.",
+    "Question before Undo.",
+    plural="{n} new files go away. Their originals stay as they are.",
+    fields={"n": "number"},
+)
+SOUND_UNDO_GUARD = Message(
+    "tools.sound.undo_guard",
+    "Check each file before it is touched. One that changed since stays.",
+    "Question before Undo.",
 )
 
 # Trim --------------------------------------------------------------------------------------------
@@ -5802,7 +6778,7 @@ REPAIR_FILES_IS_UNDONE = Message(
     fields={"n": "number"},
 )
 
-# Format conversion -------------------------------------------------------------------------------
+# Kinds of files ---------------------------------------------------------------------------------
 
 CONVERT_UNSUPPORTED_LAYOUT = Message(
     "tools.convert.unsupported_layout",
@@ -5834,1117 +6810,21 @@ CONVERT_FINGERPRINT_TOOL = Message(
     "BeatNeat could not read a fingerprint for this song. Check fpcalc in Settings.",
     "Reason shown when checking a song.",
 )
-CONVERT_NEEDS_FFMPEG = Message(
-    "tools.convert.needs_ffmpeg",
-    "Could not find FFmpeg at “{path}”. Choose FFmpeg in Settings → Audio and formats → "
-    "Formats and conversion.",
-    "Format conversion, FFmpeg was not found at the configured name or path.",
-    fields={"path": "text"},
-)
-CONVERT_NEEDS_FFPROBE = Message(
-    "tools.convert.needs_ffprobe",
-    "Could not find FFprobe. Keep it beside “{path}” or choose another copy of FFmpeg in "
-    "Settings → Audio and formats → Formats and conversion.",
-    "Format conversion, the configured copy of FFmpeg lacks its companion.",
-    fields={"path": "text"},
-)
-
-CONVERT_SUBTITLE = Message(
-    "tools.convert.subtitle",
-    "Songs in another format, each new file checked against its original",
-    "Format conversion, the line below the title.",
-)
-CONVERT_START_FROM = Message(
-    "tools.convert.start_from",
-    "Start from",
-    "Format conversion, before the ready-made recipes. For example: Start from: WAV and SHN "
-    "to FLAC.",
-)
-CONVERT_RECIPE_WAV = Message(
-    "tools.convert.recipe_wav",
-    "WAV and SHN to FLAC",
-    "Format conversion, ready-made recipe.",
-)
-CONVERT_RECIPE_WAV_TIP = Message(
-    "tools.convert.recipe_wav_tip",
-    "Every WAV and SHN file becomes a FLAC file with the same samples. Settings say whether "
-    "the originals stay.",
-    "Format conversion, tooltip of the recipe WAV and SHN to FLAC.",
-)
-CONVERT_RECIPE_ALAC = Message(
-    "tools.convert.recipe_alac",
-    "Lossless to ALAC for Apple",
-    "Format conversion, ready-made recipe.",
-)
-CONVERT_RECIPE_ALAC_TIP = Message(
-    "tools.convert.recipe_alac_tip",
-    "Lossless files become ALAC files (.m4a) with the same samples, which Apple devices play.",
-    "Format conversion, tooltip of the recipe Lossless to ALAC for Apple.",
-)
-CONVERT_RECIPE_MP3 = Message(
-    "tools.convert.recipe_mp3",
-    "MP3 V0 copies for a player",
-    "Format conversion, ready-made recipe.",
-)
-CONVERT_RECIPE_MP3_TIP = Message(
-    "tools.convert.recipe_mp3_tip",
-    "Lossless files become small MP3 copies in a folder you choose. The Library stays as it is.",
-    "Format conversion, tooltip of the recipe MP3 V0 copies for a player.",
-)
-CONVERT_RECIPE_OWN = Message(
-    "tools.convert.recipe_own",
-    "My own recipe",
-    "Format conversion, chosen while no ready-made recipe fits what the cards say.",
-)
-CONVERT_RECIPE_OWN_TIP = Message(
-    "tools.convert.recipe_own_tip",
-    "Choose what, into what and where in the cards below.",
-    "Format conversion, tooltip of My own recipe.",
-)
-CONVERT_SENTENCE = Message(
-    "tools.convert.sentence",
-    "Convert {what} {source} to {format}, {place}.",
-    "Format conversion, the whole recipe in one sentence. For example: Convert 412 WAV and "
-    "SHN files in D:\\Tapes to FLAC, level 8, beside the originals.",
-    fields={"what": "text", "source": "text", "format": "text", "place": "text"},
-)
-CONVERT_WHAT_COUNT = Message(
-    "tools.convert.what_count",
-    "{n} file",
-    "Format conversion, in the recipe's sentence: what is converted.",
-    plural="{n} files",
-    fields={"n": "number"},
-)
-CONVERT_WHAT_KINDS = Message(
-    "tools.convert.what_kinds",
-    "{n} {kinds} file",
-    "Format conversion, in the recipe's sentence: what is converted. For example: 412 WAV "
-    "and SHN files.",
-    plural="{n} {kinds} files",
-    fields={"n": "number", "kinds": "text"},
-)
-CONVERT_WHAT_LOSSLESS = Message(
-    "tools.convert.what_lossless",
-    "{n} lossless file",
-    "Format conversion, in the recipe's sentence: what is converted.",
-    plural="{n} lossless files",
-    fields={"n": "number"},
-)
-CONVERT_WHAT_SOME = Message(
-    "tools.convert.what_some",
-    "{n} file of the chosen kinds",
-    "Format conversion, in the recipe's sentence: what is converted.",
-    plural="{n} files of the chosen kinds",
-    fields={"n": "number"},
-)
-CONVERT_WHAT_ALL = Message(
-    "tools.convert.what_all",
-    "every file",
-    "Format conversion, in the recipe's sentence, before the files are counted.",
-)
-CONVERT_WHAT_ALL_KINDS = Message(
-    "tools.convert.what_all_kinds",
-    "the {kinds} files",
-    "Format conversion, in the recipe's sentence, before the files are counted. For example: "
-    "the WAV and SHN files.",
-    fields={"kinds": "text"},
-)
-CONVERT_WHAT_ALL_LOSSLESS = Message(
-    "tools.convert.what_all_lossless",
-    "the lossless files",
-    "Format conversion, in the recipe's sentence, before the files are counted.",
-)
-CONVERT_WHAT_ALL_SOME = Message(
-    "tools.convert.what_all_some",
-    "the files of the chosen kinds",
-    "Format conversion, in the recipe's sentence, before the files are counted.",
-)
-CONVERT_AND = Message(
-    "tools.convert.and",
-    "{first} and {last}",
-    "Format conversion, joins the last two kinds of files. For example: WAV, APE and SHN.",
-    fields={"first": "text", "last": "text"},
-)
-CONVERT_IN_LIBRARY = Message(
-    "tools.convert.in_library",
-    "in the whole Library",
-    "Format conversion, in the recipe's sentence: where the files are.",
-)
-CONVERT_IN_SELECTION = Message(
-    "tools.convert.in_selection",
-    "that you selected in Library",
-    "Format conversion, in the recipe's sentence: which files.",
-)
-CONVERT_IN_FOLDER = Message(
-    "tools.convert.in_folder",
-    "in {folder}",
-    "Format conversion, in the recipe's sentence: where the files are.",
-    fields={"folder": "text"},
-)
-CONVERT_IN_ALBUM = Message(
-    "tools.convert.in_album",
-    "of the album {album}",
-    "Format conversion, in the recipe's sentence: which files.",
-    fields={"album": "text"},
-)
-CONVERT_IN_NO_FOLDER = Message(
-    "tools.convert.in_no_folder",
-    "in a folder you choose",
-    "Format conversion, in the recipe's sentence, while no folder is chosen.",
-)
-CONVERT_IN_NO_ALBUM = Message(
-    "tools.convert.in_no_album",
-    "of an album you name",
-    "Format conversion, in the recipe's sentence, while no album is named.",
-)
-CONVERT_TO_LEVEL = Message(
-    "tools.convert.to_level",
-    "{format}, level {level}",
-    "Format conversion, in the recipe's sentence. For example: FLAC, level 8.",
-    fields={"format": "text", "level": "text"},
-)
-CONVERT_TO_QUALITY = Message(
-    "tools.convert.to_quality",
-    "{format}, quality {level}",
-    "Format conversion, in the recipe's sentence. For example: Ogg Vorbis, quality 6.",
-    fields={"format": "text", "level": "text"},
-)
-CONVERT_TO_BITRATE = Message(
-    "tools.convert.to_bitrate",
-    "{format}, {rate} kbps",
-    "Format conversion, in the recipe's sentence. For example: Opus, 128 kbps.",
-    fields={"format": "text", "rate": "text"},
-)
-CONVERT_BESIDE = Message(
-    "tools.convert.beside",
-    "beside the originals",
-    "Format conversion, in the recipe's sentence: where the new files go.",
-)
-CONVERT_INSTEAD = Message(
-    "tools.convert.instead",
-    "in place of the originals",
-    "Format conversion, in the recipe's sentence: where the new files go.",
-)
-CONVERT_MIRRORED = Message(
-    "tools.convert.mirrored",
-    "into the same folders under {folder}",
-    "Format conversion, in the recipe's sentence: where the new files go.",
-    fields={"folder": "text"},
-)
-CONVERT_EXPORTED = Message(
-    "tools.convert.exported",
-    "as copies in {folder}",
-    "Format conversion, in the recipe's sentence: where the new files go.",
-    fields={"folder": "text"},
-)
-CONVERT_NO_OUTPUT = Message(
-    "tools.convert.no_output",
-    "a folder you choose",
-    "Format conversion, in the recipe's sentence in place of a folder, while none is chosen. "
-    "For example: as copies in a folder you choose.",
-)
-CONVERT_WHAT = Message(
-    "tools.convert.what",
-    "What",
-    "Format conversion, heading of the card that chooses the files.",
-)
-CONVERT_INTO = Message(
-    "tools.convert.into",
-    "Into",
-    "Format conversion, heading of the card that chooses the new format.",
-)
-CONVERT_WHERE = Message(
-    "tools.convert.where",
-    "Where",
-    "Format conversion, heading of the card that chooses the place of the new files.",
-)
 CONVERT_KINDS = Message(
     "tools.convert.kinds",
     "Kinds of files",
-    "Format conversion, the chips with a kind each, such as FLAC 1,203.",
+    "Sound workshop, the chips with a kind each, such as FLAC 1,203.",
 )
 CONVERT_KIND_TIP = Message(
     "tools.convert.kind_tip",
-    "Convert the {kind} files",
-    "Format conversion, tooltip of the chip of one kind of files.",
+    "Take the {kind} files",
+    "Sound workshop, tooltip of the chip of one kind of files.",
     fields={"kind": "text"},
-)
-CONVERT_COUNTING = Message(
-    "tools.convert.counting",
-    "Counting the files…",
-    "Format conversion, while the files of the chosen folder are counted.",
-)
-CONVERT_COUNTED = Message(
-    "tools.convert.counted",
-    "{n} music file here.",
-    "Format conversion, how many files the choice holds.",
-    plural="{n} music files here.",
-    fields={"n": "number"},
-)
-CONVERT_COUNTED_SCAN = Message(
-    "tools.convert.counted_scan",
-    "{n} music file by the last scan.",
-    "Format conversion, how many files the Library holds.",
-    plural="{n} music files by the last scan.",
-    fields={"n": "number"},
-)
-CONVERT_NOT_COUNTED = Message(
-    "tools.convert.not_counted",
-    "The files could not be counted: {why}",
-    "Format conversion, the folder is away, for example.",
-    fields={"why": "text"},
-)
-CONVERT_FLAC_LEVEL = Message(
-    "tools.convert.flac_level",
-    "Level, 0 to 8 (8 makes the smallest file)",
-    "Format conversion, how strongly FLAC compresses. The sound is the same at every level.",
-)
-CONVERT_QUALITY = Message(
-    "tools.convert.quality",
-    "Quality",
-    "Format conversion, the quality of the new files.",
-)
-CONVERT_SAME_SOUND = Message(
-    "tools.convert.same_sound",
-    "Lossless: the new file holds the same samples.",
-    "Format conversion, about FLAC, ALAC, WAV and AIFF.",
-)
-CONVERT_SMALLER = Message(
-    "tools.convert.smaller",
-    "Smaller files. Quality is lost for good, so keep a lossless original if you have one.",
-    "Format conversion, about MP3, AAC, Opus and Ogg Vorbis.",
-)
-CONVERT_LOSSY_AGAIN = Message(
-    "tools.convert.lossy_again",
-    "Some of the chosen files are lossy already. Converting them again loses more quality.",
-    "Format conversion, warning in the card Into.",
-)
-CONVERT_MORE = Message(
-    "tools.convert.more",
-    "More options",
-    "Format conversion, button that shows the rarely used choices of a card.",
-)
-CONVERT_LOCATION_MIRROR = Message(
-    "tools.convert.location_mirror",
-    "Same folders under another folder",
-    "Format conversion, where the new files go.",
-)
-CONVERT_LOCATION_EXPORT = Message(
-    "tools.convert.location_export",
-    "Copies outside the Library",
-    "Format conversion, where the new files go.",
-)
-CONVERT_NOTE_BESIDE = Message(
-    "tools.convert.note_beside",
-    "The originals stay as they are, and playlists keep naming them.",
-    "Format conversion, about Beside the original.",
-)
-CONVERT_NOTE_MIRROR = Message(
-    "tools.convert.note_mirror",
-    "The originals stay as they are. BeatNeat makes the same folders under the one you choose.",
-    "Format conversion, about Same folders under another folder.",
-)
-CONVERT_NOTE_EXPORT = Message(
-    "tools.convert.note_export",
-    "The originals stay as they are. Choose a folder outside the Library, such as a player "
-    "or a card.",
-    "Format conversion, about Copies outside the Library.",
-)
-CONVERT_NOTE_REPLACE = Message(
-    "tools.convert.note_replace",
-    "The originals go to the recovery folder. Undo brings them back.",
-    "Format conversion, about Replace the original.",
-)
-CONVERT_NOTE_FOLLOW = Message(
-    "tools.convert.note_follow",
-    "Playlists that name them follow the new files.",
-    "Format conversion, about Replace the original. Stands after the sentence about the originals.",
-)
-CONVERT_PLAN = Message(
-    "tools.convert.plan",
-    "Plan",
-    "Format conversion, button: reads the files and lists every new file. Nothing is written.",
-)
-CONVERT_PLAN_AGAIN = Message(
-    "tools.convert.plan_again",
-    "Plan again",
-    "Format conversion, button: reads the files again and lists every new file.",
-)
-CONVERT_PLAN_TIP = Message(
-    "tools.convert.plan_tip",
-    "Reads each file and lists what becomes of it. Nothing is converted.",
-    "Format conversion, tooltip of the button Plan.",
-)
-CONVERT_PLAN_REST = Message(
-    "tools.convert.plan_rest",
-    "Plan the other {n} file",
-    "Format conversion, button after the first files were converted.",
-    plural="Plan the other {n} files",
-    fields={"n": "number"},
-)
-CONVERT_WAITING_FOR_PLAN = Message(
-    "tools.convert.waiting_for_plan",
-    "{n} more file is waiting for another plan",
-    "Format conversion, files outside this preview.",
-    plural="{n} more files are waiting for another plan",
-    fields={"n": "number"},
-)
-CONVERT_LAST_RESULTS = Message(
-    "tools.convert.last_results",
-    "Results of the last conversion",
-    "Format conversion, above the results even after Undo.",
-)
-CONVERT_PLAN_MORE = Message(
-    "tools.convert.plan_more",
-    "Plan again to convert more files.",
-    "Format conversion, beside the disabled Convert button after a conversion.",
-)
-CONVERT_NOT_PLANNED = Message(
-    "tools.convert.not_planned",
-    "Nothing planned yet",
-    "Format conversion, headline before the first plan.",
-)
-CONVERT_PLANNED_NOTE = Message(
-    "tools.convert.planned_note",
-    "Plan reads the files and lists every new one. Nothing is converted before you confirm it.",
-    "Format conversion, below the headline before the first plan.",
-)
-CONVERT_CAN_CONVERT = Message(
-    "tools.convert.can_convert",
-    "{count} of {n} file can be converted",
-    "Format conversion, headline after a plan.",
-    plural="{count} of {n} files can be converted",
-    fields={"count": "number", "n": "number"},
-)
-CONVERT_FIRST_OF = Message(
-    "tools.convert.first_of",
-    "The first {count} of {n} file, to try the recipe",
-    "Format conversion, headline after a plan of the first files only.",
-    plural="The first {count} of {n} files, to try the recipe",
-    fields={"count": "number", "n": "number"},
-)
-CONVERT_SIZE_NOW = Message(
-    "tools.convert.size_now",
-    "{size} now",
-    "Format conversion, how large the files to convert are together.",
-    fields={"size": "text"},
-)
-CONVERT_HAVE_FORMAT = Message(
-    "tools.convert.have_format",
-    "{n} has this format already",
-    "Format conversion, files the plan does not list.",
-    plural="{n} have this format already",
-    fields={"n": "number"},
-)
-CONVERT_PLANNED_WHEN = Message(
-    "tools.convert.planned_when",
-    "planned {when}",
-    "Format conversion, in the line about the last plan. For example: planned 2 min ago.",
-    fields={"when": "text"},
-)
-CONVERT_REST_LEFT = Message(
-    "tools.convert.rest_left",
-    "{n} file is left to convert",
-    "Format conversion, headline after the first files were converted.",
-    plural="{n} files are left to convert",
-    fields={"n": "number"},
-)
-CONVERT_REST_NOTE = Message(
-    "tools.convert.rest_note",
-    "The first files are converted. Listen to a few, then plan the others with the same recipe.",
-    "Format conversion, below the headline about the files that are left.",
-)
-CONVERT_REST_STOPPED = Message(
-    "tools.convert.rest_stopped",
-    "These files are not converted. Plan them again with the same recipe.",
-    "Format conversion, below the headline about the files that are left, after a conversion that "
-    "did not do all of its files.",
-)
-CONVERT_STALE = Message(
-    "tools.convert.stale",
-    "You changed the recipe. Plan again to see its files.",
-    "Format conversion, the list no longer fits the recipe.",
-)
-CONVERT_PLANNING = Message(
-    "tools.convert.planning",
-    "Planning the conversion",
-    "Format conversion, title of the running step.",
-)
-CONVERT_PLANNING_NOTE = Message(
-    "tools.convert.planning_note",
-    "Each file is read. Nothing is converted.",
-    "Format conversion, below the running plan.",
-)
-CONVERT_LOOKING = Message(
-    "tools.convert.looking",
-    "Looking for the files…",
-    "Format conversion, the plan before it knows how many files there are.",
-)
-CONVERT_PLAN_CANCELLED = Message(
-    "tools.convert.plan_cancelled",
-    "Cancelled. Nothing was planned.",
-    "Format conversion, a plan was cancelled.",
-)
-CONVERT_PLAN_FAILED = Message(
-    "tools.convert.plan_failed",
-    "The plan did not work: {why}",
-    "Format conversion, a plan failed.",
-    fields={"why": "text"},
-)
-CONVERT_NOTE_RUNNING = Message(
-    "tools.convert.note_running",
-    "Each new file is decoded and compared with its original.",
-    "Format conversion, below the running conversion.",
-)
-CONVERT_CHOOSE_FOLDER = Message(
-    "tools.convert.choose_folder",
-    "Choose a folder first.",
-    "Format conversion, why Plan is off.",
-)
-CONVERT_CHOOSE_ALBUM = Message(
-    "tools.convert.choose_album",
-    "Name an album first.",
-    "Format conversion, why Plan is off.",
 )
 CONVERT_CHOOSE_KIND = Message(
     "tools.convert.choose_kind",
     "Choose at least one kind of file.",
-    "Format conversion, why Plan is off.",
-)
-CONVERT_CHOOSE_OUTPUT = Message(
-    "tools.convert.choose_output",
-    "Choose the folder for the new files first.",
-    "Format conversion, why Plan is off.",
-)
-CONVERT_CHOOSE_TRACKS = Message(
-    "tools.convert.choose_tracks",
-    "Select tracks in Library first, or choose something else to convert.",
-    "Format conversion, why Plan is off.",
-)
-CONVERT_NOTHING_HERE = Message(
-    "tools.convert.nothing_here",
-    "There is no file of these kinds here to convert.",
-    "Format conversion, why Plan is off.",
-)
-CONVERT_RUNNING_FIRST = Message(
-    "tools.convert.running_first",
-    "Wait until the conversion ends.",
-    "Format conversion, why Plan or Convert is off.",
-)
-CONVERT_PAUSED_FIRST = Message(
-    "tools.convert.paused_first",
-    "Continue or cancel the paused conversion first.",
-    "Format conversion, why Plan or Convert is off.",
-)
-CONVERT_EMPTY = Message(
-    "tools.convert.empty",
-    "Plan shows every new file here before anything is converted.",
-    "Format conversion, in place of the list before the first plan.",
-)
-CONVERT_LIST = Message(
-    "tools.convert.list",
-    "Files to convert",
-    "Format conversion, name of the list for a screen reader.",
-)
-CONVERT_FILE = Message(
-    "tools.convert.file",
-    "File",
-    "Format conversion, heading of the list: the file now.",
-)
-CONVERT_NEW_FILE = Message(
-    "tools.convert.new_file",
-    "New file",
-    "Format conversion, heading of the list: the converted file.",
-)
-CONVERT_SIZE = Message(
-    "tools.convert.size",
-    "Size now",
-    "Format conversion, heading of the list.",
-)
-CONVERT_GET = Message(
-    "tools.convert.get",
-    "What you get",
-    "Format conversion, heading of the list: whether the new file sounds the same or loses "
-    "quality.",
-)
-CONVERT_CHECK = Message(
-    "tools.convert.check",
-    "Checked after",
-    "Format conversion, name of a line: how the new file is compared with the original.",
-)
-CONVERT_CHECK_SAMPLES = Message(
-    "tools.convert.check_samples",
-    "every sample is compared",
-    "Format conversion, how the new file is compared with the original.",
-)
-CONVERT_CHECK_SOUND = Message(
-    "tools.convert.check_sound",
-    "length and fingerprint are compared, not every sample",
-    "Format conversion, how the new file is compared with the original.",
-)
-CONVERT_RESULT = Message(
-    "tools.convert.result",
-    "Result",
-    "Format conversion, heading of the list: what became of the file.",
-)
-CONVERT_SAME_SAMPLES = Message(
-    "tools.convert.same_samples",
-    "Same samples",
-    "Format conversion, what the new file is: it holds exactly the same sound.",
-)
-CONVERT_BIGGER = Message(
-    "tools.convert.bigger",
-    "Same audio, bigger file",
-    "Format conversion, what the new file is: a lossy file that becomes a lossless one.",
-)
-CONVERT_LOSS = Message(
-    "tools.convert.loss",
-    "Quality is lost for good",
-    "Format conversion, what the new file is: a lossless file that becomes a lossy one.",
-)
-CONVERT_LOSS_AGAIN = Message(
-    "tools.convert.loss_again",
-    "More quality is lost for good",
-    "Format conversion, what the new file is: a lossy file that becomes another lossy one.",
-)
-CONVERT_LOSS_REDUCED = Message(
-    "tools.convert.loss_reduced",
-    "Reduced to {bits} bit, {rate} kHz for good",
-    "Format conversion, what the new file is.",
-    fields={"bits": "text", "rate": "text"},
-)
-CONVERT_LOSS_LEAVES = Message(
-    "tools.convert.loss_leaves",
-    "{loss}. The original leaves this folder.",
-    "Format conversion, what the new file is when it takes the original's place. For example: "
-    "Quality is lost for good. The original leaves this folder.",
-    fields={"loss": "text"},
-)
-CONVERT_QUIETER = Message(
-    "tools.convert.quieter",
-    "{what}. {db} dB quieter, so it doesn't clip.",
-    "Format conversion, what the new file is when a lossless file of a loud lossy song would clip. "
-    "For example: Same audio, bigger file. 1.3 dB quieter, so it doesn't clip.",
-    fields={"what": "text", "db": "text"},
-)
-CONVERT_LEFT_OUT = Message(
-    "tools.convert.left_out",
-    "Left out: {why}",
-    "Format conversion, a file that is not converted.",
-    fields={"why": "text"},
-)
-CONVERT_WAITS = Message(
-    "tools.convert.waits",
-    "Waits for its turn",
-    "Format conversion, a file of the running conversion.",
-)
-CONVERT_DONE = Message(
-    "tools.convert.done",
-    "Converted",
-    "Format conversion, what became of a file.",
-)
-CONVERT_DONE_QUIETER = Message(
-    "tools.convert.done_quieter",
-    "Converted, {db} dB quieter",
-    "Format conversion, what became of a file that would have clipped.",
-    fields={"db": "text"},
-)
-CONVERT_FAILED = Message(
-    "tools.convert.failed",
-    "Not converted: {why}",
-    "Format conversion, what became of a file.",
-    fields={"why": "text"},
-)
-CONVERT_RECOVERY = Message(
-    "tools.convert.recovery",
-    "Not finished: Activity says what to do",
-    "Format conversion, what became of a file.",
-)
-CONVERT_UNTOUCHED = Message(
-    "tools.convert.untouched",
-    "BeatNeat did not change the original.",
-    "Format conversion, why a file was not converted: the conversion stopped before its change.",
-)
-CONVERT_UNTOUCHED_FILE = Message(
-    "tools.convert.untouched_file",
-    'Not finished. BeatNeat did not change the original, "{path}".',
-    "Format conversion, a file whose conversion stopped at its start.",
-    fields={"path": "text"},
-)
-CONVERT_WAITS_FILE = Message(
-    "tools.convert.waits_file",
-    "Not finished: BeatNeat stopped, or a drive doesn't answer. The original is at "
-    '"{path}". Connect the drive, then choose Undo or start BeatNeat again.',
-    "Format conversion, a file whose conversion stopped in the middle. Undo is a button.",
-    fields={"path": "text"},
-)
-CONVERT_HALF = Message(
-    "tools.convert.half",
-    "Stopped part-way. The next start of BeatNeat puts it right.",
-    "Format conversion, what became of a file: BeatNeat ended while it was converted or undone.",
-)
-CONVERT_SAME = Message(
-    "tools.convert.same",
-    "Not converted",
-    "Format conversion, a file that the conversion did not reach.",
-)
-CONVERT_UNSURE = Message(
-    "tools.convert.unsure",
-    "Look in Activity",
-    "Format conversion, nobody knows whether this file was converted.",
-)
-CONVERT_BACK = Message(
-    "tools.convert.back",
-    "Undone",
-    "Format conversion, what became of a file.",
-)
-CONVERT_SHOW_ALL = Message(
-    "tools.convert.show_all",
-    "All",
-    "Format conversion, chip above the list: every file.",
-)
-CONVERT_SHOW_READY = Message(
-    "tools.convert.show_ready",
-    "To convert",
-    "Format conversion, chip above the list.",
-)
-CONVERT_SHOW_LEFT = Message(
-    "tools.convert.show_left",
-    "Left out",
-    "Format conversion, chip above the list.",
-)
-CONVERT_SHOW_DONE = Message(
-    "tools.convert.show_done",
-    "Converted",
-    "Format conversion, chip above the list.",
-)
-CONVERT_SHOW_FAILED = Message(
-    "tools.convert.show_failed",
-    "Not converted",
-    "Format conversion, chip above the list.",
-)
-CONVERT_FACT_ORIGINAL = Message(
-    "tools.convert.fact_original",
-    "Original",
-    "Format conversion, name of a line about the selected file.",
-)
-CONVERT_ORIGINAL_STAYS = Message(
-    "tools.convert.original_stays",
-    "stays where it is",
-    "Format conversion, what becomes of the original.",
-)
-CONVERT_ORIGINAL_GOES = Message(
-    "tools.convert.original_goes",
-    "goes to the recovery folder",
-    "Format conversion, what becomes of the original.",
-)
-CONVERT_FACT_TAGS = Message(
-    "tools.convert.fact_tags",
-    "Tags",
-    "Format conversion, name of a line about the selected file.",
-)
-CONVERT_FACT_MISSING = Message(
-    "tools.convert.fact_missing",
-    "Tags left out",
-    "Format conversion, name of a line: tags the new format has no place for.",
-)
-CONVERT_FACT_COPIES = Message(
-    "tools.convert.fact_copies",
-    "Copied along",
-    "Format conversion, name of a line: pictures and lyrics beside the original.",
-)
-CONVERT_FACT_STAYS = Message(
-    "tools.convert.fact_stays",
-    "Not copied",
-    "Format conversion, name of a line: other files beside the original.",
-)
-CONVERT_FACT_NOTE = Message(
-    "tools.convert.fact_note",
-    "Note",
-    "Format conversion, name of a line about the selected file.",
-)
-CONVERT_FACT_FROM = Message(
-    "tools.convert.fact_from",
-    "Original file",
-    "Format conversion, name of a line with a whole path.",
-)
-CONVERT_FACT_TO = Message(
-    "tools.convert.fact_to",
-    "New file",
-    "Format conversion, name of a line with a whole path.",
-)
-CONVERT_TO_DO = Message(
-    "tools.convert.to_do",
-    "{n} file to convert",
-    "Format conversion, in the bar.",
-    plural="{n} files to convert",
-    fields={"n": "number"},
-)
-CONVERT_NONE_TO_DO = Message(
-    "tools.convert.none_to_do",
-    "Nothing to convert yet",
-    "Format conversion, in the bar.",
-)
-CONVERT_LEFT_COUNT = Message(
-    "tools.convert.left_count",
-    "{n} left out",
-    "Format conversion, in the bar.",
-    fields={"n": "number"},
-)
-CONVERT_PLAYLISTS = Message(
-    "tools.convert.playlists",
-    "{n} playlist follows",
-    "Format conversion, in the bar: playlists that name the new files after the conversion.",
-    plural="{n} playlists follow",
-    fields={"n": "number"},
-)
-CONVERT_APPLY = Message(
-    "tools.convert.apply",
-    "Convert {n} file…",
-    "Format conversion, button: asks first.",
-    plural="Convert {n} files…",
-    fields={"n": "number"},
-)
-CONVERT_APPLY_NONE = Message(
-    "tools.convert.apply_none",
-    "Convert…",
-    "Format conversion, button while nothing is planned.",
-)
-CONVERT_PLAN_FIRST = Message(
-    "tools.convert.plan_first",
-    "Plan first to see what is converted.",
-    "Format conversion, why Convert is off.",
-)
-CONVERT_CONFIRM = Message(
-    "tools.convert.confirm",
-    "Convert {n} file?",
-    "Format conversion, title of the question.",
-    plural="Convert {n} files?",
-    fields={"n": "number"},
-)
-CONVERT_CONFIRM_FIRST = Message(
-    "tools.convert.confirm_first",
-    "Convert the first {n} file?",
-    "Format conversion, title of the question.",
-    plural="Convert the first {n} files?",
-    fields={"n": "number"},
-)
-CONVERT_CONFIRM_LABEL = Message(
-    "tools.convert.confirm_label",
-    "Convert {n} file",
-    "Format conversion, button of the question.",
-    plural="Convert {n} files",
-    fields={"n": "number"},
-)
-CONVERT_CONFIRM_LOSS = Message(
-    "tools.convert.confirm_loss",
-    "{n} lossless file becomes lossy. Quality is lost for good.",
-    "Format conversion, warning in the question.",
-    plural="{n} lossless files become lossy. Quality is lost for good.",
-    fields={"n": "number"},
-)
-CONVERT_CONFIRM_LOSSY = Message(
-    "tools.convert.confirm_lossy",
-    "{n} file is lossy already. Converting it again loses more quality for good.",
-    "Format conversion, warning in the question.",
-    plural="{n} files are lossy already. Converting them again loses more quality for good.",
-    fields={"n": "number"},
-)
-CONVERT_CONFIRM_REDUCED = Message(
-    "tools.convert.confirm_reduced",
-    "{n} file is reduced to fewer bits or a lower sample rate for good.",
-    "Format conversion, warning in the question.",
-    plural="{n} files are reduced to fewer bits or a lower sample rate for good.",
-    fields={"n": "number"},
-)
-CONVERT_CONFIRM_QUIETER = Message(
-    "tools.convert.confirm_quieter",
-    "{n} loud song is made quieter, so that its new file doesn't clip: {names}.",
-    "Format conversion, in the question. The names come with their decibels.",
-    plural="{n} loud songs are made quieter, so that their new files don't clip: {names}.",
-    fields={"n": "number", "names": "text"},
-)
-CONVERT_SONG_DB = Message(
-    "tools.convert.song_db",
-    "{name} ({db} dB)",
-    "Format conversion, in the question: a file and by how much it is made quieter.",
-    fields={"name": "text", "db": "text"},
-)
-CONVERT_CONFIRM_LEAVES = Message(
-    "tools.convert.confirm_leaves",
-    "{n} better original leaves its folder. Its copy in the recovery folder keeps the full "
-    "quality.",
-    "Format conversion, warning in the question: a file with less quality takes the original's "
-    "place.",
-    plural="{n} better originals leave their folders. Their copies in the recovery folder keep "
-    "the full quality.",
-    fields={"n": "number"},
-)
-CONVERT_CONFIRM_NAMED = Message(
-    "tools.convert.confirm_named",
-    "This cue or checksum file will still name the old files: {names}. BeatNeat doesn't change it.",
-    "Format conversion, in the question.",
-    plural="These cue and checksum files will still name the old files: {names}. BeatNeat "
-    "doesn't change them.",
-    fields={"names": "text"},
-)
-CONVERT_AND_MORE = Message(
-    "tools.convert.and_more",
-    "{names} and {n} more",
-    "Format conversion, in the question, ends a list of file names.",
-    fields={"names": "text", "n": "number"},
-)
-CONVERT_CONFIRM_LEFT = Message(
-    "tools.convert.confirm_left",
-    "{n} file that the plan leaves out",
-    "Format conversion, in the question, after “Unchanged:”.",
-    plural="{n} files that the plan leaves out",
-    fields={"n": "number"},
-)
-CONVERT_CONFIRM_UNCHANGED = Message(
-    "tools.convert.confirm_unchanged",
-    "files that are not in this list",
-    "Format conversion, in the question, after “Unchanged:”.",
-)
-CONVERT_STARTING = Message(
-    "tools.convert.starting",
-    "Starting the conversion…",
-    "Format conversion, title of the running step.",
-)
-CONVERT_RESULT_DONE = Message(
-    "tools.convert.result_done",
-    "Converted {n} file to {format}.",
-    "Format conversion, how a conversion ended.",
-    plural="Converted {n} files to {format}.",
-    fields={"n": "number", "format": "text"},
-)
-CONVERT_RESULT_FAILED = Message(
-    "tools.convert.result_failed",
-    "{n} was not converted: {why}",
-    "Format conversion, how a conversion ended. For example: 1 was not converted: The file "
-    "changed.",
-    plural="{n} were not converted. The first one: {why}",
-    fields={"n": "number", "why": "text"},
-)
-CONVERT_RESULT_RECOVERY = Message(
-    "tools.convert.result_recovery",
-    "{n} is not finished. Activity says what to do.",
-    "Format conversion, how a conversion ended.",
-    plural="{n} are not finished. Activity says what to do.",
-    fields={"n": "number"},
-)
-CONVERT_RESULT_HALF = Message(
-    "tools.convert.result_half",
-    "{n} stopped part-way. The next start of BeatNeat puts it right.",
-    "Format conversion, how a conversion ended.",
-    plural="{n} stopped part-way. The next start of BeatNeat puts them right.",
-    fields={"n": "number"},
-)
-CONVERT_RESULT_UNDONE = Message(
-    "tools.convert.result_undone",
-    "{n} was undone.",
-    "Format conversion, how a conversion ended.",
-    plural="{n} were undone.",
-    fields={"n": "number"},
-)
-CONVERT_RESULT_UNKNOWN = Message(
-    "tools.convert.result_unknown",
-    "Some files may be converted: what became of them could not be read. Look in Activity.",
-    "Format conversion, how a conversion ended.",
-)
-CONVERT_RESULT_INTERRUPTED = Message(
-    "tools.convert.result_interrupted",
-    "The conversion was interrupted.",
-    "Format conversion, how a conversion stands. Other sentences follow.",
-)
-CONVERT_RESULT_GOES_ON = Message(
-    "tools.convert.result_goes_on",
-    "Continue converts the {n} file that is left.",
-    "Format conversion, how an interrupted conversion stands.",
-    plural="Continue converts the {n} files that are left.",
-    fields={"n": "number"},
-)
-CONVERT_EARLIER = Message(
-    "tools.convert.earlier",
-    "An earlier conversion did not finish.",
-    "Format conversion, on opening the page. The button Show it follows.",
-)
-CONVERT_EARLIER_RUNNING = Message(
-    "tools.convert.earlier_running",
-    "A conversion is running now.",
-    "Format conversion, on opening the page. The button Show it follows.",
-)
-CONVERT_SHOW_IT = Message(
-    "tools.convert.show_it",
-    "Show it",
-    "Format conversion, button: shows the files of the conversion that did not finish.",
-)
-CONVERT_RESULT_REST = Message(
-    "tools.convert.result_rest",
-    "{n} file was not reached.",
-    "Format conversion, how a conversion ended that was cancelled.",
-    plural="{n} files were not reached.",
-    fields={"n": "number"},
-)
-CONVERT_RESULT_LEFT = Message(
-    "tools.convert.result_left",
-    "{n} was left out.",
-    "Format conversion, how a conversion ended.",
-    plural="{n} were left out.",
-    fields={"n": "number"},
-)
-CONVERT_RESULT_NONE = Message(
-    "tools.convert.result_none",
-    "Nothing was converted.",
-    "Format conversion, how a conversion ended.",
-)
-CONVERT_RESULT_CANCELLED = Message(
-    "tools.convert.result_cancelled",
-    "Cancelled.",
-    "Format conversion, how a conversion ended. Other sentences follow.",
-)
-CONVERT_MAYBE = Message(
-    "tools.convert.maybe",
-    "The conversion may have started all the same: {why} Activity shows it.",
-    "Format conversion, the start got no answer.",
-    fields={"why": "text"},
-)
-CONVERT_SEE_ACTIVITY = Message(
-    "tools.convert.see_activity",
-    "See it in Activity",
-    "Format conversion, button after a conversion.",
-)
-CONVERT_UNDO_ALL = Message(
-    "tools.convert.undo_all",
-    "Undo {n} conversion…",
-    "Format conversion, button: asks first.",
-    plural="Undo {n} conversions…",
-    fields={"n": "number"},
-)
-CONVERT_UNDO_ONE = Message(
-    "tools.convert.undo_one",
-    "Undo this one…",
-    "Format conversion, button beside the selected file: asks first.",
-)
-CONVERT_UNDO_ONE_TIP = Message(
-    "tools.convert.undo_one_tip",
-    "Takes back this file's conversion only.",
-    "Format conversion, tooltip of the button Undo this one.",
-)
-CONVERT_UNDO_TITLE = Message(
-    "tools.convert.undo_title",
-    "Undo {n} conversion?",
-    "Format conversion, title of the question.",
-    plural="Undo {n} conversions?",
-    fields={"n": "number"},
-)
-CONVERT_UNDO_LABEL = Message(
-    "tools.convert.undo_label",
-    "Undo {n} conversion",
-    "Format conversion, button of the question.",
-    plural="Undo {n} conversions",
-    fields={"n": "number"},
-)
-CONVERT_UNDO_BACK = Message(
-    "tools.convert.undo_back",
-    "{n} original comes back to its place, and the new file goes to the recovery folder.",
-    "Format conversion, in the question about Undo.",
-    plural="{n} originals come back to their places, and the new files go to the recovery folder.",
-    fields={"n": "number"},
-)
-CONVERT_UNDO_AWAY = Message(
-    "tools.convert.undo_away",
-    "{n} new file goes to the recovery folder. The original stays where it is.",
-    "Format conversion, in the question about Undo.",
-    plural="{n} new files go to the recovery folder. The originals stay where they are.",
-    fields={"n": "number"},
-)
-CONVERT_UNDO_COMPANIONS = Message(
-    "tools.convert.undo_companions",
-    "Pictures and lyrics that were copied along go with the new files.",
-    "Format conversion, in the question about Undo.",
-)
-CONVERT_UNDO_PLAYLISTS = Message(
-    "tools.convert.undo_playlists",
-    "Playlists that followed name the originals again.",
-    "Format conversion, in the question about Undo.",
-)
-CONVERT_UNDO_CHECK = Message(
-    "tools.convert.undo_check",
-    "Check each file first. A file that changed since is left as it is.",
-    "Format conversion, a step of Undo.",
-)
-CONVERT_UNDOING = Message(
-    "tools.convert.undoing",
-    "Undoing the conversion",
-    "Format conversion, title of the running step.",
-)
-CONVERT_UNDOING_NOTE = Message(
-    "tools.convert.undoing_note",
-    "Cancel stops after the file it is at. What is undone stays undone.",
-    "Format conversion, below the running Undo.",
-)
-CONVERT_UNDONE = Message(
-    "tools.convert.undone",
-    "{n} conversion undone.",
-    "Format conversion, how an Undo ended.",
-    plural="{n} conversions undone.",
-    fields={"n": "number"},
-)
-CONVERT_UNDO_ALREADY = Message(
-    "tools.convert.undo_already",
-    "{n} conversion was already undone.",
-    "Format conversion, a receipt for an earlier Undo.",
-    plural="{n} conversions were already undone.",
-    fields={"n": "number"},
-)
-CONVERT_UNDO_LEFT = Message(
-    "tools.convert.undo_left",
-    "{n} could not be undone: {why}",
-    "Format conversion, how an Undo ended.",
-    plural="{n} could not be undone. The first one: {why}",
-    fields={"n": "number", "why": "text"},
-)
-CONVERT_UNDO_REST = Message(
-    "tools.convert.undo_rest",
-    "{n} file is still converted.",
-    "Format conversion, how an Undo ended that was cancelled.",
-    plural="{n} files are still converted.",
-    fields={"n": "number"},
-)
-CONVERT_UNDO_STAYS = Message(
-    "tools.convert.undo_stays",
-    "{n} new file has another name now and stays: {names}.",
-    "Format conversion, how an Undo ended. The original is back too, so the song is there twice.",
-    plural="{n} new files have other names now and stay: {names}.",
-    fields={"n": "number", "names": "text"},
-)
-CONVERT_UNDO_MISSED = Message(
-    "tools.convert.undo_missed",
-    "{n} new file was not at its place. If it has another name now, the song is there twice.",
-    "Format conversion, how an Undo ended. The original is back, and nobody knows where the new "
-    "file is.",
-    plural="{n} new files were not at their places. If they have other names now, the songs are "
-    "there twice.",
-    fields={"n": "number"},
-)
-CONVERT_UNDO_LOST = Message(
-    "tools.convert.undo_lost",
-    "The Undo stopped: {why} Activity shows which files are undone.",
-    "Format conversion, the other side did not answer.",
-    fields={"why": "text"},
-)
-CONVERT_UNDO_DATABASE = Message(
-    "tools.convert.undo_database",
-    "The database did not answer.",
-    "Format conversion, why an Undo stopped. A sentence of its own; another one follows.",
-)
-CONVERT_FACT_FILES = Message(
-    "tools.convert.fact_files",
-    "{n} file",
-    "Format conversion, below a step of the page: how many files.",
-    plural="{n} files",
-    fields={"n": "number"},
+    "Sound workshop, why Check is off.",
 )
 
 # Compare with backup copies ----------------------------------------------------------------------
@@ -6984,6 +6864,16 @@ BACKUPS_COMPARE = Message(
     "tools.backup_compare.compare",
     "Compare now",
     "Compare with backup copies, the button that starts the first check.",
+)
+BACKUPS_SELECTED = Message(
+    "tools.backup_compare.selected",
+    "Only these files and copies with the same name. You cannot restore files here.",
+    "Compare with backup copies, the Selected in Library choice.",
+)
+BACKUPS_SELECTED_CLEAR = Message(
+    "tools.backup_compare.selected_clear",
+    "No differences found for the selected files.",
+    "Compare with backup copies, only after every selected file was compared.",
 )
 BACKUPS_SCOPE = Message(
     "tools.backup_compare.scope",
@@ -7216,6 +7106,12 @@ BACKUPS_LINK_ROW = Message(
     "tools.backup_compare.link_row",
     "{path} is a link. BeatNeat doesn't follow links.",
     "Compare with backup copies, a link in a backup folder or the Library.",
+    fields={"path": "text"},
+)
+BACKUPS_NO_COPY_ROW = Message(
+    "tools.backup_compare.no_copy_row",
+    "No backup copy found for {path}.",
+    "Compare with backup copies, a selected file without a matching copy.",
     fields={"path": "text"},
 )
 BACKUPS_EMPTY_COPY_ROW = Message(
@@ -7934,87 +7830,149 @@ TOOL_META_BACKUP_INTRO = Message(
     "never used to restore a file.",
 )
 
+# Duplicates: copies from the Sound workshop -------------------------------------------------------
 
-CONVERT_V2 = Message("tools.convert.v2", "Good, about 190 kbit/s (V2)", "MP3 quality.")
-CONVERT_V0 = Message("tools.convert.v0", "Very good, about 245 kbit/s (V0)", "MP3 quality.")
-CONVERT_320 = Message("tools.convert.fixed_320", "Highest, fixed at 320 kbit/s", "MP3 quality.")
-CONVERT_COPY_LOSS = Message(
-    "tools.convert.copy_loss",
-    "The copies are smaller and lossy. Your originals stay as they are.",
-    "Confirmation for lossy copies.",
+DUP_PROOF_OWN_COPY = Message(
+    "tools.duplicates.proof.own_copy",
+    "Your copy of {name}",
+    "Duplicates. Tag of a copy that the person made in the Sound workshop. name: the song's file "
+    "name.",
+    fields={"name": "text"},
 )
-CONVERT_CHANGE = Message("tools.convert.change", "Change choices", "Reopen the conversion choices.")
-CONVERT_ADDED = Message(
-    "tools.convert.added",
-    "New copies take up {size}. Originals kept.",
-    "Total space used by the new copies when the originals stay in place.",
-    fields={"size": "text"},
-)
-CONVERT_SIZES = Message(
-    "tools.convert.sizes",
-    "{before} became {after}.",
-    "Verified songs only.",
-    fields={"before": "text", "after": "text"},
-)
-
-
-CONVERT_DAMAGED = Message(
-    "tools.convert.damaged", "This file is damaged. Try Repair files first.", "Song left out."
-)
-CONVERT_IO = Message(
-    "tools.convert.io",
-    "BeatNeat could not read or write the file. Check the folder permissions and free space.",
-    "File access failed.",
-)
-CONVERT_PERMISSION = Message(
-    "tools.convert.permission",
-    "BeatNeat may not write in '{path}'. Check folder permissions or choose another place.",
-    "Folder access failed.",
-    fields={"path": "text"},
-)
-CONVERT_READ_FAILED = Message(
-    "tools.convert.read_failed",
-    "BeatNeat could not finish reading the song.",
-    "Audio check failed.",
-)
-CONVERT_SOUND_FAILED = Message(
-    "tools.convert.sound_failed",
-    "BeatNeat could not finish checking the sound.",
-    "Audio check failed.",
-)
-CONVERT_ENCODE_FAILED = Message(
-    "tools.convert.encode_failed", "BeatNeat could not make the new file.", "Encoding failed."
-)
-
-
-CONVERT_MATCHING = Message(
-    "tools.convert.matching",
-    "Convert these, too",
-    "Include files with the chosen format and quality.",
-)
-CONVERT_MATCHING_NOTE = Message(
-    "tools.convert.matching_note",
-    "Songs already in this format and quality",
-    "Above the option to include them.",
-)
-CONVERT_ALREADY = Message(
-    "tools.convert.already",
-    "Already {format}",
-    "Why a file was left out.",
+DUP_WHY_SOUND = Message(
+    "tools.duplicates.why.sound",
+    "The {format} you keep has the original sound.",
+    "Duplicates, Why this copy is kept. Under a removed copy whose sound was changed.",
     fields={"format": "text"},
 )
-CONVERT_ALREADY_COUNT = Message(
-    "tools.convert.already_count",
-    "{n} already in {format}",
-    "Matching songs in the plan.",
-    fields={"format": "text", "n": "number"},
-    plural="{n} already in {format}",
+DUP_WHY_IT_OWN_SOUND = Message(
+    "tools.duplicates.why.it_own_sound",
+    "It has the original sound.",
+    "Duplicates, Why this copy is kept. Under a kept copy.",
+)
+DUP_WHY_OWN_STAYS = Message(
+    "tools.duplicates.why.own_stays",
+    "You made it in the Sound workshop, and your setting leaves it alone.",
+    "Duplicates, Why this copy is kept. Under a copy that the person made.",
+)
+DUP_WHY_OWN_GOES = Message(
+    "tools.duplicates.why.own_goes",
+    "You chose to remove this copy of yours.",
+    "Duplicates, Why this copy is kept. Under a removed copy that the person made.",
+)
+DUP_SOUND_CHANGED = Message(
+    "tools.duplicates.sound.changed",
+    "sound changed in the Sound workshop ({steps})",
+    "Duplicates. A fact of a copy, after its format. steps: names such as Tone.",
+    fields={"steps": "text"},
+)
+DUP_SOUND_CHANGED_PLAIN = Message(
+    "tools.duplicates.sound.changed_plain",
+    "sound changed in the Sound workshop",
+    "Duplicates. A fact of a copy, after its format.",
+)
+DUP_SOUND_ENHANCED = Message(
+    "tools.duplicates.sound.enhanced",
+    "enhanced in the Sound workshop ({steps})",
+    "Duplicates. A fact of a copy, after its format. steps: names such as Enhance.",
+    fields={"steps": "text"},
+)
+DUP_SOUND_ENHANCED_PLAIN = Message(
+    "tools.duplicates.sound.enhanced_plain",
+    "enhanced in the Sound workshop",
+    "Duplicates. A fact of a copy, after its format.",
+)
+DUP_PATTERN_OWN_COPIES = Message(
+    "tools.duplicates.pattern.own_copies",
+    "Your own copies",
+    "Duplicates. Saved comparison categories. Preserve unfamiliar names and rules.",
+)
+DUP_PATTERN_OWN_COPIES_RULE = Message(
+    "tools.duplicates.pattern.own_copies_rule",
+    "You made these copies in the Sound workshop. Your setting leaves them alone.",
+    "Duplicates. Saved comparison categories. Preserve unfamiliar names and rules.",
+)
+DUP_FACTOR_ORIGIN_SOUND = Message(
+    "tools.duplicates.factor.origin_sound",
+    "the original's sound, not one changed in the Sound workshop",
+    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
+)
+DUP_REFUSAL_SOUND_CHANGED_COPY = Message(
+    "tools.duplicates.refusal.sound_changed_copy",
+    "The Sound workshop changed the sound of one of these copies, so nothing shows which one "
+    "is better. Nothing is removed until you choose the copy to keep.",
+    "Duplicates. This built-in reason explains a comparison or refusal. Preserve technical keys.",
+)
+DUP_REFUSAL_OWN_COPIES = Message(
+    "tools.duplicates.refusal.own_copies",
+    "Copies you made in the Sound workshop are left alone, as your setting says. Tick one to "
+    "remove it.",
+    "Duplicates. This built-in reason explains a comparison or refusal. Preserve technical keys.",
 )
 
-
-CONVERT_LOSSY_COPY = Message(
-    "tools.convert.lossy_copy", "Lossy copy", "The original stays as it is."
+# 0.9.11: the Sound workshop's writes in Activity.
+_SOUND_ACTIVITY = "Activity. A write of the Sound workshop, and the Undo of one of its files."
+SOUND_BY = Message("tools.sound.activity.by", "by the Sound workshop", _SOUND_ACTIVITY)
+SOUND_UNDO_CHECK = Message(
+    "tools.sound.activity.undo_check",
+    "Check the file is exactly as the Sound workshop left it; a file changed since is refused.",
+    _SOUND_ACTIVITY,
 )
+SOUND_UNDO_COPY = Message(
+    "tools.sound.activity.undo_copy",
+    "Your copy goes to the recovery folder. The song it was made from stays as it is. Activity "
+    "keeps "
+    "both the copy and its Undo.",
+    _SOUND_ACTIVITY,
+)
+SOUND_UNDO_REPLACED = Message(
+    "tools.sound.activity.undo_replaced",
+    "The new file goes to the recovery folder and the original is in its place again with its "
+    "tags. "
+    "Activity keeps both the change and its Undo.",
+    _SOUND_ACTIVITY,
+)
+SOUND_UNDO_TAGS = Message(
+    "tools.sound.activity.undo_tags",
+    "The copy gets back the tags it had before. Its sound and its original stay as they are. "
+    "Activity keeps both the change and its Undo.",
+    _SOUND_ACTIVITY,
+)
+SOUND_UNDO_COPY_STEP = Message(
+    "tools.sound.activity.undo_copy_step",
+    "Move the copy to the recovery folder, verified.",
+    _SOUND_ACTIVITY,
+)
+SOUND_UNDO_TAGS_STEP = Message(
+    "tools.sound.activity.undo_tags_step",
+    "Save the copy as it is now to the recovery folder and put back the one from before, verified.",
+    _SOUND_ACTIVITY,
+)
+SOUND_WAS_COPY = Message("tools.sound.activity.was_copy", "your copy", _SOUND_ACTIVITY)
+SOUND_WAS_NEW = Message("tools.sound.activity.was_new", "the new sound", _SOUND_ACTIVITY)
+SOUND_WAS_TAGS = Message("tools.sound.activity.was_tags", "the new tags", _SOUND_ACTIVITY)
+SOUND_TO_RECOVERY = Message(
+    "tools.sound.activity.to_recovery", "in the recovery folder", _SOUND_ACTIVITY
+)
+SOUND_TO_EARLIER = Message("tools.sound.activity.to_earlier", "the tags before", _SOUND_ACTIVITY)
+SOUND_CONFIRM_COPY = Message("tools.sound.activity.confirm_copy", "Undo the copy", _SOUND_ACTIVITY)
+SOUND_CONFIRM_NEW = Message(
+    "tools.sound.activity.confirm_new", "Undo the new sound", _SOUND_ACTIVITY
+)
+SOUND_CONFIRM_TAGS = Message(
+    "tools.sound.activity.confirm_tags", "Undo the new tags", _SOUND_ACTIVITY
+)
+SOUND_COPY_UNDONE = Message(
+    "tools.sound.activity.copy_undone",
+    "Your copy went to the recovery folder. The original stayed unchanged.",
+    _SOUND_ACTIVITY,
+)
+SOUND_TAGS_UNDONE = Message(
+    "tools.sound.activity.tags_undone",
+    "The copy has the tags from before again.",
+    _SOUND_ACTIVITY,
+)
+
 SOUND_UNKNOWN = Message(
     "tools.audio.sound_unknown",
     "The sound of this file couldn't be read. Integrity check says more.",
@@ -8231,4 +8189,101 @@ LOOK_ALIKES_CONTEXT = Message(
     "tools.look_alikes.context",
     "Copies outside your selection are shown for comparison only.",
     "Fingerprint look-alikes, a copy outside the selected files.",
+)
+
+SOUND_START_TIME = Message(
+    "tools.sound.start_time",
+    "{seconds} s at the start",
+    "Sound workshop. A format, a step or a reason in the preview.",
+    fields={"seconds": "text"},
+)
+
+SOUND_END_TIME = Message(
+    "tools.sound.end_time",
+    "{seconds} s at the end",
+    "Sound workshop. A format, a step or a reason in the preview.",
+    fields={"seconds": "text"},
+)
+
+SOUND_ABOUT_RATE = Message(
+    "tools.sound.about_rate",
+    "about {rate} kbps",
+    "Sound workshop. A format, a step or a reason in the preview.",
+    fields={"rate": "text"},
+)
+
+SOUND_BAND_GAIN = Message(
+    "tools.sound.band_gain",
+    "{gain} dB at {hz} Hz",
+    "Sound workshop. A format, a step or a reason in the preview.",
+    fields={"gain": "text", "hz": "text"},
+)
+
+SOUND_PEAK_MAX = Message(
+    "tools.sound.peak_max",
+    "At most {peak} dBTP",
+    "Sound workshop. A format, a step or a reason in the preview.",
+    fields={"peak": "text"},
+)
+
+SOUND_MB = Message(
+    "tools.sound.mb", "MB", "Sound workshop. A format, a step or a reason in the preview."
+)
+
+CONVERSION_RECOVERY = Message(
+    "tools.sound.recovery",
+    "Choose a recovery folder in Settings before converting files.",
+    "Sound workshop. A format, a step or a reason in the preview.",
+)
+
+CONVERSION_RECOVERY_CHANGED = Message(
+    "tools.sound.recovery_changed",
+    "The recovery folder changed.",
+    "Sound workshop. A format, a step or a reason in the preview.",
+)
+
+CONVERSION_OUTSIDE = Message(
+    "tools.sound.outside",
+    "Choose an output folder outside the recovery folder.",
+    "Sound workshop. A format, a step or a reason in the preview.",
+)
+
+CONVERSION_PATH_OUTSIDE = Message(
+    "tools.sound.path_outside",
+    "Choose a path outside the recovery folder.",
+    "Sound workshop. A format, a step or a reason in the preview.",
+)
+
+AUDIO_OTHER_TRACKS = Message(
+    "tools.audio.audio_other_tracks",
+    "The sound of every other song",
+    "Leveling or conversion. The Unchanged line in the question.",
+)
+
+RESTORE_PATHS = Message(
+    "tools_audio.restore_paths",
+    "All affected paths and any files left out",
+    "Tools, restore paths.",
+)
+
+CONVERSION_PRESET = Message("tools_audio.conversion_preset", "Preset", "Tools, conversion preset.")
+
+CONVERSION_OWN = Message("tools_audio.conversion_own", "My own recipe", "Tools, conversion own.")
+
+CONVERSION_WAV = Message(
+    "tools_audio.conversion_wav", "WAV and SHN to FLAC", "Tools, conversion wav."
+)
+
+CONVERSION_ALAC = Message(
+    "tools_audio.conversion_alac", "Lossless to ALAC", "Tools, conversion alac."
+)
+
+CONVERSION_MP3 = Message(
+    "tools_audio.conversion_mp3", "Lossless to MP3 V0", "Tools, conversion mp3."
+)
+
+CONVERSION_PRIVATE = Message(
+    "tools_audio.conversion_private",
+    "Personal presets keep the format and layout. Choose the folder and replacement separately.",
+    "Tools, conversion private.",
 )

@@ -15,10 +15,11 @@ from contextlib import contextmanager
 from typing import Any
 
 import pytest
+from tests.ui import legacy_duplicate_tool as tool_adapters_duplicates
 from tests.ui.test_v08xl_duplicates_refresh import _drive, _group
 from tests.ui.test_v08xl_duplicates_refresh import window as window
 
-from beatneat.ui import duplicates_controller, tool_adapters_duplicates
+from beatneat.ui import duplicates_controller
 from beatneat.ui.main_window import MainWindow
 
 

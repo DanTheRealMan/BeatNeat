@@ -3,10 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
   <meta http-equiv="x-dns-prefetch-control" content="off">
   <title>{% if page.url != "index.html" %}{{ page.title | e }} · {% endif %}BeatNeat Guide</title>
-  <link rel="icon" href="{{ 'guide/beatneat-icon-small.svg' | url }}">
+  <link rel="icon" sizes="32x32" type="image/png" href="{{ 'guide/favicon-32.png' | url }}">
+  <link rel="icon" sizes="any" type="image/svg+xml" href="{{ 'guide/beatneat-icon-small.svg' | url }}">
+  <link rel="apple-touch-icon" href="{{ 'guide/apple-touch-icon.png' | url }}">
+  <link rel="manifest" href="{{ 'guide/site.webmanifest' | url }}">
   <link rel="stylesheet" href="{{ 'guide/guide.css' | url }}">
   <script src="{{ 'guide/guide.js' | url }}" defer></script>
 </head>
@@ -15,7 +18,7 @@
   <header><div class="bar">
     <button id="bn-menu" aria-controls="bn-chapters" aria-expanded="false">Menu</button>
     <a class="brand" href="{{ 'index.html' | url }}">
-      <img width="36" height="36" src="{{ 'guide/beatneat-icon-small.svg' | url }}" alt="">
+      <img width="36" height="36" src="{{ 'guide/beatneat-icon-medium.svg' | url }}" alt="">
       BeatNeat <span>Guide</span>
     </a>
     <button id="bn-find" aria-haspopup="dialog">

@@ -16,14 +16,7 @@ _CATALOG: dict[str, tuple[Message, Message]] = {
         m.TOOLS_CATALOG_ALBUM_DUPLICATES_NAME,
         m.TOOLS_CATALOG_ALBUM_DUPLICATES_DESCRIPTION,
     ),
-    "plex_playlists": (
-        m.TOOLS_CATALOG_PLEX_PLAYLISTS_NAME,
-        m.TOOLS_CATALOG_PLEX_PLAYLISTS_DESCRIPTION,
-    ),
-    "plex_playlist_repeats": (
-        m.TOOLS_CATALOG_PLEX_PLAYLIST_REPEATS_NAME,
-        m.TOOLS_CATALOG_PLEX_PLAYLIST_REPEATS_DESCRIPTION,
-    ),
+    "playlists": (m.LISTS_TITLE, m.LISTS_WHAT),
     "plex_sidecars": (
         m.TOOLS_CATALOG_PLEX_SIDECARS_NAME,
         m.TOOLS_CATALOG_PLEX_SIDECARS_DESCRIPTION,
@@ -51,6 +44,7 @@ _CATALOG: dict[str, tuple[Message, Message]] = {
         m.TOOLS_CATALOG_DECODE_VERIFY_NAME,
         m.TOOLS_CATALOG_DECODE_VERIFY_DESCRIPTION,
     ),
+    "sound_workshop": (m.SOUND_TITLE, m.SOUND_DESCRIPTION),
     "audio_leveling": (
         m.TOOLS_CATALOG_AUDIO_LEVELING_NAME,
         m.TOOLS_CATALOG_AUDIO_LEVELING_DESCRIPTION,
@@ -72,9 +66,12 @@ _CATALOG: dict[str, tuple[Message, Message]] = {
 
 # The groups of the list that have no text of their own among the tools' words.
 _GROUPS: dict[str, Message] = {
-    "plex": m.TOOLS_CATALOG_PLEX_NAME,
+    "plex": m.DIR_SERVERS,
+    "covers": m.DIR_COVERS,
+    "review": m.DIR_RESEARCH,
+    "health": m.DIR_HEALTH,
     "tags": m.TOOLS_CATALOG_TAGS_NAME,
-    "audio": m.TOOLS_CATALOG_AUDIO_NAME,
+    "audio": m.DIR_AUDIO,
 }
 
 

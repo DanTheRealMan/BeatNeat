@@ -60,6 +60,7 @@ from beatneat.ui.genres_time_models import (
     lane_value,
 )
 from beatneat.ui.genres_time_style import GEOMETRY, FamilyColours, faded, fill_patterned
+from beatneat.ui.search_clear import enable_search_clear
 
 MAX_COVER_ROWS: Final = 3
 # Under a cover: its title on up to two lines, then its year (in text lines).
@@ -1123,7 +1124,7 @@ class BandEvolutionView(QWidget):
         box.setPlaceholderText(placeholder)
         box.setToolTip(placeholder)
         box.setAccessibleName(placeholder)
-        box.setClearButtonEnabled(True)
+        enable_search_clear(box)
         completer = QCompleter([], box)
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         completer.setFilterMode(Qt.MatchFlag.MatchContains)

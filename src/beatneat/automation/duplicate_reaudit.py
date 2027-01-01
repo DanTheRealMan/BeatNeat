@@ -4028,6 +4028,10 @@ _UNPROVEN_SWAPS: Final[Mapping[str, str]] = {
     "kept_copy_unmeasured": (
         "The sound of one or more copies has not been measured. The removal stands."
     ),
+    "sound_changed_copy": (
+        "The Sound workshop changed the sound of one of the two copies, so nothing shows which one "
+        "is better. The removal stands."
+    ),
 }
 
 

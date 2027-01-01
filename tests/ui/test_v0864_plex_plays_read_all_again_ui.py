@@ -12,9 +12,19 @@ from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
+import pytest
 from tests.ui.test_v0864_owned_played_plex import FakeControl, _section, _view
 
+from beatneat.ui import genres_extras
 from beatneat.ui.genres_extras import read_all_again_text
+
+
+class December(date):
+    """The day of these examples. On the night itself the line says "today"."""
+
+    @classmethod
+    def today(cls) -> date:
+        return date(2026, 12, 5)
 
 
 class ScheduledControl(FakeControl):
@@ -41,7 +51,10 @@ def _last(result: str, **more: Any) -> dict[str, Any]:
     }
 
 
-def test_the_line_sits_under_the_buttons_and_says_what_came_of_it(qtbot: Any) -> None:
+def test_the_line_sits_under_the_buttons_and_says_what_came_of_it(
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(genres_extras, "date", December)
     control = ScheduledControl(
         {
             "schedule": "monthly",

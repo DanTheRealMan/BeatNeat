@@ -266,9 +266,9 @@ and stages from a copy with full verification:
 
 A write renames a file to its standardized name (for example "Artist - Title.mp3" from
 `naming_template`) only when that name is free. When another file in the same folder already holds
-it (often a byte-identical twin written earlier), the write keeps the file's current name: no file
-is replaced, moved or deleted, and no numbered name is invented. Every route reports the occupant
-(`AutomationService._filename_collision`):
+it, Taken file names determines whether to offer a numbered name. The other file stays in place.
+When the rename is skipped, approved tags can still change at the current path. The collision
+report describes the other file (`AutomationService._filename_collision`).
 
 | Field | Meaning |
 |---|---|
@@ -293,6 +293,11 @@ and gets a follow-up duplicates preview (`filename_collisions.duplicates_follow_
 takes the first free numbered name (`filename_numbered`). `attention_only` only reports the
 collision. A repeated title of one show is numbered by
 [the repeated-titles rule](#write-path-0797a).
+
+The four [shared choices](../user-guide/review-and-apply.md#long-names-and-taken-names)
+override that naming behaviour. Skip keeps the path, Number offers a free suffix even for a
+copy, Compare needs evidence of different audio, and Ask leaves the rename to a person.
+These choices govern the file name. The separate repeated-title setting still governs tags.
 
 <a id="written-twin"></a>
 

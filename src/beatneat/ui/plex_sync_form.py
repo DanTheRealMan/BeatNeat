@@ -30,7 +30,16 @@ from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QHideEvent, QShowEvent
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QPlainTextEdit, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QWidget,
+)
 
 from beatneat import work_wait
 from beatneat.application.job_progress import percent_of
@@ -38,6 +47,8 @@ from beatneat.db.engine import SessionFactory
 from beatneat.db.left_out_files import LeftOutFiles
 from beatneat.db.sync_tracks import PART, ListedTracks
 from beatneat.messages import current_catalog, display_time, using_catalog
+from beatneat.ui import messages_pages, messages_tools_plex
+from beatneat.ui import messages_settings as defaults
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_availability import report_blocker, set_action_blocker
 from beatneat.ui.gui_thread_priority import long_lived_build
@@ -64,11 +75,13 @@ from beatneat.ui.plex_sync_rows import (
     left_out_text,
     needs_review,
     not_compared_yet,
+    plex_field_value,
     read_back,
     split_albums,
     still_split,
 )
 from beatneat.ui.plex_sync_table import SyncTable
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import attach_empty_state
 from beatneat.ui.tool_action_bar import set_kind
@@ -107,6 +120,58 @@ _JOB_MS: Final = 400
 # So long without news, the running line says how long the job waits instead of a time left.
 _SILENT_SECONDS: Final = 10
 _LOG_LINES: Final = 500
+
+
+def excluded_drift(
+    before: SyncReview, off: set[tuple[int, str]], result: Mapping[str, Any]
+) -> list[str]:
+    """Report only observed changes, using the verified full values from the same fresh read."""
+    verification = result.get("verification")
+    if not isinstance(verification, Mapping):
+        return []
+    fresh: dict[str, Mapping[str, Any] | None] = {}
+    for reply in verification.get("items") or ():
+        if isinstance(reply, Mapping) and isinstance(path := reply.get("source_path"), str):
+            fresh[path] = reply if path not in fresh else None
+    changed = []
+    for row in before.sent:
+        for track in row.tracks:
+            if (track, row.chip) not in off:
+                continue
+            old = before.tracks[track]
+            item = fresh.get(old.path)
+            previous = (old.prior_values or old.item.get("differences") or {}).get(row.chip)
+            if not item or not isinstance(previous, (list, tuple)) or len(previous) != 2:
+                continue
+            full = item.get("full_comparison_differences")
+            known = {"different", "synchronized"}
+            gaps = item.get("not_compared") or {}
+            if (
+                not isinstance(full, Mapping)
+                or item.get("status") not in known
+                or item.get("full_comparison_status", item.get("status")) not in known
+                or not isinstance(gaps, Mapping)
+                or ("artwork" if row.chip == "artwork" else "tags") in gaps
+            ):
+                continue
+            expected = item.get("excluded_expected", item.get("expected"))
+            pair = full.get(row.chip)
+            if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                current = pair[1]
+            elif (
+                row.chip not in full
+                and isinstance(expected, Mapping)
+                and row.chip in expected
+                and expected[row.chip] == previous[0]
+            ):
+                current = previous[0]
+            else:
+                continue
+            if previous[1] != current:
+                was = plex_field_value(row.chip, previous[1])
+                now = plex_field_value(row.chip, current)
+                changed.append(f"{row.title} · {row.label} ({was} → {now})")
+    return changed
 
 
 class PlexSyncForm(ToolShell):
@@ -159,6 +224,9 @@ class PlexSyncForm(ToolShell):
         # Whether a comparison follows the list: "" (no), "auto" (a small scope), "now".
         self._next: Literal["", "auto", "now"] = ""
         self._chosen_scope = ""  # the card that the person chose last
+        self.prepared = False
+        self._rebuild = False
+        self._rebuild_off: set[tuple[str, str]] = set()
         self._tracks = 0
         self._roots: tuple[Path, ...] = ()
         self._all_roots: tuple[Path, ...] = ()
@@ -188,13 +256,37 @@ class PlexSyncForm(ToolShell):
         self.scope_cards.changed.connect(lambda _value: self._scope_chosen(by_hand=True))
         self.coverage = CoverageLine()
         self.add_scope(self.scope_cards, self.coverage)
+        self.compare_preset = QComboBox()
+        self.compare_preset.setAccessibleName(defaults.TOOL_SYNC_COMPARE())
+        self.compare_preset.setObjectName("plexSyncPreset")
+        for key, title in (
+            ("both", defaults.TOOL_BOTH),
+            ("tags", defaults.TOOL_TAGS),
+            ("covers", defaults.TOOL_COVERS),
+            ("custom", defaults.TOOL_CUSTOM),
+        ):
+            self.compare_preset.addItem(title(), key)
+        self.compare_preset.currentIndexChanged.connect(self._preset_changed)
+        self.compare_preset.currentIndexChanged.connect(self.header.refresh_effective)
+        self.preset_settings = QPushButton(defaults.TOOL_DEFAULT())
+        self.preset_settings.setProperty("kind", "quiet")
+        self.exclusions = QLabel()
+        self.exclusions.setWordWrap(True)
+        self.exclusions.setTextFormat(Qt.TextFormat.PlainText)
+        self.exclusions.hide()
+        self.add_scope(
+            QLabel(defaults.TOOL_RUN() + " · " + defaults.TOOL_SYNC_COMPARE()),
+            self.compare_preset,
+            self.preset_settings,
+            self.exclusions,
+        )
 
         self.chips = CountChips()
         self.search = QLineEdit()
         self.search.setObjectName("plexSyncSearch")
         self.search.setPlaceholderText(msg.PLEX_SYNC_SEARCH())
         self.search.setAccessibleName(msg.PLEX_SYNC_SEARCH())
-        self.search.setClearButtonEnabled(True)
+        enable_search_clear(self.search)
         self.search.setMaximumWidth(_SEARCH_WIDTH)
         search_row = QWidget()
         row = QHBoxLayout(search_row)
@@ -350,6 +442,14 @@ class PlexSyncForm(ToolShell):
         return self.scope_cards.value() == TRACKS and not self._tracks
 
     def _choices(self) -> list[ScopeChoice]:
+        if self.prepared:
+            return [
+                ScopeChoice(
+                    TRACKS,
+                    messages_tools_plex.PLEX_SYNC_AFTER_WRITES(),
+                    messages_pages.CONTENT_PREPARE_NOTE(),
+                )
+            ]
         every = msg.PLEX_SYNC_ALL_FOLDERS()
         choices = [
             ScopeChoice(
@@ -400,6 +500,8 @@ class PlexSyncForm(ToolShell):
 
         if by_hand:
             self._chosen_scope = self.scope_cards.value()
+        self._rebuild = False
+        self._rebuild_off.clear()
         self.songs = None
         self._forget()
         self._list_songs("auto" if by_hand else "")
@@ -679,6 +781,8 @@ class PlexSyncForm(ToolShell):
             review = review.about(self.songs.songs)
         self._look_only, self._done = look_only, False
         self._show_review(review)
+        self._preset_changed()
+        self._rebuild_off.clear()
         if look_only:
             self.tell(msg.PLEX_SYNC_LOOK_ONLY(), actions=(self._continue_update(),))
         self.refresh()
@@ -908,6 +1012,18 @@ class PlexSyncForm(ToolShell):
             if skipped:
                 left = " ".join(filter(None, (left, msg.PLEX_SYNC_UNSENT_CHANGES(n=skipped))))
                 matters = True
+        if before is not None:
+            drift = excluded_drift(before, self.table.rows.off, result)
+            if drift:
+                left = " ".join(
+                    (left, messages_tools_plex.SYNC_CHANGED_OUTSIDE(), " · ", ", ".join(drift))
+                ).strip()
+                matters = True
+        if back.skipped:
+            parts.append(
+                messages_tools_plex.SYNC_STILL_DIFFERENT()
+                + f" · {sum(map(len, back.skipped.values())):,}"
+            )
         parts += [left] if left else []
         if before is not None and before.gone:
             parts.append(files_left_out(0, before.gone))
@@ -924,6 +1040,7 @@ class PlexSyncForm(ToolShell):
             any(row.kind != "sent" for row in listed.rows)
             or silent
             or self._still_open
+            or back.skipped
             or failed
             or needs
         )
@@ -1008,7 +1125,8 @@ class PlexSyncForm(ToolShell):
         opens = ALL if review is not None else UNREAD
         if not shown.count(ALL):
             opens = next((chip for chip in (*STAYS, MATCHES) if shown.count(chip)), ALL)
-        self.table.show_review(shown, opens)
+        self.table.show_review(shown, opens, start_empty=self.prepared)
+        self._show_exclusions()
         self._show_chips(shown, opens)
         self._show_why()
 
@@ -1048,7 +1166,95 @@ class PlexSyncForm(ToolShell):
             self.table.selectRow(0)
         self._show_why()
 
+    def settings_changed(self, preset: str) -> None:
+        from PySide6.QtCore import QSignalBlocker
+
+        if self.busy or self.paused:
+            return
+        if self.compare_preset.currentData() != preset:
+            self._rebuild_off.clear()
+        elif self.review and not self._done:
+            # Row numbers can change on a fresh read. Keep the excluded file and field.
+            self._rebuild_off = {
+                (self.review.tracks[index].path, field) for index, field in self.table.rows.off
+            }
+        self._rebuild = self._rebuild or bool(self.review and not self._done)
+        with QSignalBlocker(self.compare_preset):
+            self.compare_preset.setCurrentIndex(self.compare_preset.findData(preset))
+        if self._rebuild:
+            self._forget()
+            self.refresh()
+
+    def rebuild_if_needed(self) -> None:
+        if not self._rebuild or self.busy or self.paused:
+            return
+        self._rebuild = False
+        if (
+            self.scope_cards.value() == TRACKS
+            and self._paths
+            and self._controller.selected_tracks() != self._paths
+        ):
+            return
+        self._read_setup()
+        if not self._setup and not self._scope_blocker():
+            self.compare()
+
+    def _preset_changed(self) -> None:
+        review = self.review
+        if review is None or self.busy or self._done or self.paused or self.prepared:
+            return
+        rows = self.table.rows
+        preset = self.compare_preset.currentData()
+        # Reuse the table's counts and omission keys, in one notification even for a large album.
+        rows._reset_ticks()
+        rows._set_ticks(
+            (
+                (track, row.chip)
+                for row in review.sent
+                if row.kind != "split"
+                and (
+                    preset == "custom"
+                    or (
+                        self._rebuild_off
+                        and any(
+                            (review.tracks[t].path, row.chip) in self._rebuild_off
+                            for t in row.tracks
+                        )
+                    )
+                    or (preset == "covers" and row.chip != "artwork")
+                    or (preset == "tags" and row.chip == "artwork")
+                )
+                for track in row.tracks
+            ),
+            False,
+        )
+
+    def _show_exclusions(self) -> None:
+        review = self.review
+        lines: list[str] = []
+        if review and not self._done:
+            off = self.table.rows.off
+            if off:
+                names = dict.fromkeys(
+                    row.label
+                    for row in review.sent
+                    if any((i, row.chip) in off for i in row.tracks)
+                )
+                lines.extend(
+                    (
+                        messages_tools_plex.SYNC_EXCLUDED() + " · " + ", ".join(names),
+                        messages_tools_plex.SYNC_REFRESH_WARNING(),
+                    )
+                )
+            if review.linked:
+                lines.append(
+                    messages_tools_plex.SYNC_LINKED_COVERS() + f" · {len(review.linked):,}"
+                )
+        self.exclusions.setText("\n".join(lines))
+        self.exclusions.setVisible(bool(lines))
+
     def _show_ticks(self) -> None:
+        self._show_exclusions()
         self.refresh()
         if self.table.rows.left:  # the pane says why a tick is gone
             self._show_why()
@@ -1303,6 +1509,8 @@ class PlexSyncForm(ToolShell):
             and not self._done
             and self.phase != "execute"
         )
+        self.compare_preset.setEnabled(not (self.prepared or self.paused or self.busy))
+        self.preset_settings.setEnabled(not (self.busy or self.paused))
         self.table.setEnabled(self.phase not in {"plan", "execute"})
         self.chips.setVisible(review is not None)
         self.empty_state.refresh()

@@ -50,7 +50,7 @@ The 62 operations of this area, generated from the code like the rest of the [op
 | [`library.genres.read`](#op-library-genres-read) | writes database |  | — | Read every genre of the Library files scanned before every genre was kept (their inventory row holds their first genre only): each file's genre tag (ID3 TCON, Vorbis GENRE, MP4 ©gen, WMA WM/Genre, APEv2 Genre) is read, never the audio, and its genres are stored in order (`inventory_records.genres`), so Analytics, the Albums view and the genre repair count each genre. |
 | [`library.genres.styles.review`](#op-library-genres-styles-review) | read-only | yes | — | Look up fresh Discogs styles for one selected track's exact verified release. |
 | [`library.genres.lastfm.review`](#op-library-genres-lastfm-review) | read-only | yes | — | Look up Last.fm community tags for one selected track's album or artist for personal use. |
-| [`library.genres.repair.preview`](#op-library-genres-repair-preview) | preview | yes | — | Bind a genre repair plan's writable rows (all, or `reasons`, `sources`, `paths`, the first `limit` for a pilot) into a `confirmation_id`: each row's record, path, size, modification time, current and proposed genre, source and evidence, and the settings the plan depends on. |
+| [`library.genres.repair.preview`](#op-library-genres-repair-preview) | preview | yes | — | Bind a genre repair plan's writable rows (all, or `reasons`, `sources`, `paths`, the first `limit` for a pilot) into a `confirmation_id`: each row's record, path, size, modification time, SHA-256, current and proposed genre, source and evidence, and the settings it uses. |
 | [`library.genres.repair.execute`](#op-library-genres-repair-execute) | writes media and database | yes | `preview_id` | Write a genre repair preview's genres in batches (`batch_size` 1-256, default 128). |
 | [`library.genres.repair.undo`](#op-library-genres-repair-undo) | writes media and database |  | `operation_id` | Restore every file of one genre repair batch from its verified backups, through the single or bulk metadata Undo. |
 | [`library.release_ids.repair.preview`](#op-library-release_ids-repair-preview) | preview |  | — | Plan the MusicBrainz identifier repair of 1-256 written files and bind it into a confirmation identifier. |
@@ -302,8 +302,7 @@ Preview songs from saved research and the last applied approval on the same albu
 - **Result:** a run with Pause, Continue, Cancel, percent and estimated time. Its result counts the
   tracks written and left out and names `undo_operation` with an `operation_id` when available.
 - **Safety:** every file is verified and backed up. A changed file is left out with its reason.
-  Release fields require the same saved approval. With Database history only, their originals are
-  released after successful writes and there is no Undo.
+  Release fields require the same saved approval. Database history saves the old tags for Undo.
 - **Effect:** writes media and database; an execute echoes its preview's `preview_id`.
 - **Interfaces:** MCP `library_tags_batch_apply` · HTTP `POST /v1/library/tags/batch/apply` ·
   terminal `automation call library.tags.batch.apply`.
@@ -999,7 +998,7 @@ Requires Discogs search and Offer genres from Discogs styles.
 
 <a id="op-library-genres-repair-preview"></a>
 <details>
-<summary><code>library.genres.repair.preview</code>: Bind a genre repair plan's writable rows (all, or <code>reasons</code>, <code>sources</code>, <code>paths</code>, the first <code>limit</code> for a pilot) into a <code>confirmation_id</code>: each row's record, path, size, modification time, current and proposed genre, source and evidence, and the settings the plan depends on.</summary>
+<summary><code>library.genres.repair.preview</code>: Bind a genre repair plan's writable rows (all, or <code>reasons</code>, <code>sources</code>, <code>paths</code>, the first <code>limit</code> for a pilot) into a <code>confirmation_id</code>: each row's record, path, size, modification time, SHA-256, current and proposed genre, source and evidence, and the settings it uses.</summary>
 
 These include `fill_missing_song_artists`, which keeps existing tags at ID3v2.4 even without a list.
 Rows whose file changed since the plan are left out (`changed_since_plan`). Every path a write could
@@ -1032,24 +1031,25 @@ an unsafe or hidden path, the row is left out (`path_skipped`: path, `reason`, `
 <details>
 <summary><code>library.genres.repair.execute</code>: Write a genre repair preview's genres in batches (<code>batch_size</code> 1-256, default 128).</summary>
 
-Each file is read again: one whose size, modification time or genre changed since the preview is
-skipped (`changed_since_preview`; `already_repaired` when it carries the proposed genre), every
-other value is the file's own and only the genre changes, through the metadata transaction (one
-genre-repair decision per file, journal, verified backup kept under `frames_only_backup` `retain`,
-staged copy, verification, projection, Undo; a failing file isolated). A file whose path is too long
-to keep is renamed to fit in the same write (`over_long_paths` `shorten`: its standard name,
-shortened at a word break, with the playlist carry) or refused (`skip`: `path_too_long`). One
+Each file is read again. A file with different bytes, size, modification time or genre is skipped
+(`changed_since_preview`). Only an exact repair receipt and matching genre give `already_repaired`.
+
+Every other value is the file's own and only the genre changes, through the metadata transaction
+(one genre-repair decision per file, journal, verified backup kept under `frames_only_backup`
+`retain`, staged copy, verification, projection, Undo; a failing file isolated). A file whose path
+is too long to keep is renamed to fit in the same write (`over_long_paths` `shorten`: its standard
+name, shortened at a word break, with the playlist carry) or refused (`skip`: `path_too_long`). One
 refused file never stops the run: a path, safety or capacity refusal of one file or a changed record
 is reported on its own (`refused`, `failed_files`), the run goes on, and one Activity row per run
-lists the files left out with their reasons (`activity_operation_id`); a resume does not try them
-again unless the file changed since (`refused_previously`; each such item has `previously`).
+lists the files left out with their reasons (`activity_operation_id`).
 
-A refusal for the whole run still stops it. Each batch is one Activity row and, with
-`synchronize_plex` (default true), is re-synchronized with Plex (the new path of a renamed file).
-Runs as an operation run that stops between batches (pause, cancel, a drain); a resume continues
-with the same confirmation.
+A changed source requires a new preview. Resume can retry other refusals if the file changed since
+(`refused_previously` marks earlier refusals). A refusal for the whole run still stops it.
 
-A batch the recovery folder cannot hold stops the run (`stop_reason` `recovery_capacity`).
+Each batch is one Activity row and, with `synchronize_plex` (default true), is re-synchronized with
+Plex (the new path of a renamed file). Runs as an operation run that stops between batches (pause,
+cancel, a drain); a resume continues with the same confirmation. A batch the recovery folder cannot
+hold stops the run (`stop_reason` `recovery_capacity`).
 
 - **Arguments:** `confirmation_id`, *`batch_size`*, *`synchronize_plex`*. `confirmation_id`,
   `batch_size`, `synchronize_plex`.

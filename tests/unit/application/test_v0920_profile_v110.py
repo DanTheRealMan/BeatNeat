@@ -8,6 +8,7 @@ from beatneat.application import settings_profile
 from beatneat.application.settings_profile import (
     PROFILE_SCHEMA,
     V09100_PROFILE_FIELDS,
+    V0911_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
@@ -26,7 +27,7 @@ def test_a_pattern_with_the_year_travels_with_a_profile_0_9_1_refuses() -> None:
     service = SettingsProfileService()
     document = service.portable_document(UserSettings(naming_template=YEAR_PATTERN))
     # 0.9.1 takes a profile up to v109 and refuses this one as a whole.
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v117"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v118"
     imported = service.preview_document(document, UserSettings())
     assert imported.settings.naming_template == YEAR_PATTERN
     assert [change.field for change in imported.changes] == ["naming_template"]
@@ -44,6 +45,7 @@ def test_a_profile_from_0_9_1_still_imports() -> None:
         | V0980_PROFILE_FIELDS
         | V0990_PROFILE_FIELDS
         | V09100_PROFILE_FIELDS
+        | V0911_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     assert set(document["settings"]) == set(settings_profile._V109_PORTABLE_FIELDS)

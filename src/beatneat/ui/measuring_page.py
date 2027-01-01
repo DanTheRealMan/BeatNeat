@@ -47,11 +47,12 @@ from threading import Event
 from time import monotonic
 from typing import Any, Final, Literal, cast
 
-from PySide6.QtCore import QTimer, Signal, Slot
-from PySide6.QtGui import QHideEvent, QResizeEvent
+from PySide6.QtCore import QEvent, QTimer, Signal, Slot
+from PySide6.QtGui import QHideEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import QBoxLayout, QCheckBox, QFrame, QLabel, QPushButton, QVBoxLayout
 from PySide6.QtWidgets import QWidget as Widget
 
+from beatneat.application.external_edits import ExternalEdit
 from beatneat.application.format_conversion_transactions import UNDOABLE
 from beatneat.audio.quality_analysis import MEASUREMENT_DECODER_UNAVAILABLE
 from beatneat.automation.desktop_server import DesktopRunUnconfirmed, DesktopServerDisconnected
@@ -68,6 +69,7 @@ from beatneat.db.engine import SessionFactory
 from beatneat.messages import Message, current_catalog, using_catalog
 from beatneat.ui import review_messages as labels
 from beatneat.ui.audio_progress import run_line
+from beatneat.ui.closing import window_closing
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
@@ -124,10 +126,40 @@ _EVERY: Final = ""
 
 
 @dataclass(frozen=True, slots=True)
+class MeasureWords:
+    """What the page calls its first step, for a tool that checks songs instead of measuring
+    them. The fields of each message stay those of the default."""
+
+    start: Message = labels.TOOL_MEASURE_START
+    again: Message = labels.TOOL_MEASURE_AGAIN
+    tip: Message = labels.TOOL_MEASURE_TIP
+    not_yet: Message = labels.TOOL_MEASURE_NOT_MEASURED
+    note: Message = labels.TOOL_MEASURE_NOTE
+    first: Message = labels.TOOL_MEASURE_FIRST
+    latest: Message = labels.TOOL_MEASURE_LATEST
+    latest_tip: Message = labels.TOOL_MEASURE_LATEST_TIP
+    no_latest: Message = labels.TOOL_MEASURE_NO_LATEST
+    listing: Message = labels.TOOL_MEASURE_LISTING
+    waiting: Message = labels.TOOL_MEASURE_WAITING
+    paused: Message = labels.TOOL_MEASURE_PAUSED
+    cancelled: Message = labels.TOOL_MEASURE_CANCELLED
+    when: Message = labels.TOOL_MEASURE_ON
+    other_tracks: Message = labels.TOOL_MEASURE_OTHER_TRACKS
+    nothing_read: Message = labels.TOOL_MEASURE_NOTHING_READ
+    nothing_there: Message = labels.TOOL_MEASURE_NOTHING_THERE
+    which: Message = labels.TOOL_MEASURE_WHICH
+    newer: Message = labels.TOOL_MEASURE_NEWER
+    readings: Message = labels.TOOL_MEASURE_READINGS
+    not_listed: Message = labels.TOOL_MEASURE_NOT_LISTED
+    undoing: Message = labels.TOOL_MEASURE_UNDOING
+
+
+@dataclass(frozen=True, slots=True)
 class MeasureCount:
     """What the chosen scope holds: how many tracks a measurement would read, in words, and why
-    it can't start (``problem``). ``away`` and ``gone`` are the others of the scope: those that
-    the last scan could not reach, and those that somebody deleted or moved."""
+    it can't start (``problem``), with the ``setting`` that would let it. ``away`` and ``gone`` are
+    the others of the scope: those that the last scan could not reach, and those that somebody
+    deleted or moved."""
 
     tracks: int
     text: str
@@ -135,6 +167,7 @@ class MeasureCount:
     problem: str = ""
     away: int = 0
     gone: int = 0
+    setting: str = ""
     albums: tuple[str, ...] = ()
 
     @property
@@ -189,12 +222,20 @@ class MeasurePlan:
 @dataclass(frozen=True, slots=True)
 class MeasureWritten:
     """What a write did: its words, the Undo of each written track, and what it left out. The page
-    itself names the tracks in doubt (``run_items``)."""
+    itself names the tracks in doubt (``run_items``). ``no_undo``: written, too, and the question
+    said that nothing takes these back."""
 
     text: str
     changes: Mapping[str, str] = field(default_factory=dict)
     left_out: Mapping[str, str] = field(default_factory=dict)
     tone: Tone = "ok"
+    no_undo: frozenset[str] = frozenset()
+
+    @property
+    def files(self) -> frozenset[str]:
+        """Every written track."""
+
+        return self.no_undo | self.changes.keys()
 
 
 @dataclass(frozen=True, slots=True)
@@ -409,8 +450,11 @@ class MeasuringPage(ToolShell):
     """A tool that measures songs. See the module for what a tool fills in."""
 
     wrote = Signal()
+    # The page went on to another ``Stage``.
+    stage_changed = Signal(str)
     activity_requested = Signal()
     addons_requested = Signal()
+    settings_requested = Signal(str)
     # Play this file with the app's player, from a second on, for so many seconds (0: all of it).
     play_requested = Signal(object, float, float)
     stop_requested = Signal()
@@ -423,6 +467,7 @@ class MeasuringPage(ToolShell):
     measure_action = "measure songs"
     write_action = "write tags"
     undo_action = "undo this change"
+    words = MeasureWords()
     # The listed changes start ticked. Never for a change that can't be undone.
     starts_ticked = False
     # Words for the reasons in ``reached`` that only this tool has.
@@ -431,8 +476,9 @@ class MeasuringPage(ToolShell):
     most_measured: int | None = None
     most_written: int | None = None
     # Offer to write the first few songs before the others, from this many ticks on (0: never).
-    pilot_from = 0
+    pilot_from = 1_000
     pilot_size = 50
+    pilot_default = True
     # The readings of one request, and how many a chip lists before Read more results.
     page_rows = 250
     most_rows = 10_000
@@ -482,6 +528,8 @@ class MeasuringPage(ToolShell):
         self.changes: dict[str, str] = {}
         # The same for the tracks in doubt: their change or its Undo stopped in the middle.
         self.doubts: dict[str, str] = {}
+        # The written tracks that nothing takes back, as their question said.
+        self._no_undo: frozenset[str] = frozenset()
         # Whether an Apply wrote some of the readings that are listed now.
         self._applied = False
         self._planned: tuple[MeasureRow, ...] = ()
@@ -501,6 +549,7 @@ class MeasuringPage(ToolShell):
         self._fresh: Document | None = None
         self._listed_before: frozenset[str] = frozenset()
         self._shown_step: tuple[int, bool, frozenset[int]] | None = None
+        self._shown_stage: Stage | None = None
         # What the player plays for this page: the file and the second it started at.
         self._playing: tuple[str, float] | None = None
         # The measurement reads and keeps what it finds, so it needs writing as Apply does.
@@ -554,6 +603,9 @@ class MeasuringPage(ToolShell):
         self.run_line.pause_button.clicked.connect(self.pause)
         self.run_line.cancel_button.clicked.connect(self.cancel)
         self.summary.load_more_button.clicked.connect(self._read_more)
+        self.summary.settings_button.clicked.connect(
+            lambda: self.settings_requested.emit(self._setting())
+        )
         self.bar.all_button.clicked.connect(self._tick_all)
         yield
         self._arrange_workbench()
@@ -609,6 +661,12 @@ class MeasuringPage(ToolShell):
         else for the track, its tick goes. None: a tick is for the track, whatever is chosen."""
 
         return None
+
+    def starts_row_ticked(self, _row: MeasureRow) -> bool:
+        """Whether this change starts ticked while ``starts_ticked`` is on: never one without an
+        Undo."""
+
+        return True
 
     def reached(self) -> MeasureReached:
         """How much of the chosen scope has an answer: ``how_far``, and the tracks that the last
@@ -767,6 +825,22 @@ class MeasuringPage(ToolShell):
         if run.get("status") in {*_ACTIVE, "paused"}:
             return run
         result = dict(run.get("result") or {})
+        if not isinstance(service, ToolServerService) and any(
+            row.get("external_edit") for row in result.get("items") or ()
+        ):
+            from beatneat.application.external_edits import (
+                collect_external_edits,
+                collect_run_edits,
+            )
+
+            with collect_external_edits() as edits:
+                collect_run_edits(
+                    service.session_factory,
+                    result["items"],
+                    {Path(row.key) for row in self._planned},
+                )
+            if edits:
+                run = {**run, "_external_edits": edits}
         told = {
             str(item.get("path") or item.get("scope")): item for item in result.get("items") or ()
         }
@@ -867,6 +941,11 @@ class MeasuringPage(ToolShell):
             confirm_label=labels.TOOL_MEASURE_UNDO_CONFIRM(),
         )
 
+    def restored_text(self, restored: Sequence[str]) -> str:
+        """What an Undo did, by the paths that it settled."""
+
+        return labels.TOOL_MEASURE_RESTORED(n=len(restored))
+
     # Its parts --------------------------------------------------------------------------------
 
     def _build_body(self, session_factory: SessionFactory | None) -> Iterator[None]:
@@ -882,13 +961,13 @@ class MeasuringPage(ToolShell):
         self.settings_column = QVBoxLayout(self.settings_card)
         self.settings_column.setContentsMargins(12, 10, 12, 12)
         self.settings_column.setSpacing(8)
-        self.settings_column.addWidget(setting_name(labels.TOOL_MEASURE_WHICH()))
+        self.settings_column.addWidget(setting_name(self.words.which()))
         self.tracks = MeasureScope()
         self.settings_column.addWidget(self.tracks)
         yield
         self.build_settings(self.settings_column)
-        self.latest_button = _button("measureLatestButton", labels.TOOL_MEASURE_LATEST())
-        self.latest_button.setToolTip(labels.TOOL_MEASURE_LATEST_TIP())
+        self.latest_button = _button("measureLatestButton", self.words.latest())
+        self.latest_button.setToolTip(self.words.latest_tip())
         self.latest_button.clicked.connect(self.open_latest)
         self.settings_column.addWidget(self.latest_button)
         self.settings_column.addStretch(1)
@@ -914,7 +993,7 @@ class MeasuringPage(ToolShell):
         yield
         self.table = MeasureTable(
             self.columns(),
-            name=labels.TOOL_MEASURE_READINGS(name=self._title),
+            name=self.words.readings(name=self._title),
             layout_key=f"tool-{self.key}",
             empty=self._empty_text,
             locked=lambda: self.stage not in {"review", "setup"},
@@ -934,7 +1013,7 @@ class MeasuringPage(ToolShell):
         self.pilot_box.setObjectName("measurePilot")
         self.pilot_box.setText(labels.TOOL_MEASURE_PILOT(n=self.pilot_size))
         self.pilot_box.setToolTip(labels.TOOL_MEASURE_PILOT_TIP())
-        self.pilot_box.setChecked(True)
+        self.pilot_box.setChecked(self.pilot_default)
         self.pilot_box.toggled.connect(lambda _on: self._update())
         self.add_below(self.pilot_box)
         self.tracks.changed.connect(self.settings_changed)
@@ -975,6 +1054,15 @@ class MeasuringPage(ToolShell):
         if moved:
             self._update()
 
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._look_again()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self._look_again()
+
     def hideEvent(self, event: QHideEvent) -> None:
         """The person goes elsewhere while a change is planned: its question would open over a
         page that is not about it, so the plan is given up. (A minimized window is still here.)"""
@@ -1003,6 +1091,10 @@ class MeasuringPage(ToolShell):
         self._forget()
         self.outcome.show_outcome("")
         self.tracks.open_with(paths, count, settings.default_library_location or "")
+        # BPM and key already follows the saved preference. The other tools
+        # keep their previous whole-selection behavior until explicitly changed.
+        if not self.pilot_default:
+            self.pilot_box.setChecked(False)
         self.show_settings(settings)
         self._count_now()
 
@@ -1058,6 +1150,7 @@ class MeasuringPage(ToolShell):
         self._measured = {}
         self.write_run = {}
         self._applied = False
+        self._no_undo = frozenset()
         self._drop_rows()
         self.model.clear_ticks()
         self.model.left_out = {}
@@ -1090,6 +1183,19 @@ class MeasuringPage(ToolShell):
     def _change_settings(self, shown: bool) -> None:
         self._changing = shown
         self._update()
+
+    def _setting(self) -> str:
+        """The setting that the check waits for, else ""."""
+
+        shown = self._changing or not self.has_readings
+        return self._counted.setting if shown and self._counted is not None else ""
+
+    def _look_again(self) -> None:
+        """A person came back, from Settings or from another program: what stood in the way of the
+        check may be gone."""
+
+        if self.isVisible() and self._counted is not None and self._counted.problem:
+            self._count_timer.start()
 
     def _count_now(self) -> None:
         self._count_timer.stop()
@@ -1353,7 +1459,11 @@ class MeasuringPage(ToolShell):
             if self.starts_ticked:
                 # One that was listed without a tick stays without it.
                 self.model.add_ticks(
-                    row.key for row in rows if row.writes and row.key not in self._listed_before
+                    row.key
+                    for row in rows
+                    if row.writes
+                    and row.key not in self._listed_before
+                    and self.starts_row_ticked(row)
                 )
             # Only new rows got or lost a tick here, so the others are not counted again.
             now = self.model.ticked
@@ -1413,7 +1523,7 @@ class MeasuringPage(ToolShell):
         if not self._closed:
             self._list_failed = True
             self.outcome.show_outcome(
-                labels.TOOL_MEASURE_NOT_LISTED(detail=message),
+                self.words.not_listed(detail=message),
                 "danger",
                 ((labels.TOOL_MEASURE_LIST_AGAIN(), self._list_again),),
             )
@@ -1474,9 +1584,9 @@ class MeasuringPage(ToolShell):
 
     def _empty_text(self) -> str:
         if self.stage == "measuring":
-            return labels.TOOL_MEASURE_WAITING()
+            return self.words.waiting()
         if self._reader.busy:
-            return labels.TOOL_MEASURE_LISTING()
+            return self.words.listing()
         return labels.TOOL_PAGE_CHIP_EMPTY() if self.has_readings else self.idle_text()
 
     # Ticks ------------------------------------------------------------------------------------
@@ -1528,7 +1638,12 @@ class MeasuringPage(ToolShell):
         self.model.set_ticks(() if found is None or rows == ticked else found.writable)
 
     def _apply_targets(self) -> object:
-        return (self.run.get("run_id"), self.view_options(), frozenset(self.model.ticked))
+        return (
+            self.run.get("run_id"),
+            self.view_options(),
+            frozenset(self.model.ticked),
+            self.pilot_box.isChecked(),
+        )
 
     def _now(self, chosen: Sequence[MeasureRow]) -> Sequence[MeasureRow]:
         """The ticked rows that the next Apply takes."""
@@ -1583,6 +1698,8 @@ class MeasuringPage(ToolShell):
         self._start_with_progress("plan", plan)
 
     def _planned_write(self, plan: MeasurePlan | None) -> None:
+        if window_closing(self):
+            return
         if self._plan_left:
             self._plan_left = False
             self.outcome.show_outcome(labels.TOOL_PAGE_PLAN_LEFT())
@@ -1591,6 +1708,7 @@ class MeasuringPage(ToolShell):
             self.outcome.show_outcome(labels.TOOL_PAGE_PLAN_CANCELLED())
             return
         self.model.set_left_out(plan.left_out)
+        self._row_selected()
         if plan.question is None:
             self.outcome.show_outcome(plan.nothing or labels.TOOL_PAGE_WHY_NOTHING(), "danger")
             return
@@ -1649,10 +1767,10 @@ class MeasuringPage(ToolShell):
         left_out = {**self.model.left_out, **done.left_out, **doubts}
         if unsure:
             for row in self._planned:
-                if row.key not in done.changes:
+                if row.key not in done.files:
                     left_out.setdefault(row.key, labels.TOOL_MEASURE_UNCONFIRMED())
         said, tone = [done.text, _doubt_words(doubts)], done.tone
-        untouched = not (done.changes or doubts or unsure)
+        untouched = not (done.files or doubts or unsure)
         if state == "cancelled":
             said.insert(
                 0,
@@ -1673,18 +1791,19 @@ class MeasuringPage(ToolShell):
         if tone == "ok" and (left_out or not self.reached().whole):
             tone = "neutral"  # green only when all is well
         self.write_run = {}
-        for path in (*done.changes, *doubts):
+        for path in (*done.files, *doubts):
             self.changes.pop(path, None)
             self.doubts.pop(path, None)
         self.changes.update(done.changes)
+        self._no_undo |= done.no_undo
         self.doubts.update(
             (str(item["scope"]), str(item["operation_id"]))
             for item in stopped
             if item["operation_id"]
         )
-        self._applied = self._applied or bool(done.changes)
+        self._applied = self._applied or bool(done.files)
         # What was left out waits for the person to tick it again.
-        self.model.drop_ticks(done.changes, left_out)
+        self.model.drop_ticks(done.files, left_out)
         self._show_written(said, tone)
         self.outcome.show_files(done.changes, undo=True)
         self._read_again(left_out)
@@ -1775,7 +1894,12 @@ class MeasuringPage(ToolShell):
             # Only the count for another measurement is in the way. It goes on afterwards.
             self._runner.replace_when_idle(lambda: self.ask_undo(question, undo))
             return
-        if self._closed or self._runner.busy or self.stage not in {"setup", "review"}:
+        if (
+            self._closed
+            or window_closing(self)
+            or self._runner.busy
+            or self.stage not in {"setup", "review"}
+        ):
             return
         self._count_timer.stop()
         self._asking = True
@@ -1789,9 +1913,15 @@ class MeasuringPage(ToolShell):
             return
         self._stop = stop = Event()
         self.outcome.show_outcome("")
-        self._start_with_progress(
-            "undo", lambda service, progress: undo(service, MeasureSteps(progress, stop))
-        )
+
+        def restore(service: ToolService, progress: Progress) -> object:
+            from beatneat.ui.external_edits import collect_write_result
+
+            return collect_write_result(
+                lambda report: undo(service, MeasureSteps(report, stop)), progress
+            )
+
+        self._start_with_progress("undo", restore)
 
     def _undone_so_far(
         self, service: ToolService, items: Sequence[tuple[str, str]], error: Exception
@@ -1810,7 +1940,7 @@ class MeasuringPage(ToolShell):
         self._no_longer_written(result)
         words = []
         if result.restored or not result.unsure:
-            words.append(labels.TOOL_MEASURE_RESTORED(n=len(result.restored)))
+            words.append(self.restored_text(result.restored))
         if result.stopped:
             words.append(labels.TOOL_MEASURE_UNDO_STOPPED(n=len(self._undoable())))
         open_ones = result.unsure | result.in_doubt
@@ -1838,7 +1968,7 @@ class MeasuringPage(ToolShell):
             self.doubts.pop(path, None)
         for path in result.in_doubt & self.changes.keys():
             self.doubts[path] = self.changes.pop(path)
-        self._applied = self._applied and bool(self.changes)
+        self._applied = self._applied and bool(self.changes or self._no_undo)
         self._listed_before |= frozenset(result.restored)
         self.undone((*result.restored, *result.in_doubt, *result.over))
 
@@ -1857,7 +1987,7 @@ class MeasuringPage(ToolShell):
         return work
 
     def _start(self, phase: str, action: Callable[[ToolService], object]) -> None:
-        if not self._closed:
+        if not self._closed and not window_closing(self):
             self._runner.start(phase, self._with_service(action))
             self._update()
 
@@ -1871,7 +2001,7 @@ class MeasuringPage(ToolShell):
             with using_catalog(catalog):
                 return active, action(active, progress)
 
-        if not self._closed:
+        if not self._closed and not window_closing(self):
             self._step_started = monotonic()
             self.run_line.progress_bar.setRange(0, 0)
             self.run_line.progress_label.setText("")
@@ -1889,7 +2019,11 @@ class MeasuringPage(ToolShell):
             self._service = None
         if phase == "count":
             self._counted = result
-            if result.albums and self.request_scope(self._counted_for) == self._chosen_scope():
+            if (
+                result.albums
+                and self.tracks.album.completer() is self.tracks.suggestions
+                and self.request_scope(self._counted_for) == self._chosen_scope()
+            ):
                 self.tracks.album_names.setStringList(list(result.albums))
                 if self.tracks.album.hasFocus() and self.tracks.album.text() not in result.albums:
                     self.tracks.suggestions.setCompletionPrefix(self.tracks.album.text())
@@ -1905,6 +2039,15 @@ class MeasuringPage(ToolShell):
         elif phase == "plan":
             self._planned_write(result)
         elif phase == "write":
+            edits = result.pop("_external_edits", None)
+            if (
+                isinstance(edits, list)
+                and edits
+                and all(isinstance(e, ExternalEdit) for e in edits)
+            ):
+                from beatneat.ui.external_edits import show_external_edits
+
+                show_external_edits(self, edits)
             self.write_run = result
             if result.get("status") in _ACTIVE:
                 self._timer.start(_POLL_MS)
@@ -1915,7 +2058,9 @@ class MeasuringPage(ToolShell):
             elif result.get("status") == "interrupted":
                 self._write_interrupted()
         elif phase == "undo":
-            self._undone(result)
+            from beatneat.ui.external_edits import display_write_result
+
+            self._undone(cast(MeasureUndone, display_write_result(self, result)))
         self._count_again()
         self._update()
 
@@ -1929,7 +2074,7 @@ class MeasuringPage(ToolShell):
 
     def _opened(self, run: Document) -> None:
         if not run:
-            self.outcome.show_outcome(labels.TOOL_MEASURE_NO_LATEST())
+            self.outcome.show_outcome(self.words.no_latest())
             return
         self.outcome.show_outcome("")
         self._forget()
@@ -1939,7 +2084,7 @@ class MeasuringPage(ToolShell):
         self._measure_moved(run)
         if newer := run.get("newer_run"):
             self.outcome.show_outcome(
-                labels.TOOL_MEASURE_NEWER(),
+                self.words.newer(),
                 "neutral",
                 ((labels.TOOL_MEASURE_OPEN_NEWER(), lambda: self.open_run(str(newer))),),
             )
@@ -1971,7 +2116,7 @@ class MeasuringPage(ToolShell):
             error = _run_error(run)
             self._forget()
             self.outcome.show_outcome(
-                error or labels.TOOL_MEASURE_CANCELLED(), "danger" if error else "neutral"
+                error or self.words.cancelled(), "danger" if error else "neutral"
             )
             self._count_timer.start()
 
@@ -2068,6 +2213,9 @@ class MeasuringPage(ToolShell):
             )
         self.job.update(self._followed())
         self.job.say_why_off(self.bar.undo_button)
+        if stage != self._shown_stage:
+            self._shown_stage = stage
+            self.stage_changed.emit(stage)
         self.focus_later()
 
     def _update_steps(self, stage: Stage) -> None:
@@ -2100,7 +2248,8 @@ class MeasuringPage(ToolShell):
                 else labels.TOOL_PAGE_FACT_CHECKING()
             )
         if self._applied:
-            facts[PAGE_DONE] = labels.TOOL_PAGE_FACT_DONE(n=len(self.changes))
+            written = self.changes.keys() | self._no_undo
+            facts[PAGE_DONE] = labels.TOOL_PAGE_FACT_DONE(n=len(written))
         self.steps.set_facts(facts)
 
     def _found_fact(self, ready: int) -> str:
@@ -2136,7 +2285,7 @@ class MeasuringPage(ToolShell):
             ended = datetime.fromisoformat(str(self.run.get("finished_at") or ""))
         except ValueError:
             return ""
-        return labels.TOOL_MEASURE_ON(when=ago(ended))
+        return self.words.when(when=ago(ended))
 
     def _update_summary(self, stage: Stage) -> None:
         line = self.summary
@@ -2152,6 +2301,7 @@ class MeasuringPage(ToolShell):
             and len(found.rows) < found.total
         )
         line.load_more_button.setVisible(more)
+        line.settings_button.setVisible(bool(self._setting()))
         self.change_button.setVisible(self.has_readings or (stage == "paused" and not self._beside))
         if self.has_readings:
             line.headline_label.setText(self.measured_text(self.measured_count()))
@@ -2166,22 +2316,18 @@ class MeasuringPage(ToolShell):
             line.note_label.setText(" · ".join(fact for fact in facts if fact))
         else:
             counted = self._counted
-            line.headline_label.setText(
-                counted.text if counted else labels.TOOL_MEASURE_NOT_MEASURED()
-            )
+            line.headline_label.setText(counted.text if counted else self.words.not_yet())
             counting = self._runner.phase == "count" or self._count_timer.isActive()
             line.note_label.setText(
                 blocked
                 or self._problem
                 or (counted.beside if counted else "")
-                or (labels.TOOL_MEASURE_COUNTING() if counting else labels.TOOL_MEASURE_NOTE())
+                or (labels.TOOL_MEASURE_COUNTING() if counting else self.words.note())
             )
         again = self.has_readings
-        line.check_button.setText(
-            labels.TOOL_MEASURE_AGAIN() if again else labels.TOOL_MEASURE_START()
-        )
+        line.check_button.setText(self.words.again() if again else self.words.start())
         line.check_button.setAccessibleName(line.check_button.text())
-        line.check_button.setToolTip(blocked or labels.TOOL_MEASURE_TIP())
+        line.check_button.setToolTip(blocked or self.words.tip())
         # Measuring again only repeats the work while nothing was changed: the quiet button.
         line.check_button.setVisible(not again or self._changing)
         line.check_button.setEnabled(not blocked and self._can_measure(stage))
@@ -2206,8 +2352,8 @@ class MeasuringPage(ToolShell):
             "planning": labels.TOOL_PAGE_PLANNING(n=len(self._planned)),
             "writing": labels.TOOL_MEASURE_WRITING(),
             "write_paused": labels.TOOL_MEASURE_WRITE_PAUSED(),
-            "undoing": labels.TOOL_MEASURE_UNDOING(),
-            "paused": labels.TOOL_MEASURE_PAUSED(),
+            "undoing": self.words.undoing(),
+            "paused": self.words.paused(),
         }
         writes = stage in {"writing", "write_paused", "undoing"}
         note = labels.TOOL_PAGE_RUN_NOTE_WRITES() if writes else labels.TOOL_PAGE_RUN_NOTE()
@@ -2274,13 +2420,13 @@ class MeasuringPage(ToolShell):
         )
         outdated = self._outdated()
         if not self.has_readings:
-            why = labels.TOOL_MEASURE_FIRST()
+            why = self.words.first()
         elif stage == "write_paused":
             why = labels.TOOL_PAGE_WHY_PAUSED()
         elif outdated:
             why = outdated
         elif self.listing:
-            why = "" if self._list_failed else labels.TOOL_MEASURE_LISTING()
+            why = "" if self._list_failed else self.words.listing()
         elif not rows:
             why = self._why_nothing()
         elif not chosen:
@@ -2319,7 +2465,7 @@ class MeasuringPage(ToolShell):
             return ""
         chosen = self._chosen_scope()
         if chosen not in (self._scope_then, dict(self.request_scope(self._measured))):
-            return labels.TOOL_MEASURE_OTHER_TRACKS()
+            return self.words.other_tracks()
         return self.needs_measuring()
 
     def _why_nothing(self) -> str:
@@ -2329,8 +2475,8 @@ class MeasuringPage(ToolShell):
         if reached.total is None or reached.left.unsolved:
             return labels.TOOL_PAGE_WHY_OPEN()
         if not reached.read:
-            return labels.TOOL_MEASURE_NOTHING_READ()
-        return labels.TOOL_MEASURE_NOTHING_THERE(n=reached.read)
+            return self.words.nothing_read()
+        return self.words.nothing_there(n=reached.read)
 
     def shutdown(self) -> None:
         """The window closes: stop asking. A run goes on by itself or keeps its place."""
@@ -2372,6 +2518,7 @@ __all__ = [
     "MeasureSteps",
     "MeasureStoppedError",
     "MeasureUndone",
+    "MeasureWords",
     "MeasureWritten",
     "MeasuringPage",
     "beside_the_tags",

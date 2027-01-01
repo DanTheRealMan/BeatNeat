@@ -168,6 +168,30 @@ def _positions(connection: Connection) -> Positions:
     return (*journals, (_TRIMS, trim))
 
 
+def media_positions(session: Session) -> Positions:
+    """The same journal boundaries for other readers of committed media receipts."""
+    return _positions(_begin_read(session))
+
+
+def song_events(session: Session, after: Positions, through: Positions) -> tuple[ScanEvent, ...]:
+    """Only committed song operations. No sidecars, rollbacks or whole-batch wrappers."""
+    previous = dict(_covered(json.dumps(dict(after)), through))
+    connection = session.connection()
+    return tuple(
+        event
+        for journal, (name, last) in zip(_JOURNALS, through[:-1], strict=True)
+        if name
+        not in {
+            "artist_image_events",
+            "playlist_file_events",
+            "album_cover_file_events",
+            "reviewed_sidecar_settlement_events",
+        }
+        for event in _changes(connection, journal, previous[name], last)
+        if event.event_type not in {"ROLLED_BACK", "RECOVERED_NOT_PROMOTED"}
+    ) + _trim_changes(connection, previous[_TRIMS], through[-1][1])
+
+
 def invalidate_scan_attempt(session: Session, address: str) -> None:
     """A stopped or replaced connection cannot accept an in-flight reply."""
     session.execute(

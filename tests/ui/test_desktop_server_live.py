@@ -548,7 +548,7 @@ def _repair_and_undo_final_frame(
     assert target.read_bytes() == _mp3(partial=0)
     assert len(confirmations) == 1
     assert len(confirmations[0].rows) == 1 and confirmations[0].rows[0].tooltip == str(target)
-    assert "keeps the trimmed bytes" in confirmations[0].summary
+    assert "A full-file backup is kept, so each repair can be undone." in confirmations[0].summary
 
     entry = next(
         entry

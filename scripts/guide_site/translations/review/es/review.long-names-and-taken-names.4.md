@@ -22,4 +22,13 @@
 
 La opción **Ajustes > Etiquetas y nombres > File and folder names (Nombres de archivos y carpetas) > Update playlist files when BeatNeat moves or removes files (Actualizar las listas de reproducción cuando BeatNeat mueva o retire archivos)** está activada de forma predeterminada. Se aplica a los archivos locales. La transferencia de listas de reproducción de Plex tiene sus propios controles.
 
-**Un nombre normalizado que ya está en uso.** Si otro archivo ya tiene el nombre que los ajustes de nombres asignan a una pista al escribirla, la pista conserva su nombre actual. A menudo, el otro archivo es una copia idéntica byte a byte que se escribió antes. El resultado identifica ese archivo e indica si es una copia idéntica byte a byte, si contiene el mismo audio con otras etiquetas o si el audio es distinto. Ninguno de los dos archivos se borra, se mueve ni cambia de nombre. Tampoco se crea un nombre numerado. Decide qué hacer con el duplicado en **Duplicados**. «Aplicar» en Revisión, «Aplicar lote» y «Modo automático» informan de ello de la misma forma. En una tarea por tandas, la opción **Taken file names (Nombres de archivo en uso)** (`tranche_filename_collisions`) determina cómo proceder. Consulta [Planificar una tanda y ejecutarla](full-auto.md#plan-a-tranche-then-run-it).
+**Nombres de archivo ocupados.** Abre **Ajustes > Etiquetas y nombres > Nombres del archivo y la carpeta > Avanzado** o sigue el enlace de **Escrituras**. Se conserva tu elección. De forma predeterminada, los cambios automáticos de etiquetas pueden numerar canciones distintas. Revisión y Renombrar omiten el cambio de nombre. **Marcar para revisión** conserva las marcas anteriores y la opción para títulos repetidos.
+
+| Opción compartida | Si el nombre ya está ocupado |
+| --- | --- |
+| Omitir el cambio de nombre | mantiene la ruta. Las etiquetas aprobadas pueden cambiar. Si la ruta es demasiado larga, se omite el archivo. |
+| Numerar el nombre nuevo | propone el primer número libre del 2 al 99, incluso para una copia. |
+| Comparar duplicados y numerar canciones distintas | numera solo grabaciones distintas. Las copias y los casos dudosos conservan su nombre. |
+| Preguntar antes de numerar | muestra la nueva ruta antes de confirmar. Si cancelas, nada cambia. El modo automático deja el cambio para que lo revises en Revisión o Renombrar. |
+
+Si existen `Song.mp3` y `Song (2).mp3`, la vista previa puede ofrecer `Song (3).mp3`. Comprueba también la carpeta. Si alguien ocupa el nombre, repite la vista previa. El otro archivo y la etiqueta de título no cambian. Para deshacer, la ruta original debe estar libre. La conversión de formato tiene sus propias comprobaciones.

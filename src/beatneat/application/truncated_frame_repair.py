@@ -49,8 +49,10 @@ from beatneat.application.audio_integrity import (
     _id3v2_audio_start,
     _mpeg_frame_length,
 )
-from beatneat.application.filesystem_safety import open_denying_changes
+from beatneat.application.filesystem_safety import open_denying_changes, visibility_at
 from beatneat.audio.id3_writer import ID3WriteError
+from beatneat.media_reads import read_slot, read_song_bytes
+from beatneat.writing_authority import changes_files
 
 TRUNCATED_FINAL_FRAME = "truncated_final_frame"
 TruncatedFrameHandling = Literal["repair", "write_as_is", "skip"]
@@ -302,7 +304,7 @@ def repair_truncated_final_frame(
     if not source.is_file() or source.is_symlink():
         raise TruncatedFrameRepairError("The source is not a regular file.")
     before_stat = source.stat()
-    data = source.read_bytes()
+    data = read_song_bytes(source)
     if len(data) != before_stat.st_size:
         raise TruncatedFrameRepairError("The source changed while it was read.")
     before_sha = hashlib.sha256(data).hexdigest()
@@ -352,7 +354,7 @@ def repair_truncated_final_frame(
         if (current.st_size, current.st_mtime_ns) != (
             before_stat.st_size,
             before_stat.st_mtime_ns,
-        ) or hashlib.sha256(source.read_bytes()).hexdigest() != before_sha:
+        ) or hashlib.sha256(read_song_bytes(source)).hexdigest() != before_sha:
             raise TruncatedFrameRepairError(
                 "The source changed before promotion; nothing was changed."
             )
@@ -389,6 +391,7 @@ def _require_tags_unchanged(source: Path, staged: Path) -> None:
         raise TruncatedFrameRepairError(str(exc)) from exc
 
 
+@read_slot()
 def trim_truncated_final_frame_in_staged_copy(
     staged: Path, backup: Path, *, before_sha256: str
 ) -> None:
@@ -451,7 +454,7 @@ def undo_truncated_frame_repair(
 
     source = path.expanduser().absolute()
     modified_time_ns = source.stat().st_mtime_ns
-    current = source.read_bytes()
+    current = read_song_bytes(source)
     if hashlib.sha256(current).hexdigest() != after_sha256:
         raise TruncatedFrameRepairError("The file changed after the repair; Undo was refused.")
     swap = token or f"{os.getpid()}-{time.monotonic_ns()}"
@@ -483,12 +486,12 @@ def undo_truncated_frame_repair(
             "No backup was kept for this repair (database-history backups) and it keeps no "
             "trimmed bytes (a repair made before 0.8.37); it cannot be undone."
         )
-    if hashlib.sha256(backup_path.read_bytes()).hexdigest() != before_sha256:
+    if hashlib.sha256(read_song_bytes(backup_path)).hexdigest() != before_sha256:
         raise TruncatedFrameRepairError("The repair backup does not match the original.")
     if before_changes is not None:
         before_changes(modified_time_ns)
     _restore_bytes(
-        backup_path.read_bytes(),
+        read_song_bytes(backup_path),
         source,
         before_sha256,
         current_sha=after_sha256,
@@ -531,7 +534,7 @@ def _write_verified(path: Path, data: bytes, expected_sha: str) -> None:
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
-    if hashlib.sha256(path.read_bytes()).hexdigest() != expected_sha:
+    if hashlib.sha256(read_song_bytes(path)).hexdigest() != expected_sha:
         raise TruncatedFrameRepairError(f"A written copy failed verification: {path.name}")
 
 
@@ -582,6 +585,7 @@ def _promote_verified(
                 raise TruncatedFrameRepairError(changed)
             try:
                 _publish(staged, target)
+                exact_files.keep_visibility(target, visibility_at(retired))
             except Exception as error:
                 raise TruncatedFrameRepairError(
                     f"The repaired file could not take the name ({error}); nothing was changed."
@@ -1067,7 +1071,7 @@ def _put_back_copy(
 def _proven_bytes(path: Path | None, sha256: str) -> bytes | None:
     if path is None or _regular_sha256(path) != sha256:
         return None
-    data = path.read_bytes()
+    data = read_song_bytes(path)
     return data if hashlib.sha256(data).hexdigest() == sha256 else None
 
 
@@ -1246,6 +1250,7 @@ def _open_for_proof(path: Path) -> Iterator[IO[bytes]]:
         yield handle
 
 
+@read_slot()
 def _sha256_of(handle: IO[bytes]) -> str:
     digest = hashlib.sha256()
     for chunk in iter(lambda: handle.read(1 << 20), b""):
@@ -1324,9 +1329,10 @@ def _regular_sha256(path: Path) -> str | None:
 
 
 def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashlib.sha256(read_song_bytes(path)).hexdigest()
 
 
+@changes_files
 def _rename_with_retry(source: Path, destination: Path) -> None:
     """``os.rename`` to a new name with short retries for transient SMB/antivirus sharing
     violations."""
@@ -1341,6 +1347,7 @@ def _rename_with_retry(source: Path, destination: Path) -> None:
             time.sleep(0.25 * (attempt + 1))
 
 
+@changes_files
 def _delete_with_retry(
     path: Path, proven: ProvenFile, *, still: Callable[[], bool] = lambda: True
 ) -> bool:

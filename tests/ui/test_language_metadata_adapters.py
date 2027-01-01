@@ -234,7 +234,11 @@ def test_backup_comparison_keeps_recovery_scope_and_refusals(language: str) -> N
         assert plan.spec.rows[1].after != preview.spec.rows[1].after
         (stays,) = plan.spec.problems
         assert "Other.mp3" in stays and "Evidence {field}" in stays
-        assert not plan.spec.extra_details  # one reason has room in the question itself
+        assert plan.spec.extra_details.splitlines() == [
+            "Album/Artist {title}.mp3",
+            "Companion.mp3",
+            stays,
+        ]
         progress = Mock()
         applied = tool.apply(service, plan, progress)
         service.execute_recovery_restore.assert_called_once_with(

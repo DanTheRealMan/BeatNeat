@@ -20,6 +20,32 @@ Si ce contrôle empêche le démarrage de l’application par lot, aucun fichier
 et il n’y a rien à récupérer. Si une modification interrompt un lot en cours, ouvrez
 **Activité** pour voir où il s’est arrêté.
 
+Dans **Paramètres > Sauvegarde et récupération > Écritures**, cherchez **Quand un autre
+programme modifie un fichier**. **Ignorer le fichier** conserve le comportement habituel.
+**Relire et afficher les différences** compare le fichier à l’aperçu et indique les
+changements de titre, d’artiste, d’album et de genre si ces tags sont disponibles dans la
+bibliothèque. **Demander avant de relire** propose cette comparaison une seule fois pour les
+fichiers écartés. Fermez la fenêtre pour les ignorer.
+
+Par exemple, ouvrez l’aperçu des nouveaux tags de deux morceaux et enregistrez l’un des
+morceaux dans un autre programme. Quand vous confirmez, BeatNeat peut modifier l’autre morceau
+et vous indique lequel a été écarté. L’annulation rétablit uniquement le morceau modifié par
+BeatNeat. Si vous l’avez retouché depuis, votre modification reste en place. Vérifiez les
+différences, analysez le morceau et ouvrez un nouvel aperçu avant de confirmer un autre
+changement. La relecture ne valide pas la modification.
+
+Lors d’une application par lot, cela fonctionne pour 256 morceaux au maximum si vous modifiez
+uniquement les tags. Le mode automatique, le renommage, l’écriture des pochettes, la
+conversion, le traitement du son et le retrait de la bibliothèque peuvent aussi écarter un
+morceau modifié si les autres correspondent toujours à l’aperçu. Gardez l’aperçu ouvert dans la
+même session. Une playlist commune, le déplacement d’un dossier, un réglage d’album ou le choix
+d’une pochette peuvent imposer un nouvel aperçu du groupe. Si BeatNeat ne peut pas vérifier un
+fichier, lisez la raison avant de réessayer.
+
+Si vous interrompez l’écriture dans l’atelier audio, BeatNeat vérifie à nouveau les morceaux
+restants à la reprise. Les morceaux déjà traités restent indiqués comme terminés. Toute
+modification faite pendant la pause est conservée.
+
 En mode album, si vous avez enregistré des tags ailleurs avant de demander l’aperçu, celui-ci
 affiche les tags actuels. Lorsque vous confirmez, la commande Appliquer vérifie à nouveau
 l’enregistrement et consigne la correspondance éventuelle. Vous pouvez utiliser le premier

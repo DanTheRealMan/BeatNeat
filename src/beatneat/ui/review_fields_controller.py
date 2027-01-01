@@ -553,6 +553,8 @@ class ReviewFieldsController(WindowController):
                 None if approval is None else approval.proposed_publisher,
             ),
         )
+        # Start with editable keeps. A saved decision for this song restores its own choices.
+        trust = bool(item.trusted_tag_folder and approval is None)
         for field_lock, current_value, candidate_value, approved_value in pairs:
             kept = bool(
                 approval is not None
@@ -567,7 +569,7 @@ class ReviewFieldsController(WindowController):
                     self._candidate_date_comparison(item, candidate).choices
                 )
             field_lock.blockSignals(True)
-            field_lock.setChecked(kept)
+            field_lock.setChecked(kept or trust)
             field_lock.blockSignals(False)
         page.lock_filename_field_checkbox.blockSignals(True)
         page.lock_filename_field_checkbox.setChecked(
@@ -579,7 +581,7 @@ class ReviewFieldsController(WindowController):
         )
         for name, checkbox in self._release_keep_controls().items():
             checkbox.blockSignals(True)
-            checkbox.setChecked(name in keeps)
+            checkbox.setChecked(trust or name in keeps)
             checkbox.blockSignals(False)
         self.apply_field_policy_locks(
             item, candidate, current_values=(current_composer, current_producer, current_publisher)

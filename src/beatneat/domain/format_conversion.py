@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, Final, Literal
 
@@ -75,6 +75,18 @@ class ConversionTarget(StrEnum):
         return f".{self.value}"
 
 
+def ordinary_layout(target: ConversionTarget, speakers: tuple[str, ...]) -> str | None:
+    """The explicit output mask when the encoder must relabel unusual mono or stereo."""
+    if target in {
+        ConversionTarget.ALAC,
+        ConversionTarget.MP3,
+        ConversionTarget.AAC,
+        ConversionTarget.OPUS,
+    }:
+        return {1: "mono", 2: "stereo"}.get(len(speakers))
+    return None
+
+
 class Mp3Preset(StrEnum):
     V0 = "v0"
     V2 = "v2"
@@ -99,6 +111,9 @@ class ConversionSourceAudio:
     channels: int
     sample_bits: int | None
     lossless: bool
+    # The loudspeakers the channels belong to, such as FL and FR, in their order. Empty: ordinary
+    # mono or stereo, or the file doesn't say it.
+    speakers: tuple[str, ...] = ()
     channel_layout: str | None = None
 
 
@@ -277,7 +292,7 @@ def plan_conversion_audio(
         sample_rate_hz=sample_rate,
         decoded_sample_rate_hz=48_000 if target is ConversionTarget.OPUS else sample_rate,
         channels=source.channels,
-        channel_layout=layout,
+        channel_layout=ordinary_layout(target, source.speakers) or layout,
         pcm_sample_bits=sample_bits,
         encoded_sample_bits=encoded_bits,
         dither=dither,
@@ -292,6 +307,64 @@ def plan_conversion_audio(
             else "Opus always works at 48 kHz. That adds no detail to the sound."
             if target is ConversionTarget.OPUS
             else None
+        ),
+    )
+
+
+def plan_saved_audio(
+    source: ConversionSourceAudio,
+    options: ConversionOptions,
+    *,
+    channels: int | None = None,
+    lossy_source_bits: int = 16,
+    raise_rate_to_hz: int | None = None,
+) -> ConversionAudioPlan:
+    """The format of a new file of the Sound workshop.
+
+    ``channels``: the most it may have, for mono or stereo. ``lossy_source_bits``: the most bits
+    of a lossless file made from a lossy song. ``raise_rate_to_hz``: a higher sample rate, which
+    only the person asks for; a song that has it already keeps its own.
+
+    A song at 96 kHz becomes an MP3 at 48 kHz, the most that an MP3 can have. Half or a quarter
+    of the song's own rate comes first, so 88.2 kHz becomes 44.1."""
+
+    if channels is not None and channels < source.channels:
+        # Only a requested downmix changes the expected layout for the output proof.
+        source = replace(
+            source,
+            channels=channels,
+            speakers=(),
+            channel_layout={1: "mono", 2: "stereo"}.get(channels),
+        )
+    most = _MAX_CHANNELS[options.target]
+    if type(source.channels) is int and source.channels > most:
+        name = options.target.value.upper()
+        raise ConversionPlanningError(
+            f"{name} holds {most} channels and this song has {source.channels}. "
+            "Add “Mono or stereo”."
+        )
+    highest = {ConversionTarget.MP3: _MP3_RATES[-1], ConversionTarget.AAC: _AAC_RATES[-1]}.get(
+        options.target
+    )
+    rate = source.sample_rate_hz
+    if highest is not None and options.sample_rate_cap_hz is None and rate > highest:
+        parts = (rate // part for part in (2, 4) if rate % part == 0)
+        whole = (part for part in parts if part in _AAC_RATES and part <= highest)
+        options = replace(options, sample_rate_cap_hz=next(whole, highest))
+    if options.target.lossless and not source.lossless:
+        bits = min(options.sample_bits_cap or lossy_source_bits, lossy_source_bits)
+        options = replace(options, sample_bits_cap=bits)
+    plan = plan_conversion_audio(source, options)
+    if raise_rate_to_hz is None or raise_rate_to_hz <= plan.sample_rate_hz:
+        return plan
+    if not options.target.lossless:
+        raise ConversionPlanningError("Only a lossless format can take a higher sample rate.")
+    return replace(
+        plan,
+        sample_rate_hz=raise_rate_to_hz,
+        decoded_sample_rate_hz=raise_rate_to_hz,
+        verification=(
+            "identical_transformed_pcm" if source.lossless else "duration_and_fingerprint"
         ),
     )
 

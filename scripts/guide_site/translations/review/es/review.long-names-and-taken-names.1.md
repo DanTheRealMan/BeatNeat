@@ -23,8 +23,8 @@ copiados, reescritura del ID de artista de Plex y Nombres de artistas.
   Durante la misma escritura se cambia el nombre según tu patrón, en la carpeta actual si el
   patrón solo cambia el nombre del archivo. El nombre se acorta entre palabras hasta que quepa
   la ruta. Solo cambian las carpetas si no basta con acortar el nombre. Si otro archivo ya tiene
-  ese nombre, se le añade «(2)» al nuevo. La vista previa indica **Renamed to fit: old name → new name (Renombrado para acortar la ruta, nombre anterior → nombre nuevo)** y muestra cuántos archivos se renombran. El cambio de nombre usa la misma copia de seguridad que la escritura.
-  Puedes deshacer el cambio si conservas la copia. Con la sincronización automática, Plex
+  ese nombre, se le añade «(2)» al nuevo. La vista previa indica **Renamed to fit: old name → new name (Renombrado para acortar la ruta, nombre anterior → nombre nuevo)** y muestra cuántos archivos se renombran.
+  Deshacer restaura las etiquetas y el nombre con ambas estrategias de copia de seguridad. Con la sincronización automática, Plex
   indexa la nueva ruta. Si activas las opciones de transferencia correspondientes, las entradas
   de listas de reproducción, las valoraciones, los recuentos de reproducciones, las colecciones
   y las etiquetas de Plex pueden acompañar a la canción. Consulta
@@ -63,9 +63,7 @@ recuperación. Renombrar no requiere aprobación ni modifica las etiquetas ni el
    habituales. El servidor, los archivos asociados, los cambios en listas de reproducción o las
    decisiones sobre cambios anteriores aún pueden requerir confirmación.
 
-- BeatNeat omite los destinos ocupados o solicitados dos veces. Los archivos que ya siguen el
-  formato no necesitan cambios. Si no se puede mover nada, **Filename unchanged (Nombre de archivo sin cambios)**
-  explica el motivo.
+- **Nombres de archivo ocupados** decide qué ocurre si coinciden los nombres. Las cuatro opciones compartidas muestran todas las rutas propuestas y los números antes de confirmar. Si no se puede mover nada, **Nombre de archivo sin cambios** explica el motivo.
 - El cambio de nombre se registra en **Actividad > Todo el registro > Nombres de archivo**.
   Allí, **Deshacer el último cambio de nombre…** restaura todas las rutas originales tras volver
   a verificar los archivos y las copias de seguridad.

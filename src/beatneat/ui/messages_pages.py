@@ -13,6 +13,24 @@ from __future__ import annotations
 from beatneat.messages import Message
 from beatneat.ui.messages_tools_shared import DurationMessage
 
+SAVED_CHOICES = Message(
+    "startup.saved_choices",
+    "Saved preferences",
+    "Startup notice title.",
+)
+UNKNOWN_CHOICES = Message(
+    "startup.unknown_choices",
+    "This version skipped preferences it doesn't recognize. "
+    "They're still saved for a version that can use them.",
+    "Startup, unknown saved preferences.",
+)
+UPGRADE_COPY = Message(
+    "startup.upgrade_copy",
+    "The database update stopped. Your verified backup from before the update is here. {path}",
+    "Startup, database update failed. Keep the backup path.",
+    fields={"path": "text"},
+)
+
 SOUNDS_FIELD = Message(
     "settings.sounds.field",
     "Sounds",
@@ -81,6 +99,750 @@ SOUNDS_SECTION = Message(
     "settings.sounds.section",
     "Notifications",
     "Settings, Appearance, Notifications. Sounds (section).",
+)
+
+TRY_ALBUM = Message("settings.try.album", "Album", "Settings, try rules on selected songs.")
+TRY_ALBUM_UNIT = Message(
+    "settings.try.album_unit",
+    "Folder, album and album artist",
+    "Settings, try rules on selected songs.",
+)
+TRY_ARTIST = Message("settings.try.artist", "Artist", "Settings, try rules on selected songs.")
+TRY_AUTHENTICITY = Message(
+    "settings.try.authenticity",
+    "Fewer signs of conversion",
+    "Settings, try rules on selected songs.",
+)
+TRY_BITRATE = Message("settings.try.bitrate", "Bit rate", "Settings, try rules on selected songs.")
+TRY_COMPLETENESS = Message(
+    "settings.try.completeness", "More complete audio", "Settings, try rules on selected songs."
+)
+TRY_COVER = Message("settings.try.cover", "Cover", "Settings, try rules on selected songs.")
+TRY_COVER_SIZE = Message(
+    "settings.try.cover_size", "Minimum cover size", "Settings, try rules on selected songs."
+)
+TRY_DRAFT = Message("settings.try.draft", "Draft", "Settings, try rules on selected songs.")
+TRY_DRM = Message(
+    "settings.try.drm", "No copy protection", "Settings, try rules on selected songs."
+)
+TRY_EARLIEST_ALBUM = Message(
+    "settings.try.earliest_album", "Earliest album", "Settings, try rules on selected songs."
+)
+TRY_EARLIEST_RELEASE = Message(
+    "settings.try.earliest_release", "Earliest release", "Settings, try rules on selected songs."
+)
+TRY_EMBEDDED = Message(
+    "settings.try.embedded", "Embedded cover check", "Settings, try rules on selected songs."
+)
+TRY_ENCODING = Message(
+    "settings.try.encoding", "Audio encoding", "Settings, try rules on selected songs."
+)
+TRY_FAILED = Message(
+    "settings.try.failed",
+    "Could not finish the comparison. Nothing changed.",
+    "Settings, try rules on selected songs.",
+)
+TRY_FIELD = Message(
+    "settings.try.field", "What to compare", "Settings, try rules on selected songs."
+)
+TRY_FILENAME = Message(
+    "settings.try.filename", "File name", "Settings, try rules on selected songs."
+)
+TRY_FINGERPRINT = Message(
+    "settings.try.fingerprint", "Closer audio fingerprint", "Settings, try rules on selected songs."
+)
+TRY_FOLDER_FIT = Message(
+    "settings.try.folder_fit", "Folder matches tags", "Settings, try rules on selected songs."
+)
+TRY_FORMAT_CLASS = Message(
+    "settings.try.format_class",
+    "Keep one per format class",
+    "Settings, try rules on selected songs.",
+)
+TRY_HELP = Message(
+    "settings.try.help",
+    "Select up to 24 songs in Library to see which rule decides each value. Change a setting "
+    "first to compare before you save.",
+    "Settings, try rules on selected songs.",
+)
+TRY_INTEGRITY = Message(
+    "settings.try.integrity", "File integrity", "Settings, try rules on selected songs."
+)
+TRY_KEEPER = Message(
+    "settings.try.keeper", "Copies to keep", "Settings, try rules on selected songs."
+)
+TRY_LARGE_ENOUGH = Message(
+    "settings.try.large_enough", "Large enough", "Settings, try rules on selected songs."
+)
+TRY_LEVEL = Message("settings.try.level", "Audio level", "Settings, try rules on selected songs.")
+TRY_LIMITS = Message(
+    "settings.try.limits",
+    "Unknown means the saved details are not enough. Copy rankings come before whole-album "
+    "decisions and file checks.",
+    "Settings, try rules on selected songs.",
+)
+TRY_LOCATION = Message(
+    "settings.try.location", "Folder priority", "Settings, try rules on selected songs."
+)
+TRY_LOSSLESS = Message(
+    "settings.try.lossless", "Lossless audio", "Settings, try rules on selected songs."
+)
+TRY_MISSING = Message(
+    "settings.try.missing", "No embedded cover", "Settings, try rules on selected songs."
+)
+TRY_ORIGIN = Message(
+    "settings.try.origin", "Original recording source", "Settings, try rules on selected songs."
+)
+TRY_OWN_COPY = Message(
+    "settings.try.own_copy",
+    "Keep your Sound workshop copy",
+    "Settings, try rules on selected songs.",
+)
+TRY_OWN_PICK = Message(
+    "settings.try.own_pick", "Your spelling", "Settings, try rules on selected songs."
+)
+TRY_PATH = Message(
+    "settings.try.path", "Shorter path, then A to Z", "Settings, try rules on selected songs."
+)
+TRY_PLEX = Message("settings.try.plex", "Plex group", "Settings, try rules on selected songs.")
+TRY_PREFER_USER_EDITION = Message(
+    "settings.try.prefer_user_edition",
+    "Prefer my edition",
+    "Settings, try rules on selected songs.",
+)
+TRY_PREFERRED = Message(
+    "settings.try.preferred", "Preferred spelling", "Settings, try rules on selected songs."
+)
+TRY_PROGRESS = Message(
+    "settings.try.progress",
+    "{done} of {total} steps · about {seconds} s left",
+    "Settings, try rules on selected songs.",
+    fields={"done": "number", "total": "number", "seconds": "number"},
+)
+TRY_REACH = Message(
+    "settings.try.reach", "Higher frequencies", "Settings, try rules on selected songs."
+)
+TRY_RELEASE_GROUP_TITLE = Message(
+    "settings.try.release_group_title",
+    "Release group title",
+    "Settings, try rules on selected songs.",
+)
+TRY_RELEASE_TITLE = Message(
+    "settings.try.release_title", "Release title", "Settings, try rules on selected songs."
+)
+TRY_REMASTER = Message(
+    "settings.try.remaster", "Remastered edition", "Settings, try rules on selected songs."
+)
+TRY_REPAIR = Message(
+    "settings.try.repair", "No repair needed", "Settings, try rules on selected songs."
+)
+TRY_RESOLUTION = Message(
+    "settings.try.resolution", "Audio resolution", "Settings, try rules on selected songs."
+)
+TRY_SAVED = Message("settings.try.saved", "Saved", "Settings, try rules on selected songs.")
+TRY_SCOPE = Message(
+    "settings.try.scope",
+    "This uses saved details only. It checks cover size and groups songs for Plex by folder "
+    "and tags. Nothing is saved or changed.",
+    "Settings, try rules on selected songs.",
+)
+TRY_SELECTION = Message(
+    "settings.try.selection",
+    "Select 1 to 24 songs in Library first. For a duplicate group, select just its copies.",
+    "Settings, try rules on selected songs.",
+)
+TRY_SMALL = Message("settings.try.small", "Small cover", "Settings, try rules on selected songs.")
+TRY_STANDARD_NAME = Message(
+    "settings.try.standard_name",
+    "Matches the file name pattern",
+    "Settings, try rules on selected songs.",
+)
+TRY_TAG = Message("settings.try.tag", "Saved tag", "Settings, try rules on selected songs.")
+TRY_TAGS = Message("settings.try.tags", "Verified tags", "Settings, try rules on selected songs.")
+TRY_TEMPLATE = Message(
+    "settings.try.template", "File name pattern", "Settings, try rules on selected songs."
+)
+TRY_TITLE = Message("settings.try.title", "Try rules", "Settings, try rules on selected songs.")
+TRY_TRACK = Message("settings.try.track", "Selected song", "Settings, try rules on selected songs.")
+TRY_UNKNOWN = Message("settings.try.unknown", "Unknown", "Settings, try rules on selected songs.")
+TRY_WORKING = Message(
+    "settings.try.working", "Comparing rules…", "Settings, try rules on selected songs."
+)
+
+TRY_LABELS = {
+    "album": TRY_ALBUM,
+    "artist": TRY_ARTIST,
+    "cover": TRY_COVER,
+    "filename": TRY_FILENAME,
+    "plex": TRY_PLEX,
+    "keeper": TRY_KEEPER,
+    "tag": TRY_TAG,
+    "release_title": TRY_RELEASE_TITLE,
+    "release_group_title": TRY_RELEASE_GROUP_TITLE,
+    "earliest_album": TRY_EARLIEST_ALBUM,
+    "earliest_release": TRY_EARLIEST_RELEASE,
+    "prefer_user_edition": TRY_PREFER_USER_EDITION,
+    "preferred": TRY_PREFERRED,
+    "own_pick": TRY_OWN_PICK,
+    "template": TRY_TEMPLATE,
+    "album_unit": TRY_ALBUM_UNIT,
+    "embedded": TRY_EMBEDDED,
+    "cover_size": TRY_COVER_SIZE,
+    "missing": TRY_MISSING,
+    "small": TRY_SMALL,
+    "large_enough": TRY_LARGE_ENOUGH,
+    "location": TRY_LOCATION,
+    "folder_fit": TRY_FOLDER_FIT,
+    "tags": TRY_TAGS,
+    "standard_name": TRY_STANDARD_NAME,
+    "path": TRY_PATH,
+    "format_class": TRY_FORMAT_CLASS,
+    "own_copy": TRY_OWN_COPY,
+    "lossless": TRY_LOSSLESS,
+    "bitrate": TRY_BITRATE,
+    "integrity": TRY_INTEGRITY,
+    "origin": TRY_ORIGIN,
+    "repair": TRY_REPAIR,
+    "reach": TRY_REACH,
+    "remaster": TRY_REMASTER,
+    "drm": TRY_DRM,
+    "completeness": TRY_COMPLETENESS,
+    "authenticity": TRY_AUTHENTICITY,
+    "resolution": TRY_RESOLUTION,
+    "encoding": TRY_ENCODING,
+    "level": TRY_LEVEL,
+    "fingerprint": TRY_FINGERPRINT,
+}
+
+LOG_SIZE = Message(
+    "settings.log.size",
+    "Size per log file",
+    "Settings, limits and previews.",
+)
+LOG_LIMIT = Message(
+    "settings.log.limit",
+    "Keep the current file and three older files, each with this size limit.",
+    "Settings, limits and previews.",
+)
+LOG_SMALL_LIMIT = Message(
+    "settings.log.small_limit",
+    "256 to 1023 KiB",
+    "Diagnostic file sizes below the default.",
+)
+LOG_SMALL_EFFECT = Message(
+    "settings.log.small_effect",
+    "Save space by keeping less history.",
+    "Effect of smaller diagnostic files.",
+)
+LOG_LARGE_LIMIT = Message(
+    "settings.log.large_limit",
+    "1024 to 8192 KiB",
+    "Diagnostic file sizes at or above the default.",
+)
+LOG_LARGE_EFFECT = Message(
+    "settings.log.large_effect",
+    "Keep more history to help investigate longer jobs.",
+    "Effect of larger diagnostic files.",
+)
+LOG_PREVIEW = Message(
+    "settings.log.preview",
+    "Preview log summaries",
+    "Settings, limits and previews.",
+)
+LOG_SAFE = Message(
+    "settings.log.private",
+    "Check up to 500 recent summaries before sharing. Names, paths, keys and "
+    "settings are left out.",
+    "Settings, limits and previews.",
+)
+LOG_EMPTY = Message(
+    "settings.log.empty",
+    "No recent summaries available.",
+    "Settings, limits and previews.",
+)
+LOG_INCOMPLETE = Message(
+    "settings.log.incomplete",
+    "Some entries could not be read.",
+    "Settings, limits and previews.",
+)
+LOG_ERROR = Message(
+    "settings.log.error",
+    "The log folder is unavailable.",
+    "Settings, limits and previews.",
+)
+LOG_REPORT = Message(
+    "settings.log.report",
+    "Read the report before saving. It includes versions, health checks and "
+    "up to 500 recent summaries, even those hidden by filters.",
+    "Settings, limits and previews.",
+)
+LOG_READ = Message(
+    "settings.log.read",
+    "Reading recent entries…",
+    "Settings, limits and previews.",
+)
+WORKLOAD = Message(
+    "settings.workload.open",
+    "Compare workloads",
+    "Settings, limits and previews.",
+)
+WORKLOAD_INTRO = Message(
+    "settings.workload.intro",
+    "Choose a column to try its limits. Save in Settings when ready.",
+    "Settings, limits and previews.",
+)
+WORKLOAD_OWN = Message(
+    "settings.workload.own",
+    "Own values",
+    "Settings, limits and previews.",
+)
+WORKLOAD_QUIET = Message(
+    "settings.workload.quiet",
+    "Quiet",
+    "Settings, limits and previews.",
+)
+WORKLOAD_BALANCED = Message(
+    "settings.workload.balanced",
+    "Balanced",
+    "Settings, limits and previews.",
+)
+WORKLOAD_FAST = Message(
+    "settings.workload.fast",
+    "Fast",
+    "Settings, limits and previews.",
+)
+WORKLOAD_AUTO = Message(
+    "settings.workload.automatic",
+    "Automatic",
+    "Settings, limits and previews.",
+)
+WORKLOAD_WORKERS = Message(
+    "settings.workload.workers",
+    "Worker processes",
+    "Settings, limits and previews.",
+)
+WORKLOAD_READS = Message(
+    "settings.workload.reads",
+    "Shared reads",
+    "Settings, limits and previews.",
+)
+WORKLOAD_DUPLICATES = Message(
+    "settings.workload.duplicates",
+    "Duplicate analysis",
+    "Settings, limits and previews.",
+)
+WORKLOAD_CONVERSION = Message(
+    "settings.workload.conversion",
+    "Conversion",
+    "Settings, limits and previews.",
+)
+WORKLOAD_DECODE = Message(
+    "settings.workload.decode",
+    "Full decode",
+    "Settings, limits and previews.",
+)
+PAID_COMPARE = Message(
+    "settings.paid.compare",
+    "Compare paid services",
+    "Settings, limits and previews.",
+)
+PAID_CEILING = Message(
+    "settings.paid.ceiling",
+    "Combined monthly limit",
+    "Settings, limits and previews.",
+)
+PAID_HINT = Message(
+    "settings.paid.hint",
+    "Zero blocks paid requests. A limit never gives permission to send anything.",
+    "Settings, limits and previews.",
+)
+PAID_INFO = Message(
+    "settings.paid.info",
+    "Limits use your current choices. AudD includes uncertain charges "
+    "and still asks before each excerpt.",
+    "Settings, limits and previews.",
+)
+PAID_OFF = Message(
+    "settings.paid.off",
+    "No shared limit",
+    "Settings, limits and previews.",
+)
+PAID_REPORT = Message(
+    "settings.paid.reports",
+    "Research reports",
+    "Settings, limits and previews.",
+)
+PAID_COVER = Message(
+    "settings.paid.covers",
+    "Cover reading",
+    "Settings, limits and previews.",
+)
+PAID_ALL = Message(
+    "settings.paid.all",
+    "Combined",
+    "Settings, limits and previews.",
+)
+PAID_CHARGES = Message(
+    "settings.paid.spend",
+    "Spent or held",
+    "Settings, limits and previews.",
+)
+PAID_CAP = Message(
+    "settings.paid.cap",
+    "Limit",
+    "Settings, limits and previews.",
+)
+PAID_LEFT = Message(
+    "settings.paid.left",
+    "Left",
+    "Settings, limits and previews.",
+)
+PAID_RESET = Message(
+    "settings.paid.reset",
+    "Resets",
+    "Settings, limits and previews.",
+)
+PAID_MONTHLY = Message(
+    "settings.paid.monthly",
+    "Monthly (UTC)",
+    "Settings, limits and previews.",
+)
+PAID_NEVER = Message(
+    "settings.paid.never",
+    "Never",
+    "Settings, limits and previews.",
+)
+PAID_LINK = Message(
+    "settings.paid.link",
+    "AudD settings",
+    "Settings, limits and previews.",
+)
+PAID_CHECK = Message(
+    "settings.paid.loading",
+    "Checking recorded costs…",
+    "Settings, limits and previews.",
+)
+PAID_ERROR = Message(
+    "settings.paid.unavailable",
+    "Recorded costs are unavailable.",
+    "Settings, limits and previews.",
+)
+PAID_REFUSAL = Message(
+    "settings.paid.refusal",
+    "The combined monthly limit cannot cover this request.",
+    "Settings, limits and previews.",
+)
+PAID_AUDD = Message(
+    "settings.paid.audd",
+    "Each lookup must fit both the AudD limit and the combined monthly limit.",
+    "Settings, limits and previews.",
+)
+CONTENT_LINKS = Message(
+    "settings.content_links",
+    "Saved choices",
+    "Links below the enforced protections.",
+)
+CONTENT_TIP = Message(
+    "settings.content_tip",
+    "Open a setting to change it. Your choice never adds files to a confirmed preview.",
+    "How to use the safety links.",
+)
+CONTENT_EXACT = Message(
+    "settings.content_exact",
+    "Only the cover you or an authorized tool chose for the reviewed release and files can be "
+    "written.",
+    "Exact cover protection.",
+)
+CONTENT_REVIEW = Message(
+    "settings.content_review",
+    "Reviewer decisions",
+    "Link to reviewer decisions in Full Auto.",
+)
+CONTENT_MODERATE = Message(
+    "settings.content_moderate",
+    "Moderate evidence",
+    "Link to Full Auto moderate evidence.",
+)
+CONTENT_PLEX = Message(
+    "settings.content_plex",
+    "Update mode",
+    "Link to the Plex update mode.",
+)
+CONTENT_PIN = Message(
+    "settings.content_pin",
+    "Cover decisions",
+    "Use reviewed covers in Full Auto.",
+)
+CONTENT_REPLACE = Message(
+    "settings.content_replace",
+    "Replace a kept row's cover",
+    "When a reviewed cover replaces one on a kept song.",
+)
+CONTENT_IDENTICAL = Message(
+    "settings.content_identical",
+    "Identical covers",
+    "Link to the identical cover policy.",
+)
+CONTENT_LARGER = Message(
+    "settings.content_larger",
+    "Larger covers",
+    "Link to the larger cover policy.",
+)
+CONTENT_THRESHOLD = Message(
+    "settings.content_threshold",
+    "Confidence threshold",
+    "Link to the calibrated research threshold.",
+)
+CONTENT_INACTIVE = Message(
+    "settings.content_inactive",
+    "{value} (inactive)",
+    "A saved value whose parent setting is off.",
+    fields={"value": "text"},
+)
+CONTENT_FIELDS = Message(
+    "settings.content_fields",
+    "Write verified fields",
+    "The saved moderate evidence choice.",
+)
+CONTENT_HOLD = Message(
+    "settings.content_hold",
+    "Hold for Review",
+    "The saved hold choice.",
+)
+CONTENT_MANUAL = Message(
+    "settings.content_manual",
+    "Manual",
+    "The saved Plex sync mode.",
+)
+CONTENT_PREPARE = Message(
+    "settings.content_prepare",
+    "Prepare and show me",
+    "The saved Plex sync mode that waits for approval.",
+)
+CONTENT_PREPARE_NOTE = Message(
+    "settings.content_prepare_note",
+    "BeatNeat compares the songs it changed and waits for you to confirm in Sync to Plex.",
+    "The Plex choice that prepares a comparison after a write.",
+)
+CONTENT_AUTO = Message(
+    "settings.content_auto",
+    "Automatic after a write",
+    "The saved Plex sync mode.",
+)
+CONTENT_WRONG = Message(
+    "settings.content_wrong",
+    "Only when wrong or missing",
+    "The saved cover replacement choice.",
+)
+CONTENT_SMALL = Message(
+    "settings.content_small",
+    "Also when small or from another edition",
+    "The saved cover replacement choice.",
+)
+CONTENT_USUAL = Message(
+    "settings.content_usual",
+    "Use the usual rules",
+    "The saved choice for outdated decisions.",
+)
+CONTENT_FLAG = Message(
+    "settings.content_flag",
+    "Use the usual rules and flag the song",
+    "The saved choice for outdated decisions.",
+)
+
+COVER_SELECTION = Message(
+    "settings.cover_selection",
+    "Who chooses the cover",
+    "Choosing and replacing covers.",
+)
+COVER_REPLACEMENT = Message(
+    "settings.cover_replacement",
+    "Reason to replace a cover",
+    "Choosing and replacing covers.",
+)
+COVER_RANKED = Message(
+    "settings.cover_ranked",
+    "Best ranked",
+    "Choosing and replacing covers.",
+)
+COVER_MANUAL = Message(
+    "settings.cover_manual",
+    "Manual",
+    "Choosing and replacing covers.",
+)
+COVER_CONFIDENT = Message(
+    "settings.cover_confident",
+    "Automatic with high confidence",
+    "Choosing and replacing covers.",
+)
+COVER_MATCH = Message(
+    "settings.cover_match",
+    "Higher-confidence match",
+    "Choosing and replacing covers.",
+)
+COVER_QUALITY = Message(
+    "settings.cover_quality",
+    "Better quality",
+    "Choosing and replacing covers.",
+)
+COVER_PICK_SUMMARY = Message(
+    "settings.cover_pick_summary",
+    "Pick a picture, use the top suggestion or require a verified match.",
+    "Settings, Writing covers, row summary.",
+)
+COVER_REPLACE_SUMMARY = Message(
+    "settings.cover_replace_summary",
+    "Require a more reliable match or a sharper copy of the same picture.",
+    "Settings, Writing covers, row summary.",
+)
+COVER_SELECTION_HELP = Message(
+    "settings.cover_selection_help",
+    "Choose a cover yourself or let BeatNeat suggest one.",
+    "Choosing and replacing covers.",
+)
+COVER_REPLACEMENT_HELP = Message(
+    "settings.cover_replacement_help",
+    "Choose why automatic selection with high confidence may replace an existing cover.",
+    "Choosing and replacing covers.",
+)
+COVER_RANKED_HELP = Message(
+    "settings.cover_ranked_help",
+    "Keep the usual ranking and your current rules for writing covers.",
+    "Choosing and replacing covers.",
+)
+COVER_MANUAL_HELP = Message(
+    "settings.cover_manual_help",
+    "Use only pictures you choose, including your saved choices.",
+    "Choosing and replacing covers.",
+)
+COVER_CONFIDENT_HELP = Message(
+    "settings.cover_confident_help",
+    "Full Auto needs a verified front cover for the original release. "
+    "Choose uncertain covers in Review.",
+    "Choosing and replacing covers.",
+)
+COVER_MATCH_HELP = Message(
+    "settings.cover_match_help",
+    "Replace a less reliable automatic choice with the verified original cover.",
+    "Choosing and replacing covers.",
+)
+COVER_QUALITY_HELP = Message(
+    "settings.cover_quality_help",
+    "Use a sharper copy of the same verified picture. Size alone is not enough.",
+    "Choosing and replacing covers.",
+)
+COVER_PROTECTED = Message(
+    "settings.cover_protected",
+    "Automatic choices respect pinned covers and your cover protection settings.",
+    "Choosing and replacing covers.",
+)
+COVER_EXAMPLE_MATCH = Message(
+    "settings.cover_example_match",
+    "A larger picture from a compilation still needs your review.",
+    "Choosing and replacing covers.",
+)
+COVER_CHOOSE = Message(
+    "settings.cover_choose",
+    "Choose the cover in Review.",
+    "Choosing and replacing covers.",
+)
+COVER_PICK_MAIN = Message(
+    "settings.cover_pick_main",
+    "Choose the album cover before writing it to other songs.",
+    "Choosing and replacing covers.",
+)
+COVER_POLICY_CHANGED = Message(
+    "settings.cover_policy_changed",
+    "Your cover settings changed. Preview the tracks again.",
+    "Choosing and replacing covers.",
+)
+COVER_MISSING_REASON = Message(
+    "settings.cover_missing_reason",
+    "Missing cover",
+    "Choosing and replacing covers.",
+)
+COVER_PINNED = Message(
+    "settings.cover_pinned",
+    "This song has a saved cover choice. Check it in Review.",
+    "Choosing and replacing covers.",
+)
+
+COVER_AUTO_WARNING = Message(
+    "settings.cover_auto_warning",
+    "Full Auto may approve matches, write covers, update tags "
+    "and rename or move files using your saved settings.",
+    "Choosing and replacing covers.",
+)
+
+COVER_SCOPE = Message(
+    "settings.cover_scope",
+    "Tracks for a cover",
+    "Setting in Writing covers.",
+)
+COVER_SELECTED = Message(
+    "settings.cover_selected",
+    "Selected tracks",
+    "Cover scope choice.",
+)
+COVER_ALBUM = Message(
+    "settings.cover_album",
+    "Verified album",
+    "Cover scope choice.",
+)
+COVER_ASK = Message(
+    "settings.cover_ask",
+    "Ask each time",
+    "Cover scope choice.",
+)
+COVER_SUMMARY = Message(
+    "settings.cover_summary",
+    "Choose which tracks to show before writing a cover.",
+    "Cover scope in Settings.",
+)
+COVER_DECIDES = Message(
+    "settings.cover_decides",
+    "Set how Review and Write a cover start when you choose one song.",
+    "Setting in Help.",
+)
+COVER_ONLY = Message(
+    "settings.cover_only",
+    "Start with the songs you chose and leave other tracks out of Review's cover change.",
+    "Selected tracks in Help.",
+)
+COVER_OFFER = Message(
+    "settings.cover_offer",
+    "Show other tracks from the same verified album. Choose which ones to include.",
+    "Verified album in Help.",
+)
+COVER_QUESTION = Message(
+    "settings.cover_question",
+    "Review asks before sharing a cover. Write a cover starts with one song.",
+    "Default scope in Help.",
+)
+COVER_LIBRARY = Message(
+    "settings.cover_library",
+    "Opening the tool from Library always starts with the exact selection.",
+    "Opening a cover tool from Library.",
+)
+COVER_EXAMPLE = Message(
+    "settings.cover_example",
+    "Choose Selected tracks when one song has its own cover.",
+    "Example in Help.",
+)
+COVER_SAFETY = Message(
+    "settings.cover_safety",
+    "A larger selection needs your approval. Only the files in the confirmed preview can change.",
+    "Cover safety in Help.",
+)
+COVER_SCOPE_ADDED = Message(
+    "settings.cover_added",
+    "This song is on the same album. Tick it to include it.",
+    "An extra song suggested by the album setting.",
+)
+COVER_SCOPE_CHANGED = Message(
+    "settings.cover_scope_changed",
+    "The cover scope changed. Preview the tracks again.",
+    "The saved scope changed after the cover preview.",
 )
 
 SETTINGS_UNDO_CHOICE = Message(
@@ -202,6 +964,18 @@ CLOSE_WAIT = DurationMessage(
     "Closing BeatNeat. Waiting for jobs to pause safely. {n} elapsed.",
     "Window shown during a slow shutdown.",
     fields={"n": "text"},
+)
+
+CLOSE_CHANGES = DurationMessage(
+    "window.close.changes",
+    "Closing BeatNeat. Waiting for this change to stop safely: {work}. {n} elapsed.",
+    "Window shown during a slow shutdown. {work} is the name of a running job.",
+    fields={"work": "text", "n": "text"},
+)
+CLOSE_CHANGE = Message(
+    "window.close.change",
+    "Changing files",
+    "Name of a running job without a name of its own, inside the text shown while closing.",
 )
 
 ACTIVITY_FILE_CHANGED = Message(
@@ -2209,11 +2983,6 @@ AUDIO_AUDIT_WRITER_CHANGED = Message(
     "The write access changed meanwhile. Preview again.",
     "Tools. Audio integrity checks and verified repairs.",
 )
-AUDIO_CONVERT_WRITER = Message(
-    "tools.audio.convert.writer",
-    "BeatNeat can't write to the library now. Try again in a moment.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
 AUDIO_GAIN_WRITER = Message(
     "tools.audio.gain.writer",
     "BeatNeat can't write to the library now. Try again in a moment.",
@@ -2818,6 +3587,34 @@ LIBRARY_EDIT_BLANK = Message(
     "Fill in each value or clear the field.",
     "Library. Edit tags for the selected songs.",
 )
+
+LIBRARY_CHANGED_HELP = Message(
+    "library.changed_help",
+    "Open this tool from Library to check only the selected songs. "
+    "Pause and Continue keep the same selection.",
+    "Help for Files that changed by themselves.",
+)
+LIBRARY_BACKUPS_HELP = Message(
+    "library.backups_help",
+    "Selected in Library checks only the chosen files at their current names. "
+    "Choose Every backup copy to preview a restore.",
+    "Help for Compare with backup copies.",
+)
+LIBRARY_ARTIST_HINT = Message(
+    "library.artist_hint",
+    "The artist from Library is used as a search hint. Other songs by that artist can appear.",
+    "Artist names and album searches, before Check.",
+)
+LIBRARY_FOLDER_HINT = Message(
+    "library.folder_hint",
+    "The folder is used as a search hint. Its picture can be shared by several albums.",
+    "Folder artwork, before Check.",
+)
+LIBRARY_SERVER_SCOPE = Message(
+    "library.server_scope",
+    "This tool works across the server and cannot be limited to selected songs.",
+    "Why a server tool is absent from Open in Tool.",
+)
 LIBRARY_OPEN_IN_TOOL = Message(
     "library.open_in_tool",
     "Open in Tool",
@@ -2860,4 +3657,269 @@ LIBRARY_OPEN_TOOL_HELP = Message(
     "Full decode check reads those files again, even ones already verified. "
     "The coverage count is for the whole Library.",
     "Library, tools and tag edits.",
+)
+ACTIVITY_UNDO_COPY = Message(
+    "activity.undo_copy",
+    "Undo left a hidden file, “{path}”. Keep it until you have checked it against the song "
+    "and its backup.",
+    "Activity, Recovery. The hidden file is named in the file column.",
+    fields={"path": "text"},
+)
+
+CLEAR_SEARCH = Message(
+    "search.clear_search",
+    "Press Escape to clear the search.",
+    "Keyboard help announced for a search field.",
+)
+
+BUSY_SONGS = Message(
+    "processing.busy_songs",
+    "Choose other songs. Each file can be in only one job at a time.",
+    "Library jobs, Help and Rename recovery.",
+)
+
+WAITING_SONGS = Message(
+    "processing.waiting_songs",
+    "BeatNeat will check these songs automatically when their turn comes. Full Auto can work "
+    "on other songs at the same time.",
+    "Library jobs, Help and Rename recovery.",
+)
+
+RESEARCH_BUSY = Message(
+    "processing.research_busy",
+    "Choose other songs. BeatNeat is saving changes to these files.",
+    "Library jobs, Help and Rename recovery.",
+)
+
+WRITE_BUSY = Message(
+    "processing.write_busy",
+    "Choose other songs. BeatNeat is already checking these files.",
+    "Library jobs, Help and Rename recovery.",
+)
+
+JOBS_TOGETHER = Message(
+    "processing.jobs_together",
+    "BeatNeat can check one group of songs while Full Auto saves changes to another. Waiting "
+    "checks start automatically.",
+    "Library jobs, Help and Rename recovery.",
+)
+
+GUIDE_TOGETHER = Message(
+    "processing.guide_together",
+    "BeatNeat can check one selection for approval while Full Auto works on another. It checks"
+    " the file paths first and stops you from using the same file twice. Cancel stops both "
+    "jobs after the current songs and keeps finished work.",
+    "Library jobs, Help and Rename recovery.",
+)
+
+GUIDE_QUEUE = Message(
+    "processing.guide_queue",
+    "Up to eight more selections can wait for approval checks. Each must have different songs."
+    " You can see which checks are running or waiting until the queue is empty.",
+    "Library jobs, Help and Rename recovery.",
+)
+
+RENAME_RECOVERY = Message(
+    "processing.rename_recovery",
+    "The files need recovery after renaming. BeatNeat saved the details. Check Activity before"
+    " you continue.",
+    "Library jobs, Help and Rename recovery.",
+)
+
+HEADING_OVERVIEW = Message("guide.heading_overview", "Overview", "Heading in the full guide.")
+
+HEADING_LIBRARY = Message("guide.heading_library", "Library", "Heading in the full guide.")
+
+HEADING_FINGERPRINTING = Message(
+    "guide.heading_fingerprinting", "Fingerprinting", "Heading in the full guide."
+)
+
+HEADING_AUDIO_INTEGRITY = Message(
+    "guide.heading_audio_integrity", "Audio integrity check", "Heading in the full guide."
+)
+
+HEADING_DAMAGED_SOURCES = Message(
+    "guide.heading_damaged_sources", "Damaged sources (manual review)", "Heading in the full guide."
+)
+
+HEADING_LOSSLESS_CONVERSION = Message(
+    "guide.heading_lossless_conversion",
+    "WAV and SHN to FLAC (lossless conversion)",
+    "Heading in the full guide.",
+)
+
+HEADING_PROVIDERS = Message(
+    "guide.heading_providers", "Identification providers and cache", "Heading in the full guide."
+)
+
+HEADING_REVIEW = Message(
+    "guide.heading_review", "Review proposals and evidence", "Heading in the full guide."
+)
+
+HEADING_REVIEWER_DECISIONS = Message(
+    "guide.heading_reviewer_decisions", "Reviewer decisions", "Heading in the full guide."
+)
+
+HEADING_PLEX = Message("guide.heading_plex", "Plex synchronization", "Heading in the full guide.")
+
+HEADING_MEDIA_SERVERS = Message(
+    "guide.heading_media_servers", "Other media servers", "Heading in the full guide."
+)
+
+HEADING_DEEP_RESEARCH = Message(
+    "guide.heading_deep_research", "Deep Research", "Heading in the full guide."
+)
+
+HEADING_APPLY = Message(
+    "guide.heading_apply", "Apply, artwork, backups, and Undo", "Heading in the full guide."
+)
+
+HEADING_ALBUMS = Message("guide.heading_albums", "Albums", "Heading in the full guide.")
+
+HEADING_COVER_ONLY = Message(
+    "guide.heading_cover_only", "Write a cover", "Heading in the full guide."
+)
+
+HEADING_COVER_FACTS = Message(
+    "guide.heading_cover_facts", "Read cover facts", "Heading in the full guide."
+)
+
+HEADING_TRIM_SONGS = Message(
+    "guide.heading_trim_songs", "Trim song starts and ends", "Heading in the full guide."
+)
+
+HEADING_MUSICBRAINZ_RECHECK = Message(
+    "guide.heading_musicbrainz_recheck",
+    "Check matched tracks against MusicBrainz",
+    "Heading in the full guide.",
+)
+
+HEADING_DUPLICATES = Message("guide.heading_duplicates", "Duplicates", "Heading in the full guide.")
+
+HEADING_ACTIVITY = Message("guide.heading_activity", "Activity", "Heading in the full guide.")
+
+HEADING_TOOLS = Message("guide.heading_tools", "Tools", "Heading in the full guide.")
+
+HEADING_TOOL_ARTIST_NAMES = Message(
+    "guide.heading_tool_artist_names", "Artist names", "Heading in the full guide."
+)
+
+HEADING_TOOL_RELEASE_IDS = Message(
+    "guide.heading_tool_release_ids", "Release IDs", "Heading in the full guide."
+)
+
+HEADING_TOOL_CREDITS = Message(
+    "guide.heading_tool_credits", "Credits", "Heading in the full guide."
+)
+
+HEADING_TOOL_GENRES = Message("guide.heading_tool_genres", "Genres", "Heading in the full guide.")
+
+HEADING_TOOL_BACKUP_COMPARE = Message(
+    "guide.heading_tool_backup_compare", "Compare with backup copies", "Heading in the full guide."
+)
+
+HEADING_TOOL_MISSING_ALBUMS = Message(
+    "guide.heading_tool_missing_albums", "Missing albums", "Heading in the full guide."
+)
+
+HEADING_TOOL_ROLLED_BACK_APPROVALS = Message(
+    "guide.heading_tool_rolled_back_approvals",
+    "Give back lost approvals",
+    "Heading in the full guide.",
+)
+
+HEADING_TOOL_COMMENT_FRAMES = Message(
+    "guide.heading_tool_comment_frames", "Copied comments", "Heading in the full guide."
+)
+
+HEADING_HISTORY = Message(
+    "guide.heading_history", "All journal entries", "Heading in the full guide."
+)
+
+HEADING_ANALYTICS = Message("guide.heading_analytics", "Analytics", "Heading in the full guide.")
+
+HEADING_REVIEW_IN_A_BROWSER = Message(
+    "guide.heading_review_in_a_browser", "Review in a browser", "Heading in the full guide."
+)
+
+HEADING_ASSISTANT = Message(
+    "guide.heading_assistant", "The Assistant", "Heading in the full guide."
+)
+
+HEADING_PLUGINS = Message("guide.heading_plugins", "Plugins", "Heading in the full guide.")
+
+HEADING_PLUGIN_AUTHORING = Message(
+    "guide.heading_plugin_authoring", "Writing a plugin", "Heading in the full guide."
+)
+
+HEADING_SETTINGS = Message(
+    "guide.heading_settings", "Settings and accessibility", "Heading in the full guide."
+)
+
+HEADING_SETTINGS_PROFILES = Message(
+    "guide.heading_settings_profiles", "Portable settings profiles", "Heading in the full guide."
+)
+
+HEADING_MAINTENANCE = Message(
+    "guide.heading_maintenance", "Maintenance and support", "Heading in the full guide."
+)
+
+HEADING_BUSINESS_LOGIC = Message(
+    "guide.heading_business_logic",
+    "How it works: business logic and settings",
+    "Heading in the full guide.",
+)
+
+HEADING_SETTINGS_DETAILS = Message(
+    "guide.heading_settings_details", "Settings in detail", "Heading in the full guide."
+)
+
+HEADING_YOUR_DATA = Message(
+    "guide.heading_your_data", "Your data and where it is kept", "Heading in the full guide."
+)
+
+HEADING_AI_AND_CLI_EXAMPLES = Message(
+    "guide.heading_ai_and_cli_examples", "Using BeatNeat with AI", "Heading in the full guide."
+)
+
+HEADING_GLOSSARY = Message("guide.heading_glossary", "Glossary", "Heading in the full guide.")
+
+
+LOCAL_FILTER = Message(
+    "library.filter_choices",
+    "Filter choices",
+    "library. Local picker label.",
+)
+LIBRARY_COVER_STATUS = Message(
+    "library.cover_status_menu",
+    "Cover status",
+    "library. Local picker label.",
+)
+LIBRARY_FIND_COLUMNS = Message(
+    "library.find_columns",
+    "Find a column",
+    "library. Local picker label.",
+)
+LIBRARY_TEMPORARY_COLUMN = Message(
+    "library.temporary_column",
+    "{name} (hidden for space)",
+    "Library columns menu. A ticked column that did not fit.",
+    fields={"name": "text"},
+)
+AUTO_RECOVERY_BROWSE = Message(
+    "auto.recovery_browse",
+    "Browse…",
+    "auto. Local picker label.",
+)
+REVIEW_SEARCH_TRACKS = Message(
+    "review.find_tracks",
+    "Search tracks    /",
+    "review. Local picker label.",
+)
+
+
+REVIEW_RESEARCH_MENU = Message(
+    "review.research_menu",
+    "Research and evidence",
+    "review. Local picker label.",
 )

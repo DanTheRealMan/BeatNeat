@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Final
 
 from beatneat.audio.mp4_samples import Mp4LayoutError, mp4_audio_samples_inside_media
+from beatneat.media_reads import read_slot
 
 _TOP_LEVEL_LIMIT: Final = 200_000
 _COPY_CHUNK: Final = 1024 * 1024
@@ -148,6 +149,7 @@ def plan_media_size(path: Path) -> MediaSizePlan | None:
     )
 
 
+@read_slot()
 def write_corrected(source: Path, staged: Path, plan: MediaSizePlan) -> None:
     """Copy ``source`` to the new file ``staged`` (never over a file) with the corrected size."""
 
@@ -165,6 +167,7 @@ def write_corrected(source: Path, staged: Path, plan: MediaSizePlan) -> None:
         os.fsync(writer.fileno())
 
 
+@read_slot()
 def verify_corrected(source: Path, staged: Path, plan: MediaSizePlan) -> dict[str, Any]:
     """Check the corrected copy: the same size, every byte equal except the size field, which
     holds exactly the planned size, the top-level boxes ending exactly at the end of the file,

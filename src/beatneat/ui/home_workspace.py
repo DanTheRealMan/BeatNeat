@@ -5,7 +5,12 @@ sits beside the title (it wraps under itself when the row is narrow) and "Update
 beside Refresh, with the trend period and Take the tour; a narrow Home puts the controls under
 the title (``_fit_header``). Home has no Needs you button: its Configuration and health card
 lists every need, and the other workspaces have the button in their title row
-(``ui/needs_you.py``)."""
+(``ui/needs_you.py``).
+
+0.9.11: the library figures start right under the header. A new library's first step (add a
+folder, scan it, set up and start the first lookup) is in Running and next, which leads Home
+until the songs were looked up (``first_step_for``). Later, Your decisions has Start review and
+Apply…, and a running job is in Running and next at its usual place."""
 
 from __future__ import annotations
 
@@ -76,7 +81,6 @@ from beatneat.ui.home_running import (
     API_SERVER,
     JobView,
     RunningPanel,
-    count_line,
     local_view,
     other_view,
     run_label,
@@ -92,6 +96,9 @@ if TYPE_CHECKING:
 
 CHANGE_ROWS_READ = 24
 _MIN_CHANGE_ROWS = 6
+# 0.9.11: Home's top margin, and the space between the header and the first section.
+HOME_TOP = 12
+HOME_GAP = 10
 # 0.8.61: the narrowest the cards beside Configuration and health get when its column is given
 # the width of its wide form (they are 433 px wide in a 1600 px window's three columns).
 COMPANION_MIN_WIDTH = 430
@@ -119,7 +126,7 @@ class RunningJob:
 
 @dataclass(frozen=True, slots=True)
 class NextStep:
-    """The next step card's words for one pipeline action."""
+    """A new library's next step: its action and the words Running and next shows."""
 
     action: str
     title: str
@@ -127,12 +134,15 @@ class NextStep:
     button: str
 
 
-def next_step_for(counts: PipelineCounts) -> NextStep:
-    """Offer existing proposals before retrying songs still waiting for a match."""
+# The window jobs that read or identify the songs: while one is listed, it is the first step.
+_FIRST_JOBS = frozenset({"scan", "fingerprint", "identification", "library_processing"})
+
+
+def first_step_for(counts: PipelineCounts, *, lookup_ready: bool = True) -> NextStep | None:
+    """Where a new library begins, from the pipeline's rule: a folder, a scan, the first lookup.
+    None once any song was looked up (the rest is in Your decisions and Library)."""
 
     action, _ribbon_label, _context = next_pipeline_action(counts)
-    if counts.awaiting_review or counts.approved:
-        action = "open_review"
     if action == "add_folder":
         return NextStep(
             action,
@@ -140,72 +150,50 @@ def next_step_for(counts: PipelineCounts) -> NextStep:
             msg.HOME_CHOOSE_SCOPE() if viewing_draft() else first.ADD(),
             msg.HOME_ADD(),
         )
-    if action == "scan" and counts.indexed == 0:
+    if counts.indexed == 0:
         return NextStep(
             action,
             msg.HOME_SCAN_LIBRARY(),
             msg.HOME_INVENTORY() if viewing_draft() else first.READ(),
             first.SCAN(),
         )
-    if action in {"filter_not_fingerprinted", "filter_ready_to_identify"}:
-        return NextStep(
-            "process",
-            msg.HOME_IDENTIFY(n=counts.indexed) if viewing_draft() else first.FIND(),
-            (
-                msg.HOME_NEED_FINGERPRINT(n=counts.not_fingerprinted)
-                if counts.not_fingerprinted
-                else msg.HOME_NEED_IDENTIFY(n=counts.ready_to_identify)
-            )
-            if viewing_draft()
-            else first.LOOKUP(),
-            msg.STEP_IDENTIFY() if viewing_draft() else first.PROCESS(n=counts.indexed),
-        )
-    if action == "open_review" and counts.awaiting_review:
-        count = counts.awaiting_review
-        return NextStep(
-            action,
-            msg.HOME_REVIEW(n=count),
-            msg.HOME_AWAITING_REVIEW(n=count) if viewing_draft() else first.REVIEW(),
-            msg.HOME_START_REVIEW(),
-        )
-    if action == "open_review":
-        count = counts.approved
-        return NextStep(
-            action,
-            msg.HOME_APPLY(n=count),
-            msg.HOME_APPROVAL_NOTE(n=count),
-            msg.HOME_OPEN_APPROVALS(),
-        )
-    if action == "open_applied":
-        count = counts.applied
-        return NextStep(
-            action,
-            msg.HOME_WRITTEN(n=count),
-            msg.HOME_APPLIED_NOTE(n=count),
-            msg.HOME_VIEW_APPLIED(),
-        )
+    looked_up = (
+        counts.identified
+        or counts.awaiting_review
+        or counts.approved
+        or counts.applied
+        or counts.review_total
+        or counts.no_changes
+    )
+    if looked_up or action not in {"filter_not_fingerprinted", "filter_ready_to_identify"}:
+        return None
+    if not lookup_ready:
+        return NextStep("setup_lookup", first.FIND(), first.PERMISSION(), first.CONFIGURE())
     return NextStep(
-        action,
-        msg.HOME_NOTHING_WAITING() if viewing_draft() else first.EMPTY(),
-        msg.HOME_NOTHING_PENDING() if viewing_draft() else first.AGAIN(),
-        msg.HOME_SCAN_CHANGES(),
+        "process",
+        msg.HOME_IDENTIFY(n=counts.indexed) if viewing_draft() else first.FIND(),
+        (
+            msg.HOME_NEED_FINGERPRINT(n=counts.not_fingerprinted)
+            if counts.not_fingerprinted
+            else msg.HOME_NEED_IDENTIFY(n=counts.ready_to_identify)
+        )
+        if viewing_draft()
+        else first.LOOKUP(),
+        msg.STEP_IDENTIFY() if viewing_draft() else first.PROCESS(n=counts.indexed),
     )
 
 
-# The next step button's icon (ui/action_icons.py) for each pipeline action.
+# The first step button's icon (ui/action_icons.py) for each action.
 _NEXT_STEP_ICONS: dict[str, str] = {
     "add_folder": "folder_add",
     "scan": "scan",
+    "setup_lookup": "identify",
     "process": "fingerprint",
-    "progress": "sync",
-    "filter_ready_to_identify": "identify",
-    "open_review": "approve",
-    "open_applied": "check",
 }
 
 
 def next_step_icon(step: NextStep) -> str:
-    """The drawn icon key of the next step's button (never the generic fallback)."""
+    """The drawn icon key of the first step's button (never the generic fallback)."""
 
     return _NEXT_STEP_ICONS.get(step.action, "scan")
 
@@ -353,8 +341,8 @@ class HomeWorkspace(QWidget):
         scroll.setWidget(content)
         layout = QVBoxLayout(content)
         self._content_layout = layout
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(16)
+        layout.setContentsMargins(24, HOME_TOP, 24, 20)
+        layout.setSpacing(HOME_GAP)
 
         # 0.8.62: one header row (the module docstring): the title and the status line, then
         # the controls; ``_fit_header`` stacks them when Home is narrow.
@@ -454,9 +442,6 @@ class HomeWorkspace(QWidget):
         self._quality_details_open = False
         # The paused runs hidden from Running and next (Dismiss), by run id.
         self._dismissed_runs: frozenset[str] = frozenset()
-        self._first_steps = self._build_next_step_card()
-        self._first_steps.hide()
-        layout.addWidget(self._first_steps)
 
         self._dashboard = QGridLayout()
         self._dashboard.setContentsMargins(0, 0, 0, 0)
@@ -486,16 +471,21 @@ class HomeWorkspace(QWidget):
             "activity": self._build_changes_panel(),
         }
         self._sections: tuple[HomeSection, ...] = tuple(HOME_SECTION_LABELS)
+        # 0.9.11: a new library's first step, and whether Running and next leads Home for it.
+        self._first_step: NextStep | None = None
+        self._first_steps_lead = False
+        self._totals_cleared = False
         self._column_count = 0
         layout.addLayout(self._dashboard)
         layout.addStretch(1)
         self._arrange_sections(columns=1)
+        # The first step comes right after the header, for the keyboard too.
+        QWidget.setTabOrder(self.tour_button, self._running_panel.step_button)
 
         self._pipeline_counts: PipelineCounts | None = None
         self._lookup_ready = True
         self._processing_detail = ""
         self._oldest_proposal: datetime | None = None
-        self._next_step = next_step_for(PipelineCounts(0, 0, 0, 0, 0, 0))
         self._overview: HomeOverview | None = None
         self._recent_activity: (
             tuple[tuple[RecentChange, ...], tuple[ActivityEntry, ...] | None] | None
@@ -503,7 +493,6 @@ class HomeWorkspace(QWidget):
         self._activity_read_failed = False
         self._row_keys: list[tuple[str, str]] = []
         self._status_rows: tuple[StatusRow, ...] | None = None
-        self._render_next_step()
         self._render_changes()
         self.set_running_jobs(())
 
@@ -594,7 +583,7 @@ class HomeWorkspace(QWidget):
             return
         width = self.width()
         margin = 12 if width < 570 else 24
-        self._content_layout.setContentsMargins(margin, 20, margin, 20)
+        self._content_layout.setContentsMargins(margin, HOME_TOP, margin, 20)
         self._fit_header(width - 2 * margin)
         # 0.8.59: Running and next stacks its lanes and goes dense by Home's own width.
         self._running_panel.set_available_width(width - 2 * margin)
@@ -713,7 +702,7 @@ class HomeWorkspace(QWidget):
         content = self._dashboard.parentWidget()
         if self._decisions_wanted():
             paired = self._preferred_columns() >= 2 and ("decisions", "activity") in pairwise(
-                self._sections
+                self._shown_sections()
             )
             parent = self._decisions_and_activity if paired else content
             decisions = DecisionsPanel(parent, defer_build=True)
@@ -764,10 +753,18 @@ class HomeWorkspace(QWidget):
         panel = self._section_widgets.get("decisions")
         return panel if isinstance(panel, DecisionsPanel) else None
 
+    def _shown_sections(self) -> tuple[HomeSection, ...]:
+        """The chosen sections in their order; a new library's first step comes before them."""
+
+        if not self._first_steps_lead:
+            return self._sections
+        return ("jobs", *(section for section in self._sections if section != "jobs"))
+
     def _arrange_sections(self, *, columns: int) -> None:
         self._column_count = columns
         self._configuration.set_compact(columns < 3)
-        pair_activity = columns >= 2 and ("decisions", "activity") in pairwise(self._sections)
+        sections = self._shown_sections()
+        pair_activity = columns >= 2 and ("decisions", "activity") in pairwise(sections)
         if self._layout_ready and self._decisions_wanted():
             self._section_widgets["decisions"] = self._build_decisions()
         self._dashboard.removeWidget(self._decisions_and_activity)
@@ -779,7 +776,7 @@ class HomeWorkspace(QWidget):
         placed: list[QWidget] = []
         rows_of: dict[str, int] = {}
         self._configuration_column = None
-        for section in self._sections:
+        for section in sections:
             widget = self._section_widgets.get(section)
             if widget is None or (section == "activity" and pair_activity):
                 continue
@@ -954,41 +951,13 @@ class HomeWorkspace(QWidget):
             decisions.set_checkup(findings, checked_at, largest)
         self.health_panel.set_checkup_line(detail.removeprefix("Open the check-up · "), clear=clear)
 
-    # The next step -------------------------------------------------------------------------
-
-    def _build_next_step_card(self) -> QFrame:
-        card = QFrame()
-        card.setObjectName("homeNextStepCard")
-        card.setAccessibleName(msg.HOME_STEP())
-        layout = QHBoxLayout(card)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(16)
-        words = QVBoxLayout()
-        words.setSpacing(4)
-        caption = QLabel(msg.HOME_STEP().upper())
-        caption.setObjectName("homeNextStepCaption")
-        words.addWidget(caption)
-        self.next_step_title = QLabel()
-        self.next_step_title.setObjectName("homeNextStepTitle")
-        self.next_step_title.setWordWrap(True)
-        words.addWidget(self.next_step_title)
-        self.next_step_detail = QLabel()
-        self.next_step_detail.setObjectName("homeNextStepDetail")
-        self.next_step_detail.setWordWrap(True)
-        words.addWidget(self.next_step_detail)
-        layout.addLayout(words, 1)
-        self.next_step_button = QPushButton()
-        self.next_step_button.setObjectName("homeNextStepButton")
-        # The one primary action of the card (kind: the design system's button variants).
-        self.next_step_button.setProperty("kind", "primary")
-        self.next_step_button.clicked.connect(self._emit_next_step)
-        layout.addWidget(self.next_step_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        return card
+    # The pipeline's counts and a new library's first step -------------------------------------
 
     def set_pipeline_counts(self, counts: PipelineCounts) -> None:
-        """The counts the pipeline ribbons were drawn with; the card follows the same rule."""
+        """The counts Library's header was drawn with; the first step follows the same rule."""
 
         self._pipeline_counts = counts
+        self._totals_cleared = False
         if self._overview is not None:
             self._show_status_counts(self._overview)
         self._figures.set_pipeline(counts.indexed, counts.fingerprint_ready, counts.identified)
@@ -996,8 +965,7 @@ class HomeWorkspace(QWidget):
             self._health_panel.set_pipeline(
                 counts.indexed, counts.fingerprint_ready, counts.identified
             )
-        self._first_steps.show()
-        self._update_step(self.running_views())
+        self._follow_first_steps(self.running_views())
         pair = (counts.awaiting_review, counts.approved)
         if pair != self._decision_counts:
             self._decision_counts = pair
@@ -1013,45 +981,35 @@ class HomeWorkspace(QWidget):
 
     def set_lookup_ready(self, ready: bool) -> None:
         self._lookup_ready = ready
-        if self._pipeline_counts is not None:
-            self._update_step(self.running_views())
+        self._follow_first_steps(self.running_views())
 
     def set_processing_detail(self, detail: str) -> None:
+        """The stage of Identify and its time left, on that job in Running and next."""
+
         if self._processing_detail != detail:
             self._processing_detail = detail
-            self._update_step(self.running_views())
+            self._render_running()
 
-    def _update_step(self, views: tuple[JobView, ...]) -> None:
-        if self._pipeline_counts is None:
-            return
-        step = next_step_for(self._pipeline_counts)
-        if step.action == "process" and not self._lookup_ready:
-            step = NextStep("setup_lookup", first.FIND(), first.PERMISSION(), first.CONFIGURE())
-        for job in views:
-            key = job.key.partition(":")[2]
-            if job.state == "running" and key in {
-                "scan",
-                "fingerprint",
-                "identification",
-                "library_processing",
-            }:
-                after = (
-                    first.AFTER_SCAN() if key in {"scan", "fingerprint"} else first.AFTER_LOOKUP()
-                )
-                if key == "library_processing" and self._processing_detail:
-                    detail = f"{self._processing_detail} · {after}"
-                else:
-                    detail = " · ".join(filter(None, (count_line(job), job.detail, after)))
-                step = NextStep("progress", job.name, detail, first.FOLLOW())
-                break
-        if step != self._next_step:
-            self._next_step = step
-            self._render_next_step()
+    def _follow_first_steps(self, views: tuple[JobView, ...]) -> None:
+        """Running and next shows a new library's first step, or the job doing it, and leads
+        Home until then; both leave once the songs were looked up."""
 
-    def reveal_progress(self) -> None:
-        scroll = self._activity_viewport.parentWidget()
-        if isinstance(scroll, QScrollArea):
-            scroll.ensureWidgetVisible(self._running_panel)
+        counts = self._pipeline_counts
+        status = None if self._overview is None else self._overview.status
+        if counts is None and status is not None and status.tracks == 0:
+            counts = PipelineCounts(0, 0, 0, 0, 0, 0)
+        step = None
+        # The counts are those of Library's folders: a new folder is no new library.
+        if counts is not None and not (status is not None and status.identified):
+            step = first_step_for(counts, lookup_ready=self._lookup_ready)
+        working = any(view.key.partition(":")[2] in _FIRST_JOBS for view in views)
+        self._first_step = None if working or self._totals_cleared else step
+        self._running_panel.set_next_step(self._first_step)
+        # The progress of the first lookup stays in place while its first songs are found.
+        lead = step is not None or (self._first_steps_lead and working)
+        if lead != self._first_steps_lead:
+            self._first_steps_lead = lead
+            self._arrange_sections(columns=self._column_count)
 
     @property
     def approvals_next(self) -> bool:
@@ -1059,22 +1017,14 @@ class HomeWorkspace(QWidget):
         return bool(counts and counts.approved and not counts.awaiting_review)
 
     @property
-    def next_step(self) -> NextStep:
-        return self._next_step
+    def first_step(self) -> NextStep | None:
+        """A new library's next step, as Running and next shows it."""
 
-    def _render_next_step(self) -> None:
-        step = self._next_step
-        self.next_step_title.setText(step.title)
-        self.next_step_detail.setText(step.detail)
-        self.next_step_button.setText(step.button)
-        icon_key = next_step_icon(step)
-        self.next_step_button.setProperty("actionIcon", icon_key)
-        set_action_icon(self.next_step_button, icon_key)
-        self.next_step_button.setAccessibleName(msg.HOME_STEP_NAME(button=step.button))
-        self.next_step_button.setToolTip(step.detail)
+        return self._first_step
 
     def _emit_next_step(self) -> None:
-        self.next_step_requested.emit(self._next_step.action)
+        if self._first_step is not None:
+            self.next_step_requested.emit(self._first_step.action)
 
     # Recent changes ------------------------------------------------------------------------
 
@@ -1164,7 +1114,8 @@ class HomeWorkspace(QWidget):
         self.status_label.setToolTip("")
         self.updated_label.clear()
         self.updated_label.setToolTip("")
-        self._first_steps.hide()
+        self._totals_cleared = True
+        self._follow_first_steps(self.running_views())
         self._figures.clear_totals(message)
         if self._health_panel is not None:
             self._health_panel.quality.hide()
@@ -1176,10 +1127,8 @@ class HomeWorkspace(QWidget):
         self._overview = overview
         if self._health_panel is not None:
             self._health_panel.quality.setVisible(bool(overview.status and overview.status.tracks))
-        self._first_steps.setVisible(
-            self._pipeline_counts is not None
-            or (overview.status is not None and overview.status.tracks == 0)
-        )
+        self._totals_cleared = False
+        self._follow_first_steps(self.running_views())
         if overview.intake_count != self._decision_queues.get("intake"):
             self._set_decision_queue("intake", overview.intake_count)
         self.updated_label.setText(msg.HOME_UPDATED(when=freshness(overview.read_at).lower()))
@@ -1635,9 +1584,10 @@ class HomeWorkspace(QWidget):
             view = local_view(job, operation=self._local_operations.get(key, ""))
             if key.startswith("continued_"):
                 view = replace(view, continue_opens=False, continue_tip=msg.HOME_CONTINUE_TIP())
-            views.append(view)
+            views.append(self._with_stage(view))
         views.extend(
-            other_view(job.key, job.label, job.detail, job.done, job.total) for job in self._jobs
+            self._with_stage(other_view(job.key, job.label, job.detail, job.done, job.total))
+            for job in self._jobs
         )
         runtime = self._home_runtime
         if runtime is not None:
@@ -1664,10 +1614,21 @@ class HomeWorkspace(QWidget):
         order = {"running": 0, "pausing": 0, "stopping": 0, "cancelling": 0}
         return tuple(sorted(views, key=lambda view: order.get(view.state, 1)))
 
+    def _with_stage(self, view: JobView) -> JobView:
+        """Identify's job with the stage it is in and that stage's time left."""
+
+        if (
+            self._processing_detail
+            and view.state == "running"
+            and view.key.partition(":")[2] == "library_processing"
+        ):
+            return replace(view, detail=self._processing_detail)
+        return view
+
     def _render_running(self) -> None:
         views = self.running_views()
         self._running_panel.set_jobs(views)
-        self._update_step(views)
+        self._follow_first_steps(views)
 
     def _run_control(self, key: str, action: str) -> None:
         kind, _, name = key.partition(":")
@@ -1901,8 +1862,8 @@ __all__ = [
     "RunningJob",
     "change_detail",
     "change_title",
+    "first_step_for",
     "format_when",
-    "next_step_for",
     "next_step_icon",
     "plural",
     "status_line",

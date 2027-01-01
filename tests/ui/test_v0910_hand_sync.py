@@ -204,3 +204,95 @@ def test_activity_and_page_advance_together(opened: Any, qtbot: Any, monkeypatch
     finally:
         finish.set()
         opened.ended()
+
+
+def test_sync_preset_limits_first_ticks_and_never_merges(qtbot):
+    page, _ = desk._page(qtbot)
+    review = sync_review(desk._result(desk._LANTERN, desk._CINDER))
+    for choice in ("covers", "tags", "custom"):
+        page.compare_preset.setCurrentIndex(page.compare_preset.findData(choice))
+        page.show_comparison(review)
+        for row in review.sent:
+            assert page.table.rows.ticked(row) == (
+                row.kind != "split"
+                and choice != "custom"
+                and (row.chip == "artwork") == (choice == "covers")
+            )
+        assert page.exclusions.text()
+
+
+def test_excluded_date_drift_needs_fresh_evidence():
+    from beatneat.ui.plex_sync_form import excluded_drift
+
+    before = sync_review(desk._result(desk._LANTERN))
+    path = before.tracks[0].path
+    off = {(0, "date")}
+    assert not excluded_drift(before, off, {})
+    result = {
+        "verification": {
+            "items": [
+                {
+                    "source_path": path,
+                    "status": "different",
+                    "full_comparison_differences": {"date": ["2001", "2004"]},
+                }
+            ]
+        }
+    }
+    assert "2004" in excluded_drift(before, off, result)[0]
+    assert not excluded_drift(before, set(), result)
+
+
+def test_settings_return_rechecks_same_tracks_without_reselecting_exclusions(qtbot):
+    page, controller = desk._page(qtbot, tracks=2)
+    page.show_comparison(sync_review(desk._result(desk._LANTERN, desk._CINDER)))
+    row = next(r for r in page.review.sent if r.kind != "split")
+    path = page.review.tracks[row.tracks[0]].path
+    page.table.rows.tick(row, False)
+    page.settings_changed("both")
+    assert page.review is None and not page.apply_button.isEnabled()
+    page.rebuild_if_needed()
+    page.rebuild_if_needed()
+    assert controller.compared == [(False, (), 2, False)]
+    page.show_comparison(sync_review(desk._result(desk._CINDER, desk._LANTERN)))
+    assert (path, row.chip) in {(page.review.tracks[n].path, key) for n, key in page.table.rows.off}
+    assert not controller.applied
+
+
+def test_parts_keep_verified_changes_to_excluded_dates_and_covers():
+    from beatneat.ui.plex_sync_form import excluded_drift
+
+    first = desk._item("Song", {"date": ["2001", "1995"], "artwork": ["present", "missing"]})
+    before = sync_review(desk._result(first))._slim()
+    off = {(0, "date"), (0, "artwork")}
+    item = desk._item(
+        "Song",
+        full_comparison_differences={
+            "date": ["2001", "2004"],
+            "artwork": ["present", "present · different Plex image"],
+        },
+    )
+    result = _slim({"verification": {"items": [item]}})
+    changes = excluded_drift(before, off, result)
+    assert len(changes) == 2 and "2004" in " ".join(changes)
+    assert not excluded_drift(before, set(), result)
+    matched = desk._item("Song", expected={"date": "2001"}, full_comparison_differences={})
+    result = _slim({"verification": {"items": [matched]}}, {matched["source_path"]: ["date"]})
+    assert "2001" in excluded_drift(before, off, result)[0]
+
+
+def test_incomplete_or_conflicting_readback_cannot_prove_drift():
+    from beatneat.ui.plex_sync_form import excluded_drift
+
+    first = desk._item("Song", {"artwork": ["present", "missing"]})
+    before = sync_review(desk._result(first))
+    item = desk._item(
+        "Song",
+        full_comparison_differences={"artwork": ["present", "present · different Plex image"]},
+    )
+    for items in (
+        [{**item, "not_compared": {"artwork": "no_answer"}}],
+        [{**item, "full_comparison_status": "unknown"}],
+        [item, {**item, "full_comparison_differences": {"artwork": ["present", "missing"]}}],
+    ):
+        assert excluded_drift(before, {(0, "artwork")}, {"verification": {"items": items}}) == []

@@ -17,6 +17,7 @@ from beatneat.messages import Message
 from beatneat.ui import (
     messages_pages,
     messages_tools_audio,
+    messages_tools_listening,
     messages_tools_plex,
     messages_tools_shared,
     messages_tools_tags,
@@ -29,6 +30,7 @@ _MODULES: Final[tuple[ModuleType, ...]] = (
     messages_tools_plex,
     messages_tools_tags,
     messages_tools_audio,
+    messages_tools_listening,
 )
 _TEXTS: Final[dict[str, Message]] = {
     message.text: message

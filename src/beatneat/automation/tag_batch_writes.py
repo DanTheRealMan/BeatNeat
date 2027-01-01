@@ -258,7 +258,7 @@ class TagBatchRuns:
                     items = _items(session, files)
                 elif not files or (query.standing and not standing):
                     continue
-                first = _first_track(session, (standing or files)[:1])
+                first = _first_track(session, standing[:1])
             batch = kept.get(run_id)
             writes.append(
                 {
@@ -556,7 +556,8 @@ def _items(session: Session, files: Sequence[CommittedWrite]) -> list[dict[str, 
 
 
 def _first_track(session: Session, files: Sequence[CommittedWrite]) -> dict[str, str] | None:
-    """The first file, by its title in the Library, so that two batches can be told apart."""
+    """The first file, by its title in the Library, so that two batches can be told apart. None:
+    there is no file."""
 
     for path in write_targets(session, [write.operation_id for write in files]).values():
         title = session.scalar(

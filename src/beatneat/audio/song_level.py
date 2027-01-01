@@ -1,7 +1,8 @@
 """Is the new file as loud as the song, from moment to moment? A small proof for one constant gain.
 
-0.9.11 replaces this file with ``audio/planned_level.py``, which knows every step of the Sound
-workshop. At that join, only ``FormatConversionCodec`` uses it.
+``FormatConversionCodec`` and the MP2 conversion use it. The Sound workshop has a check of its own,
+``audio/planned_level.py``, which knows every step. That one can't stand in for this: it reads the
+song at the new file's sample rate, so through a filter, and it sees no quiet noise over a song.
 
 FFmpeg used to make the new file and what it was compared with by the same filter: a broken one
 made both of them silent. So the song is read once more without any filter. Of both sounds, 200

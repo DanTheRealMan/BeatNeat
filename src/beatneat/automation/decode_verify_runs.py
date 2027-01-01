@@ -197,7 +197,7 @@ from sqlalchemy import select, text
 
 from beatneat.application.gui_yield import pause_for_gui
 from beatneat.application.home_overview import plural
-from beatneat.application.parallel_work import WORKER_LOST, ordered_map, read_lanes
+from beatneat.application.parallel_work import WORKER_LOST, ordered_map, read_lanes, read_slot
 from beatneat.application.unreadable_files import scan_error_note
 from beatneat.audio.decode_verify import (
     check_stream_detached,
@@ -455,10 +455,15 @@ def _walk_within(
 
     answer: list[tuple[str, Any, int, str | None]] = []
     failure: list[Exception] = []
+    stopped = threading.Event()
 
     def walk() -> None:
         try:
-            answer.append(check_stream_detached(*item))
+            # The helper owns the slot, including while a paused read drains.
+            # Holding it on the waiting thread deadlocks a one-lane share.
+            with read_slot(stopped.is_set) as acquired:
+                if acquired and not stopped.is_set():
+                    answer.append(check_stream_detached(*item))
         except Exception as error:  # raised in the run, as when the walk ran there
             failure.append(error)
 
@@ -478,6 +483,7 @@ def _walk_within(
         if _helper_wait(earlier, math.inf, cancelled) == _STOPPED:
             return None
     if _helper_wait(helper, math.inf, cancelled) == _STOPPED:
+        stopped.set()
         return None
     if failure:
         raise failure[0]
@@ -2402,6 +2408,7 @@ class DecodeVerifyRuns:
             items,
             processes=processes,
             window=processes,
+            shared_reads=True,
             chunk_size=1,
             minimum_items=2,
             pause=pause_for_gui,
@@ -2622,7 +2629,8 @@ class _Verifier:
                 source.read(1)
         except OSError as error:
             return f"The file could not be opened again ({error})."[:300]
-        _, second, identity, reason = self._outcome(verify_detached(path, ffmpeg=self._ffmpeg))
+        with read_slot():
+            _, second, identity, reason = self._outcome(verify_detached(path, ffmpeg=self._ffmpeg))
         if reason is not None or second is None:
             if reason == _CHANGED:
                 return "The file changed during the second decode."
@@ -2674,13 +2682,16 @@ class _Verifier:
                     continue
                 if observe is not None:
                     observe(path)
-                yield self._outcome(verify(path))
+                with read_slot():
+                    result = self._outcome(verify(path))
+                yield result
             return
         outcomes = ordered_map(
             verify,
             paths if observe is None else _Observing(paths, observe),
             processes=self.processes,
             window=self.processes,
+            shared_reads=True,
             chunk_size=1,
             minimum_items=2,
             pause=pause_for_gui,

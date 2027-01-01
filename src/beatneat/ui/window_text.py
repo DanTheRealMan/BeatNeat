@@ -76,7 +76,7 @@ def measured_time_left(progress: ScopeProgress, *, stage: bool = False) -> str:
     if seconds is None or seconds <= 0 or progress.steps < 3:
         return timing.MEASURING()
     duration = duration_left_text(seconds)
-    return timing.STAGE(time=duration) if stage else duration
+    return timing.WORK_STAGE(time=duration) if stage else duration
 
 
 def local_time_text(value: datetime) -> str:

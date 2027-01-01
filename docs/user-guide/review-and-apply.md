@@ -130,6 +130,10 @@ writes them to TCON, TCOM, the producer role of TIPL/IPLS, and TPUB.
 ## The Review queue
 <!-- help:review.the-review-queue -->
 
+With little room beside Help, use **Show review queue** and **Hide review queue** to
+switch between the list and the proposal. On an undone proposal, **Original match**
+shows how closely the song matched before you made the change.
+
 Changing a genre or editing another tag keeps the song's other proposals in Review.
 **Now** shows the current tags. When the tags already match, the row says **Already so**.
 Choose a cover, including one offered from another song on the album, to put the song
@@ -200,15 +204,28 @@ proposal with its decisions. The approved changes wait in one amber bar at the b
 On a large library, Review may show a preview while the rest of the queue loads. You can inspect
 the visible proposals. Counts and Review decisions are available when the full queue arrives.
 
+Choose **Filters** when the window is narrow. If the states need more room, choose
+a state from **State** or select **All proposals** to clear it. In a write preview,
+**Show changes** narrows the list without changing which files will be written.
+With Help open, Evidence can appear below the proposal so that both stay readable.
+Click a group heading, or press Enter or Space on it, to fold the group. Its choices stay, and
+the number beside a folded heading counts them. BeatNeat remembers which groups you folded.
+**Other lists** includes **Give back lost approvals**. Open the restored files in **Approved**
+to review them before applying anything.
+
 **The filters rail** on the left. Every entry shows how many proposals it would show beside your
-other filters, and every count follows the state, the search and the other filters.
+other filters, and every count follows the state, the search and the other filters. A chosen entry
+has a check mark; choose it again to take it away.
+
+Filters with nothing in the list you are looking at are left out, and so is a group without any.
+Tick **Show all filters** below the groups to see them too; BeatNeat remembers the tick. A chosen
+filter and the filters you saved always stay. An entry that falls to 0 while you work is gray and
+keeps its place until you open Review again or choose another state.
 
 - **Saved queues:** **Strong and ready** (confident proposals with something to write and no
   issue: the quick approvals), **Needs a look** (below your confidence threshold, damaged sources,
   warnings, undone changes, rechecks and songs proposed for another file too) and **Albums that disagree** (tracks of one
   album folder whose proposals name different albums; Album mode decides them together).
-  **+ Save these filters…** gives the current state, search and rail filters a name. Choose a
-  saved preset and **Use filters** to apply the same choices to the current queue.
 - **Issues:** **Damaged source**, **Checked by an older version** (an older version of the
   integrity check checked the file; it is counted apart from damage and shows only while a
   proposal has it), **Another copy exists** (another file in Review is proposed as the same song
@@ -221,11 +238,13 @@ other filters, and every count follows the state, the search and the other filte
 - **Evidence:** **Fingerprint**, **MusicBrainz**, **Discogs**, and the other kinds of evidence
   behind the proposals (a store, Wikidata, the file's length, its tags and name, lyrics, the Live
   Music Archive, a backup copy, the folder's track lengths, your earlier decisions).
+- **+ Save these filters…** gives the current state, search and rail filters a name. Choose a
+  saved preset and **Use filters** to apply the same choices to the current queue.
 - Filters combine: within a group a proposal needs any of the chosen entries, across groups all of
   them. A chip above the list mirrors each chosen filter; its **✕** removes it. **Clear filters**
   clears the search, the state and every filter.
 - **Other lists** opens **Damaged files** (every damaged source kept for manual review, with or
-  without a proposal: see [Damaged sources](#damaged-sources-manual-review)), **Your decisions**
+  without a proposal; left out while there is none: see [Damaged sources](#damaged-sources-manual-review)), **Your decisions**
   (see [Reviewer decisions](#reviewer-decisions-0771)) and the **Intake inbox** in the list's place;
   **← Proposals** goes back.
 
@@ -759,7 +778,7 @@ whole time.
 That track's decisions and its editing controls wait until the job ends (you can review another row
 meanwhile). **Cancel…** shows while the checks before the write run; they change nothing, so
 cancelling leaves the file as it was and the approval in place. The write itself is never
-interrupted. The backup, verification and journal finish. Undo needs the retained backup.
+interrupted. The backup, verification and journal finish. Undo works with either backup setting.
 
 | Other control | What it does |
 |---|---|
@@ -848,8 +867,8 @@ Advanced > Garbled letters**. The option starts off. The Tag editor can stay off
 3. Check the space and the drive for the originals. **Fix garbled letters** writes only
    the checked fields. The filenames and other proposals stay as they are. If a song
    or its research has changed, check the refreshed list and confirm again.
-4. One **Undo** in Activity restores all the originals. This repair keeps a verified copy
-   of each song even with **Database history only**.
+4. One **Undo** in Activity restores all the originals. With **Database history only**,
+   BeatNeat saves the old tags for Undo.
 
 BeatNeat checks the title, artist, album and album artist. It must be able to reverse the
 mistake exactly, and the result must match the saved MusicBrainz research for this song
@@ -880,7 +899,7 @@ stay with the approval. **Cancel edits** returns to the comparison. You can use 
 **Keep** boxes as before editing. Fields locked by your write policies stay locked.
 
 Your values become a manual approval. Approving writes nothing. Apply uses the usual
-verified backup. Activity offers Undo when the backup is kept. Full Auto can use this
+verified backup. Activity offers Undo with either backup setting. Full Auto can use this
 approval without researching it again. Activity lists it as **Approved values** with your note.
 
 - A track that was never identified needs no research pass first: with
@@ -985,6 +1004,28 @@ The preview lists each song it leaves out.
 When this check stops Bulk Apply before it starts, no files have been written
 and there is nothing to recover. If a change stops a batch already underway,
 open **Activity** to see where it stopped.
+
+In **Settings > Backups and recovery > Writes**, find **When another program changes a file**.
+**Skip the file** keeps the usual response. **Read again and show differences** compares the
+file with the preview and shows changes to the title, artist, album and genre saved in the
+Library when those tags are available. **Ask before reading again** offers that comparison
+once for the files left out. Close the window to skip them.
+
+For example, preview new tags for two songs and save one of them in another program.
+When you confirm, BeatNeat can write the other song and tell you which one it left out.
+Undo then puts back just the song BeatNeat wrote. If you edited that song again, Undo
+leaves your later edit alone. Check the differences, scan the song and make a fresh
+preview before you confirm another change. Reading again does not accept the edit.
+
+This works for Bulk Apply when you change only tags on up to 256 songs. Full Auto,
+Rename, cover writes, format conversion, Sound and removal from Library can also leave
+out a changed song when the others still match the preview. Keep the preview open in
+the same session. A shared playlist, folder move, album setting or choice of cover can
+still require a new preview for the group. If BeatNeat cannot check a file, read the
+reason before trying again.
+
+If you pause a Sound write, BeatNeat checks the remaining songs again when you continue.
+Songs already written stay listed as done. An edit you made during the pause stays in place.
 
 In Album mode, if you saved tags elsewhere before previewing, the preview
 shows the current tags. Apply checks the recording again and saves a match
@@ -1217,7 +1258,7 @@ names or the list that stayed. Keeping a list never holds up Full Auto.
 
 For finished songs, [Fill](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
 needs an empty list and matching artist IDs already in the file. Adding a list follows
-your backup setting. Choose full backups for Undo.
+your backup setting. Undo works with either setting.
 
 Navidrome, Kodi, Music Assistant and Emby read this list. Jellyfin reads it when its
 library option *Prefer non-standard artists tag* is on. Plex ignores it. Emby reads
@@ -1356,7 +1397,7 @@ It starts off. You can leave **Classical work tags** off.
    “Mira Dahl is credited as M. Dahl.” BeatNeat prefers your chosen spelling, then
    the spelling your library knows for that artist ID, then the artist’s main name.
    If the main name uses another alphabet, BeatNeat can use a credit in Latin letters.
-3. Check the backup choice before confirming. Choose full backups for Undo.
+3. Check the backup choice before confirming. Undo works with either setting.
    For songs you finished earlier, use [Fill in Library](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists).
 
 Only an empty conductor field can change. If another field already names a conductor,
@@ -1619,7 +1660,7 @@ first is not required.
   default). It always asks when it also creates companion image files.
 - It verifies a backup and a staged copy before replacing the file. With **Full file backup**
   (the default), Activity offers Undo even after a restart. With **Database history only**,
-  a standalone cover change normally releases the backup, so you cannot undo it. A write
+  a standalone cover change saves the old cover for Undo before releasing the backup. A write
   with companion images keeps the backup. Changing the setting later leaves the confirmed
   choice in place.
 - Source inspection runs in the background, so slow local or SMB files do not freeze the window.
@@ -1670,6 +1711,28 @@ current front covers and fills in a cover you chose in Review.
 For a single track, **Tracks** above the check offers
 **Only this track** and **The whole album of this track**.
 
+In **Settings > Covers and art > Writing covers**, open **Who chooses the cover**.
+**Best ranked** keeps the usual suggestions. **Manual** waits for your picture, including
+one you already saved. **Automatic with high confidence** lets Full Auto choose a verified
+front cover for the original release. If there is doubt, pick the picture in Review.
+With either new choice, you also pick the picture in Mixed covers and Write a cover.
+
+Under **Advanced**, **Reason to replace a cover** applies to automatic choices with high
+confidence. **Higher-confidence match** replaces a less certain automatic choice with the
+verified original sleeve. **Better quality** needs a larger copy of the same verified
+picture. A larger picture from another album does not qualify. Your pinned choice and the
+cover field policy still apply. For **Never change** or **Fill only if empty**, follow the
+cover policy link in **Backups and recovery > Writes**. Activity shows the reason and
+picture details with the write.
+
+In **Settings > Covers and art > Writing covers > Tracks for a cover**, choose
+**Ask each time** to keep the usual Review question and start this tool with one song.
+**Selected tracks** leaves other songs out of the cover change in Review.
+**Verified album** suggests checking the other songs when you start with one song
+in the tool. Tick each extra song you want. Review still asks before sharing the cover.
+Opening from Library always starts with your exact selection. Check again if you change
+the track list. Changing the saved scope also means you need a fresh preview.
+
 If a file changed since the last scan, scan it again before previewing the cover.
 BeatNeat keeps sound measurements when it can verify that only tags or pictures changed.
 If the recording changed, check the proposal again. Your previous approval and choice to
@@ -1715,8 +1778,8 @@ in Plex stay as they are: choose **Sync with Plex** for these songs in Library t
 write and an Undo only the changed tracks are read again.
 
 **Full file backup** keeps the verified originals.
-**Database history only** leaves no way to undo a regular cover write, so its tracks start without a
-tick: tick each one that you want to write. A write that trims an incomplete final MP3 frame, or
+**Database history only** saves the old cover for Undo. A write that trims an incomplete
+final MP3 frame or
 adds a linked album image, always keeps the backup needed for Undo. The same rules apply in
 **Folder artwork**.
 
@@ -2116,8 +2179,7 @@ tools):
   standard name (your naming pattern, in its current folder for a file-name pattern), shortened at
   a word break until the path fits; its folders change only when the name alone cannot fit, and a
   name another file holds gets "(2)". The preview says **Renamed to fit: old name → new name** and
-  counts them. The rename shares the write's backup. Undo is available when the backup
-  is kept. With automatic sync, Plex indexes the new path. If you enable the corresponding
+  counts them. Undo restores the tags and name with either backup setting. With automatic sync, Plex indexes the new path. If you enable the corresponding
   carry options, playlist entries, ratings, play counts, collections and labels can follow
   the track. See [Ratings and plays when files move](plex.md#ratings-and-plays-when-files-move).
   The rating tag in the file stays unchanged.
@@ -2149,8 +2211,10 @@ and choose a recovery folder. Rename needs no approval and changes no tags or au
    that question. The server, companion files, playlist edits or choices about earlier
    changes can still require it.
 
-- BeatNeat skips a destination that is taken or claimed twice. Files that already match the
-  format need no change. If nothing can move, **Filename unchanged** explains why.
+- **Taken file names** controls what happens when songs need the same name. With one of the
+  four shared choices, the window lists every proposed path in the selection. A numbered
+  alternative always appears before confirmation. If nothing can move, **Filename unchanged**
+  explains why.
 - The rename is recorded under **Activity > All journal entries > Filename transactions**, where **Undo latest
   rename…** restores every original path after revalidating the files and backups.
 
@@ -2366,14 +2430,22 @@ so new playlists are found while their moves are still remembered.
 or removes files** is on by default. It applies to local files. Plex playlist carry-over has its own
 controls.
 
-**A standardized name that is already taken.** When another file already holds the name the naming
-settings give a written track (often a byte-identical copy written earlier), the track keeps its
-current name and the result names the other file and says whether it is a byte-identical copy, the
-same audio with other tags, or other audio. Neither file is deleted, moved or renamed and no
-numbered name is invented; decide about the duplicate in **Duplicates**. Review Apply, Bulk Apply
-and Full Auto report it the same way. In a tranche job, **Taken file names**
-(`tranche_filename_collisions`) decides instead (see
-[Plan a tranche, then run it](full-auto.md#plan-a-tranche-then-run-it)).
+**Taken file names.** Open **Settings > Tags and names > File and folder names > Advanced**.
+The link under **Writes** leads to the same choice. Your saved choice stays in effect.
+By default automated tag changes can number different songs, while desktop Review and Rename
+skip a taken name. **Flag for review** keeps the earlier review flags and repeated-title choice.
+
+| Shared choice | What happens when another file has the proposed name |
+| --- | --- |
+| Skip the rename | Keep the current path. Approved tags can still change there. If that path is too long to keep, leave the file out. |
+| Number the new name | Suggest the first free number from 2 to 99, even for a copy. |
+| Compare duplicates and number different songs | Use a number only when the recordings differ. Copies and uncertain matches keep their names. |
+| Ask before numbering | Check the numbered path in the confirmation. Cancel to leave the changes undone. Full Auto leaves the rename for you to preview in Review or Rename. |
+
+For example, if `Song.mp3` and `Song (2).mp3` already exist, the preview can offer
+`Song (3).mp3`. Check the folder too. If someone takes that name, preview again.
+The other file stays untouched. A number never changes the title tag. Undo still needs
+the original path to be free. Converting a song to another format has its own checks.
 
 ## Long file names and unreadable tag frames
 <!-- help:review.long-file-names-and-unreadable-tag-frames -->
@@ -2408,7 +2480,7 @@ and a name full of characters such as ’ or ⁄ counts three bytes for each.
   written files whose original (a kept backup, a byte-identical copy in the library, or the recorded
   tags) shows dropped engineer or mix credits, collapsed producers, lost labels, or values joined
   with "/". `library.credits.repair.preview` and `.execute` write them back exactly (verified, with
-  Undo when backups are kept).
+  Undo with either backup setting).
 - What the tools **Credits** and **Copied comments** write back besides credits:
   - **Restore joined genres** and **Restore ID3v1 comments** (`credits_restore_genres`,
     `credits_restore_id3v1_comment`, both on).
@@ -2430,8 +2502,7 @@ Both have [the new tool page](tools.md#the-new-tool-page) and work the same way:
    noted, a kept backup, or an exact copy elsewhere in the Library. It only reads. **Pause** keeps
    the place, and **Continue** goes on with the next file. In another folder, or when files came or
    went, the check starts over.
-3. **Review.** The files to repair are ticked, unless your backup setting leaves no Undo: then you
-   tick them yourself. Select one to see each value now and after, and why.
+3. **Review.** Check the ticked files. Select one to see each value now and after, and why.
 4. **Repair 9 files…** checks all ticked files in parts of up to 256, shows every change and
    asks once. Every other tag, the audio, the name and the folder stay. A file that could not be
    written safely, or that would now change in another way than the list shows, is left out. If a
@@ -2453,9 +2524,7 @@ names what is left open:
 A file you deleted or moved yourself is none of these. After the next scan, a small line says **3
 files are no longer there**, and you don't have to do anything.
 
-**Undo needs the backups.** With **Backup strategy** set to *Database history only* there is none.
-The check and the question both say so, and the question has a box to tick before anything is
-written.
+**Undo** restores the old tags with either backup setting.
 
 ### Credits
 <!-- help:review.credits -->
@@ -2555,8 +2624,7 @@ from Library it starts with the selected track's folder in **Look in**.
    at a time. A file that fails is left out and the rest are written.
 4. The result counts the duplicate albums Plex can now merge; **Open Duplicate albums** goes there
    (see [Plex](plex.md)).
-5. **Undo…** restores the repaired files from their backups (with the *Full file backup*
-   strategy).
+5. **Undo…** restores the repaired files with either backup setting.
 
 See also [How BeatNeat works](../business-logic.md) and [Automation](../automation.md).
 
@@ -2566,8 +2634,7 @@ See also [How BeatNeat works](../business-logic.md) and [Automation](../automati
 BeatNeat marks a file **Damaged (manual review)** when the audio check finds damage
 to the file itself. An incomplete last MP3 frame or a wrong MP3 duration header alone
 counts as **Repairable (lossless repair)**. For the last frame, choose **Repair truncated
-frames…**. Undo works with either backup strategy because the repair keeps the few bytes
-it removed.
+frames…**. The repair keeps the whole original for Undo with either backup strategy.
 
 A check can also stop because a drive is unavailable, the file changed or the path leads
 through a link or does not point to an ordinary file. That alone does not mean the audio
@@ -2721,81 +2788,44 @@ the files themselves when **Show cover thumbnails** is on.
 ## Format conversion
 <!-- help:review.format-conversion -->
 
-Open **Format conversion** from Tools or Library.
+**Format conversion** opens the [Sound workshop](tools.md#sound-workshop) with the step **Save as**
+chosen, for the tracks selected in Library. Choose **Tools > Audio files > Format conversion**, or
+**Format conversion…** in Library.
 
-The page says what it will do in one sentence, such as "Convert 12 WAV and SHN files in the whole
-Library to FLAC, level 8, beside the originals." It follows every choice you make.
-While a new plan is being made, the previous list is hidden. Cancel brings it back.
-After conversion the choices fold away. The list stays open and the sizes compare only the songs
-that finished. **Change choices** opens the settings again. **Plan** is in the bottom bar.
+1. **Which songs.** Choose the tracks selected in Library (up to 10,000), an album, a folder or the
+   whole Library. The page counts the songs of each kind of file. Click a kind, such as **WAV**, to
+   leave it out or to take it in again.
+2. **Save as.** Choose FLAC, ALAC, WAV, AIFF, MP3, AAC, Opus or Ogg Vorbis, and its quality. You can
+   cap the sample rate and the bit depth.
+3. **Where the result goes.** Choose what becomes of the original:
+   - **Beside the originals:** the new file goes into the same folder. The original stays.
+   - **In another folder:** the folders of the originals are made there.
+   - **In place of the originals:** the original goes to the recovery folder, byte for byte.
+   - **Exported, outside the Library:** for a player or a card, by artist and album if you like.
+4. **Check** reads the songs and lists every new file. Nothing is written. Tick the songs that you
+   want. To try it first, tick a few, save them and listen; the others stay in the list.
+5. **Save new files…** or **Replace songs…** lists them and asks. Pause and Cancel wait for the
+   songs being written. **Undo…** takes them back.
 
-**Start from** a ready-made recipe, or choose everything yourself:
-
-| Recipe | What it does |
+| What was usual before | How to do it now |
 |---|---|
-| **WAV and SHN to FLAC** | Every WAV and SHN file becomes a FLAC file with the same samples. Settings say whether the originals stay. |
-| **Lossless to ALAC for Apple** | Lossless files become ALAC files (`.m4a`), which Apple devices play. |
-| **MP3 V0 copies for a player** | Lossless files become small MP3 copies in a folder you choose. The Library stays as it is. |
-| **My own recipe** | What the cards say. A choice that no longer fits a ready-made recipe leads here. |
+| WAV and SHN to FLAC | **Another format**, leave only **WAV** and **SHN** on, **FLAC**. |
+| Lossless files to ALAC for Apple | **Another format**, leave the lossless kinds on, **ALAC**. |
+| Small MP3 copies for a player | **Copies for a phone**, or **Save as** MP3 and **Exported, outside the Library**. |
 
-1. **What.** Choose the whole Library, the tracks selected there (up to 10,000), an album or a
-   folder. The page counts the files of each kind, and you switch each kind on or off. For the
-   Library it takes the numbers of the last scan, and says how many files that scan could not reach.
-2. **Into.** Choose FLAC, ALAC, WAV, AIFF, MP3, AAC, Opus or Ogg Vorbis, and its quality. Under
-   **More options** you can cap the sample rate and the depth. Opus uses the next supported
-   rate up when needed to preserve treble, or a supported rate under your cap. Players
-   decode Opus at 48 kHz. A lower depth uses dither. BeatNeat checks speaker positions,
-   and compares every new file with its song, also a song of a second or a steady tone.
-   Songs already in the chosen format and quality are counted and left out. **Convert these, too**
-   includes them when making copies elsewhere or replacing originals. Converting a lossy song
-   again can lower its quality. A copy beside the original still needs a different filename.
-   Default quality keeps an existing encoding. A different FLAC compression level changes
-   the file size without changing the sound. To recompress, choose **Convert these, too**.
-   Some files do not record the original quality setting. Check the list before confirming
-   an explicit bitrate or preset.
-3. **Where.** Choose what becomes of the original:
-   - **Beside the original:** the new file goes into the same folder. The original stays.
-   - **Same folders under another folder:** the folders of the originals are made there.
-   - **Replace the original:** the original goes to the recovery folder, byte for byte, also when
-     the new file has the same extension.
-   - **Copies outside the Library:** for a player or a card, by artist and album if you like.
-4. **Plan** reads the files and lists every new one. Nothing is converted. Select a file for its
-   check, its tags and what is copied along. You can cancel a plan; a changed recipe needs a new one.
-   - The plan checks folder permissions and the sound. For a damaged song, open **Repair files**.
-     **New file** shows the path inside your chosen folder. Hover for the whole path.
-   - **What you get** says for each file what becomes of its sound. A warning about converting
-     lossy files again applies only to files in the plan. See the table below.
-   - The Artist credit is copied. The plan says when the new file leaves out a separate artist list
-     (`ARTISTS`), whether BeatNeat or another tag editor saved it.
-5. **Convert N files…** lists them, says whether the originals stay or go to the recovery folder, and
-   asks. The page and the activity strip show how far it is and about how long it still takes.
-   - The final count uses the verified conversions, even when a file finishes between
-     progress updates. If you keep the originals, the result shows how much extra space
-     the new copies use.
-   - Pause and Cancel wait for the files being converted. Continue goes on with the others.
-   - The question also names cue and checksum files that will still name a file you replace. BeatNeat
-     doesn't change them.
-   - **Undo N conversions…** takes back all of them, newest first. **Undo this one…** beside a file,
-     or **Undo** in Activity, takes back one. Undo removes empty folders the conversion made
-     if BeatNeat can still identify them. Activity keeps successful rereads with the change.
+Save steps that you use often as a [recipe](tools.md#save-your-steps-as-a-recipe).
 
-When a conversion replaces a file in place, Undo brings back the original sound and its checks.
-Your latest Review choice stays with the song. You can still withdraw an approval you haven't
-applied. If BeatNeat can't read a new fingerprint, you can retry that check separately.
+Opus uses a supported rate under your cap. Players decode Opus at 48 kHz. A lower bit depth
+uses dither. BeatNeat checks speaker positions and warns when a required fingerprint cannot be
+read. The plan also tells you when a separate artist list cannot be copied.
 
-If you cancel Undo, the page counts the files already undone and shows what remains.
-A conversion that stopped before it finished appears as **Not converted**.
-
-| What you get | When |
+| Mark | When |
 |---|---|
-| **Same samples** | A lossless format from a lossless one: the audio stays bit for bit the same. |
-| **Same audio, bigger file** | A lossless format from a lossy one, such as MP3 to FLAC. A loud song can have peaks that a lossless file has no room for. BeatNeat then makes the new file quieter by just that much, such as 0.8 dB. The plan says so, and the file gets level tags, so that players play it as loud as before. |
-| **Reduced to 16 bit, 44.1 kHz for good** | You capped the depth or the rate below the original's. |
-| **Quality is lost for good** | A lossy format, such as MP3, from a lossless one. |
-| **More quality is lost for good** | A lossy format from a lossy one. |
+| **Keeps the sound** | A lossless format without a cap: the music stays exactly the same. |
+| **Changes the sound** | A lossy format such as MP3, or a cap on the sample rate or the bit depth. |
 
-With **Replace the original**, the row and the question also say that the better original leaves its
-folder. Its copy in the recovery folder keeps the full quality.
+If a lossless copy of a lossy song would clip, BeatNeat stops. Keep the original or lower its
+volume first. Replacing a song puts its full-quality original in the recovery folder.
 
 BeatNeat checks the timing and sound of each speaker against the original, including short gaps.
 Very low bit rates can hide small changes. A lossless file made from a lossy one cannot bring back
@@ -2803,73 +2833,60 @@ details the first encoder left out. BeatNeat remembers its source,
 and [Duplicates](duplicates.md#files-made-from-a-lossy-file) counts the new file as that source, not as
 a lossless copy.
 
-**When a conversion stops in the middle,** after an error, a crash or a power cut, the page shows what
-became of each file. The converted ones can be undone at once.
+**When it stops in the middle,** after an error, a crash or a power cut, nothing is lost:
 
-- After an error: **Plan the other N files** checks the rest again.
-- After BeatNeat ended: open Format conversion again. It says **An earlier conversion did not finish.**
-  **Show it** lists its files. **Continue** converts the ones that are left; no file is converted
-  twice.
-- If **Continue** can't go on yet, the page says why: a drive is not back, or another recovery folder
-  is set. Put that right and choose **Continue** again. Or choose **Cancel…**, then **Plan the other
-  N files**: they get a new plan with the same format and folder.
-- The next start finishes the file that was being converted, or puts its original back.
-
-**Try a large conversion first.** When more than 1,000 files are converted beside or in place of the
-originals, the page can start with the first 50. Listen to a few, then choose **Plan the other N
-files**. They get a list and a question of their own, together with any of the first 50 that were not
-converted.
-**Write a pilot first** in Settings makes this the usual
-choice. An album is always
-converted as a whole.
+- The next start of BeatNeat finishes the song that was being written, or puts its original back.
+- **Home** offers **Continue** for what is left, also for a conversion that an earlier version
+  began. No song is written twice.
+- If **Continue** can't go on yet, it says why: a drive is not back, or another recovery folder is
+  set.
 
 Conversions require a recovery folder in **Settings > Backups and recovery**. Each output is fully
 decoded before publication. A lossless copy verifies exact PCM against the source or the capped
-reference. A lossy output verifies decoded length and a full-track acoustic fingerprint. BeatNeat also
+reference. A lossy output verifies decoded length, its sound beside the song's from beginning to
+end, and a full-track acoustic fingerprint. BeatNeat also
 [compares its level with the song](../data-safety/audio-repairs-and-conversions.md#how-a-new-file-is-checked-against-its-song)
 in every half second. It converts no FLAC or WavPack that fails its own checksum, and names it.
 Export by artist and album uses available track tags for the folder names. An existing destination stays in place. Hybrid WavPack files and WavPack files with a
 `.wvc` correction file are skipped. The conversion recovery copy holds one audio file.
 
-Mapped tags, lyrics and the front cover carry across. A largest cover size, under **More options**,
-changes only the embedded picture. When a conversion changes folders, the plan also lists copied `.lrc` lyrics
-and shared album images. Undo recovers the converted file and its copies. It restores the original
-when Replace removed it. Plan again if paths or files changed.
+Tags, lyrics, chapters and the front cover carry across to every format that can hold them. That
+includes sort names, BPM, key, mood, ISRC, lyricist, remixer, grouping, copyright and the original
+date. The list names each tag the new format leaves out. WAV and AIFF have no place for
+chapters. In an M4A file a chapter name can be 255 bytes long and links are left out.
 
-When **Replace the original** changes a track's path, the question shows the exact M3U and
-M3U8 entries that will point to the converted file. This follows **Update playlist files when
-BeatNeat moves or removes files** in Settings.
+The largest cover size in **Settings** changes only the picture in the new file. When the new files
+go into another folder, `.lrc` lyrics and shared album images are copied along. Undo takes the new
+file and these copies away. It restores the original when it was replaced. Check again if paths or
+files changed.
 
-Undo sends every entry for the converted file back to the original, including entries you
-added. Before updating an edited playlist, BeatNeat keeps a copy you can restore from Activity.
-When a playlist cannot be updated, open **More** for its path and reason and select **Leave
-these playlists unchanged** to confirm the rest of the plan.
+When **In place of the originals** changes a track's path, the question shows the exact M3U and
+M3U8 entries that will point to the converted file. This follows **Update playlist files when BeatNeat moves or removes files** in Settings. Undo restores the original playlist bytes. If
+several converted tracks changed the same playlist, undo those tracks in reverse conversion order.
+A playlist that something else saved since stays as it is, and BeatNeat names it.
+A playlist that can't be updated is named with the reason, and stays as it is.
 Full Auto leaves WAV and SHN files whose playlists need your eye pending
-until you review their playlist entries in Format conversion.
+until you look at their playlist entries in Format conversion.
 
 ### Make FLAC copies of two WAV tracks
 <!-- help:review.make-flac-copies-of-two-wav-tracks -->
 
 Set a recovery folder in **Settings > Backups and recovery** before starting.
 
-1. Select both WAV files in **Library** and choose **Format conversion…**. The sentence should say
-   "Convert 2 files that you selected in Library to FLAC".
-2. Keep **FLAC**, choose **Beside the original**, then **Plan**.
-3. Check that each new file ends in `.flac`. **What you get** should say **Same samples**, and
-   **Checked after** that every sample is compared.
-4. Choose **Convert 2 files…** and confirm. The new FLAC files sit beside the WAV files.
-   To take one back, select it and choose **Undo this one…**.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/format-conversion-preview-midnight.png">
-  <img src="../images/format-conversion-preview-daylight.png" alt="Format conversion: the recipe WAV and SHN to FLAC as a sentence, its three cards, and the plan with two new FLAC files." width="900">
-</picture>
+1. Select both WAV files in **Library** and choose **Format conversion…**. The page should say
+   "2 songs chosen".
+2. Keep **FLAC** and **Beside the originals**, then **Check**.
+3. Look at the list: each new file ends in `.flac`, and its mark is **Keeps the sound**.
+4. Choose **Save new files…** and confirm. The new FLAC files sit beside the WAV files. To take them
+   back, choose **Undo…**.
 
 ### Convert WAV and SHN files to FLAC
 <!-- help:review.convert-wav-and-shn-files-to-flac -->
 
-Choose **WAV and SHN to FLAC** beside **Start from**. Settings control whether this recipe is there,
-whether originals go to the recovery folder, and the FLAC level.
+Open **Format conversion**, choose the whole Library, and leave only **WAV** and **SHN** on. For these
+two kinds BeatNeat looks through the folders of the Library too, because an older scan may not list
+them. Choose **FLAC**, and **In place of the originals** when the originals should go to the recovery
+folder.
 
 With **WAV files in Full Auto and processing** set to **Convert to FLAC first** (the default), Full
 Auto converts WAV and SHN files in the same way, and Process to Approval lists them as awaiting
@@ -2877,23 +2894,23 @@ conversion. With **Tag in place**, both
 can process WAV files directly. The Library reads integer PCM WAV files and their embedded
 tags. Use Format conversion to write a new WAV file.
 
-Look at each file of the plan before you convert. It names the tags and front cover it can copy and
+Look at each song of the list before you save. It names the tags and front cover it can copy and
 shows what stays in the original. If a WAV has two titles, for example, the ID3 title wins and
-the plan shows both values. An INFO comment fills an empty comment. A date such as “70s”
+the list shows both values. An INFO comment fills an empty comment. A date such as “70s”
 stays in the original, and the rest of the song can still be converted.
 
 For Shorten, BeatNeat reads an attached APEv2 or ID3 tag. A separate `.tag` file is listed
 alongside other companion files. It stays where it is and BeatNeat does not guess which song
 it belongs to. After replacement, let Navidrome read the new path before changing tags.
 
-**Pause and Continue.** This recipe runs like every format conversion:
+**Pause and Continue** work as for every format:
 
-- **Pause** ends it after the files being converted. The paused conversion is kept, also after
+- **Pause** ends it after the songs being written. The paused job is kept, also after
   you close BeatNeat, and Home and the activity strip offer **Continue**.
-- **Continue** converts only the files left. A file that you undid meanwhile stays as it is. The
+- **Continue** writes only the files left. A file that you undid meanwhile stays as it is. The
   playlists that this Undo put right are no obstacle; one that you changed yourself is left alone,
   with the songs it names.
-- **Cancel…** asks first. The files already converted stay converted, each with its Undo.
+- **Cancel…** asks first. The files already written stay, each with its Undo.
 
 When BeatNeat changes only tags or a cover, it keeps the fingerprint and sound measurements
 through the change and Undo. Adding a credit that was missing from the proposal keeps your

@@ -17,9 +17,6 @@ lists of folders or names make a profile that large.
 
 ## Library and file checks
 
-On very large libraries, cancelling Identify can still pause the window briefly.
-Wait for cancellation to finish before starting another check.
-
 If someone replaces a song and then adds a cover in BeatNeat, the recording
 check protects a waiting proposal as well as an approval. When the old song
 has no usable fingerprint, BeatNeat cannot compare the two recordings.
@@ -1012,7 +1009,7 @@ move can lose plays.
     restores); other journaled repairs and conversions are listed in Activity and their own
     journals. Home offers Undo only for the change the existing Undo reverses (the latest of each
     kind); its View opens the change's row in Activity.
-    - Activity can [undo a group of Review writes or a single song](../user-guide/activity-undo-and-recovery.md#activity).
+    - Activity can [undo one Review write, one recorded album or a group](../user-guide/activity-undo-and-recovery.md#activity).
       Review the list first. A changed file or missing backup can rule out a restore.
       Use **All journal entries** to find older records outside the recent activity feed.
       Restore duplicates in Duplicates and undo Plex repairs in their own tools.

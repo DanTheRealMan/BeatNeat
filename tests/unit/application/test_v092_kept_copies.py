@@ -151,10 +151,11 @@ def test_the_private_folder_is_named_if_the_copy_cannot_return(
     song, copy = _pair(tmp_path)
     take = recovery_retirement._take
 
-    def taken(source: Any, held: Any) -> None:
-        take(source, held)
+    def taken(*names: Any) -> Any:
+        proof = take(*names)
         _replace(song)
         copy.write_bytes(b"another file")  # a sync program takes the name meanwhile
+        return proof
 
     monkeypatch.setattr(recovery_retirement, "_take", taken)
     notice = _release(song, copy)

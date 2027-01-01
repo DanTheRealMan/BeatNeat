@@ -39,7 +39,6 @@ import os
 import stat
 import sys
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import cache
@@ -51,6 +50,7 @@ from typing import Final
 from beatneat.audio.decoded_audio import decode_timeout
 from beatneat.audio.lossless_codec import LOCAL_AUDIO_INPUT_OPTIONS, run_streaming
 from beatneat.audio.mp4_samples import Mp4LayoutError, read_mp4_audio_layout
+from beatneat.media_reads import paired_verification, read_slot
 
 AAC_GAIN_STEP_DB: Final = 20.0 * math.log10(2.0) / 4.0
 AAC_SUFFIXES: Final = frozenset({".m4a", ".mp4"})
@@ -740,6 +740,7 @@ def _parse_file(
     return survey, offsets, bytes(gains)
 
 
+@read_slot()
 def _read_media(path: Path, *, expected_size: int | None = None) -> bytes:
     try:
         with path.open("rb") as stream:
@@ -770,6 +771,7 @@ def _same_snapshot(first: os.stat_result, last: os.stat_result) -> bool:
     )
 
 
+@read_slot()
 def _require_hash(
     path: Path, size: int, sha256: str, is_cancelled: Callable[[], bool] | None
 ) -> None:
@@ -860,7 +862,7 @@ def _compare_pcm(
             except Full:
                 continue
 
-    with ThreadPoolExecutor(max_workers=1) as decoder:
+    with paired_verification() as decoder:
         source_done = decoder.submit(_decode_pcm, source, ffmpeg, publish, reference_cancelled)
 
         def next_reference_chunk() -> bytes | None:

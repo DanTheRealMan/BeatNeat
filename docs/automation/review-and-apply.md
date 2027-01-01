@@ -1664,6 +1664,179 @@ The Undo is the one History offers on the catch-up's line:
   to catch up is left to the program writing now, and a History line the database refuses is
   skipped, never reported as an error.
 
+## Arrange playlists
+
+Take repeats out of a playlist, shuffle it, or spread each artist's songs evenly through it. This
+works for ordinary Plex playlists and for playlist files.
+
+1. **Find it:** `library.playlists.list` names every playlist (`plex:41`, `file:C:\Music\Drive.m3u8`)
+   and says why one can't be changed.
+2. **Look:** `library.playlists.read` gives its songs in order. A song that stands in the playlist
+   twice has two entries, each with its own `entry` ID. The playlist changed between two pages when
+   `digest` differs: read it again from `offset` 0. A playlist file must be in one of your music
+   folders, or in the playlist folder of a Kodi; any other is `blocked` with the code `outside`.
+3. **Preview:** `library.playlists.arrange.preview` with `remove_repeats`, `shuffle` or `spread`.
+   Each playlist gets its own `confirmation_id`.
+4. **Apply:** `library.playlists.arrange.execute` with the `confirmation_ids` you want.
+
+```json
+{
+  "playlists": [{"playlist": "plex:41", "digest": "...", "pinned": ["1204"]}],
+  "remove_repeats": true,
+  "spread": true,
+  "spread_by": "artist",
+  "strength": 70
+}
+```
+
+- **Pins** need the `digest` of their reading. A pinned entry keeps its number if the shorter
+  playlist still has that number. Request `include_order` to see every new place. The `moved`
+  count includes all remaining entries whose numbers change.
+- **Excerpts** can have `start_time` and `stop_time` as decimal seconds in text. Different
+  playback options give entries of the same file different `song` values.
+- **Copies:** with `copy_name` the playlist stays as it is, and a new ordinary one is made. This is
+  the way to arrange a smart playlist or one that a saved rule fills.
+- **Shuffle** uses the returned `seed`. Give it again for the same shuffle. Spread can fall back
+  to an earlier order when its short search around pins or guests runs out of time.
+- **Unknown songs:** `unknown` counts the songs without the fact you spread by. They are not kept
+  apart.
+- **Paging** covers up to 100 playlists in one arrangement. Read up to 10,000 songs per
+  page. Check the digest and total before joining the pages. A change requires a fresh read.
+- For a PLS or XSPF with one local path per song, use `copy_name` to make a new M3U8.
+  Unsupported files stay visible with the reason.
+- For exports and copies, `missing` names files that could not be found locally.
+  To include their paths, request a fresh preview with `keep_missing` set to true.
+- **Each playlist has its own result.** One that fails or is stopped leaves the others as they are.
+  `all_applied` is true only when every one was changed.
+- **After a stop:** `library.playlists.arrange.changes` lists unfinished changes with their
+  `choices`. Decide with `library.playlists.arrange.resolve`.
+- **Undo:** `library.playlists.arrange.undo` with the `change_id`, as long as nobody changed the
+  playlist since. If somebody did, arrange the playlist again as it is now.
+
+### How a Plex playlist is changed
+
+- **Up to 100 steps:** BeatNeat moves and removes single entries, and reads the playlist again after
+  every 25.
+- **More than that:** BeatNeat makes a copy in Plex and reads it back song by song. Then it empties
+  the playlist, fills it in the new order and checks every page. It removes the copy only when the
+  playlist holds every song.
+- **A trial first:** the first time on a server and version of Plex, it empties and fills a small
+  playlist of its own. If Plex can't do that or does it differently, your playlist is left alone.
+  The next preview uses single steps. After an error of a server in trouble, the next change tries
+  again.
+- **A song that Plex takes into no other playlist:** it never leaves yours. BeatNeat names it and
+  moves the songs one by one.
+- **Changes by others:** BeatNeat reads the playlist right before its first command. If somebody
+  changed it since the preview, nothing is written.
+- **Don't add songs meanwhile:** a song that is added in Plex in the seconds of the emptying may be
+  missing. The answer says so.
+- **Undo of older changes:** emptying gives every entry a new number. Undo of older changes made in
+  Plex playlists or Plex playlist repeats doesn't work for this playlist after that.
+
+### When it stops in the middle
+
+At every moment the playlist or BeatNeat's copy holds all songs. The message names the copy. Nothing
+goes on by itself. Choose one with `library.playlists.arrange.resolve`:
+
+| Choice | What it does |
+|---|---|
+| `continue` | Brings the playlist into the new order. Refused when somebody else changed it since. |
+| `put_back` | Brings the old order back. Songs that were added since stand at its end. |
+| `keep` | Leaves everything as it is, also the copy. Works without Plex. |
+
+**When Plex did not finish the emptying,** it may still empty the playlist later. For 30 minutes:
+
+- `continue` and `put_back` are refused, and the copy stays. The answer tells until when.
+- Everything else that writes this playlist waits too: saved rules, repeats, the repair after
+  removed duplicates, and every Undo. Songs of moved files go in with the first sync after that.
+- After `keep`, don't delete the copy before the time in the answer.
+- A change of the computer's clock makes no difference, and the time it sleeps doesn't count. After
+  a restart of the computer, the 30 minutes begin again.
+
+**When one step got no answer,** Plex may still carry it out. BeatNeat reads the playlist once more
+before it answers. If the step still isn't there, the message says until when it may come:
+
+- `continue`, `put_back` and `keep` work at once, also Undo.
+- Everything else that writes this playlist waits as above, also when the change has ended.
+
+**After the wait,** BeatNeat looks at the playlist with the next preview, change or sync with Plex.
+When Plex shows the step earlier, the wait is over at once. The change then says:
+
+- Which songs are missing, stand in another place or came in.
+- Whether you can delete the copy.
+- What brings the old order back. For a change that was put back or kept, `choices` has `put_back`
+  again. That is a new change with a `change_id` of its own. For one that was applied, use Undo.
+- When somebody changed the playlist after that look, `put_back` is refused, as Undo is. The answer
+  names what is different, and the newer order stays.
+- When the late step added songs a second time, `put_back` and Undo take them out again. When
+  somebody else added songs too, `put_back` leaves those at the end, and Undo is refused.
+- BeatNeat doesn't notice a step that reaches Plex later than 30 minutes and after that look.
+
+More about a stop:
+
+- **Songs that Plex no longer has or doesn't take:** the answer names all of them first. Choose the
+  same again to go on without them. The other choice tries them again. A copy that still holds such
+  a song stays in Plex.
+- **After an update of Plex:** when the new version can't empty a playlist, single steps do it.
+- **A renamed playlist:** BeatNeat finds it by its number in Plex. The new name stays.
+- **A new address of the same Plex server:** makes no difference.
+- **A song whose file moved:** when it still has to go back into the playlist, sync with Plex first.
+- **What stays in Plex:** the message names a copy or trial playlist that BeatNeat could not remove.
+  BeatNeat only removes a playlist when it is sure that it made it and that nobody changed it.
+
+**Playlist files** (`.m3u8` and `.m3u`):
+
+- Every line, comment and line end stays as it was. Only the order changes.
+- A song that leaves takes its own lines along, such as `#EXTINF`. Lines about the whole playlist
+  stay at the top.
+- BeatNeat keeps the old file in the recovery folder, so set that folder first.
+- It reads the new file back and compares every song.
+- An Undo of an older change of that file, such as a Rename, waits until you undo the new order.
+- If another program saves the file while BeatNeat changes it, that version stays. The message names
+  BeatNeat's copy of the old version, and you can preview the new order again.
+- A file larger than 8 MB, or one with a password in an address, can't be arranged.
+- An M3U file does not say which letters it uses. When its names would then read as other files,
+  BeatNeat does not write it. Save the playlist as M3U8 first.
+
+## Export a playlist or copy it to Kodi or Navidrome
+
+A playlist can become a file for another program. The playlist itself stays as it is.
+
+1. **Where:** `library.playlists.export.targets` lists the kinds of file, your Kodi devices and
+   Navidrome's folders.
+2. **Preview:** `library.playlists.export.preview` names the file and every song it leaves out.
+3. **Write:** `library.playlists.export.execute` with the `confirmation_id`.
+
+```json
+{
+  "playlist": "plex:41",
+  "format": "xspf",
+  "path": "D:\\Playlists\\Long drive.xspf"
+}
+```
+
+- **File:** `m3u8`, `m3u`, `pls`, `xspf` or `csv`. The name must end in the format you chose.
+- **Kodi:** `"program": "kodi"` and `device`. The file goes to the playlist folder of that device,
+  with the paths Kodi uses.
+- **Navidrome:** `"program": "navidrome"`. The file goes to the music folder, and BeatNeat asks
+  Navidrome for a scan.
+- **Another order:** give `digest` and `order`, the entry IDs of that reading.
+- **Left-out songs:** `left_out` gives the reason for each. Often the file is outside the folders
+  the other program knows.
+- **Warnings** name included entries by their place in the requested order. Check `warnings`
+  for `whole_file` (lost times), `options` (other playback options) and `title` (changed letters)
+  before writing. M3U8 and M3U file exports keep numeric VLC start and stop times.
+- **M3U** declares Windows-1252. A song whose file name needs other letters is left out. In a
+  title they become `?`, and `titles_changed` counts those titles. M3U8 keeps them all. Both
+  formats leave out paths longer than 4,096 characters, including any added `./`.
+- **A file that is there already:** the preview shows it in `replaces`. It goes only with
+  `"replace": true`, and BeatNeat keeps it in the recovery folder. For Kodi and Navidrome, BeatNeat
+  replaces only its own copy of the same playlist.
+- **Undo** uses the `change_id` from a replacement or a copy for Kodi or Navidrome.
+  Call `library.playlists.arrange.undo` to restore the earlier file or remove a new copy.
+  An export to an unused file name has no earlier version to restore.
+- **Later changes:** the file does not follow them. Export again.
+
 ## Proposal quality checks
 
 `review.proposal_quality.audit` is a privacy-filtered diagnostic for current **Ready · Metadata
@@ -1798,6 +1971,11 @@ its intent as not promoted when its files prove it (moving its own incomplete st
 recovery folder), or closes it as superseded by a later committed write of the same file
 ([interrupted Applies](safety-model.md#interrupted-applies)); every item names its `resolution` and the result
 counts them in `resolutions`.
+
+A finished file Apply whose approval was taken back is recorded as committed and keeps its Undo; the
+later decision stays. If something else changed the file afterwards and the Library already shows
+that, the entry closes as superseded and `review.undo` refuses it. A folder scan
+does the same for the songs it reads.
 
 It never retries a metadata or artwork write, returns `media_changed: false`, and reports genuinely
 unresolved recovery-required items as needing fresh Review authority. The equivalent HTTP route is

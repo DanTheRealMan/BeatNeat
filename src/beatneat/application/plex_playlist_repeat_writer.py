@@ -12,7 +12,7 @@ from beatneat.application.plex_playlist_writer import RecordedEntries, append_ve
 from beatneat.ui.messages_tools_plex import PLAYLIST_ADD_UNCONFIRMED
 
 # Keeps complete before and recovery orders within the append-only event size limit.
-MAX_REPEAT_EDIT_ENTRIES = 500
+REPEAT_PAGE_SIZE = 500
 PlaylistOrder = tuple[tuple[int, str], ...]
 StepKind = Literal["remove", "append", "move_tail"]
 

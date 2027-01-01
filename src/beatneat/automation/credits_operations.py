@@ -96,6 +96,7 @@ from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.left_out_files import LeftOut
 from beatneat.db.repositories import RootRepository, normalize_path
 from beatneat.domain.naming import with_visible_filename
+from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 
 from .serialization import jsonable
 
@@ -112,10 +113,7 @@ PAGE_CHUNK: Final = 16
 # number of rounds of the eight parallel readers.
 CHECK_CHUNK: Final = 64
 _PREVIEW_ACTION: Final = "library.credits.repair.preview"
-UNDO_NOTE: Final = (
-    "Undo credits repair restores the files from the repair's verified backups. With "
-    "Database history only, those backups were released and the repair cannot be undone."
-)
+UNDO_NOTE: Final = RUN_HISTORY_UNDO.text
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,7 +238,7 @@ def place_in(files: Sequence[Any], offset: int, known: str | None) -> int:
 
 
 def undo_kept(settings: UserSettings) -> bool:
-    """Whether a repair written now can be undone: its backups are kept after the write."""
+    """Whether the verified whole file stays in addition to the journal."""
 
     return settings.backup_strategy == "full_file"
 
@@ -434,7 +432,7 @@ class CreditsOperations:
                 text="Credits compared.",
                 left_out=left_out,
             )
-            return {**checked, "undo": {"available": undo_kept(self._settings())}}
+            return {**checked, "undo": {"available": True}}
         if report:
             items: list[CreditsAuditItem] = []
             for start in range(0, len(files), REPORT_CHUNK):
@@ -744,7 +742,7 @@ class CreditsOperations:
             "path_changes": [],
             "recovery_capacity": jsonable(capacity),
             "undo": {
-                "available": undo_kept(cast(UserSettings, planned["settings"])),
+                "available": True,
                 "note": UNDO_NOTE,
             },
         }
@@ -820,7 +818,7 @@ class CreditsOperations:
             "skipped_count": len(planned["skipped"]),
             "backup_retained": undo_kept(settings),
             "undo": {
-                "available": bool(written["files"]) and undo_kept(settings),
+                "available": bool(written["files"]),
                 "operation_id": undo_id,
                 "kind": "bulk" if bulk_id else "single" if file_ids else None,
                 "note": UNDO_NOTE,
@@ -886,7 +884,7 @@ class CreditsOperations:
                 event_store=BulkFileTransactionEventStore(factory),
                 file_event_store=FileTransactionEventStore(factory),
                 project=FileProjectionService(session_factory=factory).project,
-            ).receipt_for_operation(operation)
+            ).receipt_for_operation(operation, verify_current_files=False)
             decision_ids = [member.manifest.decision_id for member in receipt.member_receipts]
             kind = "bulk"
         with factory() as session:

@@ -1,4 +1,7 @@
-"""Keep the window painting while the close policy waits for safe pause points."""
+"""Keep the window painting while the close policy waits for safe pause points.
+
+0.9.11: it also names the change that closing waits for.
+"""
 
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -8,11 +11,15 @@ from PySide6.QtWidgets import QDialog, QLabel, QProgressBar, QVBoxLayout, QWidge
 
 from beatneat import APP_NAME
 from beatneat.application.job_progress import ScopeProgress
-from beatneat.ui.messages_pages import CLOSE_WAIT
+from beatneat.ui.messages_pages import CLOSE_CHANGES, CLOSE_WAIT
 
 
-def wait_for_pause[T](window: QWidget, pause: Callable[[], T]) -> T:
-    """Run only the service calls on the worker. Keep the close decision single-use."""
+def wait_for_pause[T](
+    window: QWidget, pause: Callable[[], T], waiting_for: Callable[[], str] = str
+) -> T:
+    """Run only the service calls on the worker. Keep the close decision single-use.
+
+    ``waiting_for`` is asked on this thread: the change that runs, or an empty text."""
     progress = ScopeProgress()
     progress.start(None)
     with ThreadPoolExecutor(max_workers=1) as worker:
@@ -36,7 +43,9 @@ def wait_for_pause[T](window: QWidget, pause: Callable[[], T]) -> T:
         timer = QTimer(dialog)
 
         def refresh() -> None:
-            label.setText(CLOSE_WAIT(n=progress.snapshot().elapsed))
+            elapsed = progress.snapshot().elapsed
+            work = waiting_for()
+            label.setText(CLOSE_CHANGES(work=work, n=elapsed) if work else CLOSE_WAIT(n=elapsed))
             bar.setAccessibleName(label.text())
             if result.done():
                 loop.quit()

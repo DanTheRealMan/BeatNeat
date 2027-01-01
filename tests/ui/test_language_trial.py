@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from mutagen.id3 import ID3
-from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton, QTableWidget
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton, QTableWidget
 from tests.ui.test_uat_workflow import (
     _select_and_approve,
     _undo_and_wait_for_it,
@@ -140,6 +140,8 @@ def test_stress_title_row_fits_beside_f1(qtbot: Any) -> None:
         view.resize(560, 900)
         view.filter_chips.set_counts({"decide": 1})
         view.show()
+        # In a narrow window the button's words change as it opens; the row is laid out again.
+        QApplication.processEvents()
         for control in (
             view.findChild(QLabel, "reviewTitle"),
             view.queue_toggle_button,

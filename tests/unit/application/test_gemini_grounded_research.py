@@ -90,3 +90,15 @@ def test_gemini_records_only_spend_and_keeps_search_results_in_memory(
                 "SELECT provider, input_tokens, output_tokens, web_searches FROM ai_evidence_spend"
             )
         ).one() == ("gemini", 100, 40, 2)
+
+
+def test_shared_ceiling_also_blocks_the_one_time_view(tmp_path):
+    factory = _library(tmp_path)
+    path = _track(factory, "Song", score=0.4)
+    client, transport = _client()
+    settings = UserSettings(
+        ai_research_report_provider="gemini", ai_evidence_monthly_ceiling_usd=0.0
+    )
+    with pytest.raises(AiEvidenceUnavailable, match="combined"):
+        request_grounded_result(factory, settings, path, client=client)
+    assert not transport.requests

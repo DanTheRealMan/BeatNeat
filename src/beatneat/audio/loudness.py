@@ -26,6 +26,7 @@ _ABSOLUTE_GATE: Final = -70_000
 _RELATIVE_GATE_RATIO: Final = 0.1
 _FRAME = re.compile(rb"^frame:\s*([0-9]{1,10})\s+pts:")
 _MOMENTARY: Final = b"lavfi.r128.M="
+_NOT_NUMBERS = re.compile(r"Number of NaNs:\s+(\d+(?:\.\d+)?)")
 _RMS: Final = b"lavfi.astats.Overall.RMS_level="
 _SAMPLES = re.compile(rb"lavfi\.astats\.Overall\.Number_of_samples=([0-9]{1,8})(?:\.0+)?")
 _SAMPLE_PEAK = re.compile(r"Peak level dB:\s+(-?\d+(?:\.\d+)?|-inf)")
@@ -92,7 +93,7 @@ class R128Meter:
         self.blocks: Counter[int] = Counter()
 
     def output(self, fd: int) -> list[str]:
-        stats = "astats=measure_perchannel=none:measure_overall=Peak_level"
+        stats = "astats=measure_perchannel=none:measure_overall=Peak_level+Number_of_NaNs"
         loudness = "ebur128=metadata=1:framelog=verbose"
         metadata = rf"ametadata=mode=print:file='pipe\:{fd}':direct=1"
         # FFmpeg 8.1 can report NaN after subtracting the last sound from its
@@ -138,7 +139,7 @@ class R128Meter:
 
     def _read_window(self, value: bytes) -> None:
         try:
-            self._needs_silence = value in {b"nan", b"-nan"}
+            self._needs_silence = value in {b"nan", b"-nan", b"-inf"}
             reading = -120_000 if self._needs_silence else round(float(value) * 1000)
             if self._frame != self._frames or not -1_000_000 <= reading <= 100_000:
                 raise ValueError
@@ -146,6 +147,7 @@ class R128Meter:
             self._invalid = True
             return
         self._frames += 1
+        # Finite quiet blocks can become audible after gain. Digital silence never can.
         if self._frames >= 4 and reading > -120_000:
             self.blocks[reading] += 1
 
@@ -162,6 +164,9 @@ class R128Meter:
             and self._samples is not None
             and 0 < self._samples < self._interval_samples
         )
+        # Invalid samples can spoil the interval readings as well. Report the cause first.
+        if any(float(count) for count in _NOT_NUMBERS.findall("\n".join(run.tail))):
+            raise ValueError("Some samples of this song are not numbers.")
         if self._invalid or (self._frames != self._frame + 1 and not partial):
             raise ValueError("FFmpeg returned an invalid loudness measurement stream.")
         if run.returncode != 0 or run.errors:

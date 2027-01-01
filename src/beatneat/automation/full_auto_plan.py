@@ -407,6 +407,7 @@ class FullAutoPlanner:
             },
             "settings": {
                 "full_auto_moderate_evidence": settings.full_auto_moderate_evidence,
+                "full_auto_reviewed_metadata": settings.full_auto_reviewed_metadata,
                 "featured_artist_policy": settings.featured_artist_policy,
                 "original_album_policy": settings.original_album_policy,
                 "path_update_mode": context.path_update_mode,
@@ -458,6 +459,8 @@ class FullAutoPlanner:
             )
             if health is not None:
                 outcomes[source] = health
+        for source, hold in service._full_auto_undo_holds(records, settings).items():
+            outcomes.setdefault(source, hold)
         refusals = (
             [
                 refusal.document(source)
@@ -678,7 +681,9 @@ class FullAutoPlanner:
                 if changes_tags or cover.get("action") in {"embed", "discover"}
                 else "no_changes"
             )
-            requires_attention = bool(item.get("requires_attention"))
+            requires_attention = (
+                bool(item.get("requires_attention")) or cover.get("action") == "review"
+            )
         except _FullAutoExpectedOutcome as held:
             outcome = held.outcome
             requires_attention = held.requires_attention
@@ -699,7 +704,13 @@ class FullAutoPlanner:
                 and context.reviewed_cover_on_hold
             ):
                 excluded, candidate_id = service._full_auto_hold_cover_precheck(
-                    source, item=item, allow_cover_only=context.cover_only
+                    source,
+                    item={
+                        **item,
+                        "outcome": outcome,
+                        "recovery_classification": held.classification,
+                    },
+                    allow_cover_only=context.cover_only,
                 )
                 hold_cover = (
                     {"action": "excluded", "reason": excluded.get("reason")}
@@ -1034,6 +1045,13 @@ class FullAutoPlanner:
             else:
                 reason = "current_cover_kept"
             return {"action": "keep", "reason": reason}
+        if explicit is None and context.settings.artwork_selection != "ranked":
+            from beatneat.ui.messages_pages import COVER_CHOOSE, COVER_CONFIDENT_HELP
+
+            if context.settings.artwork_selection == "manual" or decision.twin_cover_choice:
+                return {"action": "review", "reason": COVER_CHOOSE()}
+            # A dry run cannot fetch new bytes. The confirmation preview proves the picture.
+            return {"action": "preview", "reason": COVER_CONFIDENT_HELP()}
         choice = explicit or decision.twin_cover_choice
         if choice is not None and choice.get("keep_current"):
             return {"action": "keep_by_review", "reason": "keep_current", "source": "reviewed"}

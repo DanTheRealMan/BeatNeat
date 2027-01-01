@@ -1280,6 +1280,14 @@ def test_step_through_collects_a_choice_until_exact_preview(window: MainWindow, 
     workspace = window.duplicates_workspace
     controller.start_step()
     assert workspace.step_status.text().startswith("1 of 1")
+    bar = workspace.step_bar
+    layout = bar.layout()
+    width = layout.sizeHint().width() - 1
+    assert layout.hasHeightForWidth()
+    bar.resize(width, layout.heightForWidth(width))
+    layout.setGeometry(bar.rect())
+    assert workspace.step_back.geometry().bottom() < workspace.step_keep.y()
+    assert workspace.step_status.geometry().bottom() < workspace.step_apply.y()
     controller.step_action("1")
     assert "1 decision" in workspace.step_apply.text()
     assert not confirmations

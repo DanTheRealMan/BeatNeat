@@ -103,6 +103,7 @@ from beatneat.application.program_activity import (
 )
 from beatneat.application.review_tag_history import recorded
 from beatneat.application.scan_service import ROOT_UNAVAILABLE
+from beatneat.application.sound_activity import BY_WORKSHOP, sound_steps, sound_words
 from beatneat.application.tool_run_activity import KIND as TOOL_RUN_KIND
 from beatneat.application.tool_run_activity import (
     is_summary,
@@ -137,11 +138,14 @@ from beatneat.db.home_overview_repository import (
     JournalHead,
 )
 from beatneat.db.lossless_conversion_repository import LosslessConversionEventStore
+from beatneat.db.playlist_versions import KeptPlaylist, kept_copies, kept_names
 from beatneat.db.plex_album_merge_repository import PlexAlbumMergeEventStore
 from beatneat.db.plex_artist_repair_repository import (
     PlexArtistRepairEventStore,
     PlexArtistRepairOperation,
 )
+from beatneat.db.plex_fields import FieldCopy, available
+from beatneat.db.plex_fields import preview as field_preview
 from beatneat.db.plex_nfo_repository import PlexNfoEvent, PlexNfoEventStore
 from beatneat.db.repositories import ScanJobRepository
 from beatneat.db.sidecar_settlements import PENDING as SETTLEMENT_PENDING
@@ -282,6 +286,7 @@ TOOL_UNDO_OPERATIONS: Final[dict[str, str]] = {
     "playlist_catch_up": "library.playlists.catch_up.undo",
     COVERS: COVER_UNDO,
     FORMAT_RENAME: "library.content_mismatch.rename.undo",
+    "plex_sync": "plex.sync.undo",
     "plex_artist_repair": PLEX_ARTIST_UNDO,
     "folder_art": FOLDER_IMAGE_UNDO,
     # 0.9.9: what changed another program, or only BeatNeat's own Library.
@@ -405,6 +410,9 @@ class WorkflowDescription:
     written: int | None = None
     # Of the artists a Plex repair changed: how many its Undo has put back.
     already_back: int = 0
+    field_copies: tuple[FieldCopy, ...] = ()
+    fields_back: bool = False
+    fields_unverified: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -469,6 +477,7 @@ class ActivityChunk:
     with_repairs: bool = False
     # For separate Review writes in a group, only this song belongs in the confirmation.
     review_path: str | None = None
+    album_parent: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -508,6 +517,7 @@ class ActivityEntry:
     # 0.9.9: what the Undo of a row of several changes takes, newest first: covers, each undone on
     # its own, or the artists of one Plex repair. What is back already is not among them.
     undo_parts: tuple[ActivityChunk, ...] = ()
+    excluded_covers: tuple[ActivityChunk, ...] = ()
     image_restores: tuple[tuple[str, str], ...] = ()
     revoke_paths: tuple[str, ...] = ()
     scan_job_id: str | None = None
@@ -551,6 +561,14 @@ class ActivityEntry:
         everything is back, and none for a row without an Undo, such as a scan."""
 
         return self.undo_asked if self._has_undo else 0
+
+    @property
+    def undo_targets(self) -> int:
+        """Files in a cover confirmation. Each version still needs its own Undo operation."""
+        if self.undo_operation == COVER_UNDO and self.undo_parts:
+            paths = {_path_key(part.title) for part in self.undo_parts if part.title}
+            return len(paths) + sum(not part.title for part in self.undo_parts)
+        return self.undo_asked
 
     @property
     def undo_asked(self) -> int:
@@ -640,6 +658,8 @@ class ActivityDetail:
     track_count: int = 0
     step_count: int = 0
     track_offset: int = 0
+    undo_albums: tuple[ActivityChunk, ...] = ()
+    undo_unavailable: tuple[str, ...] = ()
 
     @property
     def verified_steps(self) -> int:
@@ -1143,6 +1163,26 @@ def _transaction_detail(
                     tracks, repository.shared_album_move_targets(journal, entry.operation_ids)
                 )
             undo_items: tuple[ActivityChunk, ...] = ()
+            undo_albums: tuple[ActivityChunk, ...] = ()
+            unavailable = tuple(part.title for part in entry.excluded_covers)
+            if (
+                journal == "filename"
+                and entry.source == "whole_rename"
+                and entry.undo_operation_id
+                and entry.undo_parts
+                and not undo
+            ):
+                names = repository.rename_album_names(entry.undo_operation_id)
+                undo_albums = tuple(
+                    replace(
+                        part,
+                        title=names[part.operation_id],
+                        undo_operation="library.rename.undo.preview",
+                        album_parent=entry.undo_operation_id,
+                    )
+                    for part in entry.undo_parts
+                    if part.operation_id in names
+                )
             if (
                 entry.outcome != "undone"
                 and not undo
@@ -1167,8 +1207,39 @@ def _transaction_detail(
                         undo_items,
                         kept=recorded(session_factory, file_operations),
                     )
+                    listed = {item.operation_id for item in undo_items}
+                    unavailable = tuple(
+                        path
+                        for op in file_operations
+                        if op not in listed
+                        and (fact := facts.get(op)) is not None
+                        and (path := fact.target or fact.source)
+                    )
+                    if (
+                        entry.source == "review"
+                        and entry.batch_undo_operation_id
+                        and not entry.batch_undo_blocked
+                        and not entry.at_least
+                    ):
+                        available = {item.operation_id for item in undo_items if not item.undone}
+                        releases = repository.written_releases(file_operations)
+                        undo_albums = tuple(
+                            ActivityChunk(
+                                group,
+                                len(members),
+                                "review.stopped_batch_undo.preview",
+                                title=title,
+                                album_parent=entry.batch_undo_operation_id,
+                            )
+                            for group, title, members in _review_albums(
+                                entry.batch_undo_operation_id, entry.operation_ids, releases
+                            )
+                            if not available.isdisjoint(members)
+                        )
             elif journal == "artwork" and len(entry.operation_ids) > 1 and entry.undo_parts:
-                undo_items = _cover_items(repository, entry)
+                undo_items = _cover_items(
+                    repository, entry, recorded(session_factory, entry.operation_ids)
+                )
             if not undo:
                 tracks += _moved_along(session_factory, file_operations or entry.operation_ids)
             # The Undos of a change are in its row, so the playlists they left are named there, too.
@@ -1177,7 +1248,14 @@ def _transaction_detail(
                 left = repository.playlists_left(kind, [op for each, op in undos if each == kind])
                 tracks += _playlists_left(left)
             tracks += entry.run_left
-            return ActivityDetail(entry.key, tracks, steps, undo_items=undo_items)
+            return ActivityDetail(
+                entry.key,
+                tracks,
+                steps,
+                undo_items=undo_items,
+                undo_albums=undo_albums,
+                undo_unavailable=unavailable,
+            )
         if entry.folded_file_operations:
             return ActivityDetail(
                 entry.key,
@@ -1235,10 +1313,12 @@ def _review_song_items(
     return tuple(result)
 
 
-def _cover_items(repository: ActivityRepository, entry: ActivityEntry) -> tuple[ActivityChunk, ...]:
+def _cover_items(
+    repository: ActivityRepository, entry: ActivityEntry, kept: Container[str]
+) -> tuple[ActivityChunk, ...]:
     """0.9.9: each cover of a row of several with its own Undo, by the rule of a group of songs."""
 
-    left = {part.operation_id for part in entry.undo_parts}
+    left = {part.operation_id for part in (*entry.undo_parts, *entry.excluded_covers)}
     restored = {op for op in entry.operation_ids if op not in left}
     writes = repository.cover_writes(entry.operation_ids)
     return tuple(
@@ -1248,6 +1328,7 @@ def _cover_items(repository: ActivityRepository, entry: ActivityEntry) -> tuple[
             {op: (song, song) for op, (song, _backup) in writes.items()},
             restored,
             {op: backup for op, (_song, backup) in writes.items()},
+            kept,
         )
     )
 
@@ -1647,6 +1728,22 @@ def _file_recovery_entries(session_factory: sessionmaker[Session]) -> list[Activ
     return entries
 
 
+def _unreadable_entry(journal: str, identifier: str) -> ActivityEntry:
+    """A warning at read time, never an actionable receipt or a guessed result."""
+    now = datetime.now(UTC)
+    return ActivityEntry(
+        key=f"unreadable:{journal}:{identifier}",
+        kind="stopped",
+        filters=("tools", "file_changes"),
+        title="One Activity entry could not be read.",
+        detail="",
+        at=now,
+        first_at=now,
+        outcome="failed",
+        source="unreadable_entry",
+    )
+
+
 def _with_settlements(
     factory: sessionmaker[Session],
     family: str,
@@ -1664,6 +1761,8 @@ def _with_settlements(
         return rows
     latest = SettlementStore(factory).latest(family, (e.sequence for e in conflicts.values()))
     for index, row in enumerate(rows):
+        if not row.operation_ids:
+            continue
         parent = conflicts.get(row.operation_ids[0])
         if parent is None:
             continue
@@ -1741,7 +1840,8 @@ def _plex_nfo_entries(session_factory: sessionmaker[Session]) -> list[ActivityEn
     for event in receipts:
         try:
             plan = PlexNfoPlan.deserialize(event.plan_document)
-        except CompanionFileError:
+        except (CompanionFileError, ValueError, TypeError, KeyError):
+            rows.append(_unreadable_entry("plex_nfo", event.operation_id))
             continue
         target = str(plan.target)
         undoable = event.phase in {"COMMITTED", "UNDO_ABORTED"}
@@ -1853,7 +1953,8 @@ def _album_cover_entries(session_factory: sessionmaker[Session]) -> list[Activit
     for event in receipts:
         try:
             plan = AlbumCoverPlan.deserialize(event.plan_document)
-        except CompanionFileError:
+        except (CompanionFileError, ValueError, TypeError, KeyError):
+            rows.append(_unreadable_entry("album_cover", event.operation_id))
             continue
         outcome: RowOutcome
         if event.phase in {"COMMITTED", "UNDO_ABORTED"}:
@@ -1917,8 +2018,8 @@ def _album_cover_entries(session_factory: sessionmaker[Session]) -> list[Activit
     for group, files in AlbumCoverGroups(session_factory).recent(TOOL_JOURNAL_LIMIT).items():
         try:
             rows.append(_picture_selection(group, files))
-        except CompanionFileError:
-            continue
+        except (CompanionFileError, ValueError, TypeError, KeyError):
+            rows.append(_unreadable_entry("album_group", group))
     return rows
 
 
@@ -1935,7 +2036,11 @@ def _program_words(change: ProgramChange) -> tuple[str, str]:
     if source == "kodi_clean":
         title = "Kodi · Clean library"
         parts.append(name)
-        if finished:
+        if change.state == "superseded":
+            parts.append("A newer check took its place")
+        elif change.state == "uncertain":
+            parts.append("Kodi may have received the Clean request. Continue checks the result.")
+        elif finished:
             parts.append(f"Kodi removed {_counted(count, 'song')}")
     elif source == "kodi_pictures":
         title = "Kodi · Cached pictures"
@@ -1966,9 +2071,10 @@ def _program_words(change: ProgramChange) -> tuple[str, str]:
         parts.append(tool)
     else:
         file = source == "playlist_file"
-        title = f"Plex playlists · {PureWindowsPath(name).name if file else name}"
+        title = f"Playlists · {PureWindowsPath(name).name}" if file else f"Plex playlists · {name}"
         if file:
-            parts += ("Playlist file written", short_folder(name)) if finished else ()
+            parts += ("Playlist file written",) if change.state in {"done", "undone"} else ()
+            parts += (short_folder(name), *_kept_words(change.kept)) if finished else ()
         elif finished:
             parts.append(
                 f"Created with {_counted(count, 'song')}"
@@ -1977,9 +2083,20 @@ def _program_words(change: ProgramChange) -> tuple[str, str]:
             )
     if change.state in _PROGRAM_STATES:
         parts.append(_PROGRAM_STATES[change.state])
+    parts.append(change.note)
     if source not in PROGRAM_UNDO_OPERATIONS:
         parts.append("No Undo")
     return title, " · ".join(part for part in parts if part)
+
+
+def _kept_words(kept: Sequence[KeptPlaylist]) -> tuple[str, ...]:
+    """0.9.11: the playlists a change left because another program had saved them."""
+
+    if not kept:
+        return ()
+    said = f"Saved by another program, so that version stays: {kept_names(kept)}"
+    copy = kept_copies(kept)
+    return (said, f"Old version: {copy}") if copy else (said,)
 
 
 _PROGRAM_STATES: Final[dict[str, str]] = {
@@ -1996,12 +2113,15 @@ def _program_entries(session_factory: sessionmaker[Session]) -> list[ActivityEnt
 
     entries = []
     for change in read_program_changes(session_factory, limit=TOOL_JOURNAL_LIMIT):
+        if change.state == "unreadable":
+            entries.append(_unreadable_entry(change.source, change.change_id))
+            continue
         title, detail = _program_words(change)
         source = change.source
-        stopped = change.state in {"open", "undo_open"}
+        stopped = change.state in {"open", "undo_open", "uncertain"}
         in_plex = source.startswith("plex_") or source == "m3u_playlist"
         file = source == "playlist_file"
-        paths = [change.name] if file else [path for path, _places in change.items]
+        paths = [path for path, _places in change.items] or ([change.name] if file else [])
         tracks = (
             tuple(
                 ActivityTrack(
@@ -2072,7 +2192,8 @@ def _artist_image_entries(session_factory: sessionmaker[Session]) -> list[Activi
                 plan = ArtistFolderPlan.deserialize(event.plan_document)
                 target = str(plan.target)
                 path = target
-        except CompanionFileError:
+        except (CompanionFileError, ValueError, TypeError, KeyError):
+            rows.append(_unreadable_entry("artist_image", event.operation_id))
             continue
         undoable = event.phase in {"COMMITTED", "UNDO_ABORTED"}
         undone = event.phase == "UNDONE"
@@ -3314,7 +3435,9 @@ def _undo_rows(
 
     folders: dict[Path, Any] = {}
     shown = [
-        _cover_undo_row(row, collected, folders) if row.undo_operation == COVER_UNDO else row
+        _cover_undo_row(session_factory, row, collected, folders)
+        if row.undo_operation == COVER_UNDO
+        else row
         for row in _review_undo_rows(session_factory, rows, collected, folders)
     ]
     for index, row in enumerate(shown):
@@ -3407,7 +3530,10 @@ def _image_undo_rows(
 
 
 def _cover_undo_row(
-    row: ActivityEntry, collected: _Collected, folders: dict[Path, Any]
+    session_factory: sessionmaker[Session],
+    row: ActivityEntry,
+    collected: _Collected,
+    folders: dict[Path, Any],
 ) -> ActivityEntry:
     """0.9.9: each cover has its own Undo, so the row of several takes them one after the other,
     newest first. Looks at the backups' names, never at their contents."""
@@ -3416,15 +3542,27 @@ def _cover_undo_row(
 
     left = [op for op in row.operation_ids if op not in collected.put_back]
     backups = collected.backups
-    gone = backups.keys() >= set(left) and no_backup_left(
-        (Path(backups[op]) for op in left), folders
-    )
-    parts = tuple(
-        ActivityChunk(op, 1, COVER_UNDO, title=collected.cover_songs.get(op, "")) for op in left
-    )
+    missing = {op for op in left if op in backups and no_backup_left([Path(backups[op])], folders)}
+    if missing:
+        missing.difference_update(recorded(session_factory, missing))
+    # Never skip a missing newer backup and offer an earlier cover of that same file.
+    blocked: set[str] = set()
+    offered, excluded = [], []
+    for op in left:
+        song = collected.cover_songs.get(op, "")
+        part = ActivityChunk(op, 1, COVER_UNDO, title=song)
+        if op in missing or _path_key(song) in blocked:
+            blocked.add(_path_key(song))
+            excluded.append(part)
+        else:
+            offered.append(part)
+    parts = tuple(offered)
+    gone = not parts
     if len(row.operation_ids) == 1:
         return (
-            replace(row, undo_operation=None, undo_operation_id=None)
+            replace(
+                row, undo_operation=None, undo_operation_id=None, excluded_covers=tuple(excluded)
+            )
             if gone
             else replace(row, undo_parts=parts)
         )
@@ -3441,7 +3579,8 @@ def _cover_undo_row(
             else row.description
         ),
         undo_operation=None if gone else COVER_UNDO,
-        undo_parts=() if gone else parts,
+        undo_parts=parts,
+        excluded_covers=tuple(excluded),
     )
 
 
@@ -3566,6 +3705,47 @@ def _review_groups(changes: Sequence[RecentChange], stopped: Mapping[str, str]) 
     }
 
 
+def _review_albums(
+    parent: str, operations: tuple[str, ...], releases: Mapping[str, tuple[str, str]]
+) -> Iterator[tuple[str, str, tuple[str, ...]]]:
+    """Exact, newest-first subsets of an intact Review row, including songs since restored."""
+    albums: dict[str, list[str]] = {}
+    for operation in operations:
+        if operation in releases:
+            albums.setdefault(releases[operation][0], []).append(operation)
+    for release, songs in albums.items():
+        if len(songs) < 2:
+            continue
+        identity = json.dumps([parent, release, songs], separators=(",", ":")).encode()
+        yield (
+            "activity-" + hashlib.sha256(identity).hexdigest(),
+            releases[songs[0]][1],
+            tuple(songs),
+        )
+
+
+def _review_members(
+    session_factory: sessionmaker[Session], collected: _Collected, operation_id: str
+) -> tuple[str, ...]:
+    """Resolve only a group reconstructed from history, never a caller's list."""
+    groups = collected.review_groups
+    for change in collected.changes:
+        if groups.get(change.key) == operation_id:
+            return change.operation_ids[::-1]
+    candidates = [
+        change for change in collected.changes if change.key in groups and not change.more
+    ]
+    with session_factory() as session:
+        releases = ActivityRepository(session).written_releases(
+            op for change in candidates for op in change.operation_ids
+        )
+    for change in candidates:
+        for group, _, members in _review_albums(groups[change.key], change.operation_ids, releases):
+            if group == operation_id:
+                return members[::-1]
+    return ()
+
+
 def review_group_members(
     session_factory: sessionmaker[Session],
     operation_id: str,
@@ -3576,11 +3756,9 @@ def review_group_members(
     collected = _collect(
         session_factory, head_limit=MAX_HEAD_LIMIT, laps=_Laps(None), parts=frozenset()
     )
-    for change in collected.changes:
-        if collected.review_groups.get(change.key) == operation_id:
-            # The batch planner numbers members oldest first, then restores newest first.
-            members = change.operation_ids[::-1]
-            return members if not continuing or members == continuing else ()
+    members = _review_members(session_factory, collected, operation_id)
+    if members:
+        return members if not continuing or members == continuing else ()
     if continuing is None:
         return ()
     # The row's own Undos and whatever was written since took places in Activity's window. Read
@@ -3602,11 +3780,9 @@ def review_group_members(
         parts=frozenset(),
         newest_file_sequence=newest,
     )
-    for change in original.changes:
-        if original.review_groups.get(change.key) == operation_id:
-            members = change.operation_ids[::-1]
-            if members == continuing if continuing else collected.latest_undos.issubset(members):
-                return members
+    members = _review_members(session_factory, original, operation_id)
+    if members == continuing if continuing else collected.latest_undos.issubset(members):
+        return members
     return ()
 
 
@@ -4396,6 +4572,17 @@ def _workflow_entries(
 
     store = WorkflowActivityEventStore(session_factory)
     events = store.list_recent(limit=WORKFLOW_LIMIT, include_boundary=check_bounds)
+
+    field_counts = available(
+        session_factory,
+        list(
+            {
+                event.operation_id
+                for event in events
+                if event.operation_kind == "plex_sync" and event.event_type != "STARTED"
+            }
+        ),
+    )
     receipts = store.plex_receipts(
         {event.operation_id for event in events if event.operation_kind == "plex_sync"}
     )
@@ -4511,9 +4698,13 @@ def _workflow_entries(
                 for path, lines in receipts.get(operation_id, {}).items()
             )
             # 0.9.10: also an update that stopped, was cancelled or lost its program half-way.
-            if is_update(head) and (
-                state in {"COMPLETED", "PARTIAL"}
-                or (state != "STARTED" and reached_plex(head.message))
+            if (
+                operation_id not in field_counts
+                and is_update(head)
+                and (
+                    state in {"COMPLETED", "PARTIAL"}
+                    or (state != "STARTED" and reached_plex(head.message))
+                )
             ):
                 detail = f"{NO_UNDO}{head.message}"
         elif kind == TOOL_RUN_KIND and first.source_path.startswith(MAINTENANCE_SCOPE):
@@ -4538,6 +4729,8 @@ def _workflow_entries(
         entries.append(
             ActivityEntry(
                 key=f"workflow:{operation_id}",
+                undo_operation="plex.sync.undo" if field_counts.get(operation_id, 0) > 0 else None,
+                undo_operation_id=operation_id if field_counts.get(operation_id, 0) > 0 else None,
                 kind="stopped" if outcome == "failed" else row_kind,
                 filters=filters,
                 title=title,
@@ -4558,6 +4751,11 @@ def _workflow_entries(
                     kind == "plex_sync"
                     and state == "COMPLETED"
                     and "sync" in head.message.casefold(),
+                    field_copies=field_preview(session_factory, operation_id)
+                    if field_counts.get(operation_id, 0) > 0
+                    else (),
+                    fields_back=field_counts.get(operation_id) == -1,
+                    fields_unverified=field_counts.get(operation_id) == 0,
                 ),
                 duplicate_run=first.source_path.partition(" · Duplicates ")[2]
                 if kind == "plex_sync"
@@ -5470,7 +5668,12 @@ def _tool_entries(
         waiting = bool(repair.get("projection_pending")) and not stopped
         path = str(repair.get("path") or "")
         name = _file_name(path) or path
-        removed = int(repair.get("removed_bytes") or 0)
+        try:
+            removed = int(repair.get("removed_bytes") or 0)
+            created = _aware(repair["created_at"])
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            entries.append(_unreadable_entry("audio_repair", str(repair["operation_id"])))
+            continue
         kept = "undoable" if undoable or undone else "cannot be undone"
         said = (
             "not finished · the next start of BeatNeat finishes it or puts the repaired file "
@@ -5508,8 +5711,8 @@ def _tool_entries(
                     else "Repaired a final frame" + (" · cleanup waiting" if waiting else "")
                 ),
                 detail=f"{name} · {said}",
-                at=_aware(repair["created_at"]),
-                first_at=_aware(repair["created_at"]),
+                at=created,
+                first_at=created,
                 outcome="failed" if stopped else "undone" if undone else "done",
                 journal="audio_repair",
                 operation_ids=(str(repair["operation_id"]),),
@@ -6068,6 +6271,7 @@ def _format_conversion_entries(session_factory: sessionmaker[Session]) -> list[A
             others = newest_file_of_other_runs(session_factory, runs, limit=TOOL_JOURNAL_LIMIT)
             for item in journal.entries(others):
                 runs.setdefault(item.run_id, []).append(item)
+            # 0.9.11: a song that a run took back and wrote again counts once, as it is now.
             read = {run: len(without_replaced(members)) for run, members in runs.items()}
             larger = larger_runs(session_factory, read)
         active = active_runs(session_factory, runs)
@@ -6075,7 +6279,8 @@ def _format_conversion_entries(session_factory: sessionmaker[Session]) -> list[A
         return []
     rows: list[ActivityEntry] = []
     for run_id, entries in runs.items():
-        members = sorted(without_replaced(entries), key=lambda item: item.sequence)
+        members = without_replaced(entries)
+        members.sort(key=lambda item: item.started_at)
         leveling = any(item.started.get("write_kind") == "audio_leveling" for item in members)
         whole = larger.get(run_id)
         stands = Counter(whole.ended if whole else {})
@@ -6099,17 +6304,24 @@ def _format_conversion_entries(session_factory: sessionmaker[Session]) -> list[A
             for item in members
         }
         target = next(iter(targets)) if len(targets) == 1 and None not in targets else None
-        noun = "track" if leveling else "file"
+        noun, many = ("track", "tracks") if leveling else ("file", "files")
         what = "Leveling" if leveling else f"Conversion to {target}" if target else "Conversion"
+        # 0.9.11: the Sound workshop writes here too, and says what it made.
+        starts = [item.started for item in members]
+        sound = sound_words(starts)
+        if sound is not None:
+            (noun, many), what = sound.noun, sound.what
         outcome: RowOutcome
         if interrupted:
             outcome = "interrupted"
             title = f"{what} was interrupted"
         elif written:
             outcome = "done"
-            count = plural(written, noun)
+            count = plural(written, noun, many)
             title = (
-                f"Leveled {count}"
+                sound.done.format(count=count)
+                if sound is not None
+                else f"Leveled {count}"
                 if leveling
                 else f"Converted {count} to {target}"
                 if target
@@ -6117,9 +6329,13 @@ def _format_conversion_entries(session_factory: sessionmaker[Session]) -> list[A
             )
         elif undone:
             outcome = "undone"
-            count = plural(undone, noun)
+            count = plural(undone, noun, many)
             title = (
-                f"Undid the leveling of {count}" if leveling else f"Undid a conversion of {count}"
+                sound.undone.format(count=count)
+                if sound is not None
+                else f"Undid the leveling of {count}"
+                if leveling
+                else f"Undid a conversion of {count}"
             )
         elif failed:
             outcome = "failed"
@@ -6139,9 +6355,11 @@ def _format_conversion_entries(session_factory: sessionmaker[Session]) -> list[A
             f" and {plural(len(folders) - 1, 'more folder')}" if len(folders) > 1 else ""
         )
         parts = [where, "by Audio leveling" if leveling else "by Format conversion"]
+        if sound is not None:
+            parts = [where, *filter(None, [sound_steps(starts)]), BY_WORKSHOP]
         if interrupted:
             parts.append(
-                f"{plural(interrupted, noun)} waiting for recovery; open the tool to settle"
+                f"{plural(interrupted, noun, many)} waiting for recovery; open the tool to settle"
             )
         elif failed and not written:
             stopped_last = [item for item in members if item.state == "FAILED"][-1:]
@@ -6154,7 +6372,7 @@ def _format_conversion_entries(session_factory: sessionmaker[Session]) -> list[A
             # One file at a time from the row's details (or the tool): the rest stay written.
             parts.append(f"{undone:,} undone since")
         if outcome == "done" and not unsure:
-            parts.append(_where_the_originals_are(members))
+            parts.append(_where_the_originals_are(members) if sound is None else sound.kept)
         # Home must not certify the whole selection after a partial Undo. The run itself is over,
         # and its files changed: it did not stop.
         in_part = (
@@ -6185,7 +6403,11 @@ def _format_conversion_entries(session_factory: sessionmaker[Session]) -> list[A
                 count=written or undone or (whole.files if whole else len(members)),
                 writes_files=bool(written or undone),
                 in_part=in_part,
-                source="audio_leveling" if leveling else "format_conversion",
+                source=sound.source
+                if sound is not None
+                else "audio_leveling"
+                if leveling
+                else "format_conversion",
                 search_text=" ".join(
                     word
                     for path in (
@@ -6343,6 +6565,16 @@ def detail_document(detail: ActivityDetail) -> dict[str, Any]:
         ],
         "track_count": detail.track_count or len(detail.tracks),
         "verified_steps": detail.verified_steps,
+        "undo_unavailable": list(detail.undo_unavailable),
+        "undo_albums": [
+            {
+                "operation_id": album.operation_id,
+                "undo_operation": album.undo_operation,
+                "title": album.title,
+                "count": album.count,
+            }
+            for album in detail.undo_albums
+        ],
         "recycled_files": [
             {"path": file.path, "removed_at": file.removed_at.isoformat(), "batch": file.batch}
             for file in detail.recycled_files

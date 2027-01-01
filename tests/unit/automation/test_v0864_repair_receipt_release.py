@@ -293,7 +293,7 @@ def test_no_library_row_allows_clean_copy_release_after_proven_repair(tmp_path: 
         trimmed = _execute(service, source)
         assert trimmed["outcome"] == "repaired"
         (done,) = _receipts(service, source)
-        assert not done.projection_pending and done.backup_path is None
+        assert not done.projection_pending and done.backup_path.read_bytes() == original
         assert _private(source) == []
         assert service.undo_truncated_frame_repair(trimmed["operation_id"])["outcome"] == "undone"
         assert source.read_bytes() == original
@@ -425,7 +425,7 @@ def test_an_audit_that_could_not_judge_the_file_keeps_the_debt(
         _both_copies_kept(service, source, original)
         assert receipts.recover_pending_frame_trims(service.session_factory).resolved == 1
         (finished,) = _receipts(service, source)
-        assert not finished.projection_pending and finished.backup_path is None
+        assert not finished.projection_pending and finished.backup_path.read_bytes() == original
         assert _private(source) == []
 
 

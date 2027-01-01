@@ -161,7 +161,10 @@ audio leaves the machine.
 
 ## How a new file is checked against its song
 
-This is about Format conversion and Audio leveling, whenever the sound is encoded again.
+This is about Format conversion and Audio leveling, whenever the sound is encoded again. The Sound
+workshop (0.9.11) refuses a song that fails its own checksum already when you check it, with the same
+words. How it proves a new file is in
+[its own section](../developer-reference/audio-formats-conversions-and-repairs.md#what-proves-a-lossy-file).
 
 - **The song itself comes first** (0.9.10). Nothing is written when it fails a checksum of its own: the
   MD5 of the samples in a FLAC (the checksums of its frames, when it has no MD5), or the checksums of
@@ -210,6 +213,16 @@ is among them, none of them is moved, and the row names it.
 
 Undo first makes a copy of the original beside its place, and only then takes the new file away. On
 a full disk the converted song stays where it is. Try Undo again when there is room.
+
+**A copy from the Sound workshop** (0.9.11) never touches its original, so BeatNeat keeps no second
+copy of the original for it:
+
+- If the program stops, the next start finishes the copy when its checked file is whole. Otherwise it
+  moves what is unfinished to the recovery folder. The original is only read.
+- Undo moves the copy to the recovery folder. If the original is gone, Undo refuses: the copy may be
+  the last version of the song.
+- An enhanced file (one with added sound) takes the place of its original only when the setting allows
+  it and you chose that song. The journal refuses it otherwise, whatever asked for it.
 
 What the row says is what BeatNeat finds there at that moment:
 

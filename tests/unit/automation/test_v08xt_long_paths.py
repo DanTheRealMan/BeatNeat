@@ -124,6 +124,54 @@ def _genre_files(
     return long_file, normal
 
 
+@pytest.mark.parametrize("policy", ["skip", "compare"])
+def test_a_taken_shorter_name_does_not_override_the_choice(
+    library: Any, tmp_path: Path, policy: str
+) -> None:
+    seeded, service = library
+    source, _ = _genre_files(seeded, service, tmp_path)
+    taken = source.parent / STANDARD
+    shutil.copyfile(source, taken)
+    service.update_settings({"tranche_filename_collisions": policy})
+    plan = service.plan_genre_repair(limit=1000)
+    preview = service.preview_genre_repair(plan_id=plan["plan_id"])
+    assert preview["file_count"] == 1
+    assert preview["renamed_to_fit_count"] == 0
+    assert source.read_bytes() == taken.read_bytes()
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_genre_shortening_binds_the_exact_free_name(
+    library: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late: bool
+) -> None:
+    from beatneat.automation import isolated_writes
+
+    seeded, service = library
+    source, _ = _genre_files(seeded, service, tmp_path)
+    taken = source.parent / STANDARD
+    taken.write_bytes(b"reserved")
+    service.update_settings({"tranche_filename_collisions": "number"})
+    plan = service.plan_genre_repair(limit=1000)
+    preview = service.preview_genre_repair(plan_id=plan["plan_id"])
+    expected = taken.with_stem(taken.stem + " (2)")
+    assert preview["renamed_to_fit"][0]["target_path"] == str(expected)
+    if late:
+        capture = isolated_writes.capture_source_identity
+
+        def arrive(path: Path) -> Any:
+            if path == source and not expected.exists():
+                expected.write_bytes(b"arrived later")
+            return capture(path)
+
+        monkeypatch.setattr(isolated_writes, "capture_source_identity", arrive)
+    else:
+        expected.write_bytes(b"arrived later")
+    service.execute_genre_repair(confirmation_id=preview["confirmation_id"])
+    assert source.exists() and expected.read_bytes() == b"arrived later"
+    assert not taken.with_stem(taken.stem + " (3)").exists()
+    assert not expected.with_stem(expected.stem + " (2)").exists()
+
+
 def test_a_genre_repair_renames_a_too_long_file_to_fit_and_undo_restores_it(
     library: Any, tmp_path: Path
 ) -> None:

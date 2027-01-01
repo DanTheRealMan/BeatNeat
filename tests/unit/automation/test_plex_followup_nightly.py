@@ -19,6 +19,7 @@ from beatneat.application.plex_integration import PlexPathMapper, PlexTrack
 from beatneat.application.settings_profile import (
     V0910_PROFILE_FIELDS,
     V09100_PROFILE_FIELDS,
+    V0911_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
@@ -238,6 +239,7 @@ def test_older_profile_preserves_the_receiving_overnight_plex_choice() -> None:
         *V0980_PROFILE_FIELDS,
         *V0990_PROFILE_FIELDS,
         *V09100_PROFILE_FIELDS,
+        *V0911_PROFILE_FIELDS,
     ):
         current["settings"].pop(field)
     assert profiles.preview_document(current, local).settings.plex_nightly_followup is False

@@ -262,8 +262,8 @@ uv run --offline python scripts/trial/setup.py --to C:\Temp\BeatNeat-trial --wor
   plans. They verify the source and backup, stage the image and publish only to a vacant path.
   Undo retires the verified created file into managed recovery. If interrupted publication
   leaves ambiguous paths, recovery preserves the files for inspection.
-- Startup runs the packaged Alembic migrations to `0203_proven_flac_decodes`
-  (170 revisions). A process that holds the writer lease then marks stale scan jobs and research runs
+- Startup runs the packaged Alembic migrations to `0206_plex_field_locks`
+  (173 revisions). A process that holds the writer lease then marks stale scan jobs and research runs
   interrupted and recovers incomplete artwork, file, batch and lossless-conversion transactions
   and their projections before the writable main window is built. A desktop that starts read-only
   leaves recovery to the lease holder.
@@ -441,6 +441,13 @@ goes stale.
   (`WriterRecoveringError`).
 - A desktop that starts read-only can [take over writing](#ui-and-threading) from a local
   automation API server.
+- **The end of a program** (0.9.11) has a fixed order: refuse new changes, ask the running ones to
+  stop after a whole song, wait for them, close the service, give the lease back.
+  - It waits up to 20 seconds, or 8 after a stop signal, because Docker kills after 10
+    (`automation/end_writing.py`, `ui/desktop_end.py`).
+  - If a change still runs then, the lease is kept and the process ends with it. The next program
+    takes it as from one that died, and repairs the change.
+  - A write that comes later is refused, also before it touches a file (`writing_authority.py`).
 
 ### Bundled SQLite library
 
@@ -1372,7 +1379,7 @@ rail order.
 
 | Workspace | Shortcut | Module and role |
 |---|---|---|
-| Home | `Ctrl+1` | `ui/home_workspace.py`: the read-only overview the window opens on (status line, one next step from the pipeline rule, recent changes from the undoable journals with Undo, running jobs, the library health charts of `ui/home_health.py`). Its facts come from `application/home_overview.py` over `db/home_overview_repository.py` and, for the health panel, `application/library_analytics.read_home_health` (the latest statistics snapshot and the journals' changes per week), read off the GUI thread in the desktop application; the read-only operation `history.recent_changes` returns the same recent-change rows to automation clients. 0.8.59: Your decisions is `ui/home_decisions.py` (the To review → Approved → Written path, the other queues, the pace footer); Recent activity lists `application/activity_feed.read_home_activity`'s rows (Activity's, without decisions and scans) through `ui/home_activity.py`, and `ui/home_cards_wiring.py` routes Apply… to Review's Apply confirmation, Undo… to Activity's Undo and reads an opened row's changes off the GUI thread; the icons are `ui/home_glyphs.py`, the styles `ui/home_cards_styles.py`. |
+| Home | `Ctrl+1` | `ui/home_workspace.py`: the read-only overview the window opens on (status line, recent changes from the undoable journals with Undo, running jobs, the library health charts of `ui/home_health.py`). Its facts come from `application/home_overview.py` over `db/home_overview_repository.py` and, for the health panel, `application/library_analytics.read_home_health` (the latest statistics snapshot and the journals' changes per week), read off the GUI thread in the desktop application; the read-only operation `history.recent_changes` returns the same recent-change rows to automation clients. 0.8.59: Your decisions is `ui/home_decisions.py` (the To review → Approved → Written path, the other queues, the pace footer); Recent activity lists `application/activity_feed.read_home_activity`'s rows (Activity's, without decisions and scans) through `ui/home_activity.py`, and `ui/home_cards_wiring.py` routes Apply… to Review's Apply confirmation, Undo… to Activity's Undo and reads an opened row's changes off the GUI thread; the icons are `ui/home_glyphs.py`, the styles `ui/home_cards_styles.py`. 0.9.11: no next step card above the figures; `first_step_for` names a new library's first step (add a folder, scan, set up lookup, identify), which Running and next shows, first on the page until the first lookup. |
 | Library | `Ctrl+2` | `ui/library_workspace.py`: the header line (the folder chooser `LibraryFolderButton`, the pipeline counts `PipelineCountsLine`, Scan now), the filter row, the selection bar (`SelectionActionBar`: a few buttons and More, whose groups list every other action as real buttons kept in a hidden holder), the track table's own columns (logical 11-18 after the hidden detail columns 0-10; `arrange_track_columns`, `column_menu`) and the track details (`TrackDetailsPanel`). `PipelineRibbon` stays for Review. Styles in `ui/library_theme.py`. The header's Tracks | Albums switch (`libraryViewSwitch`) shows the Albums view (`ui/albums_view.py`, `ui/albums_controller.py`; data `application/album_index.py`). |
 | Review | `Ctrl+3` | Review queue, Damaged sources, evidence, artwork and decisions. |
 | Duplicates | `Ctrl+4` | `ui/duplicates_workspace.py` builds the group list and side-by-side `DuplicateComparison`. More opens Fingerprint look-alikes (`ui/look_alikes_page.py`) in Tools. `ui/duplicates_controller.py` runs the copy audit, preview, byte verification, confirmed removal and restore off the GUI thread. `ui/look_alikes_controller.py` runs the look-alikes page's check, removal, byte check and Undo. |
@@ -1506,8 +1513,9 @@ rail order.
   summary; the evidence drawer) and the Apply changes panel (`reviewApplyPanel`: the one amber
   bar `ReviewApplyBar`); the main window fills them and keeps the Review logic.
   - `ui/review_rail.py` holds the state segment (the window opens it on `review_start_state`),
-    the progress line, the filters rail and the chip row; the Columns menu's hidden columns are
-    remembered with `ReviewColumnsStateRepository` (`ui-review-columns-v1`); `ui/review_bulk.py` the floating bulk bar and the selection summary
+    the progress line, the filters rail (its folded groups, its entries and its tick
+    Show all filters are remembered with `ReviewRailStateRepository`, `ui-review-rail-v1`) and the chip row; the Columns menu's hidden
+    columns are remembered with `ReviewColumnsStateRepository` (`ui-review-columns-v1`); `ui/review_bulk.py` the floating bulk bar and the selection summary
     (`summarise_selection`, a pure function over the loaded rows); `ui/review_kept_view.py` the
     Kept list (`application/review_lists.py` reads the kept tracks, the Kept count and the held
     records once per queue read). 0.8.64: in the desktop application the Kept count, the held

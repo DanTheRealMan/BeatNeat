@@ -57,12 +57,15 @@ that contains its archive.
 `audio/playback.py` holds `PlaybackEngine`: one per process (`shared_engine(temp_root)`),
 thread-safe, one track at a time.
 
-- Callers queue commands (`halt`, `start`, `stop`, `pause`, `resume`, `close`) for a daemon worker
-  thread that owns the `PlayerBackend` and pumps it every 50 ms while a track is active.
+- Callers queue commands (`halt`, `start`, `stop`, `pause`, `resume`, `move`, `close`) for a daemon
+  worker thread that owns the `PlayerBackend` and pumps it every 50 ms while a track is active.
 - `play` stops the current track, prepares the new one (non-native suffixes, such as APE, are
   decoded by `ffmpeg_decode_window` into `<cache>/temp/playback/<pid>-<id>/<uuid>.wav`, cancelled by
   a newer generation), then waits up to 10 s for it to play and raises `PlaybackError` on a load
   error. `resolve_window` places a preview one third in.
+- `move` goes on at another place of the file that plays, without loading it again. `by_seconds`
+  moves the window that plays as well, so a file that holds a song twice goes on at the same moment
+  of the other one. `is_starting` tells whether `status` still shows an earlier file.
 - `QtMultimediaBackend` creates a `QCoreApplication` on the worker thread when none exists and
   deletes every Qt object there on `close`. It registers with `atexit` again once the backend has
   imported Qt, because PySide6's own exit handlers, registered at that import, would otherwise run
@@ -130,7 +133,8 @@ Tests: `tests/unit/audio/test_v0747_playback_engine.py`,
 
 `automation/access.py`: `resolve_api_tokens`, `ApiTokens.scope_of`, `SCOPE_OPERATIONS` /
 `SCOPE_ROUTES`, `publish_api_access`, `publish_secret_file` (the Windows DACL through ctypes:
-`_windows_write_user_only`, `_windows_dacl_sddl`), `token_store_factory` and
+`_windows_write_user_only`, `_windows_dacl_sddl`; with `waits` up to two seconds for a program that
+has the old file open), `token_store_factory` and
 `default_token_directory`. The CLI resolves tokens and prints the publication
 (`_print_publication`); `--client` runs `_run_client_mcp`. Settings
 `automation_token_file_enabled`, `automation_token_file`, `automation_playback_token_enabled`,
@@ -295,6 +299,15 @@ Each tool has a service method, capabilities and `invoke` handlers, HTTP routes 
 - `cli._start_writer_lease` builds it all and `_run_startup_recovery` runs the recovery (it returns
   the summary for `writer.recovery.summary`). The API server runs `uvicorn.Server` so `exit_hook`
   can set `should_exit`; the MCP server's hook is `_exit_drained_process`.
+- `automation/end_writing.py` (0.9.11) ends a server's writing: `begin_to_end` refuses new changes
+  and asks the running ones to stop, `finish_writes` waits for them, `end_with_the_role` ends the
+  process when one still runs. `automation/stop_signal.py` runs these steps on SIGTERM, which
+  uvicorn alone would answer by ending the process. It listens from before the server takes the
+  lease until it has given it back.
+- An HTTP request counts as running until the thread that does its work ends
+  (`ActivityRegistry.on_this_thread`), also when uvicorn has cancelled the request.
+- `writing_authority.py` guards the file steps. Put `@changes_files` on a function that replaces,
+  moves or removes a file of the library, or its body inside `changing_files()`.
   `AutomationService.close()` stops the drain monitor without cancelling the handover. The
   restart reservation remains for the replacement writer. When the MCP exit hook closes the
   service, the monitor can finish without waiting for its own thread.

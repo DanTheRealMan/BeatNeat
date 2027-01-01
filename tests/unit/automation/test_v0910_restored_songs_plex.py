@@ -67,6 +67,19 @@ class ReadingPlex(UserDataPlex):
             ).encode()
         return super().__call__(method, url, headers, timeout, limit)
 
+    def _row(self, key: str, entry: int | None) -> dict[str, Any]:
+        # A completed folder scan lists the tags of the synthetic recording,
+        # not the generic playlist stand-in's placeholder title.
+        row = super()._row(key, entry)
+        if self.tracks[key]["path"].endswith("/High Hopes.mp3"):
+            row.update(
+                title="High Hopes",
+                originalTitle="Panic! at the Disco",
+                grandparentTitle="Panic! at the Disco",
+                parentTitle="Pray for the Wicked",
+            )
+        return row
+
     def read(self) -> None:
         here = {
             "/music/" + path.relative_to(self.music).as_posix()

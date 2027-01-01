@@ -358,39 +358,36 @@ Its only couplings to the rest of the application:
 - `history`, `transaction_recovery` and the startup recovery of `ui/app.py`.
 - `diagnostics._SUPPORTED_SCHEMA_REVISIONS`.
 - The settings profile (`ffmpeg_executable` is machine-local) and Settings > Audio and formats > Formats and conversion (`ui/lossless_conversion_settings.py`). In the
-  desktop, **WAV and SHN to FLAC** is a ready-made recipe of Format conversion (0.9.10). It sends
-  `library.convert_formats` the extensions and the place, not `legacy_wav_shn`. The old Convert to FLAC window, which no menu opened
+  desktop, the Sound workshop does it (0.9.11): the chips for WAV and SHN fill the `suffixes` of
+  `library.sound`. The old Convert to FLAC window, which no menu opened
   since 0.8.44, was removed in 0.8.62; its operations stay for HTTP, MCP, the CLI and Full Auto.
 
 </details>
 
 <details>
-<summary><strong>Format conversion in the desktop</strong></summary>
+<summary><strong>The Sound workshop in the desktop</strong></summary>
+
+Since 0.9.11, Format conversion, Audio leveling and Trim song starts and ends open the workshop with
+their step chosen (`tools_open_audio.open_sound_workshop(step=...)`).
 
 | Module | What it does |
 |---|---|
-| `ui/format_conversion_recipe.py` | `Recipe`, `Scope` and `Place` without a widget: the ready-made recipes, the sentence, the request |
-| `ui/format_conversion_cards.py` | `RecipePanel`: the recipes, the sentence and the cards What, Into and Where |
-| `ui/format_conversion_files.py` | One `FileRow` for each file of a plan, its table, and everything about one file (`why`) |
-| `ui/format_conversion_page.py` | The page: counting, planning, converting, Undo |
+| `ui/sound_workshop.py` | `SoundWorkshop`: one chain and one head, moved to the page that the chain needs (`route`) |
+| `ui/sound_steps.py` | `SoundSteps`: the check, the list, saving and Undo of new files |
+| `ui/sound_workshop.py` | `SoundLeveling`: same loudness alone, in place |
+| `ui/sound_trim.py` | `SoundTrim`: cutting silence alone, in place, on the Trim page (`ui/audio_trim_page.py`) |
+| `ui/sound_kinds.py` | `KindChips`: only these kinds of files. `library.sound.plan` counts each kind (`kinds`) |
+| `ui/sound_samples_panel.py` | Before and after for the selected song, made by `automation/sound_listening.py` |
 
-- **Counting** is `library.convert_formats.plan` with the scope alone. Its `extensions` give the number
-  of each kind, so a kind that is switched on or off asks for nothing again. A new scope stops the
-  count of the last one.
-- **A plan belongs to its recipe.** Any change turns Convert off; the same recipe again turns it on.
-  A plan is good for one conversion.
-- For large Library and path selections the first progress count covers the search for
-  candidates. The file checks restart at zero with their own total and time estimate.
-  For an eligible `pilot_first` scope over 1,000 files, only the first 50 enter the preview.
-  The page keeps `remaining_paths` for separate previews of at most 10,000 paths each.
-  Planning again before a write asks for the same group.
-- **The server plans as a run** (`RUN_SPECS`), with progress and Cancel. The window counts by itself.
-- **An answer that never came** (`DesktopServerDisconnected`, `DesktopRunUnconfirmed`) is not a
-  refusal. The page follows the run that the database has, and points to Activity only when there is
-  none ([Runs that lose an answer](desktop-ui.md#runs-that-lose-an-answer)).
+- **The songs go along** from page to page (`MeasureScope.take`). An album or a folder reaches the
+  Trim page as the paths of `pass_on` in the plan.
+- **Trim has the silence values of Settings.** A cut that makes new files has those of its step.
+
+What `library.convert_formats` does, for the API, MCP, the CLI and Full Auto:
+
+- **The server plans as a run** (`RUN_SPECS`), with progress and Cancel.
 - **What became of each file is the journal's answer** (0.9.10): `conversion_files` gives each entry of
-  a confirmation. A run that failed or was interrupted has no result. When the journal can't be
-  read, the page says that files may be converted.
+  a confirmation. A run that failed or was interrupted has no result.
 - **What the sound loses** is `ConversionAudioPlan.quality_loss`. "Same samples" stands only for
   `identical_pcm`.
 - **Continue after an interruption:** `execute` accepts the claim of the run it goes on from
@@ -402,6 +399,9 @@ Its only couplings to the rest of the application:
     a window that did not make the plan can plan the rest in the same way.
   - `PlaylistUpdateBatch.went_on` takes up a playlist only when it is exactly a file that this
     conversion, its Undo or a start wrote (same file, bytes and time).
+- **Folders of the new files (0.9.11):** the proof of a new file names the folders that were made for
+  it (`made_folders`). After an Undo, `remove_made_folders` takes away those that are empty. A folder
+  that was there before isn't named and stays.
 - **Undo on a full disk:** the original's checked copy is made beside its place before the new file
   goes. Without room for it, the new file stays and the Undo can be asked again.
 - In-place Undo restores sound evidence from the journal while the current run, candidates
@@ -412,7 +412,8 @@ Its only couplings to the rest of the application:
   and its path is still vacant. A repeat Undo makes no change. The journal records a
   `settlement` code on failure so Continue can distinguish interruption from cancellation.
 - Tests: `test_v0910v_conversion_goes_on.py` (a program killed at each step),
-  `test_v0910v_conversion_full_disk.py`, `tests/ui/test_v0910v_conversion_ends.py`.
+  `test_v0910v_conversion_full_disk.py`, and for the workshop `test_v0911_sound_goes_on.py` and
+  `tests/ui/test_v0911_sound_*.py`.
 
 </details>
 
@@ -859,6 +860,9 @@ the APEv2/ID3v1 trailer) and `asf_media._data_object_bitrate`.
   `mp2_container_events`); the original goes to the managed recovery namespace
   `mp2-conversion-recovery`; the rename fallback goes through
   `filename_rename.extension_change_plan`.
+- A standalone conversion reopens Review before rescanning a song with an unresolved
+  recording check. A matching fingerprint after conversion cannot settle an earlier
+  change to the file. Undo keeps that question open.
 - Journal states: `STARTED` (before anything changes, with the source's size, time and SHA-256)
   -> `STAGED` (the Layer III copy encoded and verified beside it) -> `ORIGINAL_RECOVERED` (the
   original moved to managed recovery, byte-verified) -> `CONVERTED` (the copy promoted to the
@@ -909,7 +913,7 @@ the APEv2/ID3v1 trailer) and `asf_media._data_object_bitrate`.
   20,000 readings needs an explicit choice of up to 20,000 tracks per write preview.
   A shorter walk cannot report completion. Before planning, the saved readings must
   match the finished run's list of source paths, even after a pause and resume.
-  If FFmpeg reports a nonnumeric momentary loudness (NaN), the meter accepts that window
+  If FFmpeg reports NaN or negative infinity for momentary loudness, the meter accepts that window
   as silence only when all four consecutive 100 ms intervals independently have zero RMS.
   A final interval shorter than the first has no full window but still contributes to the peak.
   Album measurements combine loudness blocks and
@@ -954,12 +958,14 @@ the APEv2/ID3v1 trailer) and `asf_media._data_object_bitrate`.
   decimals, times the proven gain, plus the decode-compare's tolerance. It needs no second decode.
 - `audio/format_conversion_codec.py` applies gain to decoded samples and reuses the format
   conversion verifier. A lossless stage must match the independent gain-adjusted PCM reference.
-  A permitted lossy stage must pass format, full decode, duration and fingerprint checks. Every
-  stage is also held against the source read without any filter (`audio/song_sound.py`), times
-  the gain: `audio/song_level.py` takes 200 picks a second of each channel and compares them for
-  every 0.1 s, 0.5 s and the whole song. Every sample counts for one question: is a second silent
-  that is loud in the song? The rooms (`LevelRoom`) were measured on made-up songs. Both
-  physical methods reject a stage whose decoded true peak cannot be proven at or below
+  A permitted lossy stage must pass format, full decode, length, sound and fingerprint checks (see
+  [What proves a lossy file](#what-proves-a-lossy-file)). Every stage is also held against the
+  source read without any filter (`audio/song_sound.py`), times the gain: `audio/song_level.py`
+  takes 200 picks a second of each channel and compares them for every 0.1 s, 0.5 s and the whole
+  song. Every sample counts for one question: is a second silent that is loud in the song? The
+  rooms (`LevelRoom`) were measured on made-up songs. (The Sound workshop's own check,
+  `audio/planned_level.py`, knows every step.) Both physical methods reject a stage whose decoded
+  true peak cannot be proven at or below
   **-1 dBTP**. A lossy encode can produce different peaks from the preview.
 - `automation/audio_leveling_writes.py` claims the exact preview for one run, stages files
   through `FormatConversionTransactions`, and publishes with verified backups and journal
@@ -973,5 +979,222 @@ See the [desktop workflow](../user-guide/tools.md#audio-leveling) and the
 [automation recipe](../automation.md#level-audios-playback-loudness).
 
 </details>
+
+<details>
+<summary><strong>The Sound workshop's engine</strong></summary>
+
+`audio/sound_engine.py` (`FfmpegSoundEngine`) does the work that `domain/sound_plan.py` describes
+as `SoundEngine`. It reads the songs it is given, and writes only the staged file.
+
+One FFmpeg run makes a file. It reads the song, works in 64-bit floating point and encodes once.
+The same samples go to BeatNeat through a pipe, which hashes them.
+
+`audio/sound_filters.py` builds the filters, in this order:
+
+- **Cut** keeps whole samples. A song that is only cut keeps every other sample as it was.
+- **Mono or stereo** mixes the channels by their loudspeakers, not by their number, and so that no
+  sum can clip (`audio/speaker_layouts.py`). The channel for low effects is left out. A file with
+  three or more channels that doesn't say where they belong is refused.
+- **Rumble** is a fourth-order Butterworth high-pass.
+- **Tone** uses the shelves and bells of the audio EQ cookbook.
+- **Range** has one gain for all channels and looks 50 ms ahead. 2:1 or 3:1 begins at -48 dB, and
+  sounds at about -24 dB keep their level.
+- **Loudness** is one gain.
+- **Limiter** works on four times the samples (two or one at higher rates). It aims 0.5 dB below
+  the ceiling, because the way back to the file's sample rate can raise a peak. At 44.1 kHz it
+  leaves everything up to 21.8 kHz as it is (21 kHz without soxr).
+- **Rate**, then **dither**: triangular noise of one step, for every lossless file whose samples
+  were changed or come from a lossy song. The source SHA-256 is its seed, so the same song gives
+  the same file.
+
+`audio/ffmpeg_abilities.py` runs each filter once on a click. A step is offered only if FFmpeg knows
+its filters and the click comes back at its place. Without soxr, FFmpeg's own resampler works with a
+longer filter.
+
+Before anything else, the engine reads the whole song with `audio/song_sound.py`. A FLAC or WavPack
+that fails its own checksum is refused by name: its wrong sound would go into the new file exactly,
+and nothing later could tell.
+
+`prove` decodes the finished file and measures it. Then it compares:
+
+- An unchanged lossless song: every sample with the song itself (`identical_pcm`).
+- A changed lossless file: every sample with what went into the encoder
+  (`identical_transformed_pcm`), and the recording by fingerprint.
+- A lossy file: its length, its sound and the fingerprint (`duration_and_fingerprint`), as below.
+
+The fingerprint compares the file with the song after every step before Loudness. A song that has
+a usable one must give one to its new file.
+
+The file and the samples it is compared with come out of the same filters. If a filter gave silence,
+both would be silent. So `audio/planned_level.py` holds every changed or lossy file against the song
+as it was, read once more without the steps:
+
+- From the plan alone it works out the least and the greatest level that each tenth of a second may
+  have: from the gain, the tone curve, Range and Limiter, and the mix to mono or stereo.
+- A gap, a silent end, and a half second or a whole song that is too quiet or too loud are refused.
+  A song without steps may differ by 0.7 dB. The more the steps do, the wider the bounds are.
+- Silence in the song itself, or a song that is nearly silent, is no fault.
+- Some songs go above the limit when they are read: a lossy one, or one that loses its highest tones
+  with a lower sample rate. The samples then lack the tops of the waves, and the right file seems too
+  loud. Only then the song is read once more, 12 dB quieter, and everything is judged again.
+- This works without fpcalc. For 4 minutes of stereo it takes about half a second.
+
+If samples in a row lie at the highest number there is, and the song has none of these, the tops of
+the waves were cut off. Then the file counts as above 0 dBTP, whatever the meter says.
+
+On an album without gaps, `Context` names the songs before and after. The engine reads up to
+20 seconds of them, so that the filters pass the seam as in one long song. Two resampled songs meet
+exactly when the first one ends on a sample that both rates have, as every song of a CD does. An
+excerpt for listening is made the same way.
+
+A song of a few seconds lets the loudness of the one before it through. So `Neighbour.before` names
+that song, and the engine reads back through as many songs as it needs. Give the whole chain: None
+says that nothing plays before a song. Without it Range could jump at the seam.
+
+</details>
+
+<details>
+<summary><strong>What proves a lossy file</strong></summary>
+
+<a id="what-proves-a-lossy-file"></a>
+
+The Sound workshop, Format conversion and Audio leveling use the same three checks.
+
+**Length.** The new file must be as long as the song, to the sample. Three formats differ a little at
+the end: AAC has up to 1,024 samples more, MP3 up to 47 more, and FFmpeg keeps the last 24 samples
+of a speech-quality Opus file to itself. FFmpeg 4.4 also plays an Ogg Vorbis file to the end of its
+last packet, up to 1,024 samples more. That passes only if the file itself says the right length.
+
+**Sound.** `audio/sound_likeness.py` lays what went into the encoder beside what the new file
+plays. `SoundPicks` takes about 700 samples a second of each channel, and the peak of every 20 ms,
+while the sound streams by to be hashed. So nothing is read a second time for it. It refuses:
+
+- another level, for the whole song or for half a second of it;
+- a gap of 20 ms or more, or a click;
+- another sound, a sound that comes later, or one that is turned upside down;
+- channels that changed places or became alike;
+- lost highest tones, or a constant offset.
+
+The bounds are far outside of what the encoders did to several thousand made-up songs. Below about
+45 kbps for each channel only a coarser look is fair. For 4 minutes of stereo it takes 0.4 seconds.
+
+**Fingerprint.** It tells whether both are the same recording. A song of a few seconds or a very
+even one has none that is usable. Then the comparison of the sound is enough, but below about
+20 kbps for each channel the file is refused.
+
+Two kinds of MP3 are read with care (`audio/odd_mp3.py`):
+
+- One that changes between mono and stereo is decoded into the temporary folder first. FFmpeg
+  starts its filters again at the change and would lose what they held back.
+- One whose header says fewer frames than there are is refused, because FFmpeg would leave out a
+  part inside of the song. Repair its length header first.
+
+</details>
+
+<details>
+<summary><strong>The numbers of a sound plan</strong></summary>
+
+`application/sound_check.py` reads and measures, `sound_choice.py` decides, and `sound_rows.py` puts
+the decision into words. A `SongPlan` holds all that the engine and the write need.
+
+**What is measured.** Steps that change nothing leave the chain first: a neutral tone curve, a cut
+without silence, a loudness within the tolerance. When nothing is left, no file is made.
+
+- The gain counts what is kept, without the silence that is cut away.
+- When the rate, the channels, a cut or a tone step change the signal, the song is measured after
+  them, before the bits are cut. `SongPlan.measure_rate_hz` is the lower one of the old and the new
+  rate.
+- A gain has two decimals and is rounded down. Less than 0.1 dB is no change.
+
+**The peak limit** is `SongPlan.peak_limit_dbtp`. It goes with the plan into the gain, the proof and a
+second try:
+
+| The plan has | Limit |
+|---|---|
+| Peak limit | the ceiling a person chose, also for a song that is below it already |
+| Same loudness, or a song made quieter so that it doesn't clip | -1 dBTP |
+| any other change of the samples, or a lossy format | 0 dBTP |
+| the same samples in a lossless format | none |
+
+`SoundProof.over_db` says how far the finished file is above it. `SongPlan.quieter` then plans the
+second try, 0.1 dB more than that and from 1 to 3 dB in all. An album with one gain takes the
+largest of its songs for all of them.
+
+**What the row says about the new file** comes from the same plan as the file. `sound_sizes.py`
+estimates its size from the rate, bits, channels, kept length and gain. The estimates of FLAC and
+ALAC start from the size of the song itself, because only that says how well it packs.
+`sound_estimate.py` adds what every song costs, however short it is.
+
+**Large scopes.** `SoundWorkshop._in_library` counts a whole Library by its names and reads only the
+songs it lists. The list of a check is sorted out once (`_Groups`), until another song is checked or
+written.
+
+</details>
+
+<details>
+<summary><strong>Listening before and after</strong></summary>
+
+`application/sound_samples.py` prepares what a person hears before the Sound workshop writes.
+
+`typical_songs` picks five songs from what the library already knows
+(`db/sound_facts_repository.known_songs`: the scan, the quality profile and the origin check). It
+measures nothing.
+
+- The reasons are the loudest, the quietest, the one the steps change most, the worst source, and
+  an ordinary song.
+- A reason needs at least two songs whose values differ. When nothing is known, songs come from the
+  list, and `Why.FROM_THE_LIST` says so.
+- `place` tells the loudest from the second loudest. "Another five" passes the songs already heard
+  as `leave_out`.
+- The silence at the ends of a song isn't in the database. A caller that has searched for it puts it
+  into `KnownSong.silence_seconds`.
+
+`make_sample` makes 30 seconds of one song. It renders them like the real file, with a quarter of a
+second more on both sides that is left out again: an encoder would take the cut for a sudden start.
+`FfmpegListeningEngine.compare` (`audio/sound_comparison.py`) then decodes the new file and lays
+both into one 24-bit WAV:
+
+1. Before, as it is.
+2. After, as it is.
+3. The louder one, turned down to the other. It is left out when both are within 0.05 dB.
+4. Only the difference, with both equally loud.
+
+A second of silence follows each stretch. Both sounds go through the same filters, so what is equal
+stays equal: a song that only changes its lossless format leaves exact silence. The sample rate is
+at most 48 kHz. `SoundSample.start_seconds` says where each stretch begins.
+
+Samples live in `<cache>/temp/sound_samples/<id>-<pid>.p<start>/`. `SampleFolder` keeps the last
+twelve and removes all of them when it is closed. A few seconds after the window opens,
+`remove_old_samples` removes the folders of every BeatNeat that no longer runs.
+
+`ui/sound_listening.py` (`SoundListening`) plays a sample. All stretches are in one file, so a
+change is a jump inside it (`PlaybackEngine.move`), and the first new sound comes after less than
+0.1 seconds. Stop the widget before you close the folder, because Windows keeps an open file.
+
+`tests/sound_fixtures.FakeListeningEngine` makes real small samples without FFmpeg.
+
+</details>
+
+## Tags, copies and marks of the Sound workshop
+
+What a new file gets, and how BeatNeat knows it later (0.9.11):
+
+- `audio/chapters.py`: `read_chapters` and `write_chapters` for ID3 `CHAP`, Vorbis `CHAPTER001` and
+  the MP4 chapter list. MP4 is written by its own code, which moves the sample offsets with it.
+- `audio/sound_note.py` and `application/sound_marks.py`: the `BEATNEAT_SOUND` tag. `mark_tags` for
+  another format, `mark_file` for the same one, `counted_file` for what a file counts as.
+- `application/audio_origins.py`: `sound_of` says from the journal what was done to a file, also after
+  a rename or a move.
+- `application/cue_copies.py`: `cue_for_copies` plans cue sheets with new names.
+- `application/sound_followers.py`: `followers` names what goes along, what is measured again and what
+  stays.
+- `audio/followed_tags.py`: `follow_tags` compares a copy with its original in memory and writes only
+  a difference. It then looks again: a second pass that still finds one is an error.
+- `application/sound_copies.py`: `copies_behind`, `update_copies` and `was_removed`.
+- `application/sound_activity.py`: the words for Activity and Earlier failures.
+
+`copies_behind` reads the journals once and compares sizes and times. It opens a file only when an
+original has changed. A copy is written only if its SHA-256 is one that BeatNeat's own writes gave it,
+and no write on the way there was a person's decision for that file (`review_decisions.origin`).
 
 **[Developer reference](../developer-reference.md)** · Previous: [Scanning, inventory and paths](scanning-inventory-and-paths.md) · Next: [Identification and the MusicBrainz mirror](identification.md)

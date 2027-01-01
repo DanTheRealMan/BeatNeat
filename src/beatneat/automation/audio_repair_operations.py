@@ -66,6 +66,7 @@ from beatneat.db.trimmed_audio import (
     follow_audio,
     put_back_outdated,
 )
+from beatneat.media_reads import read_song_bytes
 
 if TYPE_CHECKING:
     from beatneat.audio.flac_rebuild import FlacSourceFacts
@@ -222,7 +223,7 @@ class AudioRepairOperations(MediaRepairs):
         if path.suffix.casefold() != ".mp3":
             return {**item, "status": "skipped", "reason": "not_an_mp3"}
         try:
-            data = path.read_bytes()
+            data = read_song_bytes(path)
             item.update(self._identity(path))
         except (OSError, ValueError) as error:
             return {**item, "status": "refused", "reason": "unreadable", "error": words(error)}
@@ -361,7 +362,7 @@ class AudioRepairOperations(MediaRepairs):
         ffmpeg = self._ffmpeg()
         if ffmpeg is None:
             raise StageError("ffmpeg is not available.", code="ffmpeg_unavailable")
-        data = path.read_bytes()
+        data = read_song_bytes(path)
         if hashlib.sha256(data).hexdigest() != item["sha256"]:
             raise StageError("The file changed after the preview.", code="source_changed")
         layout = mhr.read_layout(data, retain_zero_gaps=not item["plan"].get("manual_repair"))

@@ -92,6 +92,7 @@ from beatneat.audio.tag_support import (
 from beatneat.domain.audio_quality import LOSSLESS_CODECS, HeaderFacts
 from beatneat.domain.genre_values import split_genre_values, stored_genre_values, value_form
 from beatneat.domain.metadata import normalize_position
+from beatneat.media_reads import read_slot
 
 # -- element IDs of Tags and Attachments (RFC 9559) ---------------------------------------------
 
@@ -1663,7 +1664,8 @@ def stage_matroska_metadata_copy(source: Path, destination: Path, values: Manage
         )
         editor = _Editor(file, ffmpeg_names=values.matroska_ffmpeg_names)
         _apply_values(editor, values)
-        shutil.copy2(source, destination)
+        with read_slot():
+            shutil.copy2(source, destination)
         created = True
         tags = editor.tags_bytes()
         info = editor.info_bytes()
@@ -1974,8 +1976,10 @@ class ConversionComments:
     block: ``items()``, ``get()`` (any letter case), ``[]`` and iteration of (name, value).
     """
 
-    def __init__(self, values: Mapping[str, Sequence[str]]) -> None:
+    def __init__(self, values: Mapping[str, Sequence[str]], *, chapters: bool = False) -> None:
         self._values = {name: list(texts) for name, texts in values.items() if texts}
+        # 0.9.11: whether the file has chapters. Conversion doesn't read them, but names them.
+        self.has_chapters = chapters
 
     def items(self) -> list[tuple[str, list[str]]]:
         return list(self._values.items())
@@ -2033,7 +2037,8 @@ def conversion_comments(path: str | PathLike[str]) -> ConversionComments:
                 values.setdefault(f"{item.key}-{item.language}", []).append(item.text)
             elif managed is None or managed.startswith("musicbrainz:"):
                 values.setdefault(item.key, []).append(item.text)
-    return ConversionComments(values)
+    chapters = any(element.id == ml.CHAPTERS for element in file.layout.elements)
+    return ConversionComments(values, chapters=chapters)
 
 
 def has_video_track(path: str | PathLike[str]) -> bool:

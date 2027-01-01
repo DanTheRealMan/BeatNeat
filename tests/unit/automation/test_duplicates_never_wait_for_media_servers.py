@@ -59,6 +59,7 @@ def kodi_world(tmp_path: Path) -> Iterator[kodi.World]:
 def _remove(operations: MediaServerOperations, receipt: str, old: str) -> dict:
     client = SimpleNamespace(
         media_server_operations=operations,
+        _settings=lambda: SimpleNamespace(full_auto_recovery_response="pause"),
         _duplicate_copies=lambda: SimpleNamespace(execute=lambda **_kw: {"operation_id": receipt}),
     )
     return AutomationService.execute_duplicate_copies_removal(
@@ -157,6 +158,7 @@ def test_a_restore_under_with_each_apply_also_sends_the_queued_removals(
         follow_up=world.engine,
     )
     client = SimpleNamespace(
+        _settings=lambda: SimpleNamespace(full_auto_recovery_response="pause"),
         media_server_operations=MediaServerOperations(
             FakeRefresh(), lambda receipt: receipts.get(receipt, []), jriver=operations
         ),

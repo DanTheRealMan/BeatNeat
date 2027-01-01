@@ -682,3 +682,83 @@ def test_an_uncited_local_answer_is_shown_but_never_counted(tmp_path: Path) -> N
     assert shown[0].verdict == "none" and "cites no source" in shown[0].detail
     # ... and research never counts it.
     assert ai_evidence.suggestions(evidence) == []
+
+
+def test_common_limit_counts_reports_before_cover_reading(tmp_path: Path) -> None:
+    factory = _library(tmp_path)
+    _track(factory, "Track", score=0.5, title="Song")
+    settings = _settings(
+        ai_evidence_monthly_ceiling_usd=0.15,
+        ai_research_report_track_budget_usd=0.1,
+    )
+    client = FakeClient()
+    run = ResearchReportRun(factory, settings, client_factory=_factory(client), now=lambda: NOW)
+    assert run.run()["asked"] == 1
+    summary = spend_summary(factory, settings, now=lambda: NOW)
+    assert summary["combined"]["month_left_usd"] == 0.04
+    result = CoverReadingRun(
+        factory,
+        settings,
+        client_factory=lambda _: pytest.fail("paid call above ceiling"),
+        picture_reader=lambda _: (_png((0, 0, 0), size=100), "image/png"),
+        now=lambda: NOW,
+    ).run()
+    assert result["stop_reason"] == "budget_combined"
+    assert result["asked"] == 0
+    next_month = NOW.replace(year=NOW.year + 1)
+    assert (
+        spend_summary(factory, settings, now=lambda: next_month)["combined"]["month_left_usd"]
+        == 0.15
+    )
+
+
+@pytest.mark.parametrize("provider", ["claude", "xai"])
+def test_a_saved_zero_blocks_an_older_run_even_with_individual_room(tmp_path, provider):
+    from beatneat.db.settings_repository import UserSettingsRepository
+
+    factory = _library(tmp_path)
+    _track(factory, "Track", score=0.5, title="Song")
+    prior = UserSettings(ai_research_report_provider=provider)
+    run = ResearchReportRun(factory, prior, client_factory=lambda _: pytest.fail("paid call"))
+    with factory.begin() as session:
+        UserSettingsRepository(session).save(UserSettings(ai_evidence_monthly_ceiling_usd=0.0))
+    assert run.run()["stop_reason"] == "budget_combined"
+
+
+def test_two_paid_runs_cannot_both_spend_the_same_balance(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    factory = _library(tmp_path)
+    _track(factory, "Track", score=0.5, title="Song")
+    settings = _settings(
+        ai_evidence_monthly_ceiling_usd=0.15, ai_research_report_track_budget_usd=0.1
+    )
+    entered, finish, competing = Event(), Event(), Event()
+
+    class Waiting(FakeClient):
+        def research(self, *args, **kwargs):
+            entered.set()
+            assert finish.wait(5)
+            return super().research(*args, **kwargs)
+
+    def run(client):
+        return ResearchReportRun(
+            factory, settings, client_factory=_factory(client), now=lambda: NOW
+        ).run(refresh=True)
+
+    class Another(FakeClient):
+        def research(self, *args, **kwargs):
+            competing.set()
+            return super().research(*args, **kwargs)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(run, Waiting())
+        try:
+            assert entered.wait(5)
+            second = pool.submit(run, Another())
+            assert not competing.wait(0.2)
+        finally:
+            finish.set()
+        assert first.result(timeout=5)["asked"] == 1
+        assert second.result(timeout=5)["stop_reason"] == "budget_combined"

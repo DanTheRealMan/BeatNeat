@@ -51,7 +51,13 @@ Recycle Bin actions and backup pruning.
 
 **Settings > Updates and diagnostics > Diagnostics and maintenance > Diagnostics > Enable redacted diagnostic logging**
 (`diagnostics_enabled`, on by default) keeps `beatneat.jsonl` in the application's log folder
-(1 MiB, with three older files). It records the desktop's start and close, every workflow activity
+(1 MiB by default, with three older files). Under **Advanced > Diagnostics log**,
+**Size per log file** sets the rotation point from 256 to 8192 KiB. Older files keep
+their size until they rotate out. Choose **Preview log summaries** before sharing.
+It shows up to 500 recent summaries without names, paths, keys or setting values.
+It sends nothing. Keep the original files private.
+
+The log records the desktop's start and close, every workflow activity
 Activity records (operation, event, file and message) and the names of the settings each Save
 changed. Secret-looking fields are redacted. Crash reports never include the raw logs.
 

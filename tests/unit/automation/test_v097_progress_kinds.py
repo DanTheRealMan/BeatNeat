@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from tests.unit.automation.full_auto_preview import confirmed_preview
 
 import beatneat.automation.service as automation_module
 from beatneat.application.library_processing import (
@@ -50,11 +51,7 @@ def _events(
         monkeypatch.setattr(
             service,
             "preview_full_auto",
-            lambda _paths: {
-                "preview_id": "confirmed",
-                "confirmation_id": "confirmed",
-                "preview": {"paths": [str(path)]},
-            },
+            confirmed_preview([path]),
         )
         monkeypatch.setattr(service, "process_library", process)
         monkeypatch.setattr(service, "_inventory_records", lambda *_a, **_k: [])

@@ -62,6 +62,22 @@ def test_desktop_execution_rechecks_before_recovery_space_or_repairs(
         song.write_bytes(song.read_bytes() + b"changed")
         with pytest.raises(RecoveryRecheckRefused, match="Scan it, then check it again"):
             recheck()
+        window._user_settings = window._user_settings.model_copy(
+            update={"external_edit_response": "rescan"}
+        )
+        again = controller._recovery_recheck(
+            manifest.backup_path.parent.parent,
+            planned_file_count=manifest.backup_count,
+            planned_bytes=manifest.backup_bytes,
+            confirmed=None,
+            reservation=None,
+            paths=(song,),
+            manifests=(manifest,),
+        )
+        with pytest.raises(review_apply_controller._RecordingRefused) as failure:
+            again()
+        (change,) = failure.value.blocked.external_edits
+        assert change.report["differences"]["size_bytes"]["now"] == song.stat().st_size
 
 
 def test_a_transient_replacement_during_fpcalc_cannot_validate_another_file(

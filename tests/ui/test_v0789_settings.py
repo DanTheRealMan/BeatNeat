@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel, QLineEdit, QListWidget
+from tests.ui.legacy_duplicate_tool import DuplicateCopiesTool
 
 from beatneat.application.settings_profile import V0789_PROFILE_FIELDS
 from beatneat.config import UserSettings
@@ -22,7 +23,6 @@ from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.setting_details import SETTING_DETAILS
-from beatneat.ui.tool_adapters_duplicates import DuplicateCopiesTool
 
 _ROWS: dict[str, tuple[str, str, str, str]] = {
     "plex_various_artists_tag_authority": (

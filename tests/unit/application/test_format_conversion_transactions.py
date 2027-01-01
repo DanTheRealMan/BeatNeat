@@ -516,16 +516,16 @@ def test_restart_finishes_an_interrupted_conversion_playlist_swap(
     if direction == "undo":
         assert transaction.publish(stage, playlist_batch=batch).state == "COMMITTED"
     with monkeypatch.context() as scoped:
-        complete_playlists = conversions._settle_conversion_playlists
+        complete_playlists = conversions.settle_or_keep
 
-        def interrupt(swaps, operation_id, *, commit):
+        def interrupt(_factory, swaps, operation_id, *, backups, commit):
             assert swaps and commit
             if direction == "undo":
                 # Interruption after the playlist is published, before the Undo is committed.
-                complete_playlists(swaps, operation_id, commit=commit)
+                complete_playlists(factory, swaps, operation_id, backups=backups, commit=commit)
             raise Interrupted()
 
-        scoped.setattr(conversions, "_settle_conversion_playlists", interrupt)
+        scoped.setattr(conversions, "settle_or_keep", interrupt)
         with pytest.raises(Interrupted):
             if direction == "forward":
                 transaction.publish(stage, playlist_batch=batch)

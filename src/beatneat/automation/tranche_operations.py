@@ -122,6 +122,7 @@ from beatneat.db.tranche_repository import (
 from beatneat.domain.metadata import normalize_position
 from beatneat.domain.scope import OperationScope
 from beatneat.domain.transient_errors import is_transient_error, is_transient_message
+from beatneat.media_reads import read_slot
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -445,6 +446,7 @@ class _NeverCancelled:
         return False
 
 
+@read_slot()
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -2666,6 +2668,8 @@ class TrancheOperations:
             folders.extend(str(folder) for folder in check.get("not_in_plex_folders") or [])
             ignored.extend(str(entry["path"]) for entry in check.get("ignored_tags") or [])
         resync: dict[str, Any] | None = None
+        retry: set[str] = set()
+        resynchronized = 0
         resync_paths = [
             str(self._current(by_path[key]))
             for key, document in found.items()
@@ -2697,8 +2701,18 @@ class TrancheOperations:
             verified = bool(resync.get("verification")) and "error" not in (
                 resync.get("verification") or {}
             )
+            retry = {
+                normalize_path(path)
+                for batch in resync.get("remaining_batches") or ()
+                for path in batch["paths"]
+            }
+            if not retry and resync.get("status") != "completed":
+                retry.update(map(normalize_path, resync_paths))
             for path in resync_paths:
                 key = normalize_path(Path(path))
+                if key in retry:
+                    continue
+                resynchronized += 1
                 document = found.get(key, {})
                 document["resynchronized"] = True
                 if verified and key not in remaining:
@@ -2712,6 +2726,7 @@ class TrancheOperations:
             str(self._current(by_path[key]))
             for key, document in found.items()
             if key in by_path
+            and key not in retry
             and document.get("status") in {"album_split", "misfiled", "va_split", "different"}
         ]
         if apart and settings.plex_regroup_after_write != "off":
@@ -2740,7 +2755,7 @@ class TrancheOperations:
         return {
             "status": "checked",
             **dict(sorted(statuses.items())),
-            "resynchronized": len(resync_paths) if resync is not None else 0,
+            "resynchronized": resynchronized,
             "resync_status": None if resync is None else resync.get("status"),
             "not_in_plex_folders": folders[:100],
             **({"folder_diagnosis": diagnosis} if diagnosis is not None else {}),
@@ -3158,8 +3173,10 @@ class TrancheOperations:
         for item in items:
             by_decision.setdefault(item.decision, Counter())[item.outcome or item.state] += 1
             full_auto = item.detail.get("full_auto") or {}
-            if full_auto.get("backup_retained") and full_auto.get("metadata_operation_id"):
-                # 0.7.97 part A: a write whose verified backup was kept.
+            if (full_auto.get("backup_retained") or full_auto.get("undo")) and full_auto.get(
+                "metadata_operation_id"
+            ):
+                # Original or verified tag history. Older receipts may have neither.
                 undoable.append(str(full_auto["metadata_operation_id"]))
             numbered = full_auto.get("filename_numbered")
             if isinstance(numbered, Mapping):

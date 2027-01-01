@@ -78,6 +78,7 @@ from beatneat.domain.loudness import (
     LoudnessTags,
     r128_gain_text,
 )
+from beatneat.media_reads import read_slot
 
 if TYPE_CHECKING:
     from beatneat.automation.audio_leveling_operations import AudioLevelingOperations
@@ -591,6 +592,7 @@ def _verify_exact_pcm(
     return StageAudioProof("identical_pcm", written.sha256)
 
 
+@read_slot()
 def _copy_stage(source: Path, target: Path) -> None:
     with source.open("rb") as reader, target.open("xb") as writer:
         shutil.copyfileobj(reader, writer)

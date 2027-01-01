@@ -173,6 +173,63 @@ def test_a_token_file_is_not_written_when_its_permission_cannot_be_set(
     assert list(tmp_path.iterdir()) == []
 
 
+def _published_in(folder: Path) -> UserSettings:
+    return UserSettings(
+        automation_token_file=str(folder / "api.txt"),
+        automation_playback_token_file=str(folder / "playback.txt"),
+    )
+
+
+def test_the_new_address_waits_for_a_program_that_reads_the_old_one(tmp_path: Path) -> None:
+    """Windows refuses to replace a file that somebody has open (0.9.11)."""
+
+    settings = _published_in(tmp_path)
+    first = publish_api_access(settings, _tokens(), host="127.0.0.1", port=8765)
+    assert first.connection_file is not None
+    reader = first.connection_file.open(encoding="utf-8")
+    ends = threading.Timer(0.5, reader.close)
+    ends.start()
+    try:
+        second = publish_api_access(settings, _tokens(), host="127.0.0.1", port=8766)
+    finally:
+        ends.join()
+
+    assert second.refused == ()
+    assert json.loads(first.connection_file.read_text(encoding="utf-8"))["port"] == 8766
+    assert file_is_user_only(first.connection_file)
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to replace an open file")
+def test_a_file_that_stays_open_keeps_its_old_content_and_the_server_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    waited: list[float] = []
+    monkeypatch.setattr(access.time, "sleep", waited.append)
+    settings = _published_in(tmp_path)
+    first = publish_api_access(settings, _tokens(), host="127.0.0.1", port=8765)
+    assert first.token_file is not None and first.connection_file is not None
+    before = first.connection_file.read_bytes()
+    rotated = ApiTokens("rotated-full-token", "argument", "rotated-playback-token", "generated")
+
+    with first.connection_file.open("rb"), first.token_file.open("rb"):
+        second = publish_api_access(settings, rotated, host="127.0.0.1", port=8766)
+
+    assert first.connection_file.read_bytes() == before
+    assert first.token_file.read_text(encoding="utf-8").strip() == FULL
+    assert file_is_user_only(first.connection_file) and file_is_user_only(first.token_file)
+    assert not list(tmp_path.glob("*.tmp"))
+    assert 0 < sum(waited) < 4.01  # at most two seconds for each of the two files
+    said = "\n".join(second.refused)
+    assert [reason.split(":")[0] for reason in second.refused] == [
+        "API token file",
+        "connection file",
+    ]
+    assert said.count("another program has it open") == 2
+    assert all(reason in caplog.text for reason in second.refused)
+    assert "rotated" not in caplog.text + said
+
+
 def test_publication_writes_the_enabled_files_and_a_connection_file(tmp_path: Path) -> None:
     settings = UserSettings(
         automation_token_file=str(tmp_path / "a" / "api.txt"),

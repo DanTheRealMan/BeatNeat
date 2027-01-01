@@ -222,6 +222,10 @@ class WriterReadiness:
         self._drain_monitor_closed = False
         self._exiting = False
         self._installation_restart = False
+        # 0.9.11: this server ends without a drain (its app or its terminal closed).
+        self._closing = False
+        # Until when the end of this server waits for its running changes (monotonic).
+        self.ends_by: float | None = None
 
     # ---- wiring -------------------------------------------------------------------------------
     def attach(self, lease: Any) -> None:
@@ -234,6 +238,8 @@ class WriterReadiness:
             lease.before_acquire = self._before_acquire
 
     def _before_acquire(self) -> str | None:
+        if self._closing:
+            return "The background server is closing."
         if self.draining:
             return "The background server is draining for restart."
         handoff = self._upgrade_handoff
@@ -335,9 +341,25 @@ class WriterReadiness:
         if self._upgrade_handoff is not None and self._upgrade_handoff.waiting:
             raise WriterLeaseUnavailableError(UPDATE_PENDING_MESSAGE)
 
+    def refuse_new_writes(self, ends_by: float) -> float:
+        """0.9.11: this server ends: no new write operation starts. The running ones go on to
+        their next safe point (``automation/end_writing``), until ``ends_by`` (monotonic; the
+        first call's is kept and returned). Unlike a drain it reserves nothing for a successor.
+        No lock: a stop signal asks this too."""
+
+        self._closing = True
+        if self.ends_by is None:
+            self.ends_by = ends_by
+        return self.ends_by
+
     def admit_operation(self, operation: str) -> None:
         """Refuse a new write operation that this server cannot run now (see the module)."""
 
+        if self._closing:
+            raise WriterDrainingError(
+                f"writer_draining: this {self._label} is closing and accepts no new writes "
+                f"({operation} refused)."
+            )
         if self._drain is not None:
             raise WriterDrainingError(
                 f"writer_draining: this {self._label} is draining for a restart and accepts no "
@@ -685,7 +707,7 @@ class WriterReadiness:
 
     @property
     def writes_accepted(self) -> bool:
-        return self.state == "ready"
+        return self.state == "ready" and not self._closing
 
     def document(self) -> dict[str, Any]:
         """The ``writer`` part of ``system.activity`` (no database read, no lock a write holds)."""
@@ -714,7 +736,7 @@ class WriterReadiness:
         state = self.state
         return {
             "state": state,
-            "writes_accepted": state == "ready",
+            "writes_accepted": state == "ready" and not self._closing,
             "lease_held": None if lease is None else bool(getattr(lease, "held", False)),
             "lease_acquisitions": None if lease is None else getattr(lease, "acquired_count", None),
             "recovery": recovery,

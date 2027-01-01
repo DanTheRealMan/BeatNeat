@@ -386,7 +386,7 @@ def test_bulk_lists_only_the_replacement_and_writes_the_rest(
     assert [inspect_media(Path(i["path"])).metadata.title for i in batch[1:]] == ["Second", "Third"]
 
 
-def test_bulk_does_not_authorize_a_different_subset_on_execute(
+def test_bulk_skips_a_changed_recording_and_only_writes_confirmed_independent_tags(
     approved: Approval,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -396,10 +396,12 @@ def test_bulk_does_not_authorize_a_different_subset_on_execute(
     _touch(seeded.source_path)
     reads = _sound(monkeypatch, _OTHER)
     originals = [Path(i["path"]).read_bytes() for i in batch]
-    with pytest.raises(ValueError):
-        service.execute_bulk_review_apply(batch, confirmation_id=plan["confirmation_id"])
-    assert reads == [seeded.source_path]
-    assert [Path(i["path"]).read_bytes() for i in batch] == originals
+    result = service.execute_bulk_review_apply(batch, confirmation_id=plan["confirmation_id"])
+    (refused,) = result["refused"]
+    assert refused["path"] == str(seeded.source_path) and refused["reason"] == "source_changed"
+    assert seeded.source_path not in reads
+    assert seeded.source_path.read_bytes() == originals[0]
+    assert [inspect_media(Path(i["path"])).metadata.title for i in batch[1:]] == ["Second", "Third"]
 
 
 def test_bulk_names_each_refusal_and_summarizes_the_changed_selection(
@@ -420,12 +422,11 @@ def test_bulk_names_each_refusal_and_summarizes_the_changed_selection(
     for path, item in zip(paths[:2], refused, strict=True):
         assert item["reason"] == "source_changed"
         assert path.name in item["message"] and str(path.parent) not in item["message"]
-    with pytest.raises(ValueError) as error:
-        service.execute_bulk_review_apply(batch, confirmation_id=plan["confirmation_id"])
-    assert paths[0].name in str(error.value) and "1 more" in str(error.value)
-    assert _ADVICE in str(error.value)
-    assert paths[1].name not in str(error.value) and str(paths[0].parent) not in str(error.value)
-    assert [path.read_bytes() for path in paths] == originals
+    result = service.execute_bulk_review_apply(batch, confirmation_id=plan["confirmation_id"])
+    assert result["refused_count"] == 2
+    assert [row["path"] for row in result["refused"]] == list(map(str, paths[:2]))
+    assert [path.read_bytes() for path in paths[:2]] == originals[:2]
+    assert [inspect_media(path).metadata.title for path in paths[2:]] == ["Third", "Last"]
 
 
 def test_desktop_recheck_counts_only_songs_that_changed_after_confirmation(

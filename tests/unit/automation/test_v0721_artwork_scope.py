@@ -210,8 +210,32 @@ def test_the_default_cohort_scope_is_unchanged_and_bound(album) -> None:  # type
 def test_an_unknown_scope_is_refused(album, scope: object) -> None:  # type: ignore[no-untyped-def]
     service, seeded, _sibling = album
 
-    with pytest.raises(ValueError, match="'cohort' or 'exact'"):
+    # A non-text argument stops at the operation boundary, before the scope check.
+    expected = "'cohort' or 'exact'" if isinstance(scope, str) else '"scope" must be text'
+    with pytest.raises(ValueError, match=expected):
         service.invoke("artwork.embed.preview", _arguments(seeded, scope=scope))
+    with pytest.raises(ValueError, match="'cohort' or 'exact'"):
+        service.preview_artwork_embed(
+            seeded.source_path,
+            seeded.candidate_id,
+            image_id=7,
+            provider_key="coverartarchive",
+            scope=scope,
+        )
+
+
+def test_changing_the_saved_scope_requires_another_preview(album: Any) -> None:
+    service, seeded, sibling = album
+    paths = (seeded.source_path, sibling)
+    before = [path.read_bytes() for path in paths]
+    plan = service.invoke("artwork.embed.preview", _arguments(seeded, scope="cohort"))
+    service.update_settings({"artwork_scope": "selected"})
+    with pytest.raises(ValueError, match="scope"):
+        service.invoke(
+            "artwork.embed.execute",
+            _arguments(seeded, scope="cohort", confirmation_id=plan["confirmation_id"]),
+        )
+    assert [path.read_bytes() for path in paths] == before
 
 
 @pytest.mark.allow_loopback

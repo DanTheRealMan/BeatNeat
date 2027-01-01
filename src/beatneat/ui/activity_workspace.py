@@ -89,6 +89,7 @@ from beatneat.application.activity_feed import (
 from beatneat.application.program_activity import PROGRAM_SOURCES
 from beatneat.db.activity_repository import JournalStep
 from beatneat.messages import Message, display_time, viewing_draft
+from beatneat.ui import messages_activity as activity
 from beatneat.ui import messages_pages as pages
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import (
@@ -104,8 +105,10 @@ from beatneat.ui.home_activity import is_undo
 from beatneat.ui.journal_labels import event_label
 from beatneat.ui.layout_items import layout_widgets
 from beatneat.ui.page_controls import PageControls
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.widget_paint import widget_painter
 from beatneat.ui.window_text import local_stamp
+from beatneat.ui.wrapping_row import WrappingRowLayout
 from beatneat.ui.write_access_question import ReadOnlyReason
 
 # A bounded snapshot supplies the count. Only the chosen page gets row widgets.
@@ -637,7 +640,7 @@ class ActivityRow(QFrame):
         entry = self.entry
         spec = self._action_spec = self._spec_for(undo)
         if spec is not None and spec[0] == "undo":
-            count = entry.undo_asked
+            count = entry.undo_targets
             label = msg.HOME_UNDO() if count <= 1 else msg.HOME_UNDO_ALL(count=count)
             if entry.source == "album_cover_group":
                 label = msg.HOME_UNDO_PICTURE(n=entry.count)
@@ -803,8 +806,16 @@ class ActivityRow(QFrame):
         focus = QApplication.focusWidget()
         focused = focus is not None and any(line.isAncestorOf(focus) for line in self._undo_lines)
         was_at = "" if start is not None or focus is None else focus.property("undoItem") or ""
+        items = (
+            detail.undo_albums
+            + detail.undo_items
+            + tuple(
+                ActivityChunk("", 0, "", title=activity.CHANGE_UNAVAILABLE(path=path))
+                for path in detail.undo_unavailable
+            )
+        )
         if start is None:
-            start = self._undo_start if self._undo_start < len(detail.undo_items) else 0
+            start = self._undo_start if self._undo_start < len(items) else 0
         self._undo_start = start
         for line in self._undo_lines:
             self.chunks_box.removeWidget(line)
@@ -812,7 +823,7 @@ class ActivityRow(QFrame):
             line.deleteLater()
         self._undo_lines = []
         stop = start + UNDO_ITEM_LIMIT
-        for item in detail.undo_items[start:stop]:
+        for item in items[start:stop]:
             line = QWidget(self.details)
             line.setObjectName("activityUndoItem")
             layout = QHBoxLayout(line)
@@ -823,10 +834,12 @@ class ActivityRow(QFrame):
             label.setProperty("typeStyle", "caption")
             label.setWordWrap(True)
             layout.addWidget(label, 1)
-            if not item.undone:
+            if not item.undone and item.undo_operation:
                 leveling = item.undo_operation == LEVELING_UNDO_OPERATION
                 button = QPushButton(
-                    msg.ACTIVITY_ACTION_REPAIRED()
+                    activity.UNDO_ALBUM()
+                    if item.album_parent
+                    else msg.ACTIVITY_ACTION_REPAIRED()
                     if item.with_repairs
                     else msg.ACTIVITY_ACTION_SONG()
                     if item.review_path or self._trim_run
@@ -837,7 +850,9 @@ class ActivityRow(QFrame):
                     else msg.ACTIVITY_ACTION_FILE(),
                     line,
                 )
-                button.setObjectName("activityUndoItemButton")
+                button.setObjectName(
+                    "activityUndoAlbumButton" if item.album_parent else "activityUndoItemButton"
+                )
                 button.setProperty("undoItem", item.operation_id)
                 button.setProperty("kind", "write")
                 button.setProperty("writeAction", True)
@@ -845,7 +860,9 @@ class ActivityRow(QFrame):
                 button.setAccessibleName(msg.HOME_UNDO_NAME(title=item.title))
                 button.setToolTip(
                     # 0.8.61 (part repair-on-apply): both, in the right order.
-                    msg.ACTIVITY_ACTION_REPAIRED_TIP()
+                    activity.ALBUM_SCOPE(album=item.title)
+                    if item.album_parent
+                    else msg.ACTIVITY_ACTION_REPAIRED_TIP()
                     if item.with_repairs
                     else msg.ACTIVITY_ACTION_SONG_TIP()
                     if item.review_path
@@ -865,7 +882,7 @@ class ActivityRow(QFrame):
                 layout.addWidget(button)
             self.chunks_box.addWidget(line)
             self._undo_lines.append(line)
-        if len(detail.undo_items) > UNDO_ITEM_LIMIT:
+        if len(items) > UNDO_ITEM_LIMIT:
             page = QWidget(self.details)
             controls = QHBoxLayout(page)
             controls.setContentsMargins(0, 0, 0, 0)
@@ -874,7 +891,7 @@ class ActivityRow(QFrame):
                 (msg.ACTIVITY_ACTION_NEXT(), stop),
             ):
                 button = QPushButton(text, page)
-                button.setEnabled(0 <= target < len(detail.undo_items))
+                button.setEnabled(0 <= target < len(items))
                 button.clicked.connect(
                     lambda _checked=False, offset=target: self._show_undo_items(detail, offset)
                 )
@@ -882,7 +899,7 @@ class ActivityRow(QFrame):
             self.chunks_box.addWidget(page)
             self._undo_lines.append(page)
         if focused:
-            self._focus_undo_item([item.operation_id for item in detail.undo_items], was_at)
+            self._focus_undo_item([item.operation_id for item in items], was_at)
 
     def _focus_undo_item(self, items: list[str], was_at: str) -> None:
         """The buttons were made anew while one of them had the focus: to the same file, or to
@@ -1071,6 +1088,18 @@ class ActivityRow(QFrame):
         }
         for step in steps[:200]:
             caption = f"{local_time(step.occurred_at)}  {step_words(step)}"
+            if step.cover:
+                reason = {
+                    "manual": pages.COVER_MANUAL,
+                    "missing": pages.COVER_MISSING_REASON,
+                    "ranked": pages.COVER_RANKED,
+                    "better_quality": pages.COVER_QUALITY,
+                    "higher_confidence": pages.COVER_MATCH,
+                }.get(step.cover["selection_reason"])
+                if reason is not None:
+                    caption += " · " + " · ".join(
+                        (reason(), step.cover["release_id"], step.cover["payload_sha256"])
+                    )
             track = files.get(step.operation_id) or files.get(step.parent)
             if track:
                 caption += " · " + track.title
@@ -1240,7 +1269,7 @@ class ActivityWorkspace(QWidget):
         self.search.setObjectName("activitySearch")
         self.search.setAccessibleName(msg.ACTIVITY_FILTER_SEARCH())
         self.search.setPlaceholderText(msg.ACTIVITY_FILTER_PLACEHOLDER())
-        self.search.setClearButtonEnabled(True)
+        enable_search_clear(self.search)
         self.search.setMinimumWidth(220)
         self.search.textChanged.connect(lambda _text: self._search_changed())
         # The rows are read again once typing pauses.
@@ -1260,7 +1289,7 @@ class ActivityWorkspace(QWidget):
         self.interrupted_banner = QFrame()
         self.interrupted_banner.setObjectName("activityInterruptedBanner")
         self.interrupted_banner.setAccessibleName(msg.ACTIVITY_BANNER_NAME())
-        banner = QHBoxLayout(self.interrupted_banner)
+        banner = QVBoxLayout(self.interrupted_banner)
         banner.setContentsMargins(16, 12, 16, 12)
         banner.setSpacing(12)
         banner_words = QVBoxLayout()
@@ -1275,32 +1304,35 @@ class ActivityWorkspace(QWidget):
         self.interrupted_text.setWordWrap(True)
         banner_words.addWidget(self.interrupted_text)
         banner.addLayout(banner_words, 1)
+        actions = WrappingRowLayout()
+        actions.setSpacing(12)
+        banner.addLayout(actions)
         self.settle_button = QPushButton(msg.ACTIVITY_BANNER_SETTLE())
         self.settle_button.setObjectName("activitySettleButton")
         self.settle_button.setProperty("actionIcon", "none")
         self.settle_button.setToolTip(msg.ACTIVITY_BANNER_SETTLE_TIP())
         self.settle_button.clicked.connect(callbacks.settle_interrupted)
-        banner.addWidget(self.settle_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        actions.addWidget(self.settle_button)
         # 0.8.61: each file as it is now, and the user's own resolution (no file changes).
         self.check_button = QPushButton(msg.ACTIVITY_BANNER_RESOLVE())
         self.check_button.setObjectName("activityInterruptedCheckButton")
         self.check_button.setProperty("actionIcon", "none")
         self.check_button.setToolTip(msg.ACTIVITY_BANNER_RESOLVE_TIP())
         self.check_button.clicked.connect(callbacks.check_interrupted)
-        banner.addWidget(self.check_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        actions.addWidget(self.check_button)
         self.review_button = QPushButton(msg.ACTIVITY_BANNER_REVIEW())
         self.review_button.setObjectName("activityInterruptedReviewButton")
         self.review_button.setProperty("actionIcon", "none")
         self.review_button.setToolTip(msg.ACTIVITY_BANNER_REVIEW_TIP())
         self.review_button.clicked.connect(callbacks.open_interrupted_in_review)
-        banner.addWidget(self.review_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        actions.addWidget(self.review_button)
         details = QPushButton(msg.ACTIVITY_BANNER_DETAILS())
         details.setObjectName("activityInterruptedDetailsButton")
         details.setProperty("kind", "quiet")
         details.setProperty("actionIcon", "none")
         details.setToolTip(msg.ACTIVITY_BANNER_DETAILS_TIP())
         details.clicked.connect(lambda: callbacks.open_journal("recovery_attention"))
-        banner.addWidget(details, 0, Qt.AlignmentFlag.AlignVCenter)
+        actions.addWidget(details)
         self.interrupted_banner.hide()
         feed_layout.addWidget(self.interrupted_banner)
 

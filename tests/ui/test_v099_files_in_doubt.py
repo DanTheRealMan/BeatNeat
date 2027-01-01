@@ -118,7 +118,7 @@ def _covers() -> str:
             return None
 
     batch = _CoverBatch.__new__(_CoverBatch)
-    batch.receipts, batch.problems, batch.posters = [], [], []
+    batch.receipts, batch.problems, batch.posters, batch.refused = [], [], [], []
     batch.synchronize_plex, batch.room = False, None
     runs = CoverOnlyRuns.__new__(CoverOnlyRuns)
     runs._service = Service()  # type: ignore[assignment]
@@ -185,6 +185,7 @@ _OWN: dict[str, tuple[Callable[[], str], str]] = {
     "folder_art": (_covers, _COVER),
     "cover_only": (_covers, _COVER),
     "audio_leveling": (lambda: _measured({"scope": _SONG, "state": "RECOVERY_REQUIRED"}), _OPEN),
+    "sound_workshop": (lambda: _measured({"path": _SONG, "state": "RECOVERY_REQUIRED"}), _OPEN),
     "tempo_key": (_tagged, _OPEN),
     "mood": (_tagged, _OPEN),
     "repair_files": (_repaired_file, "a repair that did not finish. Activity says why."),
@@ -203,8 +204,8 @@ _NO_MUSIC_FILE = {
     "plex_sync",
     "plex_artists",
     "album_duplicates",
-    "plex_playlists",
-    "plex_playlist_repeats",
+    # It writes playlist files, never a song; its writer says what became of one that stopped.
+    "playlists",
     "rolled_back_approvals",
 }
 

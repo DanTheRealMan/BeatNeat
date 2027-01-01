@@ -8,10 +8,10 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 
 | Parte | Páginas | Números |
 | ---: | --- | --- |
-| [Parte 1](es.md) | Inicio, Revisión, Biblioteca, Duplicados, Actividad | 1–186, 398–944, 1567–1575, 1579–1600, 1623–1626, 1682–1689, 1704, 1800–1813, 1853–2040, 2110–2118, 2122–2139, 2143–2233, 2239–2248, 3120, 3212–3213, 3264–3265, 3286, 3289–3292, 3385–3515, 3519–3528, 3532–3536 |
-| [Parte 2](es-2.md) | Herramientas, Ajustes, Configuración inicial, Menús, diálogos y ayuda | 190–397, 948–1566, 1576–1578, 1601–1622, 1627–1681, 1690–1702, 1705–1708, 1850–1852, 2100–2102, 2120–2121, 2140–2142, 2234–2238, 2249–3118, 3123–3210, 3240–3263, 3280–3285, 3287–3288, 3293–3384, 3516–3518, 3529–3531, 3537–3548 |
+| [Parte 1](es.md) | Inicio, Revisión, Biblioteca, Duplicados, Actividad | 1–186, 400–944, 1567–1575, 1579–1600, 1623–1626, 1682–1689, 1704, 1800–1813, 1853–2040, 2110–2118, 2122–2139, 2143–2233, 2239–2248, 3120, 3212–3213, 3264–3265, 3286, 3289–3292, 3385–3515, 3519–3528, 3532–3536 |
+| [Parte 2](es-2.md) | Herramientas, Ajustes, Configuración inicial, Menús, diálogos y ayuda | 190–397, 948–1566, 1576–1578, 1601–1622, 1627–1681, 1690–1702, 1705–1708, 1850–1852, 2100–2102, 2120–2121, 2140–2141, 2234–2238, 2249–3118, 3123–3210, 3240–3263, 3280–3285, 3287–3288, 3293–3384, 3516–3517, 3529–3531, 3537–3548 |
 
-## 1. Avisos y confirmaciones (1023)
+## 1. Avisos y confirmaciones (1021)
 
 ### Lee primero · riesgo de perder datos (247)
 
@@ -197,8 +197,8 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 | 3120 | The copy the rule keeps wins only by its higher bit depth or sample rate, and nothing measured shows that the extra detail is real. Choose Analyse the audio, or choose the copy to keep. | La copia que conservaría la regla solo gana por su mayor profundidad de bits o frecuencia de muestreo, y nada de lo medido demuestra que el detalle adicional sea real. Elige «Analizar audio» o elige la copia que quieres conservar. |
 | 3212 | The rule would keep a lossy copy and remove a lossless one. Nothing is removed until you choose the copy to keep. | La regla conservaría una copia con pérdida y quitaría una sin pérdida. No se quita nada hasta que elijas la copia que quieres conservar. |
 | 3213 | Nothing shows for certain which copy is better: the one the rule keeps may come from a file of lower quality, such as an MP3, or the recording itself has no higher frequencies. Nothing is removed until you choose the copy to keep. | Nada demuestra con certeza qué copia es mejor: es posible que la que conserva la regla proceda de un archivo de menor calidad, como un MP3, o que la propia grabación no tenga frecuencias más altas. No se quita nada hasta que elijas la copia que quieres conservar. |
-| 3289 | The copy that would stay has more damage. Choose which copy to keep before removing any. | La copia que se conservaría tiene más daños. Elige qué copia conservar antes de quitar alguna. |
-| 3290 | The sound of one or more copies has not been measured. Choose Analyse the audio before removing any copies. | El sonido de una o más copias no se ha medido. Elige «Analizar audio» antes de quitar copias. |
+| 3289 | The copy that would stay has more damage. Choose which copy to keep before removing any. | La copia que se conservaría tiene más daños. Elige qué copia conservar antes de quitar ninguna. |
+| 3290 | The sound of one or more copies has not been measured. Choose Analyse the audio before removing any copies. | No se ha medido el sonido de una o varias copias. Elige «Analizar audio» antes de quitar ninguna copia. |
 | 3291 | BeatNeat repairs a small fault in this file when it removes the others. The sound stays the same. | BeatNeat repara un pequeño fallo de este archivo al retirar las demás copias. El sonido no cambia. |
 | 3292 | You cleared “Remove this copy”, so it stays. | Desmarcaste «Retirar esta copia», así que se queda. |
 | 3528 | Moves files where you can get them back | Mueve los archivos a un lugar del que puedes recuperarlos |
@@ -287,14 +287,12 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 | 3526 | Check every file before you confirm. This closes the recovery entry and records your decision in Activity. BeatNeat will leave every file where it is. | Comprueba todos los archivos antes de confirmar. Esto cierra la entrada de recuperación y registra tu decisión en Actividad. BeatNeat dejará todos los archivos donde están. |
 | 3527 | Decision recorded in Activity. No files changed. | Decisión registrada en Actividad. No ha cambiado ningún archivo. |
 
-### Otros avisos y confirmaciones (776)
+### Otros avisos y confirmaciones (774)
 
 #### Inicio
 
 | N.º | Inglés | Borrador en español |
 | ---: | --- | --- |
-| 398 | 1 · {n} file changed. Undo in Activity needs the saved backup.<br>2 · {n} files changed. Undo in Activity needs the saved backups.<br>1 000 000 · {n} files changed. Undo in Activity needs the saved backups. | 1 · {n} archivo modificado. Para deshacer el cambio en Actividad, conserva la copia de seguridad.<br>2 · {n} archivos modificados. Para deshacer los cambios en Actividad, conserva las copias de seguridad.<br>1 000 000 · {n} de archivos modificados. Para deshacer los cambios en Actividad, conserva las copias de seguridad. |
-| 399 | 1 · {n} approval. Apply uses your confirmation setting.<br>2 · {n} approvals. Apply uses your confirmation setting.<br>1 000 000 · {n} approvals. Apply uses your confirmation setting. | 1 · {n} aprobación. La confirmación al aplicar depende de tu configuración.<br>2 · {n} aprobaciones. La confirmación al aplicar depende de tu configuración.<br>1 000 000 · {n} de aprobaciones. La confirmación al aplicar depende de tu configuración. |
 | 400 | The last verified backup ({amount}) finished {age}. Home asks for one every {interval}. | La última copia verificada ({amount}) terminó {age}. Inicio pide una cada {interval}. |
 | 401 | Database backup is overdue | Copia de la base de datos vencida |
 | 402 | A confirmation follows. | Se pedirá confirmación. |
@@ -696,7 +694,7 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 | 643 | Open Repair MP4 containers in Tools for the selected files: an M4A whose container size still counts a video track a downloader removed gets the right size. Every audio sample, tag and cover stays; preview first, Undo in Activity. | Abrir «Reparar contenedores MP4» en Herramientas con los archivos seleccionados. Corregir el tamaño del M4A si aún incluye una pista de vídeo que eliminó un programa de descarga. El audio, las etiquetas y la carátula se conservan. Primero hay una vista previa y puedes deshacerlo en Actividad. |
 | 644 | Find artists spelled more than one way, choose each one's canonical spelling, and preview and confirm writing it to the tags, renaming the files and syncing Plex. | Buscar variantes y elegir una grafía común. Ver y confirmar los cambios de etiquetas, de nombres y la sincronización con Plex. |
 | 645 | A later scan found a change that BeatNeat didn't make. | Un análisis posterior encontró un cambio que no hizo BeatNeat. |
-| 646 | The selection overlaps the active Process to approval batch. Select disjoint tracks to run both jobs in parallel. | La selección coincide en parte con el lote de proceso hasta la aprobación. Elige otras canciones para ejecutar ambas tareas en paralelo. |
+| 646 | Some songs are already being checked for approval. Choose other songs to run both jobs at once. | Ya se están revisando algunas canciones para su aprobación. Elige otras para ejecutar ambas tareas a la vez. |
 | 647 | Select up to 500 scanned tracks. | Selecciona hasta 500 canciones analizadas. |
 | 648 | Find Plex artists that list the same album more than once, review each group's cause and proposal, and preview and confirm merging the duplicates into one album in Plex. | Buscar artistas con un álbum repetido en Plex. Revisar la causa y la propuesta de cada grupo, ver y confirmar la unión de los duplicados en Plex. |
 | 649 | Find Plex artist items whose title is another spelling of their artist, that hold another act's tracks or several acts, and preview and confirm the repair in Plex. Undo puts titles and matches back. | Buscar fichas de artista de Plex con otra grafía del nombre, con canciones de otro artista o con varios artistas. Ver y confirmar la reparación en Plex. Deshacer restaura los nombres y las coincidencias. |
@@ -1090,19 +1088,19 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 | 3264 | 1 · Kodi forgot {n} picture<br>2 · Kodi forgot {n} pictures<br>1 000 000 · Kodi forgot {n} pictures | 1 · Kodi olvidó {n} imagen<br>2 · Kodi olvidó {n} imágenes<br>1 000 000 · Kodi olvidó {n} de imágenes |
 | 3265 | 1 · Gave back {n} approval<br>2 · Gave back {n} approvals<br>1 000 000 · Gave back {n} approvals | 1 · {n} aprobación restablecida<br>2 · {n} aprobaciones restablecidas<br>1 000 000 · {n} de aprobaciones restablecidas |
 
-## 2. Otros textos por página (12368)
+## 2. Otros textos por página (13803)
 
 | Página | Cantidad |
 | --- | ---: |
-| [Inicio](../es.po) | 683 |
-| [Revisión](../es.po) | 1201 |
-| [Biblioteca](../es.po) | 1075 |
-| [Duplicados](../es.po) | 929 |
-| [Actividad](../es.po) | 717 |
-| [Herramientas](../es.po) | 5680 |
+| [Inicio](../es.po) | 666 |
+| [Revisión](../es.po) | 1216 |
+| [Biblioteca](../es.po) | 1140 |
+| [Duplicados](../es.po) | 934 |
+| [Actividad](../es.po) | 734 |
+| [Herramientas](../es.po) | 6291 |
 | [Estadísticas](../es.po) | 1245 |
-| [Ajustes](../es.po) | 233 |
+| [Ajustes](../es.po) | 900 |
 | [Configuración inicial](../es.po) | 319 |
-| [Modo automático](../es.po) | 106 |
+| [Modo automático](../es.po) | 132 |
 | [Entrada](../es.po) | 2 |
-| [Menús, diálogos y ayuda](../es.po) | 178 |
+| [Menús, diálogos y ayuda](../es.po) | 224 |

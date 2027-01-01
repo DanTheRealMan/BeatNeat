@@ -88,6 +88,7 @@ from beatneat.ui import thread_lifetime
 from beatneat.ui.action_availability import server_read_only_reason
 from beatneat.ui.approval_cover_saves import SAVING as COVER_SAVING
 from beatneat.ui.background_workers import FilePreflightWorker, ScanCancellationToken
+from beatneat.ui.closing import accepted
 from beatneat.ui.desktop_writer import WriteRefused, lease_refusal, review_status_words
 from beatneat.ui.messages_pages import LIBRARY_EDIT_SELECTION
 from beatneat.ui.navigation_map import Workspace
@@ -563,14 +564,8 @@ class ReviewApprovalsController(JobController):
     @Slot()
     def approve_all_proposals(self) -> None:
         """Preview and record bulk approval off the window's thread."""
-        if self._window._has_active_job(
-            ignore_identification=True,
-            ignore_library_processing=True,
-            ignore_automatic_plex=True,
-        ):
-            self._window.status_label.setText(
-                "Approve all is waiting for the active task to finish"
-            )
+        if blocker := self._window._review_blocking_job():
+            self._window.status_label.setText(self._window._retry_after_job(blocker))
             return
         if holder := self._window.writer_lease_controller.tool_server_holder():
             self._window.review_apply_controller._server_changes().start_approve_all(holder)
@@ -2429,7 +2424,7 @@ class ReviewApprovalsController(JobController):
                 self._show_review_status(letter_problem(rows[0]) if rows else words.LETTERS_EMPTY())
                 return
             dialog = LetterDialog(preview, window, previous=previous, changed=changed)
-            confirmed = dialog.exec()
+            confirmed = accepted(dialog)
             checked = dialog.selected_rows()
             previous = dialog.choices()
             dialog.deleteLater()

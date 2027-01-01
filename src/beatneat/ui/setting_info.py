@@ -102,10 +102,30 @@ def info_button_name(control: str) -> str:
 
 
 def _summary(reference: SettingReference) -> str:
+    if reference.field == "artwork_selection":
+        from beatneat.ui.messages_pages import COVER_PICK_SUMMARY
+
+        return COVER_PICK_SUMMARY()
+    if reference.field == "artwork_replacement":
+        from beatneat.ui.messages_pages import COVER_REPLACE_SUMMARY
+
+        return COVER_REPLACE_SUMMARY()
+    if reference.field == "tranche_filename_collisions":
+        from beatneat.ui.messages_write_safety import TAKEN_NAME_SUMMARY
+
+        return TAKEN_NAME_SUMMARY()
     if reference.field == "notification_sounds":
         from beatneat.ui.messages_pages import SOUNDS_DESCRIPTION
 
         return SOUNDS_DESCRIPTION()
+    if reference.field == "trusted_tag_folders":
+        from beatneat.ui.messages_folder_trust import FOLDER_TRUST_SUMMARY
+
+        return FOLDER_TRUST_SUMMARY()
+    if reference.field == "write_confirmation_policy":
+        from beatneat.ui import messages_write_safety
+
+        return messages_write_safety.QUESTIONS_HELP()
     return " ".join(reference.governs.split())
 
 

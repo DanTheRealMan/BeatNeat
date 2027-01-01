@@ -42,7 +42,6 @@ from beatneat.application.scan_service import ScanService
 from beatneat.automation import measured_writes
 from beatneat.db.operation_run_repository import OperationRunRepository
 from beatneat.domain.scope import OperationScope
-from beatneat.ui.format_conversion_files import FileRow, with_results
 
 assert library  # the fixture: one song, converted under another name or the same one
 EDITED = CONVERTED + b" with other tags"
@@ -159,11 +158,6 @@ def test_undo_of_a_song_that_was_changed_since_says_so_and_keeps_it(
     assert f'"{library.backup}"' in entry.tracks[0].detail
     row = conversions.FormatConversionTransactions(library.factory).journal.entry(ENTRY)
     assert row is not None
-    document = {**row.document(), "gain_method": None}
-    (shown,) = with_results(
-        [FileRow(row.scope, str(library.target), "done")], [{**document, "stays": True}]
-    )
-    assert shown.state == "done" and shown.why == undone.message
     assert measured_writes._state_of(row) == "written"  # what the page of Audio leveling says
 
 

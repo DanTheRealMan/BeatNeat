@@ -179,6 +179,8 @@ def test_write_them_now_writes_the_owed_cover_the_preview_offered(
     preview = service.invoke("review.saved_covers.preview", {})
     assert (preview["owed_count"], preview["offered"]) == (1, True)
     assert preview["covers"][0]["path"] == str(target)
+    assert preview["covers"][0]["selection_reason"] == "manual"
+    assert preview["covers"][0]["release_id"] == preview["covers"][0]["candidate_id"]
     assert preview["covers"][0]["problem"] is None
     with pytest.raises(ValueError, match="changed since the preview"):
         service.invoke("review.saved_covers.execute", {"confirmation_id": "0" * 64})
@@ -502,6 +504,8 @@ def test_the_apply_preview_names_the_saved_cover_it_writes(
 
     for document in (preview, bulk):
         (cover,) = document["saved_covers"]
+        assert cover["selection_reason"] == "manual"
+        assert cover["release_id"] == seeded.candidate_id
         assert (cover["decision_id"], cover["picture_sha256"], cover["name"]) == (
             decision_id,
             hashlib.sha256(_PNG).hexdigest(),

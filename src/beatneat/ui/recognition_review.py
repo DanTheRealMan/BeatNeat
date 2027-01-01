@@ -20,7 +20,9 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.recognition_preflight import PilotOffer, RecognitionPilot
 from beatneat.db.recognition_repository import RecognitionEvidence
+from beatneat.ui import messages_pages as words
 from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
+from beatneat.ui.closing import accepted
 from beatneat.ui.recognition_evidence import AUDD_EVIDENCE_LABEL, recognition_evidence_text
 from beatneat.ui.recognition_preflight import RecognitionPreviewDialog
 from beatneat.ui.service_task import TaskRunner
@@ -122,8 +124,7 @@ class RecognitionReviewDialog(QDialog):
 
     def _audition_offer(self, offer: PilotOffer) -> None:
         dialog = RecognitionPreviewDialog(offer.preview, self, audition=self._audition, offer=offer)
-        outcome = dialog.exec()
-        approved = outcome == QDialog.DialogCode.Accepted and dialog.approved
+        approved = accepted(dialog) and dialog.approved
         dialog.deleteLater()
         if not approved:
             self.status.setText("Excerpt approval cancelled. No audio sent.")
@@ -136,6 +137,7 @@ class RecognitionReviewDialog(QDialog):
 
     @Slot(str, str)
     def _show_error(self, phase: str, message: str) -> None:
+        message = message.replace(words.PAID_REFUSAL.text, words.PAID_REFUSAL())
         self.status.setText(message)
         if phase == "preview":
             set_action_blocker(self.prepare, "")

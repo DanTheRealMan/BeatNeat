@@ -4,15 +4,18 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Tags and names](names.md) · Next: [Duplicates](duplicates.md)
 
-Where covers come from and when they can be written into a file. This page explains the 72 settings of **Settings > Covers and art**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+Where covers come from and when they can be written into a file. This page explains the 78 settings of **Settings > Covers and art**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 72 Covers and art settings at a glance</summary>
+<summary>The 78 Covers and art settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
+| `tool_folder_depth` | [Covers and art → Writing covers → Folder artwork search](#setting-tool-folder-depth) | Include subfolders | `here` · `below` · `library` | Subfolders are included unless you choose otherwise. | yes |
 | `embed_artwork` | [Covers and art → Writing covers → Embedding](#setting-embed-artwork) | Off | On · Off | Allow approved artwork to be embedded in audio files. | yes |
 | `confirm_artwork_replacement` | [Covers and art → Writing covers → Replacement prompt](#setting-confirm-artwork-replacement) | Off | On · Off | Extra desktop confirmation before replacing a cover. | yes |
+| `artwork_scope` | [Covers and art → Writing covers → Tracks for a cover](#setting-artwork-scope) | Ask each time | `ask` · `selected` · `album` | Choose which tracks to show before writing a cover. | yes |
+| `artwork_selection` | [Covers and art → Writing covers → Who chooses the cover](#setting-artwork-selection) | Best ranked | `ranked` · `manual` · `high_confidence` | Choose a cover yourself or let BeatNeat suggest one. | yes |
 | `artwork_max_dimension` | [Covers and art → Writing covers → Maximum dimension (px)](#setting-artwork-max-dimension) | 3,000 | 300-1,999 · 2,000-4,999 · 5,000-10,000 | Larger covers are scaled proportionally before embedding (300-10,000). | yes |
 | `artwork_preserve_capped_originals` | [Covers and art → Writing covers → Full-size original](#setting-artwork-preserve-capped-originals) | Off | On · Off | Keep a verified full-size Folder image when a manual cover write embeds a smaller copy. | yes |
 | `cover_write_skip_identical` | [Covers and art → Writing covers → Identical covers](#setting-cover-write-skip-identical) | On | On · Off | Leave a track alone when it already holds the exact cover the preview would embed. | yes |
@@ -31,12 +34,16 @@ Where covers come from and when they can be written into a file. This page expla
 | `brave_image_search_enabled` | [Covers and art → Cover sources → Brave Image Search (Brave Image Search source)](#setting-brave-image-search-enabled) | Off | On · Off | Strict SafeSearch fallback, only when every other source is empty; manual Review. | yes |
 | `brave_search_credential_ref` | [Covers and art → Cover sources → Brave Image Search (Brave Image Search credential reference)](#setting-brave-search-credential-ref) | None | Empty · A keyring reference | Keyring reference for the Brave Search API key. | machine-local |
 | `albums_small_cover_min_pixels` | [Covers and art → Albums view → Albums view: small cover](#setting-albums-small-cover-min-pixels) | 300 px | 50-299 px · 300-3,000 px | Set the minimum short-side size for an album cover to pass the Small cover check. | yes |
+| `artwork_replacement` | [Covers and art → Writing covers → Advanced → Reason to replace a cover](#setting-artwork-replacement) | Higher-confidence match | `higher_confidence` · `better_quality` | Choose why automatic selection with high confidence may replace an existing cover. | yes |
 | `artwork_folder_image_format` | [Covers and art → Writing covers → Advanced → Folder image format](#setting-artwork-folder-image-format) | Keep the cover's format | `original` · `jpeg` | Choose the original JPEG or PNG format or a high-quality full-size JPEG. | yes |
 | `folder_art_find_album_folders_outside_audit` | [Covers and art → Writing covers → Advanced → Folder artwork scope](#setting-folder-art-find-album-folders-outside-audit) | Off | On · Off | Also find the same album's folders outside the audit. | yes |
 | `artwork_save_back_cover` | [Covers and art → Writing covers → Advanced → Back cover file](#setting-artwork-save-back-cover) | Off | On · Off | Preview and save the approved release's back image as back.jpg or back.png. | yes |
 | `artwork_save_disc_images` | [Covers and art → Writing covers → Advanced → Disc image files](#setting-artwork-save-disc-images) | Off | On · Off | Preview disc.jpg or numbered disc image files when the release proves their identity. | yes |
 | `allow_web_artwork_in_full_auto` | [Covers and art → Writing covers → Advanced → Web fallback policy](#setting-allow-web-artwork-in-full-auto) | Off | On · Off | Allow Full Auto to use a web-search cover you reviewed and chose. | yes |
 | `reviewed_cover_replace_on` | [Covers and art → Writing covers → Advanced → Replace a kept row's cover](#setting-reviewed-cover-replace-on) | Only when wrong or missing | `wrong_or_missing` · `also_small_or_foreign` | Choose when a reviewed image can replace the cover on a kept track. | yes |
+| `cover_facts_at_scan` | [Covers and art → Cover checks → Advanced → Cover facts during scans](#setting-cover-facts-at-scan) | Record during scans | `record` · `off` | Record cover details during scans so Albums can flag small or mixed covers. | yes |
+| `cover_facts_at_write` | [Covers and art → Cover checks → Advanced → Cover facts after writes](#setting-cover-facts-at-write) | Read again after each write | `record` · `skip` | Choose whether to refresh embedded cover details after files change. | yes |
+| `cover_facts_read_workers` | [Covers and art → Cover checks → Advanced → Cover facts: files read at once](#setting-cover-facts-read-workers) | 2 | 1 file · 2 files (default) · 3-4 files | Choose how many files Read cover facts checks at once. | yes |
 | `artwork_include_linked_discogs` | [Covers and art → Cover sources → Advanced → Linked Discogs releases](#setting-artwork-include-linked-discogs) | Off | On · Off | Include linked Discogs releases in every cover search. | yes |
 | `artwork_candidate_discogs_sources` | [Covers and art → Cover sources → Advanced → Candidate covers: Discogs sources](#setting-artwork-candidate-discogs-sources) | A reviewer's discovery | `review_discovery` · `always` · `never` | Choose when to search related Discogs releases for a researched candidate's cover. | yes |
 | `artwork_max_parallel_sources` | [Covers and art → Cover sources → Advanced → Parallel source limit](#setting-artwork-max-parallel-sources) | 6 | 1 · 2-8 | Independent artwork sources searched at once (1-8). | yes |
@@ -79,10 +86,35 @@ Where covers come from and when they can be written into a file. This page expla
 | `representative_cover_keyword_overrides` | [Covers and art → Representative covers → Advanced → Representative covers: keywords](#setting-representative-cover-keyword-overrides) | None | Empty (default) · Pairs | Give the image search your own keywords for specific sources. | yes |
 | `representative_cover_same_name_acts` | [Covers and art → Representative covers → Advanced → Representative covers: same-name acts](#setting-representative-cover-same-name-acts) | Disambiguate | `disambiguate` · `first_match` | Choose how an image search distinguishes different acts with the same name. | yes |
 | `albums_live_show_detection` | [Covers and art → Albums view → Advanced → Albums view: live shows](#setting-albums-live-show-detection) | Genre Live Performance | `genre` · `title_pattern` · `either` · `off` | Choose how Albums recognizes live shows when checking poster shape. | yes |
-| `cover_facts_at_write` | [Covers and art → Albums view → Advanced → Cover facts after writes](#setting-cover-facts-at-write) | Read again after each write | `record` · `skip` | Choose whether to refresh embedded cover details after files change. | yes |
 | `mixed_covers_main_cover` | [Covers and art → Albums view → Advanced → Mixed covers: main cover](#setting-mixed-covers-main-cover) | The picture most tracks carry | `most_tracks` · `album_folder` | Choose which existing image counts as the main cover on a mixed-cover album. | yes |
 | `mixed_covers_compilations` | [Covers and art → Albums view → Advanced → Mixed covers: compilation albums](#setting-mixed-covers-compilations) | Leave them alone | `leave` · `include` | Choose whether Mixed covers includes compilation albums. | yes |
 | `mixed_covers_ties` | [Covers and art → Albums view → Advanced → Mixed covers: ties](#setting-mixed-covers-ties) | Let me pick in the pre-review | `ask` · `leave` | When two covers tie, choose whether to show both for review or skip the album. | yes |
+
+</details>
+
+<a id="setting-tool-folder-depth"></a>
+<details>
+<summary><b>Folder artwork search</b> · <code>tool_folder_depth</code> · default: Include subfolders</summary>
+
+**What it decides.** Choose how far to look for album pictures below a folder you name.
+
+**Choices and their effect**
+
+- **This folder only** (`here`): Looks only in the folder you name, not in the folders inside it.
+- **Include subfolders** (`below`): Looks in the folder you name and in every folder inside it.
+- **Follow Library** (`library`): Uses what the subfolder switch in Library says when you open the tool.
+
+**Default.** Include subfolders finds pictures inside each album folder as before.
+
+**Example.** Say the folder Album holds a folder CD1, and CD1 holds a folder Scans. This folder only shows you the cover in Album. Include subfolders also shows you the covers in CD1 and in Scans. Choose the first if scanned booklets should stay out of the list.
+
+**Works with other settings.** Follow Library uses the Library switch each time you open Folder artwork.
+
+**When to change it.** Change this if you often make the same choice when opening the tool. For example, try a different choice for one preview. The next time you open the tool, your saved choice still applies.
+
+**What never changes.** A starting choice never gives permission to change files or update a server. Check the preview before you decide.
+
+*Settings → Covers and art → Writing covers → Folder artwork search · exported and imported with settings profiles.*
 
 </details>
 
@@ -130,9 +162,61 @@ Where covers come from and when they can be written into a file. This page expla
 
 **When to change it.** Turn it on when a second look at the scope helps, for example when several people use the desktop or covers are often replaced across whole albums.
 
-**What never changes.** With or without the dialog, Embed revalidates each exact source, creates and verifies a backup for every file and writes through a staged copy. Full file backup keeps the original for Undo, even after a restart. Database history only normally releases the temporary backup after the write and library update.
+**What never changes.** With or without the dialog, Embed revalidates each exact source, creates and verifies a backup for every file and writes through a staged copy. Full file backup keeps the original for Undo, even after a restart. Database history only saves the old cover for Undo before releasing the temporary backup.
 
 *Settings → Covers and art → Writing covers → Replacement prompt · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-artwork-scope"></a>
+<details>
+<summary><b>Tracks for a cover</b> · <code>artwork_scope</code> · default: Ask each time</summary>
+
+**What it decides.** Set how Review and Write a cover start when you choose one song.
+
+**Choices and their effect**
+
+- **Ask each time** (`ask`): Review asks before sharing a cover. Write a cover starts with one song.
+- **Selected tracks** (`selected`): Start with the songs you chose and leave other tracks out of Review's cover change.
+- **Verified album** (`album`): Show other tracks from the same verified album. Choose which ones to include.
+
+**Default.** Review asks before sharing a cover. Write a cover starts with one song.
+
+**Example.** Choose Selected tracks when one song has its own cover.
+
+**Works with other settings.** Opening the tool from Library always starts with the exact selection.
+
+**When to change it.** Show other tracks from the same verified album. Choose which ones to include.
+
+**What never changes.** A larger selection needs your approval. Only the files in the confirmed preview can change.
+
+*Settings → Covers and art → Writing covers → Tracks for a cover · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-artwork-selection"></a>
+<details>
+<summary><b>Who chooses the cover</b> · <code>artwork_selection</code> · default: Best ranked</summary>
+
+**What it decides.** Choose a cover yourself or let BeatNeat suggest one.
+
+**Choices and their effect**
+
+- **Best ranked** (`ranked`): Keep the usual ranking and your current rules for writing covers.
+- **Manual** (`manual`): Use only pictures you choose, including your saved choices.
+- **Automatic with high confidence** (`high_confidence`): Full Auto needs a verified front cover for the original release. Choose uncertain covers in Review.
+
+**Default.** Keep the usual ranking and your current rules for writing covers.
+
+**Example.** A larger picture from a compilation still needs your review.
+
+**Works with other settings.** Choose why automatic selection with high confidence may replace an existing cover.
+
+**When to change it.** Use only pictures you choose, including your saved choices.
+
+**What never changes.** Automatic choices respect pinned covers and your cover protection settings.
+
+*Settings → Covers and art → Writing covers → Who chooses the cover · exported and imported with settings profiles.*
 
 </details>
 
@@ -593,6 +677,31 @@ The Needs attention filter includes Small cover albums once the facts exist, and
 
 </details>
 
+<a id="setting-artwork-replacement"></a>
+<details>
+<summary><b>Reason to replace a cover</b> · <code>artwork_replacement</code> · default: Higher-confidence match</summary>
+
+**What it decides.** Choose why automatic selection with high confidence may replace an existing cover.
+
+**Choices and their effect**
+
+- **Higher-confidence match** (`higher_confidence`): Replace a less reliable automatic choice with the verified original cover.
+- **Better quality** (`better_quality`): Use a sharper copy of the same verified picture. Size alone is not enough.
+
+**Default.** Replace a less reliable automatic choice with the verified original cover.
+
+**Example.** A larger picture from a compilation still needs your review.
+
+**Works with other settings.** Full Auto needs a verified front cover for the original release. Choose uncertain covers in Review.
+
+**When to change it.** Use a sharper copy of the same verified picture. Size alone is not enough.
+
+**What never changes.** Automatic choices respect pinned covers and your cover protection settings.
+
+*Settings → Covers and art → Writing covers → Advanced → Reason to replace a cover · exported and imported with settings profiles.*
+
+</details>
+
 <a id="setting-artwork-folder-image-format"></a>
 <details>
 <summary><b>Folder image format</b> · <code>artwork_folder_image_format</code> · default: Keep the cover's format</summary>
@@ -740,6 +849,82 @@ The Needs attention filter includes Small cover albums once the facts exist, and
 **What never changes.** Keeping the current cover writes nothing. A replacement uses the usual preview, verified backup and journal. Undo needs the saved backup.
 
 *Settings → Covers and art → Writing covers → Advanced → Replace a kept row's cover · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-cover-facts-at-scan"></a>
+<details>
+<summary><b>Cover facts during scans</b> · <code>cover_facts_at_scan</code> · default: Record during scans</summary>
+
+**What it decides.** Whether a scan records the cover facts of each file it inspects (a new file, or one whose size or modification time changed), from the tag the inspection loads anyway: an MP3's front cover (its size from the image header, its SHA-256, and one decode for its difference hash), or "no picture" for a file without one. Other formats' pictures are left for the Read cover facts job.
+
+**Choices and their effect**
+
+- **Record during scans · Recommended** (`record`): Each inspected MP3's cover facts are stored with the scan, so the Albums view knows a new file's cover without another read of the file.
+- **Leave for the Read cover facts job** (`off`): Scans record no cover facts; new and changed files wait for the next Read cover facts job.
+
+**Default.** Record: the file is already read, so only the picture's decode is added (about 3 ms for a 600-pixel cover, 7 ms for 1,000 pixels and 70 ms for 3,000 pixels), and the separate read of that file over the share is saved.
+
+**Example.** An album of 12 new MP3s is scanned: with Record the Albums view shows at once whether their covers are small or mixed; with Off it says covers were read for 0 of 12 tracks until the Read cover facts job runs.
+
+**Works with other settings.** Cover facts: files read at once sets how the separate job reads the files a scan did not record (FLAC, M4A and other formats, and files scanned with this off).
+
+**When to change it.** Choose Off when scans must be as fast as possible, for example a first scan of a very large library whose covers are 3,000 pixels.
+
+**What never changes.** A scan stays read-only for media either way: the picture is decoded in memory, never written, and an unreadable picture never stops a scan.
+
+*Settings → Covers and art → Cover checks → Advanced → Cover facts during scans · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-cover-facts-at-write"></a>
+<details>
+<summary><b>Cover facts after writes</b> · <code>cover_facts_at_write</code> · default: Read again after each write</summary>
+
+**What it decides.** Whether the cover facts of the Library files a write changed are read again right after the write. Every write that changes a file (Review, Full Auto, batch writes, the tools, conversions, Undo, restores) gives it a new size or modification time, so its cover facts no longer describe it: they are kept, marked as changed since they were read, and the Albums view's Small cover and Mixed covers leave the track out until they are read again.
+
+**Choices and their effect**
+
+- **Read again after each write · Recommended** (`record`): Once the write has finished, the changed files' tag pictures are read in the background (one decode each), so Small cover and Mixed covers stay current.
+- **Leave for the Read cover facts job** (`skip`): Written files keep cover facts marked as changed; the Read cover facts job reads them, with the files not read yet.
+
+**Default.** Read again: a write already reads and verifies the files it changes, so reading each one's tag picture once more adds about the time of a scan of those files, after the write's own result is reported.
+
+**Example.** A cover is written into an album of 12 tracks: with Read again the Albums view shows its new cover's size a moment later; with Leave it says 12 tracks changed since their cover facts were read until the Read cover facts job runs.
+
+**Works with other settings.** The read uses Cover facts: files read at once reads at once and waits while another write of the same window or server runs. Only a window or server that may write the database reads (the writer lease, outside Safe Mode). A scan that finds a file changed marks its facts the same way; Cover facts during scans records new facts during the scan, and this read takes the rest after the next write.
+
+**When to change it.** Choose Leave when the network share must stay quiet right after large write batches and the cover facts can wait for a later Read cover facts job.
+
+**What never changes.** It only reads tag pictures: no file, tag or picture is changed, nothing is written next to a file, and it never delays or fails the write it follows. A file that changes while it is read is not recorded.
+
+*Settings → Covers and art → Cover checks → Advanced → Cover facts after writes · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-cover-facts-read-workers"></a>
+<details>
+<summary><b>Cover facts: files read at once</b> · <code>cover_facts_read_workers</code> · default: 2</summary>
+
+**What it decides.** At the default 2, one picture decodes while the next tag is fetched over the share, so a 148,000-file library is read in roughly an hour, once, and later only new and changed files. The job reads each Library file's tag picture (never the audio) to learn its size, type, SHA-256 and difference hash, so the Albums view can show Small cover and Mixed covers. A call's `workers` overrides it.
+
+**Choices and their effect**
+
+- **1 file**: One read at a time: the gentlest on a network share, the slowest.
+- **2 files (default)**: Two reads overlap: while one file's picture is decoded the next one is fetched.
+- **3-4 files**: More overlap on a fast share or a local disk; the share serves more requests at once while the job runs.
+
+**Default.** 2: the job reads every file of the Library once (about 148,000 on a large library), so it stays gentle on the network share Plex also reads, while overlapping the share's answer with the picture's decode.
+
+**Example.** A 1,000-pixel cover takes about 10 ms to decode and its tag about as long to fetch over the share; with two reads at once a library of 148,000 files is read in roughly an hour, once. After that only new and changed files are read.
+
+**Works with other settings.** Each file is read in a worker process (at most Worker processes, Worker processes), so the window and the background server keep answering while the pictures are decoded; 1 reads in the program's own process. While a media write runs in the same process the job waits between files, whatever the value. With Cover facts during scans on, a scan records the facts of the files it inspects, so a later read has fewer files to read.
+
+**When to change it.** Lower it to 1 when Plex or other programs share the network drive while the job runs; raise it on a fast local disk.
+
+**What never changes.** The job only reads: no file, tag or picture is ever changed, nothing is written next to a file, and a file that changes while it is read is not recorded.
+
+*Settings → Covers and art → Cover checks → Advanced → Cover facts: files read at once · exported and imported with settings profiles.*
 
 </details>
 
@@ -1826,31 +2011,6 @@ A matched poster comes first, with its licence and source. The act's nearest ava
 **What never changes.** It only changes what the Albums view says about an album. It never writes a tag, a cover or a file.
 
 *Settings → Covers and art → Albums view → Advanced → Albums view: live shows · exported and imported with settings profiles.*
-
-</details>
-
-<a id="setting-cover-facts-at-write"></a>
-<details>
-<summary><b>Cover facts after writes</b> · <code>cover_facts_at_write</code> · default: Read again after each write</summary>
-
-**What it decides.** Whether the cover facts of the Library files a write changed are read again right after the write. Every write that changes a file (Review, Full Auto, batch writes, the tools, conversions, Undo, restores) gives it a new size or modification time, so its cover facts no longer describe it: they are kept, marked as changed since they were read, and the Albums view's Small cover and Mixed covers leave the track out until they are read again.
-
-**Choices and their effect**
-
-- **Read again after each write · Recommended** (`record`): Once the write has finished, the changed files' tag pictures are read in the background (one decode each), so Small cover and Mixed covers stay current.
-- **Leave for the Read cover facts job** (`skip`): Written files keep cover facts marked as changed; the Read cover facts job reads them, with the files not read yet.
-
-**Default.** Read again: a write already reads and verifies the files it changes, so reading each one's tag picture once more adds about the time of a scan of those files, after the write's own result is reported.
-
-**Example.** A cover is written into an album of 12 tracks: with Read again the Albums view shows its new cover's size a moment later; with Leave it says 12 tracks changed since their cover facts were read until the Read cover facts job runs.
-
-**Works with other settings.** The read uses Cover facts: files read at once reads at once and waits while another write of the same window or server runs. Only a window or server that may write the database reads (the writer lease, outside Safe Mode). A scan that finds a file changed marks its facts the same way; Cover facts during scans records new facts during the scan, and this read takes the rest after the next write.
-
-**When to change it.** Choose Leave when the network share must stay quiet right after large write batches and the cover facts can wait for a later Read cover facts job.
-
-**What never changes.** It only reads tag pictures: no file, tag or picture is changed, nothing is written next to a file, and it never delays or fails the write it follows. A file that changes while it is read is not recorded.
-
-*Settings → Covers and art → Albums view → Advanced → Cover facts after writes · exported and imported with settings profiles.*
 
 </details>
 

@@ -11,6 +11,7 @@ the background server. The page follows it, also when an earlier session started
 
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -39,6 +40,7 @@ from beatneat.automation.changed_files import OPERATION, SPEEDS, UNHEARD
 from beatneat.automation.comparison_undo import EXECUTE as UNDO
 from beatneat.automation.comparison_undo import PREVIEW as UNDO_PREVIEW
 from beatneat.messages import display_number
+from beatneat.ui import messages_pages as pages
 from beatneat.ui import review_messages as w
 from beatneat.ui.action_icons import set_action_icon
 from beatneat.ui.changed_files_results import (
@@ -80,6 +82,7 @@ _SPEEDS: Final = (
     ("normal", w.CHANGED_NORMAL),
     ("fast", w.CHANGED_FAST),
 )
+_SELECTED: Final = "selected"
 _UNFINISHED: Final = frozenset({"queued", "running", "paused", "interrupted"})
 # Why a run paused by itself.
 _WAITS: Final = {
@@ -88,7 +91,8 @@ _WAITS: Final = {
     "database_busy": w.CHANGED_DATABASE_BUSY,
 }
 _LATEST_RUN: Final = text(
-    "SELECT run_id,status FROM operation_runs WHERE operation=:op "
+    "SELECT run_id,status,json_extract(arguments_document,'$.paths') "
+    "FROM operation_runs WHERE operation=:op "
     "ORDER BY submitted_at DESC LIMIT 1"
 )
 # The chips whose files can all be taken as they are at once.
@@ -170,6 +174,7 @@ class ChangedFilesPage(ToolShell):
         self._unread = False  # the saved results could not be read
         # The files the question before this Undo left out, in words: the result names them too.
         self._left_out: list[str] = []
+        self._named: tuple[Path, ...] = ()
         self._follow = True
         self.job = self._run_job(OPERATION, "changed_files", w.CHANGED_JOB(), server_factory)
         self.undo_job = self._run_job(
@@ -263,7 +268,7 @@ class ChangedFilesPage(ToolShell):
             (w.CHANGED_LIMIT(), self.hours),
         ):
             row.addWidget(_named(caption, control))
-        self.folder.currentIndexChanged.connect(self.refresh)
+        self.folder.currentIndexChanged.connect(self._change_scope)
         self.speed.currentIndexChanged.connect(self._update)
 
         self.tiles = QWidget()
@@ -387,6 +392,42 @@ class ChangedFilesPage(ToolShell):
         if not self._current().active:
             self.refresh()
 
+    def selected_paths(self) -> tuple[Path, ...]:
+        return self._named if self.folder.currentData() == _SELECTED else ()
+
+    def _scope_arguments(self) -> dict[str, Any]:
+        if self.folder.currentData() == _SELECTED:
+            return {"paths": [str(path) for path in self._named]}
+        return {"folder": self.folder.currentData()}
+
+    def open_selection(self, paths: tuple[Path, ...]) -> None:
+        if self._current().active or self._current().can_continue:
+            return
+        if not paths and not self._named:
+            return
+        self._set_selection(paths)
+        self._change_scope()
+
+    def _set_selection(self, paths: tuple[Path, ...]) -> None:
+        self._named = paths
+        with QSignalBlocker(self.folder):
+            old = self.folder.findData(_SELECTED)
+            if old >= 0:
+                self.folder.removeItem(old)
+            if paths:
+                self.folder.addItem(pages.LIBRARY_SCOPE_NAMED(count=len(paths)), _SELECTED)
+            self.folder.setCurrentIndex(self.folder.count() - 1 if paths else 0)
+
+    @Slot()
+    def _change_scope(self) -> None:
+        self._planner.discard()
+        self._rows = []
+        self.table.show_rows([])
+        self._next = None
+        self._preview = {}
+        self._say("")
+        self.refresh()
+
     @Slot()
     def refresh(self) -> None:
         self._after = [None]
@@ -417,6 +458,7 @@ class ChangedFilesPage(ToolShell):
             return
         factory = self._factory
         folder = self.folder.currentData()
+        scope = self._scope_arguments()
         chosen = self.chips.value()
         keep = bool(self._preview) and not fresh
         after = self._after[-1]
@@ -432,10 +474,16 @@ class ChangedFilesPage(ToolShell):
                     for operation in (OPERATION, UNDO):
                         run = session.execute(_LATEST_RUN, {"op": operation}).first()
                         if run and run[1] in _UNFINISHED:
+                            # Opening from Library must not offer Continue for different files
+                            # or for a decision that spans a wider scope.
+                            if folder == _SELECTED and (
+                                not run[2] or json.loads(run[2]) != scope["paths"]
+                            ):
+                                continue
                             unfinished[operation] = str(run[0])
             totals = (
                 service.invoke(
-                    "library.changed_files.preview", {"folder": folder, "use_filter": "saved_since"}
+                    "library.changed_files.preview", {**scope, "use_filter": "saved_since"}
                 )
                 if count
                 else None
@@ -453,7 +501,7 @@ class ChangedFilesPage(ToolShell):
                     )
             result = service.invoke(
                 "library.changed_files.results",
-                {"folder": folder, "after": after, "outcome": selected},
+                {**scope, "after": after, "outcome": selected},
             )
             return totals, result, unfinished, folder, selected
 
@@ -480,8 +528,10 @@ class ChangedFilesPage(ToolShell):
                 self.folder.addItem(w.CHANGED_FILES_LIBRARY(), None)
                 for name in totals["folders"]:
                     self.folder.addItem(name, name)
+                if self._named:
+                    self._set_selection(self._named)
                 self.folder.setCurrentIndex(max(0, self.folder.findData(folder)))
-            self.folder.setToolTip(folder or w.CHANGED_FILES_LIBRARY())
+            self.folder.setToolTip(self.folder.currentText())
         self._rows = results["items"]
         self._next = results["next"]
         self.table.show_rows(self._rows)
@@ -559,7 +609,7 @@ class ChangedFilesPage(ToolShell):
             return
         if not (target := self._save_path()):
             return
-        folder = self.folder.currentData()
+        scope = self._scope_arguments()
         outcome = self.chips.value()
         stop = self._stop_export
         factory = self._factory
@@ -572,7 +622,7 @@ class ChangedFilesPage(ToolShell):
                     raise InterruptedError
                 result = service.invoke(
                     "library.changed_files.results",
-                    {"folder": folder, "outcome": outcome, "after": after, "limit": 500},
+                    {**scope, "outcome": outcome, "after": after, "limit": 500},
                 )
                 if stop.is_set():
                     raise InterruptedError
@@ -654,7 +704,7 @@ class ChangedFilesPage(ToolShell):
     def _choices(self) -> tuple[object, ...]:
         """What the check acts on: a click repeated after the switch must mean the same."""
 
-        return self.folder.currentData(), self.speed.currentData(), self.hours.value()
+        return self.folder.currentData(), self._named, self.speed.currentData(), self.hours.value()
 
     def _check(self) -> None:
         self._start(remember=True)
@@ -752,7 +802,7 @@ class ChangedFilesPage(ToolShell):
         if not self._ready_to_start():
             return
         arguments = {
-            "folder": self.folder.currentData(),
+            **self._scope_arguments(),
             "speed": self.speed.currentData(),
             "hours": self.hours.value() or None,
             "remember": remember,
@@ -790,8 +840,13 @@ class ChangedFilesPage(ToolShell):
             self._say(*_check_end(run))
         else:
             arguments = run.get("arguments") or {}
-            with QSignalBlocker(self.folder):
-                self.folder.setCurrentIndex(max(0, self.folder.findData(arguments.get("folder"))))
+            if arguments.get("paths"):
+                self._set_selection(tuple(Path(path) for path in arguments["paths"]))
+            else:
+                with QSignalBlocker(self.folder):
+                    self.folder.setCurrentIndex(
+                        max(0, self.folder.findData(arguments.get("folder")))
+                    )
             self.hours.setValue(arguments.get("hours") or 0)
             self.speed.setCurrentIndex(max(0, self.speed.findData(arguments.get("speed"))))
         self._after = [None]

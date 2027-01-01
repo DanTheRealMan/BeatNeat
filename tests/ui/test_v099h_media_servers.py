@@ -374,6 +374,17 @@ def window(qtbot: Any, tmp_path: Path) -> MainWindow:
     return window
 
 
+def test_setup_follows_the_current_server_tab(window: MainWindow, monkeypatch: Any) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(window.navigation_controller, "setup_open_settings", opened.append)
+    tools = window.tools_workspace
+    tools.open_tool("media_servers")
+    for tab in ("kodi", "jriver", "all"):
+        _tabs(tools.run_page).servers.chosen.emit(tab)
+        tools.run_page.full_tool_button.click()
+    assert opened == ["media_server_kodi", "media_server_jriver", "media_server_jellyfin"]
+
+
 @pytest.mark.parametrize(
     ("old", "task"),
     [

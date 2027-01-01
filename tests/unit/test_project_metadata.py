@@ -724,8 +724,8 @@ def test_packaging_uses_the_approved_beatneat_icons() -> None:
 
     assets = PROJECT_ROOT / "src/beatneat/assets"
     expected = {
-        "beatneat.ico": "a39665c2ac9ed831db0bab0f3adc61d4894753948c4a875e2ac40f81f981c468",
-        "beatneat-icon.svg": "f1305aac0b691a0a92fa76e27834213469dfaa3727d5c10b9aca174686a8a413",
+        "beatneat.ico": "ea26b791866d1f8a4e05e2159683f993081ae6d51aff5f97d6951fe7b711b0bf",
+        "beatneat-icon.svg": "b3966f4e2a8ef99d1b7e0fb1f0e336584df29e0440cd941465f264a4e6a6a5d0",
     }
     for filename, digest in expected.items():
         assert sha256((assets / filename).read_bytes()).hexdigest() == digest

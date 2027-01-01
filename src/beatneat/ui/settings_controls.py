@@ -31,7 +31,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFormLayout,
-    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -46,6 +45,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.mka_names import settings_note as matroska_settings_note
+from beatneat.application.sound_recipes import SoundRecipes
 from beatneat.config import UserSettings
 from beatneat.db.engine import database_path_of
 from beatneat.domain.credential_test import CredentialProvider, CredentialTestRequest
@@ -65,6 +65,8 @@ from beatneat.providers.lastfm_top_tags import (
     LASTFM_PERSONAL_USE,
 )
 from beatneat.ui import messages_full_auto as auto
+from beatneat.ui import messages_settings as batches
+from beatneat.ui import messages_write_safety as safety
 from beatneat.ui import review_messages as words
 from beatneat.ui.accuracy_engine_settings import ROWS as ACCURACY_ENGINE_ROWS
 from beatneat.ui.accuracy_engine_settings import AccuracyEngineSettingsGroup
@@ -85,7 +87,10 @@ from beatneat.ui.album_choice_settings import (
 )
 from beatneat.ui.albums_settings import AlbumsSettingsGroup
 from beatneat.ui.appearance import THEME_SWITCH_CHOICES
-from beatneat.ui.application_appearance_settings import ApplicationAppearanceSettingsGroup
+from beatneat.ui.application_appearance_settings import (
+    ApplicationAppearanceSettingsGroup,
+    BatchPreviewSettingsGroup,
+)
 from beatneat.ui.artist_naming_settings import ArtistNamingSettingsGroup
 from beatneat.ui.artwork_source_settings import ArtworkSourceSettingsGroup
 from beatneat.ui.artwork_write_settings import ArtworkWriteSettingsGroup
@@ -99,6 +104,7 @@ from beatneat.ui.browser_review_settings import BrowserReviewSettingsGroup
 from beatneat.ui.cache_space_settings import CacheRetentionSettingsGroup, CacheSpaceSettingsGroup
 from beatneat.ui.candidate_artwork_settings import CandidateArtworkSettingsGroup
 from beatneat.ui.claude_extension_settings import ClaudeExtensionRow
+from beatneat.ui.content_preferences import ContentPreferences
 from beatneat.ui.cover_facts_settings import CoverFactsSettingsGroup
 from beatneat.ui.cover_followup_settings import (
     ArtworkSinglesSettingsGroup,
@@ -118,10 +124,7 @@ from beatneat.ui.decode_verify_settings import DecodeVerifySettingsGroup
 from beatneat.ui.design_system import EnvironmentCard
 from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD, SETTINGS_REFERENCE
 from beatneat.ui.documentation_rendering import theme_tokens
-from beatneat.ui.documentation_workspace import (
-    DocumentationLinkButton,
-    navigation_icon,
-)
+from beatneat.ui.documentation_workspace import DocumentationLinkButton
 from beatneat.ui.duplicate_copies_settings import DuplicateCopiesSettingsGroup
 from beatneat.ui.duplicate_quality_settings import DuplicateQualitySettingsGroup
 from beatneat.ui.field_policy_settings import FieldPolicySettingsGroup
@@ -212,6 +215,7 @@ from beatneat.ui.settings_deferred import (
 )
 from beatneat.ui.settings_row_label import ROW_DESCRIPTION_PROPERTY
 from beatneat.ui.settings_workspace import set_search_terms, settings_form
+from beatneat.ui.sound_settings import SoundSettingsGroup
 from beatneat.ui.throughput_settings import ThroughputSettingsGroup
 from beatneat.ui.tranche_settings import TrancheSettingsGroup
 from beatneat.ui.update_checks import (
@@ -249,9 +253,11 @@ from beatneat.ui.v0837la_settings import V0837LASettingsGroup
 from beatneat.ui.window_controller import WindowController
 from beatneat.ui.window_widgets import ShowWatcher
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
+from beatneat.ui.write_safety_panel import WriteSafetyPanel
 from beatneat.ui.write_safety_settings import (
     FileWritePolicySettingsGroup,
     ReviewerValuesSettingsGroup,
+    TagEditorSettingsGroup,
     WriteSafetySettingsGroup,
 )
 from beatneat.ui.writer_handover_settings import WriterHandoverRow
@@ -317,6 +323,7 @@ class SettingsControls(WindowController):
 
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
+        self.content_preferences: ContentPreferences | None = None
         self._program_rows: list[ProgramRow] = []
         self._credential_statuses: dict[str, tuple[QLineEdit, CredentialStatusLabel]] = {}
         self._credential_tests: list[CredentialTestButton] = []
@@ -456,6 +463,12 @@ class SettingsControls(WindowController):
 
         state = getattr(self._window, "database_writer_state", "ready")
         return "" if state == "ready" else PLUGINS_READ_ONLY
+
+    def _saved_recipes(self) -> list[tuple[str, str]]:
+        """0.9.11: the recipes of the Sound workshop, by their id and name."""
+
+        with self._window._session_factory() as session:
+            return [(one.recipe_id, one.name) for one in SoundRecipes(session).list()]
 
     def _add_settings_group[Editor: SettingsGroupForm](
         self,
@@ -646,9 +659,19 @@ class SettingsControls(WindowController):
         self.parallel_work_settings: ParallelWorkSettingsGroup | DeferredSettingsGroup = (
             self._add_settings_group(
                 form,
-                ParallelWorkSettingsGroup,
+                lambda settings: ParallelWorkSettingsGroup(
+                    settings, compare=lambda: self._window.settings_form.compare_workloads()
+                ),
                 "nas_read_lanes",
                 "worker_processes",
+                displays=(
+                    DeferredDisplayRow(
+                        "workloadPreview",
+                        words.WORKLOAD.text,
+                        "Quiet Balanced Fast presets",
+                        caption=words.WORKLOAD,
+                    ),
+                ),
             )
         )
         # 0.8.37 (part RP): the Full decode check (ui/decode_verify_settings.py).
@@ -659,6 +682,10 @@ class SettingsControls(WindowController):
             self._add_settings_group(
                 form, LoudnessSettingsGroup, "loudness_tags_", "audio_leveling_"
             )
+        )
+        # 0.9.11: the Sound workshop (ui/sound_settings.py).
+        self.sound_settings: SoundSettingsGroup | DeferredSettingsGroup = self._add_settings_group(
+            form, lambda settings: SoundSettingsGroup(settings, self._saved_recipes), "sound_"
         )
         # 0.9.1: Trim song starts and ends (ui/audio_trim_settings.py).
         self.audio_trim_settings: AudioTrimSettingsGroup | DeferredSettingsGroup = (
@@ -828,6 +855,11 @@ class SettingsControls(WindowController):
         )
         # 0.8.37 part QX: the scheduled manifest check and the comparison with backup copies
         # (ui/integrity_settings.py).
+        from beatneat.ui.tool_defaults import ToolDefaults
+
+        self.tool_defaults = self._add_partitioned_settings_group(
+            form, ToolDefaults, ToolDefaults.rows, ()
+        )
         self.integrity_settings: IntegritySettingsGroup | DeferredSettingsGroup = (
             self._add_partitioned_settings_group(
                 form, IntegritySettingsGroup, IntegritySettingsGroup.rows, ()
@@ -871,6 +903,7 @@ class SettingsControls(WindowController):
                 "duplicate_copies_recording_proof",
                 "duplicate_copies_remember_exclusions",
                 "duplicate_copies_required_proof",
+                "duplicate_copies_sound_workshop",
                 "duplicate_copies_video_tracks",
                 "duplicate_copies_whole_album_min_tracks",
                 "duplicate_reaudit_",
@@ -1465,10 +1498,20 @@ class SettingsControls(WindowController):
         self.ai_evidence_settings: AiEvidenceSettingsGroup | DeferredSettingsGroup = (
             self._add_settings_group(
                 form,
-                AiEvidenceSettingsGroup,
+                lambda settings: AiEvidenceSettingsGroup(
+                    settings, compare=lambda: self._window.settings_form.compare_paid_services()
+                ),
                 "ai_research_report_",
                 "ai_cover_reading_",
                 "ai_evidence_",
+                displays=(
+                    DeferredDisplayRow(
+                        "paidServiceBudgets",
+                        words.PAID_COMPARE.text,
+                        "AudD cost spend ceiling budgets",
+                        caption=words.PAID_COMPARE,
+                    ),
+                ),
             )
         )
         privacy = QLabel(
@@ -2407,6 +2450,14 @@ class SettingsControls(WindowController):
         if selected:
             self.plex_windows_root_setting.setText(selected)
 
+    def _choose_secondary_recovery_directory(self) -> None:
+        field = self.secondary_recovery_directory_setting
+        selected = QFileDialog.getExistingDirectory(
+            self._window, safety.SECOND_FOLDER(), field.text()
+        )
+        if selected:
+            field.setText(selected)
+
     def build_safety_tab(self) -> QWidget:
         tab, form = self._settings_form("safetySettingsTab")
         self.file_write_policy_settings: FileWritePolicySettingsGroup | DeferredSettingsGroup = (
@@ -2437,12 +2488,26 @@ class SettingsControls(WindowController):
                 "journal_tag_before_state",
             )
         )
+        self.tag_editor_settings = self._add_settings_group(
+            form, TagEditorSettingsGroup, "tag_editor_"
+        )
+        self.batch_preview_settings = self._add_settings_group(
+            form,
+            lambda settings: BatchPreviewSettingsGroup(
+                settings, preview=lambda: self._window.settings_form.preview_batches()
+            ),
+            "tools_write_pilot_first",
+            displays=(
+                DeferredDisplayRow(
+                    "batchPreview", batches.BATCH_TITLE.text, caption=batches.BATCH_TITLE
+                ),
+            ),
+        )
         # 0.7.55: the tag-write rehearsal and failure-class isolation (ui/write_safety_settings.py).
         self.write_safety_settings: WriteSafetySettingsGroup | DeferredSettingsGroup = (
             self._add_settings_group(
                 form,
                 WriteSafetySettingsGroup,
-                "tag_editor_",
                 "tag_names_allow_overwrite",
                 "comment_frames_restore_trailer",
                 "credits_",
@@ -2497,6 +2562,32 @@ class SettingsControls(WindowController):
             self._window.backup_controls._update_recovery_limit_controls
         )
         form.addRow(words.SETTINGS_FIELD_RECOVERY_LIMIT_MODE(), self.recovery_limit_mode_setting)
+        self.full_auto_recovery_response_setting = response = QComboBox()
+        response.setObjectName("fullAutoRecoveryResponseComboBox")
+        response.setAccessibleName(safety.RESPONSE())
+        response.setToolTip(safety.SPACE_HELP())
+        for key, message in safety.RECOVERY_RESPONSES.items():
+            response.addItem(message(), key)
+        response.setCurrentIndex(
+            response.findData(self._window._user_settings.full_auto_recovery_response)
+        )
+        form.addRow(safety.RESPONSE(), response)
+        self.secondary_recovery_directory_setting = second = QLineEdit(
+            self._window._user_settings.secondary_recovery_directory or ""
+        )
+        second.setObjectName("secondaryRecoveryDirectoryEdit")
+        second.setAccessibleName(safety.SECOND_FOLDER())
+        second.setToolTip(safety.FOLDER_HELP())
+        second_row = QWidget()
+        second_layout = QHBoxLayout(second_row)
+        second_layout.setContentsMargins(0, 0, 0, 0)
+        second_layout.addWidget(second, 1)
+        browse_second = QPushButton(words.RECIPE_EDITOR_BROWSE())
+        browse_second.setObjectName("browseSecondRecoveryFolderButton")
+        browse_second.setAccessibleName(safety.SECOND_FOLDER())
+        browse_second.clicked.connect(self._choose_secondary_recovery_directory)
+        second_layout.addWidget(browse_second)
+        form.addRow(safety.SECOND_FOLDER(), second_row)
         self.recovery_max_file_count_setting: QSpinBox = QSpinBox()
         self.recovery_max_file_count_setting.setObjectName("recoveryMaxFileCountSpinBox")
         self.recovery_max_file_count_setting.setRange(1, 1_000_000)
@@ -2700,101 +2791,9 @@ class SettingsControls(WindowController):
         # 0.7.74: each visit shows a current figure (measured again only when a write may have
         # changed the folder since; see _refresh_backup_usage).
         ShowWatcher(self.backup_usage_status, self._window.backup_controls.refresh_backup_usage)
-        policies = QFrame()
-        policies.setObjectName("requiredSafetyPolicies")
-        policies.setAccessibleName("Enforced safety policies")
-        policy_layout = QVBoxLayout(policies)
-        policy_layout.setContentsMargins(16, 16, 16, 14)
-        policy_layout.setSpacing(0)
-        policy_header = QHBoxLayout()
-        policy_header.setSpacing(10)
-        policy_icon = QLabel()
-        policy_icon.setObjectName("safetyPolicyIcon")
-        policy_icon.setPixmap(navigation_icon("settings").pixmap(24, 24))
-        policy_icon.setAccessibleName("Enforced safety policies")
-        policy_header.addWidget(policy_icon)
-        policy_heading = QLabel("Enforced safety policies")
-        policy_heading.setObjectName("safetyPolicyHeading")
-        policy_header.addWidget(policy_heading)
-        policy_header.addStretch(1)
-        policy_state = self._window.settings_form._read_only_status(
-            "Always on", "safetyPolicyStateBadge", tone="ok"
-        )
-        policy_state.setAccessibleName("All listed safety policies are always enforced")
-        policy_header.addWidget(policy_state)
-        policy_layout.addLayout(policy_header)
-        policy_summary = QLabel(
-            "These protections cannot be disabled. They guard every metadata, artwork, and "
-            "path transaction independently of the adjustable settings above."
-        )
-        policy_summary.setObjectName("safetyPolicySummary")
-        policy_summary.setWordWrap(True)
-        policy_layout.addWidget(policy_summary)
-        required_settings = (
-            (
-                "Verified backup before every write",
-                "Each backup is identity-checked before promotion; cleanup remains manual "
-                "and previewed.",
-                "backupAvailabilityLabel",
-                "Status · Enforced",
-            ),
-            (
-                "Atomic Apply with exact Undo",
-                "Apply promotes a verified staged file; Undo requires the exact committed "
-                "identity.",
-                "mutationStatusLabel",
-                "Status · Enforced",
-            ),
-            (
-                "Explicit artwork selection",
-                "Only the exact artwork candidate selected by the user can be written; the "
-                "optional replacement prompt is configured above.",
-                "requiredApicConfirmation",
-                "Required · Enforced",
-            ),
-            (
-                "Refuse occupied destination",
-                "Promotion stops if another file already occupies the target path.",
-                "requiredOccupiedDestinationRefusal",
-                "Required · Enforced",
-            ),
-            (
-                "Exact reviewed path scope",
-                "A rename or folder move can affect only the source and destination shown in the "
-                "approved manifest, even when confirmation windows are disabled.",
-                "requiredSourceRemovalAuthorization",
-                "Required · Enforced",
-            ),
-        )
-        for label, explanation, object_name, state_text in required_settings:
-            policy_row = QFrame()
-            policy_row.setObjectName("safetyPolicyRow")
-            policy_row.setAccessibleName(f"{label}: {explanation}")
-            row_layout = QHBoxLayout(policy_row)
-            row_layout.setContentsMargins(0, 10, 0, 10)
-            row_layout.setSpacing(10)
-            marker = QLabel()
-            marker.setObjectName("safetyPolicyMarker")
-            marker.setFixedSize(8, 8)
-            marker.setAccessibleName("Enforced")
-            row_layout.addWidget(marker, 0, Qt.AlignmentFlag.AlignTop)
-            copy = QWidget()
-            copy_layout = QVBoxLayout(copy)
-            copy_layout.setContentsMargins(0, 0, 0, 0)
-            copy_layout.setSpacing(2)
-            title = QLabel(label)
-            title.setObjectName("safetyPolicyTitle")
-            detail = QLabel(explanation)
-            detail.setObjectName("safetyPolicyDetail")
-            detail.setWordWrap(True)
-            copy_layout.addWidget(title)
-            copy_layout.addWidget(detail)
-            row_layout.addWidget(copy, 1)
-            state = self._window.settings_form._read_only_status(state_text, object_name, tone="ok")
-            state.setAccessibleName(f"{label}: Enforced")
-            row_layout.addWidget(state, 0, Qt.AlignmentFlag.AlignVCenter)
-            policy_layout.addWidget(policy_row)
-        form.addRow(policies)
+        self.content_preferences = ContentPreferences(self._window)
+        self.write_safety_panel = WriteSafetyPanel(self._window, self.content_preferences)
+        form.addRow(self.write_safety_panel)
         return tab
 
     def _build_appearance_editors(
@@ -2849,7 +2848,20 @@ class SettingsControls(WindowController):
         self.diagnostics_preferences_settings: (
             DiagnosticsPreferencesSettingsGroup | DeferredSettingsGroup
         ) = self._add_settings_group(
-            form, DiagnosticsPreferencesSettingsGroup, "diagnostics_enabled"
+            form,
+            lambda settings: DiagnosticsPreferencesSettingsGroup(
+                settings, path=self._window._diagnostics_log_path
+            ),
+            "diagnostics_enabled",
+            "diagnostics_file_kib",
+            displays=(
+                DeferredDisplayRow(
+                    "diagnosticsPreview",
+                    words.LOG_PREVIEW.text,
+                    words.LOG_SAFE.text,
+                    caption=words.LOG_PREVIEW,
+                ),
+            ),
         )
         # 0.8.33: the responsiveness monitor (ui/responsiveness_settings.py).
         self.responsiveness_settings: ResponsivenessSettingsGroup | DeferredSettingsGroup = (

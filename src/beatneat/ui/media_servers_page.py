@@ -218,6 +218,13 @@ class ServerTask:
     full_tool_key = "media_servers_settings"
     full_tool_label = words.SERVERS_SET_UP.text
     task: str = OVERVIEW
+
+    @property
+    def connection_setting(self) -> str:
+        """All servers starts at the first connection in the shared section."""
+        server = _SERVER_OF[self.task].key
+        return "media_server_jellyfin" if server == "all" else f"media_server_{server}"
+
     # A change that takes everything its check listed or nothing: what stands beside Apply, which
     # is off, until every row is ticked.
     takes_all: Message | None = None
@@ -405,10 +412,14 @@ class ServerTabs(QWidget):
                 for item in SERVERS
             ]
         )
+        self.servers.lines = 0
+        self.servers.adapt()
         self.servers.setAccessibleName(words.SERVERS_TABS())
         self.servers.set_value(server.key)
         self.tasks = CountChips(
-            [CountChip(item.key, item.name(), item.tip()) for item in server.tasks]
+            [CountChip(item.key, item.name(), item.tip()) for item in server.tasks],
+            lines=1 if server.key == _SERVER_OF[KODI_CLEAN].key else 2,
+            caption=words.DIR_TASK(),
         )
         self.tasks.setAccessibleName(words.SERVERS_TASKS())
         self.tasks.set_value(task)
@@ -454,7 +465,9 @@ class ServerTabs(QWidget):
 
     def focus_row(self, name: str) -> None:
         row = self.servers if name == "servers" else self.tasks
-        row.buttons[row.value()].setFocus(Qt.FocusReason.OtherFocusReason)
+        (row.menu if row.menu.isVisible() else row.buttons[row.value()]).setFocus(
+            Qt.FocusReason.OtherFocusReason
+        )
 
 
 @dataclass(frozen=True)

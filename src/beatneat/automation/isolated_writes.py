@@ -52,6 +52,7 @@ from beatneat.application.bulk_metadata_mutation import (
     BulkMutationMember,
     BulkMutationPlan,
 )
+from beatneat.application.external_edits import external_edit
 from beatneat.application.failure_detail import detail_of
 from beatneat.application.file_projection import FileProjectionService
 from beatneat.application.metadata_mutation import (
@@ -73,6 +74,7 @@ from beatneat.application.mutation_plan import (
 from beatneat.application.navidrome_identity import changes_song_identity
 from beatneat.application.path_readiness import settings_max_path
 from beatneat.application.run_playlists import PLAYLIST_FAILED, PLAYLIST_STEPS
+from beatneat.application.taken_names import FILENAME_PREVIEW_CHANGED
 from beatneat.application.write_readiness import manifest_path_refusal
 from beatneat.audio.id3_writer import (
     CodecMismatchError,
@@ -81,6 +83,7 @@ from beatneat.audio.id3_writer import (
     ManagedID3Values,
     file_system_error,
 )
+from beatneat.automation import batch_failures
 from beatneat.automation.plex_playlist_operations import path_changed
 from beatneat.config import UserSettings
 from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
@@ -293,11 +296,29 @@ class WriteOutcome:
     # 0.8.23: a Stop ended a chunked run between two chunks.
     stopped: bool = False
 
-    def exclude_changed(self, plans: Sequence[Any], round_index: int) -> None:
+    def exclude_changed(
+        self,
+        plans: Sequence[Any],
+        round_index: int,
+        service: AutomationService,
+        settings: UserSettings,
+        baseline: Mapping[str, SourceIdentity] | None,
+    ) -> None:
+        sources = baseline or {}
         self.failed_files.extend(
             {
                 "path": str(plan.path),
                 "reason": "source_changed",
+                **external_edit(
+                    settings,
+                    service.session_factory,
+                    plan.path,
+                    plan.size_bytes,
+                    plan.modified_time_ns,
+                    source.sha256_hex
+                    if (source := sources.get(normalize_path(plan.path)))
+                    else None,
+                ),
                 "message": (
                     "The file changed while a failed file was isolated; it was left out and "
                     "not written."
@@ -641,8 +662,9 @@ class IsolatedMetadataWriter:
             outcome.same_class_excluded += part.same_class_excluded
             if part.stop is not None:
                 outcome.stop = part.stop
-                if part.stop.get("recovery_required"):
-                    # A file needs recovery: nothing more is written.
+                listener = batch_failures.active()
+                if part.stop.get("recovery_required") or (listener and listener.reason):
+                    # Recovery or a stop at this file precludes the next chunk.
                     outcome.not_written.extend(
                         unwritten(plan, part.stop)
                         for rest in chunks[position + 1 :]
@@ -701,7 +723,9 @@ class IsolatedMetadataWriter:
             except RoundFailed as failure:
                 if baseline is None:
                     baseline = failure.identities
-                outcome.exclude_changed(failure.changed, round_index)
+                outcome.exclude_changed(
+                    failure.changed, round_index, self._service, settings, baseline
+                )
                 outcome.exclude_path_refused(failure.path_refused, round_index)
                 left_out = (
                     {id(plan) for plan in failure.changed}
@@ -720,6 +744,15 @@ class IsolatedMetadataWriter:
                     return outcome
                 # A file's own write failed and its round was restored: the rest may be retried.
                 retry = failure.plan is not None and not failure.recovery_required
+                listener = batch_failures.active()
+                if listener and listener.kind == "duplicates":
+                    # A failed transfer to the retained copy is known before isolation
+                    # retries another file. A rollback never makes a full disk safe.
+                    error = (
+                        {"recovery_required": True} if failure.recovery_required else failure.cause
+                    )
+                    if listener.record(error) == "stop":
+                        retry = False
                 same_class = (
                     self._same_failure_class(remaining, failure, settings) if retry else None
                 )
@@ -753,7 +786,9 @@ class IsolatedMetadataWriter:
                 )
                 outcome.not_written = [unwritten(plan, outcome.stop) for plan in remaining]
                 return outcome
-            outcome.exclude_changed(written.pop("changed"), round_index)
+            outcome.exclude_changed(
+                written.pop("changed"), round_index, self._service, settings, baseline
+            )
             outcome.exclude_path_refused(written.pop("path_refused", []), round_index)
             outcome.written = written
             return outcome
@@ -933,6 +968,14 @@ class IsolatedMetadataWriter:
                                 plan,
                                 {
                                     "reason": "changed_since_preview",
+                                    **external_edit(
+                                        settings,
+                                        service.session_factory,
+                                        plan.path,
+                                        plan.size_bytes,
+                                        plan.modified_time_ns,
+                                        reviewed.sha256_hex if reviewed else None,
+                                    ),
                                     "message": (
                                         f"{plan.path} changed since it was planned; it was left "
                                         "out and not written. Preview again."
@@ -967,6 +1010,21 @@ class IsolatedMetadataWriter:
                         backup_root=backup_root,
                         intake_folders=settings.intake_folders,
                     )
+                    # The preview already chose the number. A last-minute arrival
+                    # cannot authorize a second suffix or a different destination.
+                    if str(safe.manifest.target_path) != str(
+                        plan.library_root.joinpath(*plan.target_relative.parts)
+                    ):
+                        path_refused.append(
+                            (
+                                plan,
+                                {
+                                    "reason": "path_changed",
+                                    "message": FILENAME_PREVIEW_CHANGED,
+                                },
+                            )
+                        )
+                        continue
                 except ValueError as exc:
                     # 0.8.x (unreleased): a file whose path the manifest refuses (unsafe, or
                     # too long to keep) is left out on its own; it never stops the batch. On
@@ -1200,6 +1258,8 @@ class IsolatedMetadataWriter:
             # frames_only_backup = retain (its carry's Undo restores the file). 0.8.21
             # (0.8.21): so does a genre repair's genre-only write (ruling dm: undoable).
             # 0.9.9: a playlist's Undo needs every backup of its transaction.
+            from beatneat.application.review_tag_history import remember
+
             grouped = any(manifest.playlist_edits for _plan, manifest, *_rest in members)
             clearing = {
                 normalize_path(manifest.source.path)
@@ -1213,6 +1273,8 @@ class IsolatedMetadataWriter:
             }
             for receipt in receipts:
                 if normalize_path(receipt.source_path) in clearing:
+                    continue
+                if not remember(service.session_factory, receipt):
                     continue
                 if notice := release_after_write(receipt, backup_root):
                     kept[receipt.operation_id] = notice

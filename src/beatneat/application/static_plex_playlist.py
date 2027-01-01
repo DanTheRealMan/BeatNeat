@@ -9,15 +9,18 @@ from dataclasses import dataclass
 from typing import Literal
 
 from beatneat.application.plex_integration import (
+    MAX_PLEX_PLAYLIST_ITEMS,
     PLAYLIST_APPEND_PAGE,
     PlexClient,
     PlexIntegrationError,
     PlexPlaylistItem,
 )
+from beatneat.application.plex_playlist_refill import SingleSteps, single_steps
 from beatneat.application.plex_playlist_writer import RecordedEntries, append_verified, identities
 
+# Storage threshold only. Longer orders are saved in several journal events.
 MAX_STATIC_PLAYLIST_ITEMS = 500
-MAX_NEW_PLAYLIST_ITEMS = 10_000
+MAX_NEW_PLAYLIST_ITEMS = MAX_PLEX_PLAYLIST_ITEMS
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,15 +57,19 @@ def validate_playlist_order(
     rating_keys: tuple[str, ...], *, new_list: bool = False, recipe: bool = False
 ) -> None:
     """Refuse lists Plex cannot be safely read back and reconstructed from identifiers."""
-    maximum = (
-        1_000_000 if recipe else MAX_NEW_PLAYLIST_ITEMS if new_list else MAX_STATIC_PLAYLIST_ITEMS
-    )
+    maximum = MAX_PLEX_PLAYLIST_ITEMS
     if len(rating_keys) > maximum:
         raise ValueError(f"A playlist can have at most {maximum} tracks here.")
     if any(re.fullmatch(r"[1-9][0-9]{0,19}", key) is None for key in rating_keys):
         raise ValueError("A playlist track must have an exact numeric Plex rating key.")
     if len(set(rating_keys)) != len(rating_keys):
         raise RepeatedPlaylistTracks(rating_keys)
+
+
+def playlist_steps(before: tuple[PlexPlaylistItem, ...], target: tuple[str, ...]) -> SingleSteps:
+    """Keep the longest ordered run. Both orders must have distinct songs."""
+    rows = identities(before)
+    return single_steps(rows, [(None, key) for key in target], {key for _, key in rows})
 
 
 def edit_static_playlist(
@@ -74,6 +81,7 @@ def edit_static_playlist(
     record_intent: Callable[[PlaylistEdit], None],
     *,
     pages: bool = False,
+    steps: SingleSteps | None = None,
     observed: Callable[[PlaylistEdit, tuple[PlexPlaylistItem, ...]], None],
 ) -> tuple[PlexPlaylistItem, ...]:
     """Apply one verified command at a time, preserving the identity of retained entries."""
@@ -94,7 +102,7 @@ def edit_static_playlist(
                 identities(edit.before),
                 edit.page or (edit.rating_key,),
                 lambda rows: observed(edit, rows),
-                page=pages,
+                page=bool(edit.page),
             )
         recorded = RecordedEntries(identities(edit.before))
         error: PlexIntegrationError | None = None
@@ -128,6 +136,58 @@ def edit_static_playlist(
                 for a, b in zip(actual, current, strict=True)
             ):
                 raise PlexIntegrationError("Plex did not verify the complete playlist order.")
+        return current
+    if steps is not None or max(len(before), len(target)) > MAX_STATIC_PLAYLIST_ITEMS:
+        steps = steps or playlist_steps(before, target)
+        for entry in steps.removes:
+            index = next(i for i, row in enumerate(current) if row.playlist_item_id == entry)
+            current = perform(
+                PlaylistEdit(
+                    "remove",
+                    current,
+                    current[:index] + current[index + 1 :],
+                    current[index].rating_key,
+                    entry,
+                )
+            )
+        retained = len(current)
+        for start in range(0, len(steps.adds), PLAYLIST_APPEND_PAGE):
+            chunk = steps.adds[start : start + PLAYLIST_APPEND_PAGE]
+            current = perform(
+                PlaylistEdit(
+                    "add",
+                    current,
+                    (*current, *chunk),
+                    chunk[0],
+                    page=chunk if len(chunk) > 1 else (),
+                )
+            )
+        aliases = dict(
+            zip(steps.added, (row.playlist_item_id for row in current[retained:]), strict=True)
+        )
+        for entry, anchor in steps.moves:
+            entry = aliases.get(entry, entry)
+            after = None if anchor is None else aliases.get(anchor, anchor)
+            index = next(i for i, row in enumerate(current) if row.playlist_item_id == entry)
+            moving = current[index]
+            rest = current[:index] + current[index + 1 :]
+            place = (
+                0
+                if after is None
+                else next(i + 1 for i, row in enumerate(rest) if row.playlist_item_id == after)
+            )
+            current = perform(
+                PlaylistEdit(
+                    "move",
+                    current,
+                    (*rest[:place], moving, *rest[place:]),
+                    moving.rating_key,
+                    entry,
+                    after,
+                )
+            )
+        if tuple(row.rating_key for row in current) != target:
+            raise PlexIntegrationError("Plex did not verify the complete playlist order.")
         return current
     wanted = set(target)
     for index in range(len(current) - 1, -1, -1):

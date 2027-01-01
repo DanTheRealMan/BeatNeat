@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextvars import ContextVar
+from inspect import iscoroutinefunction
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
@@ -14,6 +17,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from beatneat import __version__
@@ -32,7 +36,9 @@ from beatneat.automation.acoustid_link_contract import (
 )
 from beatneat.automation.genre_history_http import add_genre_history_routes
 from beatneat.automation.media_server_operations import MAX_REFRESH_RECEIPTS
+from beatneat.automation.playlist_arrange_http import add_playlist_arrange_routes
 from beatneat.automation.playlist_check_http import add_playlist_check_routes
+from beatneat.automation.playlist_export_operations import add_playlist_export_routes
 from beatneat.db.writer_lease import WriterLeaseUnavailableError
 from beatneat.domain.album_details import AlbumDetailsExecuteRequest, AlbumDetailsPreviewRequest
 from beatneat.domain.credential_test import (
@@ -67,6 +73,13 @@ from beatneat.domain.rename_batch_requests import (
     RenameBatchPreviewRequest,
 )
 from beatneat.domain.representative_cover import RepresentativeKind
+from beatneat.domain.sound_requests import (
+    SoundCopiesRequest,
+    SoundPreviewRequest,
+    SoundRecipeInput,
+    SoundRowsRequest,
+    SoundUndoRequest,
+)
 from beatneat.domain.tempo_key_choice import ExistingValue, MeasuredTag
 from beatneat.domain.track_list import TrackListPreviewRequest
 from beatneat.installation_guard import (
@@ -77,6 +90,8 @@ from beatneat.installation_guard import (
 from .access import ApiTokens, scope_allows_operation, scope_allows_route
 from .activity import ActivityRegistry
 from .approval_batch import ApprovalBatchPreview, ApprovalBatchRecord
+from .argument_requests import GENERIC_ROUTE, request_checker
+from .argument_rules import ARGUMENT_STATUS, ArgumentRefused
 from .artist_alphabet_operations import AlphabetLookupRequest
 from .audio_leveling_operations import LevelingRequest
 from .browser_review.broker import native_request_refusal
@@ -104,6 +119,7 @@ from .saved_views_operations import (
     SaveSavedViewRequest,
 )
 from .service import AutomationService, _provider_recovery_arguments
+from .sound_operations import SoundRequest
 from .standing_decision_contract import StandingBatchPreview, StandingBatchRecord
 from .tag_editor import (
     TAG_APPLY,
@@ -753,6 +769,12 @@ class RecoveryLimitRequest(BaseModel):
     refresh: bool = False
 
 
+class TryRulesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    record_ids: list[int]
+    changes: dict[str, object] | None = None
+
+
 class SettingsConflictsRequest(BaseModel):
     """``settings.conflicts`` of settings not yet saved."""
 
@@ -853,6 +875,25 @@ class LevelingExecuteRequest(BaseModel):
 class LevelingUndoRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation_id: str = Field(min_length=32, max_length=32)
+
+
+class SoundPlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request: SoundRequest
+
+
+class SoundCheckRequest(SoundPlanRequest):
+    readings_from: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class SoundRecipeSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recipe: SoundRecipeInput
+
+
+class SoundRecipeDeleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recipe_id: str = Field(min_length=1, max_length=64)
 
 
 class FormatConversionPlanRequest(BaseModel):
@@ -2184,6 +2225,7 @@ class BackupCompareAuditRequest(BaseModel):
     """``library.backup_compare.audit`` (0.8.37 part QX)."""
 
     model_config = ConfigDict(extra="forbid")
+    paths: list[str] | None = Field(default=None, min_length=1)
     mirror_roots: list[str] | None = Field(default=None, min_length=1, max_length=8)
     report_id: str | None = Field(default=None, min_length=32, max_length=64)
     classes: list[_BackupCompareClass] | None = Field(default=None, min_length=1, max_length=5)
@@ -2930,6 +2972,8 @@ class DuplicateCopiesRemovePreviewRequest(BaseModel):
     # of its own format class (the other class's kept copy stays kept).
     keep: dict[str, str] | None = Field(default=None, max_length=256)
     allow_other_albums: bool = False
+    # 0.9.11: the copies made in the Sound workshop to remove too; the others are left alone.
+    remove_own_copies: list[str] = Field(default_factory=list, max_length=1_024)
     playlist_removal_choice: PlaylistRemovalChoice | None = None
 
 
@@ -3139,6 +3183,7 @@ CoverFactsSummaryFilter = Literal["all", "attention", "mixed", "small"]
 
 class ChangedFilesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    paths: list[str] | None = Field(default=None, min_length=1)
     folder: str | None = None
     speed: Literal["gentle", "normal", "fast"] = "gentle"
     hours: float | None = Field(default=None, gt=0, allow_inf_nan=False)
@@ -3157,6 +3202,7 @@ class ChangedFilesRunRequest(ChangedFilesRequest):
 
 class ChangedFilesResultsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    paths: list[str] | None = Field(default=None, min_length=1)
     folder: str | None = None
     limit: int = Field(default=100, ge=1, le=500)
     after: str | None = None
@@ -3693,6 +3739,35 @@ class PlexTrackLinksRequest(BaseModel):
     rating_keys: list[str] | None = Field(default=None, max_length=500)
 
 
+# 0.9.11: the registered operation of the request that is being answered.
+_REQUEST_ACTIVITY: ContextVar[tuple[ActivityRegistry, str] | None] = ContextVar(
+    "beatneat_request_activity", default=None
+)
+
+
+class _WorkingRoute(APIRoute):
+    """0.9.11: a request's operation runs until the thread that does its work has ended. A closing
+    server gives writing back only then, also when uvicorn gave the request up meanwhile."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        # First, so that FastAPI has looked at the endpoint and not again at what wraps it.
+        handler = super().get_route_handler()
+        answer = self.dependant.call
+        if answer is not None and not iscoroutinefunction(answer):
+
+            @functools.wraps(answer)
+            def on_its_thread(*args: Any, **values: Any) -> Any:
+                running = _REQUEST_ACTIVITY.get()
+                if running is None:
+                    return answer(*args, **values)
+                activity, activity_id = running
+                with activity.on_this_thread(activity_id):
+                    return answer(*args, **values)
+
+            self.dependant.call = on_its_thread
+        return handler
+
+
 def _worker_threads() -> dict[str, int] | None:
     """The server's worker threads in use (call on the event loop), or None when unknown."""
 
@@ -3704,6 +3779,11 @@ def _worker_threads() -> dict[str, int] | None:
 
 
 def _bad_request(exc: ValueError) -> HTTPException:
+    if isinstance(exc, ArgumentRefused):
+        # The arguments of a run that is submitted or continued.
+        return HTTPException(
+            status_code=ARGUMENT_STATUS, detail=exc.http_detail(inside=("body", "arguments"))
+        )
     # Keep the string detail for existing clients of both drain cancellation routes.
     headers = (
         {"X-BeatNeat-Error": "writer_exiting"} if isinstance(exc, WriterExitingError) else None
@@ -3734,7 +3814,7 @@ _PROBE_ROUTES = frozenset(
         "/v1/operations/runs/{run_id}",
     }
 )
-_GENERIC_ROUTE = "/v1/operations/{operation}"
+_GENERIC_ROUTE = GENERIC_ROUTE
 _CREDENTIAL_TEST_ROUTE = "/v1/settings/credentials/test"
 _ACOUSTID_LINK_PREFIX = "/v1/settings/acoustid/link"
 _ACOUSTID_LINK_ROUTES = frozenset(
@@ -3800,6 +3880,7 @@ def create_api_app(
     activity = registered if isinstance(registered, ActivityRegistry) else ActivityRegistry()
     status_workers = CapacityLimiter(2)
     version_warning_sent = False
+    check_request = request_checker()
 
     async def authorize(
         request: Request, authorization: Annotated[str | None, Header()] = None
@@ -3857,6 +3938,7 @@ def create_api_app(
                 },
             )
         request.state.desktop_writer_bound = binding is not None
+        await check_request(request, route)
         if route in _PROBE_ROUTES and method == "GET":
             yield
             return
@@ -3883,7 +3965,8 @@ def create_api_app(
             policy = activity.lanes
             if policy is not None:
                 await anyio.to_thread.run_sync(policy.refresh)
-        with activity.track(operation, transport="http", arguments=arguments):
+        with activity.track(operation, transport="http", arguments=arguments) as activity_id:
+            _REQUEST_ACTIVITY.set((activity, activity_id))
             yield
 
     secured = Depends(authorize)
@@ -3892,6 +3975,7 @@ def create_api_app(
         version=__version__,
         description="Local, safety-gated automation API. Media writes require preview identifiers.",
     )
+    app.router.route_class = _WorkingRoute
 
     @app.exception_handler(RequestValidationError)
     async def credential_request_validation(
@@ -4916,6 +5000,74 @@ def create_api_app(
 
         return _refusals_as_400(
             lambda: service.invoke("library.decode_verify.check", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/sound/plan", tags=["library"], dependencies=[secured])
+    def library_sound_plan(request: SoundPlanRequest) -> dict[str, Any]:
+        """Count the songs for a chain of sound steps and estimate its time and room."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.sound.plan", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/sound/check", tags=["library"], dependencies=[secured])
+    def library_sound_check(request: SoundCheckRequest) -> dict[str, Any]:
+        """Start a run that reads the songs and plans the steps for each one."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.sound.check", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/sound/rows", tags=["library"], dependencies=[secured])
+    def library_sound_rows(request: SoundRowsRequest) -> dict[str, Any]:
+        """List the songs of a sound check, also while it runs."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.sound.rows", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/sound/preview", tags=["library"], dependencies=[secured])
+    def library_sound_preview(request: SoundPreviewRequest) -> dict[str, Any]:
+        """Keep the chosen songs of a sound check for one confirmed write."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.sound.preview", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/sound/execute", tags=["library"], dependencies=[secured])
+    def library_sound_execute(request: FormatConversionExecuteRequest) -> dict[str, Any]:
+        """Start an operation run that writes the confirmed songs."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.sound.execute", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/sound/undo", tags=["library"], dependencies=[secured])
+    def library_sound_undo(request: SoundUndoRequest) -> dict[str, Any]:
+        """Put a whole sound write back, or single songs of it."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.sound.undo", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/sound/copies/update", tags=["library"], dependencies=[secured])
+    def library_sound_copies_update(request: SoundCopiesRequest) -> dict[str, Any]:
+        """Start the operation run that gives copies the tags their originals have now."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.sound.copies.update", _operation_arguments(request))
+        )
+
+    @app.get("/v1/library/sound/recipes", tags=["library"], dependencies=[secured])
+    def library_sound_recipes() -> dict[str, Any]:
+        """List the saved recipes of the Sound workshop."""
+        return _refusals_as_400(lambda: service.invoke("library.sound.recipes", {}))
+
+    @app.post("/v1/library/sound/recipes/save", tags=["library"], dependencies=[secured])
+    def library_sound_recipes_save(request: SoundRecipeSaveRequest) -> dict[str, Any]:
+        """Save a recipe, or change the one with its ``id``."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.sound.recipes.save", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/sound/recipes/delete", tags=["library"], dependencies=[secured])
+    def library_sound_recipes_delete(request: SoundRecipeDeleteRequest) -> dict[str, Any]:
+        """Delete a saved recipe. Files that were made with it stay as they are."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.sound.recipes.delete", _operation_arguments(request))
         )
 
     @app.post("/v1/library/convert-formats/plan", tags=["library"], dependencies=[secured])
@@ -7798,7 +7950,7 @@ def create_api_app(
 
     @app.get("/v1/settings/presets", tags=["settings"], dependencies=[secured])
     def settings_presets() -> dict[str, Any]:
-        """The starting profiles, the chosen one and what differs from it (read-only)."""
+        """Starting profiles, read-only write_safety previews and changes from the chosen one."""
 
         return service.settings_presets_report()
 
@@ -7827,6 +7979,11 @@ def create_api_app(
                 request.name, confirmation_id=request.confirmation_id
             )
         )
+
+    @app.post("/v1/settings/try-rules", tags=["settings"], dependencies=[secured])
+    def settings_try_rules(request: TryRulesRequest) -> dict[str, Any]:
+        """Compare the selection with saved and unsaved rules, using saved evidence."""
+        return _refusals_as_400(lambda: service.try_rules(request.record_ids, request.changes))
 
     @app.post("/v1/settings/conflicts", tags=["settings"], dependencies=[secured])
     def settings_conflicts_of_changes(request: SettingsConflictsRequest) -> dict[str, Any]:
@@ -7921,7 +8078,7 @@ def create_api_app(
     # 0.9.7: the automatic Plex follow-up, why each file still needs you, and Keep Plex's artist.
     @app.get("/v1/plex/followup", tags=["plex"], dependencies=[secured])
     def plex_followup(limit: Annotated[int, Query(ge=1, le=1_000)] = 500) -> dict[str, Any]:
-        """Read-only: what the automatic Plex follow-up waits for, and why."""
+        """List the songs waiting for approval in prepare mode or pending automatic updates."""
 
         return _refusals_as_400(lambda: service.plex_followup(limit=limit))
 
@@ -8158,6 +8315,13 @@ def create_api_app(
             lambda: service.execute_plex_artist_repair(
                 request.rating_keys, confirmation_id=confirmation_id
             )
+        )
+
+    @app.post("/v1/plex/sync/undo", tags=["plex"], dependencies=[secured])
+    def plex_sync_undo(request: PlexArtistRepairUndoRequest) -> dict[str, Any]:
+        """Restore the unchanged fields of one confirmed Plex update."""
+        return _refusals_as_400(
+            lambda: service.invoke("plex.sync.undo", _operation_arguments(request))
         )
 
     @app.post("/v1/plex/artists/repair/undo", tags=["plex"], dependencies=[secured])
@@ -8620,6 +8784,13 @@ def create_api_app(
     add_genre_history_routes(app, service, dependencies=[secured], refusals_as_400=_refusals_as_400)
     # 0.8.64: Check for new playlists and Playlists to catch up.
     add_playlist_check_routes(
+        app, service, dependencies=[secured], refusals_as_400=_refusals_as_400
+    )
+    # 0.9.11: the Playlists page.
+    add_playlist_arrange_routes(
+        app, service, dependencies=[secured], refusals_as_400=_refusals_as_400
+    )
+    add_playlist_export_routes(
         app, service, dependencies=[secured], refusals_as_400=_refusals_as_400
     )
 
@@ -9190,6 +9361,7 @@ def create_api_app(
                 synchronize_plex=request.synchronize_plex,
                 keep=_keep_paths(request.keep),
                 allow_other_albums=request.allow_other_albums,
+                remove_own_copies=[Path(path) for path in request.remove_own_copies],
                 playlist_removal_choice=request.playlist_removal_choice,
             )
         )
@@ -9214,6 +9386,7 @@ def create_api_app(
                 synchronize_plex=request.synchronize_plex,
                 keep=_keep_paths(request.keep),
                 allow_other_albums=request.allow_other_albums,
+                remove_own_copies=[Path(path) for path in request.remove_own_copies],
                 playlist_removal_choice=request.playlist_removal_choice,
             )
         )

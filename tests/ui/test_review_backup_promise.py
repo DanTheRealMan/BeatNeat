@@ -182,9 +182,7 @@ def test_activity_confirms_current_writer_retention_and_never_rechecks_the_setti
     words = specs[0].reversibility
     assert ("Each cover write has its own Undo" in words) is keep
     if not keep:
-        assert "old picture" in words and "cannot be undone" in words
-        if not server:
-            assert "2 of 4 cover" in words
+        assert "Undo" in words and "cannot be undone" not in words
     window.close()
 
 

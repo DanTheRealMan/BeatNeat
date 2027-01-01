@@ -39,6 +39,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, BinaryIO, Final, cast
 
 from beatneat.audio import quality_metrics as metrics
+from beatneat.audio.sound_note import note_text
 from beatneat.domain.audio_quality import (
     DSD_CODECS,
     LOSSLESS_CODECS,
@@ -47,6 +48,7 @@ from beatneat.domain.audio_quality import (
     QualityProfile,
 )
 from beatneat.filesystem.executables import find_executable
+from beatneat.media_reads import read_slot
 
 # A whole-file decode larger than this (16-bit PCM) falls back to the three windows.
 MAX_PCM_BYTES: Final = 256 * 1024 * 1024
@@ -406,6 +408,7 @@ def _mpeg_header(path: Path) -> HeaderFacts:
         lowpass_hz=lowpass,
         duration_seconds=round(float(info.length), 3) if info.length else None,
         replaygain=_has_replaygain(audio.tags) or getattr(info, "track_gain", None) is not None,
+        sound_note=note_text(audio.tags),
         crc_protected=bool(getattr(info, "protected", False)),
     )
 
@@ -428,6 +431,7 @@ def _flac_header(path: Path) -> HeaderFacts:
         duration_seconds=round(float(info.length), 3) if info.length else None,
         md5_present=md5 != 0,
         replaygain=_has_replaygain(audio.tags),
+        sound_note=note_text(audio.tags),
     )
 
 
@@ -483,6 +487,7 @@ def _mp4_header(path: Path) -> HeaderFacts:
         encoder_settings=str(getattr(info, "codec_description", "") or "") or None,
         duration_seconds=round(float(info.length), 3) if info.length else None,
         replaygain=_has_replaygain(audio.tags),
+        sound_note=note_text(audio.tags),
     )
 
 
@@ -508,6 +513,7 @@ def _asf_header(path: Path) -> HeaderFacts:
         encoder=name or None,
         duration_seconds=round(float(info.length), 3) if info.length else None,
         replaygain=_has_replaygain(audio.tags),
+        sound_note=note_text(audio.tags),
     )
 
 
@@ -545,6 +551,7 @@ def _generic_header(path: Path, codec: str) -> HeaderFacts:
         encoder=str(vendor).strip() or None if vendor else None,
         duration_seconds=round(float(info.length), 3) if getattr(info, "length", 0) else None,
         replaygain=_has_replaygain(audio.tags),
+        sound_note=note_text(audio.tags),
     )
 
 
@@ -612,6 +619,7 @@ def _decoder_error(who: str, message: str) -> bool:
     return who in _AMBIGUOUS and bool(_ERROR_WORDS.search(message))
 
 
+@read_slot()
 def _run(
     command: Sequence[str],
     *,

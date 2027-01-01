@@ -1028,9 +1028,7 @@ def test_one_refused_folder_leaves_the_others_and_a_silent_server_leaves_all(
     assert "Paper Moons" in chosen(page)  # The choice waits for the server.
 
 
-def test_without_backups_the_page_promises_no_undo_and_the_question_says_so(
-    qtbot: Any, make: Any
-) -> None:
+def test_history_has_undo_and_the_question_says_so(qtbot: Any, make: Any) -> None:
     asked: list[Any] = []
     page, service = make(
         library(), check=False, confirm=lambda spec: not asked.append(spec) and False
@@ -1040,16 +1038,16 @@ def test_without_backups_the_page_promises_no_undo_and_the_question_says_so(
     service.settings = SETTINGS.model_copy(update={"backup_strategy": "database_history"})
     page.audit()
     idle(qtbot, page, lambda: len(page.rows) == len(service.reviews))
-    assert header.touches.touches == ("files", "no_undo")
+    assert header.touches.touches == ("files", "can_undo")
     drawer(page).boxes["plex"].click()
-    assert header.touches.touches == ("files", "plex", "no_undo")
+    assert header.touches.touches == ("files", "plex", "can_undo")
     assert not page.checked_rows()
     choose(page, "Paper Moons")
-    assert "No Undo: Settings keep no backup of the old covers." in drawer(page).effects.text()
+    assert "Undo" in drawer(page).effects.text()
     drawer(page).use.click()
     apply(qtbot, page)
-    assert asked[0].no_undo and not service.called("write")
-    assert "Also updates 1 poster in Plex." in asked[0].problems  # and it promises no Undo
+    assert not asked[0].no_undo and not service.called("write")
+    assert any("not the Plex poster" in line for line in asked[0].problems)
 
 
 def test_a_choice_made_with_undo_is_not_kept_when_settings_stop_keeping_backups(
@@ -1071,7 +1069,7 @@ def test_a_choice_made_with_undo_is_not_kept_when_settings_stop_keeping_backups(
     assert not chosen(page)
 
 
-def test_every_folder_that_can_not_be_undone_is_in_the_question(qtbot: Any, make: Any) -> None:
+def test_every_folder_in_history_mode_is_in_the_question(qtbot: Any, make: Any) -> None:
     asked: list[Any] = []
     page, service = make(
         [review(f"Paper Moons {index:03}", tracks=1) for index in range(240)],
@@ -1083,8 +1081,8 @@ def test_every_folder_that_can_not_be_undone_is_in_the_question(qtbot: Any, make
     idle(qtbot, page, lambda: len(page.rows) == 240)
     drawer(page).sheet.choose_clear.click()
     apply(qtbot, page)
-    assert asked[0].no_undo and len(asked[0].rows) == 240
-    assert all("no Undo" in row.field for row in asked[0].rows)
+    assert not asked[0].no_undo and len(asked[0].rows) == 240
+    assert all("no Undo" not in row.field for row in asked[0].rows)
 
 
 def test_undo_goes_past_one_refused_track_and_stops_when_the_server_is_gone(

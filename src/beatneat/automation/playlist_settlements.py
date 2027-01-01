@@ -11,6 +11,7 @@ from beatneat.application.batch_planning import plan_digest
 from beatneat.application.plex_playlist_repeats import exact_entry_id
 from beatneat.application.plex_playlist_writer import RecordedEntries, identities
 from beatneat.automation.playlist_recovery import uncertain
+from beatneat.db.engine import SessionFactory
 from beatneat.db.plex_playlist_carry_repository import PlexPlaylistCarryStore
 from beatneat.db.plex_playlist_repeats import REPEAT_SPEC
 from beatneat.db.plex_repair_journal import (
@@ -24,6 +25,7 @@ from beatneat.domain.plex_playlist_change import Order, pairs, restore_target, u
 from beatneat.ui.messages_tools_plex import (
     PLAYLIST_ADD_UNCONFIRMED,
     PLAYLIST_BRING_BACK,
+    PLAYLIST_CARRY_INTERRUPTED,
     PLAYLIST_LEAVE,
 )
 
@@ -60,6 +62,8 @@ def _choices(journal: RepairJournal, entry: JournalEntry) -> list[str]:
                 else ["leave"]
             )
     elif journal.spec == REPEAT_SPEC:
+        if data.get("kind") == "remove" and entry.state in {"STARTED", "EDIT_STEP"}:
+            return ["restore", "leave"]
         if (
             data.get("kind") == "remove"
             and entry.state == "UNDO_STEP"
@@ -74,7 +78,9 @@ def _choices(journal: RepairJournal, entry: JournalEntry) -> list[str]:
             return ["restore", "leave"]
     elif data.get("source") == "recovery":
         return ["undo"] if entry.state == "EDITED" else ["restore", "leave"]
-    elif not data.get("created") and uncertain(entry):
+    elif not data.get("created") and (
+        uncertain(entry) or (data.get("recipe_id") and entry.state == "EDIT_STEP")
+    ):
         return ["restore", "leave"]
     return []
 
@@ -99,6 +105,22 @@ def _close(journal: RepairJournal, entry: JournalEntry, leave: bool) -> list[New
     ]
 
 
+def repeat_backup(journal: RepairJournal, entry: JournalEntry) -> tuple[Order, list[int]]:
+    """Read the original entry IDs and approved removals from the same atomic backup."""
+    from beatneat.ui.messages_tools_plex import PLEX_REPEATS_INCOMPLETE
+
+    parts = [event.details for event in journal.events(entry.entry_id) if "backup" in event.details]
+    order = [pair for part in parts for pair in pairs(part["backup"])]
+    removed = [item for part in parts for item in part["removed"]]
+    if (
+        len(order) != entry.started["before_count"]
+        or plan_digest((order, removed)) != entry.started["backup_digest"]
+    ):
+        raise ValueError(PLEX_REPEATS_INCOMPLETE.text)
+    RecordedEntries(order)
+    return order, removed
+
+
 def _saved(journal: RepairJournal, entry: JournalEntry, undo: bool) -> Order:
     data = entry.started
     if data.get("source") == "recovery":
@@ -115,6 +137,8 @@ def _saved(journal: RepairJournal, entry: JournalEntry, undo: bool) -> Order:
         if plan_digest(order) != digest:
             raise ValueError(_PROBLEM)
         return order
+    if journal.spec == REPEAT_SPEC and data.get("paged"):
+        return repeat_backup(journal, entry)[0]
     if journal.spec != PLAYLIST_RECIPE_SPEC:
         order = pairs(data["before"])
         RecordedEntries(order)
@@ -137,17 +161,88 @@ def _saved(journal: RepairJournal, entry: JournalEntry, undo: bool) -> Order:
         raise ValueError(_PROBLEM)
     if not data.get("entry_receipts"):
         return [(0, k) for k in songs]
+    if "backup_ids_digest" in data and plan_digest(ids) != data["backup_ids_digest"]:
+        raise ValueError(_PROBLEM)
     order = list(zip(ids, songs, strict=True))
     RecordedEntries(order)
     return order
 
 
-class PlaylistSettlements:
+class PlaylistWriteHolds:
+    """Plex writers must all wait for the same unfinished additions."""
+
+    def __init__(self, factory: SessionFactory) -> None:
+        self.factory = factory
+        self.changes = RepairJournal(factory, PLAYLIST_RECIPE_SPEC)
+        self.repeats = RepairJournal(factory, REPEAT_SPEC)
+        self.repairs = RepairJournal(factory, PLAYLIST_REPAIR_SPEC)
+
+    def blocked_reason(
+        self, machine: str, url: str, key: str, *, include_carries: bool = True
+    ) -> str | None:
+        """The same place shown by Restore and Leave, scoped to this server and playlist."""
+        if key not in self.blocked(machine, url, include_carries=include_carries):
+            return None
+        scope = plan_digest(("plex-repeat-server-v1", machine, url))
+        for entry in self.repeats.playlist_heads(["STARTED", "EDIT_STEP"]):
+            if (
+                entry.scope == scope
+                and entry.started.get("kind") == "remove"
+                and entry.started.get("playlist_key") == key
+            ):
+                return PLAYLIST_CARRY_INTERRUPTED.text.format(
+                    name=entry.started["title"], position=entry.outcome.get("index", 0) + 1
+                )
+        return PLAYLIST_ADD_UNCONFIRMED.text
+
+    def blocked(self, machine: str, url: str, *, include_carries: bool = True) -> set[str]:
+        """No other writer may turn an unknown tail into a new removal or a return."""
+        scopes = {plan_digest([machine, url]), plan_digest(("plex-repeat-server-v1", machine, url))}
+        keys = set()
+        for journal, entry in self._pending(include_created=True):
+            if journal.spec == PLAYLIST_REPAIR_SPEC:
+                if entry.started.get("machine", machine) != machine:
+                    continue
+            elif entry.scope not in scopes:
+                continue
+            if entry.started.get("created") or "leave" in _choices(journal, entry):
+                key = entry.started.get("playlist_key") or entry.outcome.get("playlist_key")
+                if key:
+                    keys.add(str(key))
+        if include_carries:
+            for carry in PlexPlaylistCarryStore(self.factory).open_carries():
+                place = carry.outcome.get("place") or {}
+                if place.get("machine") == machine and unconfirmed_add(place):
+                    keys.add(carry.playlist_key)
+        return keys
+
+    def _pending(
+        self, *, include_created: bool = False
+    ) -> list[tuple[RepairJournal, JournalEntry]]:
+        # Creations have no earlier playlist to restore. Their Undo and Keep choices
+        # stay in Activity, but other writers must still respect their pending Add.
+        return [
+            (journal, entry)
+            for journal, states in (
+                (self.changes, ["EDIT_STEP", "EDITED", "UNDO_STARTED", "UNDO_STEP"]),
+                (self.repeats, ["STARTED", "EDIT_STEP", "UNDO_STEP"]),
+                (self.repairs, ["STARTED", "EDITED", "UNDO_FAILED"]),
+            )
+            for entry in journal.playlist_heads(states)
+            if _choices(journal, entry)
+            or (
+                include_created
+                and journal.spec == PLAYLIST_RECIPE_SPEC
+                and entry.started.get("created")
+                and uncertain(entry)
+            )
+        ]
+
+
+class PlaylistSettlements(PlaylistWriteHolds):
     def __init__(self, service: AutomationService) -> None:
+        super().__init__(service.session_factory)
         self.service = service
-        self.changes = RepairJournal(service.session_factory, PLAYLIST_RECIPE_SPEC)
-        self.repeats = RepairJournal(service.session_factory, REPEAT_SPEC)
-        self.repairs = RepairJournal(service.session_factory, PLAYLIST_REPAIR_SPEC)
 
     def repair_backup(self, change: str, key: str, title: str, machine: str, order: Order) -> str:
         """Large repairs use the playlist journal's bounded pages for their order copy."""
@@ -195,49 +290,6 @@ class PlaylistSettlements:
         RecordedEntries(order)
         return order
 
-    def blocked(self, machine: str, url: str, *, include_carries: bool = True) -> set[str]:
-        """No other writer may turn an unknown tail into a new removal or a return."""
-        scopes = {plan_digest([machine, url]), plan_digest(("plex-repeat-server-v1", machine, url))}
-        keys = set()
-        for journal, entry in self._pending(include_created=True):
-            if journal.spec == PLAYLIST_REPAIR_SPEC:
-                if entry.started.get("machine", machine) != machine:
-                    continue
-            elif entry.scope not in scopes:
-                continue
-            if entry.started.get("created") or "leave" in _choices(journal, entry):
-                key = entry.started.get("playlist_key") or entry.outcome.get("playlist_key")
-                if key:
-                    keys.add(str(key))
-        if include_carries:
-            for carry in PlexPlaylistCarryStore(self.service.session_factory).open_carries():
-                place = carry.outcome.get("place") or {}
-                if place.get("machine") == machine and unconfirmed_add(place):
-                    keys.add(carry.playlist_key)
-        return keys
-
-    def _pending(
-        self, *, include_created: bool = False
-    ) -> list[tuple[RepairJournal, JournalEntry]]:
-        # Creations have no earlier playlist to restore. Their Undo and Keep choices
-        # stay in Activity, but other writers must still respect their pending Add.
-        return [
-            (journal, entry)
-            for journal, states in (
-                (self.changes, ["EDIT_STEP", "EDITED", "UNDO_STARTED", "UNDO_STEP"]),
-                (self.repeats, ["UNDO_STEP"]),
-                (self.repairs, ["STARTED", "EDITED", "UNDO_FAILED"]),
-            )
-            for entry in journal.playlist_heads(states)
-            if _choices(journal, entry)
-            or (
-                include_created
-                and journal.spec == PLAYLIST_RECIPE_SPEC
-                and entry.started.get("created")
-                and uncertain(entry)
-            )
-        ]
-
     def rows(self) -> list[dict[str, Any]]:
         result = []
         for journal, entry in self._pending():
@@ -247,8 +299,14 @@ class PlaylistSettlements:
                 {
                     "carry_id": data.get("source_id", entry.entry_id),
                     "name": data.get("playlist_title") or data["title"],
-                    "position": data.get("position", entry.outcome.get("offset", 0) + 1),
-                    "unconfirmed_add": "undo" not in choices,
+                    "position": data.get(
+                        "position", entry.outcome.get("offset", entry.outcome.get("index", 0)) + 1
+                    ),
+                    "unconfirmed_add": "undo" not in choices
+                    and (not data.get("recipe_id") or uncertain(entry))
+                    and not (
+                        journal.spec == REPEAT_SPEC and entry.state in {"STARTED", "EDIT_STEP"}
+                    ),
                     "choices": choices,
                 }
             )

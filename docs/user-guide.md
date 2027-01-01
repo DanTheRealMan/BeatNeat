@@ -7,6 +7,16 @@ Start with [one album](#quick-start). Scan the folder, compare the suggestions i
 Review and decide which changes to write. Each chapter below covers a different
 part of the desktop app.
 
+In **Tools**, search by name or filter by what a tool can change. Open
+**Settings for this tool** to see the saved choices. **This run** shows what
+you are using now. **Change default** sets the starting choice for future checks.
+After changing a setting, check the new preview. If a check needs a service
+or you paused it, start it again when you are ready.
+
+To update artwork in **Sync to Plex**, choose **Covers only**. Check which
+albums share a picture before you confirm. If Plex also changed a field you
+left out, BeatNeat reports it when it can verify both values.
+
 See [How it works](business-logic.md) for the research and Full Auto rules,
 [Data safety](data-safety.md) for file checks and [Automation](automation.md)
 for the CLI, HTTP API and MCP server.
@@ -213,6 +223,7 @@ for the CLI, HTTP API and MCP server.
   - [Moving or backing up the plays](user-guide/genre-explorer.md#moving-or-backing-up-the-plays)
   - [Tables and export](user-guide/genre-explorer.md#tables-and-export)
 - [Plex](user-guide/plex.md)
+  - [The Playlists page](user-guide/plex.md#the-playlists-page)
   - [Repeated tracks in Plex playlists](user-guide/plex.md#repeated-tracks-in-plex-playlists)
   - [Rule-based Plex playlists](user-guide/plex.md#rule-based-plex-playlists)
   - [Plex music sidecars](user-guide/plex.md#plex-music-sidecars)

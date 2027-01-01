@@ -1,7 +1,7 @@
 """Every maintenance tool the desktop offers, in Tools' groups (0.8.9, Activity and Tools).
 
-``TOOL_GROUPS`` maps each existing tool and audit into one of the groups: **Plex**, **Other media
-servers** (0.9.9), **Tags and names** and **Audio files**. A tool is either on the
+``TOOL_GROUPS`` supplies the six directory sections in display order. Each entry retains its
+original registration group for compatibility. A tool is either on the
 shared tool page (``ui/tool_run.py``; its adapter is in ``ADAPTERS``) or opens today's window or
 action from its group (``opens``). Nothing here invents a tool: every entry is a window or an
 action the desktop already had (the automation operations are the inventory).
@@ -69,6 +69,7 @@ class ToolEntry:
     key: str
     name: str
     what: str
+    # Stable registration family. Only ToolGroup.tools determines placement.
     group: str
     # "run": a shared Tools page; "page", "dialog" or "settings": an existing opener.
     opens: str
@@ -117,11 +118,307 @@ _SERVER_TASKS: Final[dict[str, str]] = {
     "Smartlist": "jriver_playlists",
 }
 
+# The same for Playlists: the names and words of the two tools it took in.
+_PLAYLIST_TASKS: Final[dict[str, str]] = {
+    words.DIR_BUILD.text: "plex_playlists",
+    words.DIR_REPEATS.text: "plex_playlist_repeats",
+    "Plex playlists": "plex_playlists",
+    "Rule-based playlists": "plex_playlists",
+    "Recently fixed": "plex_playlists",
+    "Navidrome playlist file": "plex_playlists",
+    "BPM key mood": "plex_playlists",
+    "Plex playlist repeats": "plex_playlist_repeats",
+    "Repeated tracks": "plex_playlist_repeats",
+    "Playlist duplicate entries": "plex_playlist_repeats",
+}
+
 TOOL_GROUPS: Final[tuple[ToolGroup, ...]] = (
     ToolGroup(
+        "covers",
+        words.DIR_COVERS.text,
+        "",
+        (
+            ToolEntry(
+                "cover_facts",
+                "Read cover facts",
+                "Read each track's embedded picture for Albums' small and mixed covers; read-only",
+                "tags",
+                "run",
+                "cover-facts",
+                writes=False,
+            ),
+            ToolEntry(
+                "folder_art",
+                "Folder artwork",
+                "Compare folder covers, move shared images to the recovery folder and repair "
+                "Plex posters",
+                "tags",
+                "run",
+                "plex",
+            ),
+            ToolEntry(
+                "cover_only",
+                "Write a cover",
+                "Review current and new front covers for selected tracks and albums",
+                "tags",
+                "run",
+                "cover-only",
+            ),
+        ),
+    ),
+    ToolGroup(
+        "tags",
+        words.TOOLS_CATALOG_TAGS_NAME.text,
+        "",
+        (
+            ToolEntry(
+                "artist_names",
+                "Artist names",
+                "One spelling per artist across your files and Plex",
+                "tags",
+                "run",
+                "tool-artist-names",
+            ),
+            ToolEntry(
+                "genres",
+                "Genres",
+                "Junk, missing and misspelled genres, and the real genre from MusicBrainz, "
+                "backups or mirror copies",
+                "tags",
+                "run",
+                "tool-genres",
+            ),
+            ToolEntry(
+                "release_ids",
+                "Release IDs",
+                "MusicBrainz identifiers left from an older album",
+                "tags",
+                "run",
+                "tool-release-ids",
+            ),
+            ToolEntry(
+                "credits",
+                "Credits",
+                "Credits an older write dropped or joined",
+                "tags",
+                "run",
+                "tool-credits",
+            ),
+            ToolEntry(
+                "comment_frames",
+                words.COPIED_COMMENTS_NAME.text,
+                words.COPIED_COMMENTS_SUBTITLE.text,
+                "tags",
+                "run",
+                "tool-comment-frames",
+                search_aliases=("Comment frames", "ID3v1 comment", "Second comment"),
+            ),
+        ),
+    ),
+    ToolGroup(
+        "review",
+        words.DIR_RESEARCH.text,
+        "",
+        (
+            ToolEntry(
+                "research",
+                "Research",
+                "Look up selected tracks and review the evidence for their original releases",
+                "tags",
+                "run",
+                "deep-research",
+                writes=False,
+            ),
+            ToolEntry(
+                "missing_albums",
+                "Missing albums",
+                "Albums, EPs and singles MusicBrainz lists for an artist that your library "
+                "lacks; read-only, with a CSV export",
+                "tags",
+                "run",
+                "tool-missing-albums",
+                search_aliases=("Discography", "Missing albums of an artist"),
+                writes=False,
+            ),
+            ToolEntry(
+                "musicbrainz_recheck",
+                "Check matched tracks against MusicBrainz",
+                "Send what MusicBrainz corrected since a track was matched to Review as proposals",
+                "tags",
+                "page",
+                "musicbrainz-recheck",
+                search_aliases=("Recheck MusicBrainz", "MusicBrainz corrections"),
+                writes=False,
+            ),
+            ToolEntry(
+                "rolled_back_approvals",
+                words.LOST_APPROVALS_NAME.text,
+                words.LOST_APPROVALS_SUBTITLE.text,
+                "tags",
+                "run",
+                "tool-rolled-back-approvals",
+                search_aliases=(
+                    "Approvals put back by a failed Apply",
+                    "Lost approvals",
+                    "Approved files missing",
+                ),
+            ),
+        ),
+    ),
+    ToolGroup(
+        "health",
+        words.DIR_HEALTH.text,
+        "",
+        (
+            ToolEntry(
+                "integrity",
+                words.INTEGRITY_CHECK_NAME.text,
+                words.INTEGRITY_CHECK_SUBTITLE.text,
+                "audio",
+                "run",
+                "audio-integrity",
+                search_aliases=(
+                    "Integrity audit",
+                    "Check files again",
+                    "Checked by an older version",
+                    "Outdated integrity verdicts",
+                ),
+                writes=False,
+            ),
+            ToolEntry(
+                "changed_files",
+                words.CHANGED_TITLE.text,
+                words.CHANGED_DESCRIPTION.text,
+                "audio",
+                "run",
+                "audio-integrity",
+                search_aliases=("SHA-256", "file comparison", "Remember these files"),
+                writes=False,
+            ),
+            ToolEntry(
+                "decode_verify",
+                "Full decode check",
+                words.TOOLS_CATALOG_DECODE_VERIFY_DESCRIPTION.text,
+                "audio",
+                "run",
+                "audio-integrity",
+            ),
+            ToolEntry(
+                "backup_compare",
+                "Compare with backup copies",
+                "Music missing or emptied since a backup copy was made, and its restore; "
+                "read-only until you restore",
+                "audio",
+                "run",
+                "tool-backup-compare",
+            ),
+            ToolEntry(
+                "repair_files",
+                words.REPAIR_FILES_NAME.text,
+                words.REPAIR_FILES_SUBTITLE.text,
+                "audio",
+                "run",
+                "audio-integrity",
+                search_aliases=(
+                    "Repair final frames",
+                    "Repair MP3 duration headers",
+                    "Repair FLAC files",
+                    "Repair MP4 containers",
+                    "Repair M4A",
+                    "MP4 container size",
+                ),
+            ),
+            ToolEntry(
+                "content_mismatch",
+                "Files named as another format",
+                "AAC and other audio stored under an .mp3 name, renamed to their own extension",
+                "audio",
+                "run",
+                "audio-integrity",
+            ),
+            ToolEntry(
+                "lossless",
+                "Format conversion",
+                "Convert to a new audio format with a preview, verification and Undo",
+                "audio",
+                "page",
+                "lossless-conversion",
+                search_aliases=("Lossless", "FLAC"),
+            ),
+        ),
+    ),
+    ToolGroup(
+        "audio",
+        words.DIR_AUDIO.text,
+        "",
+        (
+            ToolEntry(
+                "look_alikes",
+                "Fingerprint look-alikes",
+                "Compare tracks that share an acoustic fingerprint",
+                "audio",
+                "page",
+                "duplicates",
+            ),
+            ToolEntry(
+                "audio_leveling",
+                "Audio leveling",
+                "Measure loudness and review track or album gains. Tags only writes ReplayGain.",
+                "audio",
+                "run",
+                "audio-integrity",
+                shortcut=ToolShortcut(words.TOOLS_SEARCH_LOUDNESS_TAGS, "audio_leveling_tags"),
+            ),
+            ToolEntry(
+                "tempo_key",
+                "BPM and key",
+                "Measure tempo and opening key, then preview and write tags for a selected track",
+                "audio",
+                "run",
+                "audio-integrity",
+            ),
+            ToolEntry(
+                "mood",
+                mood_tool_name(),
+                words.TOOL_MOOD_DESCRIPTION.text if mood_addon_available() else ADDON_REQUIRED,
+                "audio",
+                "run",
+                "audio-integrity",
+            ),
+            ToolEntry(
+                "audio_trim",
+                "Trim song starts and ends",
+                "Find long silence and parts of other songs at the start and end, listen, and "
+                "cut them off",
+                "audio",
+                "run",
+                "trim-songs",
+                search_aliases=("Silence", "Radio recordings", "Crossfade", "Cut"),
+            ),
+            ToolEntry(
+                "sound_workshop",
+                words.SOUND_TITLE.text,
+                words.SOUND_DESCRIPTION.text,
+                "audio",
+                "run",
+                "audio-integrity",
+                search_aliases=(
+                    "Recipes",
+                    "Equalizer",
+                    "Louder",
+                    "Mono",
+                    "Car",
+                    "Phone",
+                    "DJ",
+                    "Lossless",
+                ),
+            ),
+        ),
+    ),
+    ToolGroup(
         "plex",
-        "Plex",
-        "Keep Plex in step with your files",
+        words.DIR_SERVERS.text,
+        "",
         (
             ToolEntry(
                 "plex_sync",
@@ -151,25 +448,7 @@ TOOL_GROUPS: Final[tuple[ToolGroup, ...]] = (
                 "run",
                 "plex",
                 requires_plex=True,
-            ),
-            ToolEntry(
-                "plex_playlists",
-                "Plex playlists",
-                "Save a recipe and preview the full order for Plex or a Navidrome playlist file",
-                "plex",
-                "run",
-                "plex",
-                search_aliases=("Rule-based playlists", "Recently fixed", "BPM key mood"),
-            ),
-            ToolEntry(
-                "plex_playlist_repeats",
-                "Plex playlist repeats",
-                "Find repeated Plex tracks and preview the exact entries in one playlist",
-                "plex",
-                "run",
-                "plex",
-                requires_plex=True,
-                search_aliases=("Repeated tracks", "Playlist duplicate entries"),
+                search_aliases=("Split albums",),
             ),
             ToolEntry(
                 "plex_sidecars",
@@ -179,16 +458,21 @@ TOOL_GROUPS: Final[tuple[ToolGroup, ...]] = (
                 "run",
                 "plex",
             ),
-        ),
-    ),
-    # 0.9.9: Kodi, JRiver and the others left the Plex group.
-    ToolGroup(
-        "servers",
-        "Other media servers",
-        "Jellyfin, Navidrome, Kodi, JRiver",
-        (
-            # 0.9.9: one tool with a tab for each server (ui/media_servers_page). The four tools it
-            # took in stay findable by their names, and each name opens its task.
+            ToolEntry(
+                "playlists",
+                words.LISTS_TITLE.text,
+                words.LISTS_WHAT.text,
+                "plex",
+                "run",
+                "plex",
+                search_aliases=(
+                    "Playlist shuffle",
+                    "Mix a playlist",
+                    "M3U PLS XSPF CSV",
+                    *_PLAYLIST_TASKS,
+                ),
+                alias_keys=_PLAYLIST_TASKS,
+            ),
             ToolEntry(
                 "media_servers",
                 words.SERVERS_NAME.text,
@@ -196,262 +480,8 @@ TOOL_GROUPS: Final[tuple[ToolGroup, ...]] = (
                 "servers",
                 "run",
                 "media-servers",
-                search_aliases=("Other media servers", *_SERVER_TASKS),
+                search_aliases=("Other media servers", "Navidrome", *_SERVER_TASKS),
                 alias_keys=_SERVER_TASKS,
-            ),
-        ),
-    ),
-    ToolGroup(
-        "tags",
-        "Tags and names",
-        "Names, IDs, credits, genres, covers",
-        (
-            ToolEntry(
-                "artist_names",
-                "Artist names",
-                "One spelling per artist across your files and Plex",
-                "tags",
-                "run",
-                "tool-artist-names",
-            ),
-            ToolEntry(
-                "release_ids",
-                "Release IDs",
-                "MusicBrainz identifiers left from an older album",
-                "tags",
-                "run",
-                "tool-release-ids",
-            ),
-            ToolEntry(
-                "credits",
-                "Credits",
-                "Credits an older write dropped or joined",
-                "tags",
-                "run",
-                "tool-credits",
-            ),
-            ToolEntry(
-                "comment_frames",
-                words.COPIED_COMMENTS_NAME.text,
-                words.COPIED_COMMENTS_SUBTITLE.text,
-                "tags",
-                "run",
-                "tool-comment-frames",
-                search_aliases=("Comment frames", "ID3v1 comment", "Second comment"),
-            ),
-            # 0.8.21: junk genres, spellings and merges, and the real genres.
-            ToolEntry(
-                "genres",
-                "Genres",
-                "Junk, missing and misspelled genres, and the real genre from MusicBrainz, "
-                "backups or mirror copies",
-                "tags",
-                "run",
-                "tool-genres",
-            ),
-            ToolEntry(
-                "research",
-                "Research",
-                "Look up selected tracks and review the evidence for their original releases",
-                "tags",
-                "run",
-                "deep-research",
-                writes=False,
-            ),
-            # 0.8.61: the albums MusicBrainz knows for an artist that the Library lacks.
-            ToolEntry(
-                "missing_albums",
-                "Missing albums",
-                "Albums, EPs and singles MusicBrainz lists for an artist that your library "
-                "lacks; read-only, with a CSV export",
-                "tags",
-                "run",
-                "tool-missing-albums",
-                search_aliases=("Discography", "Missing albums of an artist"),
-                writes=False,
-            ),
-            # 0.8.63: approvals a failed Apply marked as used although it put the files back
-            # (ui/rolled_back_approvals_tool.py).
-            ToolEntry(
-                "rolled_back_approvals",
-                words.LOST_APPROVALS_NAME.text,
-                words.LOST_APPROVALS_SUBTITLE.text,
-                "tags",
-                "run",
-                "tool-rolled-back-approvals",
-                search_aliases=(
-                    "Approvals put back by a failed Apply",
-                    "Lost approvals",
-                    "Approved files missing",
-                ),
-            ),
-            # 0.8.61: corrections made on MusicBrainz after a track was written, into Review.
-            ToolEntry(
-                "musicbrainz_recheck",
-                "Check matched tracks against MusicBrainz",
-                "Send what MusicBrainz corrected since a track was matched to Review as proposals",
-                "tags",
-                "page",
-                "musicbrainz-recheck",
-                search_aliases=("Recheck MusicBrainz", "MusicBrainz corrections"),
-                writes=False,
-            ),
-            ToolEntry(
-                "folder_art",
-                "Folder artwork",
-                "Compare folder covers, move shared images to the recovery folder and repair "
-                "Plex posters",
-                "tags",
-                "run",
-                "plex",
-            ),
-            ToolEntry(
-                "cover_only",
-                "Write a cover",
-                "Review current and new front covers for selected tracks and albums",
-                "tags",
-                "run",
-                "cover-only",
-            ),
-            # Part AF: the cover facts behind the Albums view's small and mixed covers.
-            ToolEntry(
-                "cover_facts",
-                "Read cover facts",
-                "Read each track's embedded picture for Albums' small and mixed covers; read-only",
-                "tags",
-                "run",
-                "cover-facts",
-                writes=False,
-            ),
-        ),
-    ),
-    ToolGroup(
-        "audio",
-        "Audio files",
-        "Duplicates, damage, loudness, tempo, repairs, formats",
-        (
-            ToolEntry(
-                "look_alikes",
-                "Fingerprint look-alikes",
-                "Compare tracks that share an acoustic fingerprint",
-                "audio",
-                "page",
-                "duplicates",
-            ),
-            # 0.9.10: one tool; it took in Check files again (0.8.63).
-            ToolEntry(
-                "integrity",
-                words.INTEGRITY_CHECK_NAME.text,
-                words.INTEGRITY_CHECK_SUBTITLE.text,
-                "audio",
-                "run",
-                "audio-integrity",
-                search_aliases=(
-                    "Integrity audit",
-                    "Check files again",
-                    "Checked by an older version",
-                    "Outdated integrity verdicts",
-                ),
-                writes=False,
-            ),
-            ToolEntry(
-                "changed_files",
-                words.CHANGED_TITLE.text,
-                words.CHANGED_DESCRIPTION.text,
-                "audio",
-                "run",
-                "audio-integrity",
-                search_aliases=("SHA-256", "file comparison", "Remember these files"),
-                writes=False,
-            ),
-            # 0.8.37 (part RP): every file decoded from its first frame to its last.
-            ToolEntry(
-                "decode_verify",
-                "Full decode check",
-                words.TOOLS_CATALOG_DECODE_VERIFY_DESCRIPTION.text,
-                "audio",
-                "run",
-                "audio-integrity",
-            ),
-            ToolEntry(
-                "audio_leveling",
-                "Audio leveling",
-                "Measure loudness and review track or album gains. Tags only writes ReplayGain.",
-                "audio",
-                "run",
-                "audio-integrity",
-                shortcut=ToolShortcut(words.TOOLS_SEARCH_LOUDNESS_TAGS, "audio_leveling_tags"),
-            ),
-            # 0.9.1: silence, and other songs of a radio recording, at the edges of songs.
-            ToolEntry(
-                "audio_trim",
-                "Trim song starts and ends",
-                "Find long silence and parts of other songs at the start and end, listen, and "
-                "cut them off",
-                "audio",
-                "run",
-                "trim-songs",
-                search_aliases=("Silence", "Radio recordings", "Crossfade", "Cut"),
-            ),
-            ToolEntry(
-                "tempo_key",
-                "BPM and key",
-                "Measure tempo and opening key, then preview and write tags for a selected track",
-                "audio",
-                "run",
-                "audio-integrity",
-            ),
-            ToolEntry(
-                "mood",
-                mood_tool_name(),
-                words.TOOL_MOOD_DESCRIPTION.text if mood_addon_available() else ADDON_REQUIRED,
-                "audio",
-                "run",
-                "audio-integrity",
-            ),
-            # 0.9.10: the four audio repairs in one tool (ui/repair_files_tool.py).
-            ToolEntry(
-                "repair_files",
-                words.REPAIR_FILES_NAME.text,
-                words.REPAIR_FILES_SUBTITLE.text,
-                "audio",
-                "run",
-                "audio-integrity",
-                search_aliases=(
-                    "Repair final frames",
-                    "Repair MP3 duration headers",
-                    "Repair FLAC files",
-                    "Repair MP4 containers",
-                    "Repair M4A",
-                    "MP4 container size",
-                ),
-            ),
-            ToolEntry(
-                "lossless",
-                "Format conversion",
-                "Convert to a new audio format with a preview, verification and Undo",
-                "audio",
-                "page",
-                "lossless-conversion",
-            ),
-            # 0.8.x (unreleased; part C): another format under a file's name.
-            ToolEntry(
-                "content_mismatch",
-                "Files named as another format",
-                "AAC and other audio stored under an .mp3 name, renamed to their own extension",
-                "audio",
-                "run",
-                "audio-integrity",
-            ),
-            # 0.8.37 part QX: is any music missing from the Library?
-            ToolEntry(
-                "backup_compare",
-                "Compare with backup copies",
-                "Music missing or emptied since a backup copy was made, and its restore; "
-                "read-only until you restore",
-                "audio",
-                "run",
-                "tool-backup-compare",
             ),
         ),
     ),
@@ -485,6 +515,9 @@ TOOL_ALIASES: Final[dict[str, ToolAlias]] = {
     "duration_header": ToolAlias("repair_files", {"repairs": "duration_header"}),
     "flac_rebuild": ToolAlias("repair_files", {"repairs": "flac_rebuild"}),
     "mp4_container": ToolAlias("repair_files", {"repairs": "mp4_container"}),
+    # Playlists (0.9.11).
+    "plex_playlists": ToolAlias("playlists", {"view": "build"}),
+    "plex_playlist_repeats": ToolAlias("playlists", {"switch": "repeats"}),
 }
 
 

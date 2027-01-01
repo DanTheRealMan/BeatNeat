@@ -39,6 +39,7 @@ from typing import Any, Final
 
 from beatneat.audio.decoded_audio import DecodeUnavailableError, decode_audio
 from beatneat.audio.song_level import LOSSY_ROOM, SongLevel, level_fault
+from beatneat.media_reads import read_slot
 
 SCAN_BYTES: Final = 64 * 1024
 DURATION_TOLERANCE_SECONDS: Final = 0.050
@@ -194,6 +195,7 @@ def is_layer2_under_mp3(path: str | PathLike[str]) -> bool:
 # -- the encoder ---------------------------------------------------------------------------------
 
 
+@read_slot()
 def _run(arguments: Sequence[str], *, timeout: float = _TIMEOUT_SECONDS) -> tuple[int, bytes, str]:
     creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
     completed = subprocess.run(  # nosec B603 # fixed argument list, no shell

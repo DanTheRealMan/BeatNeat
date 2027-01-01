@@ -322,10 +322,14 @@ def test_the_retitle_is_verified_when_plex_omits_a_sort_title_equal_to_the_title
     result = service.execute_plex_artist_repair(
         ["310614"], confirmation_id=preview["confirmation_id"]
     )
-    verification = result["items"][0]["verification"]
-    assert result["items"][0]["outcome"] == "unverified"
-    assert verification["sort_title_set"] is False
-    assert verification["item"]["title_sort"] == "Earlier sort"
+    # The field recorder now stops the write at its own read-back, before
+    # the outer artist verification. The server changed only the title.
+    (failed,) = result["items"]
+    assert failed["outcome"] == "failed" and "field locks" in failed["message"]
+    assert [step["kind"] for step in failed["steps_done"]] == ["unmatch"]
+    (actual,) = client.read_artist_details(["310614"])
+    assert actual.title == ALAN and actual.title_sort == "Earlier sort"
+    assert actual.title_sort_locked
 
 
 def test_a_sort_title_a_0762_retitle_left_stale_is_listed_and_set(

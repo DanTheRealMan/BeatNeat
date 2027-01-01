@@ -303,14 +303,14 @@ def test_choose_the_albums_main_cover_picks_and_writes_the_tied_picture(
         assert flow.last_result is not None and flow.last_result["tracks_written"] == 2
         assert _cover(music / "Glasshouse" / "01.mp3") == BLUE
         assert _cover(music / "Glasshouse" / "02.mp3") == BLUE
-        assert bool(flow.last_result["undo"]["operation_ids"]) is keep
+        assert len(flow.last_result["undo"]["operation_ids"]) == 2
         assert all(Path(r["backup_path"]).exists() is keep for r in flow.last_result["receipts"])
         if keep:
             assert announced == [
                 ("Wrote the album's main cover to 2 tracks", "1 album · backups verified")
             ]
         else:
-            assert "cannot be undone" in announced[0][1]
+            assert "Undo" in announced[0][1]
     finally:
         window.close()
 

@@ -58,6 +58,7 @@ from typing import Any, Final
 from beatneat.application.batch_reads import ordered_reads
 from beatneat.environment_names import environment_value
 from beatneat.installation_guard import initialize_package_worker, worker_installation
+from beatneat.media_reads import _READS, DEFAULT_READ_LANES, read_slot, submit_read
 from beatneat.process_role import in_multiprocessing_child as in_multiprocessing_child
 
 _LOGGER = logging.getLogger(__name__)
@@ -73,7 +74,6 @@ RESERVED_CORES: Final = 2
 WORKER_MEMORY_BYTES: Final = 256 * 1024 * 1024
 MEMORY_SHARE: Final = 0.5
 # ``nas_read_lanes`` default and bound: reads of the network share at once.
-DEFAULT_READ_LANES: Final = 8
 MAX_READ_LANES: Final = 32
 # Fewer items than this are worked in this process: starting or waking workers costs more.
 MINIMUM_ITEMS: Final = 16
@@ -247,6 +247,7 @@ def configure_worker_processes(setting: object) -> None:
 
     global _configured
     _configured = _count(getattr(setting, "worker_processes", setting), AUTOMATIC)
+    _READS.configure(read_lanes(getattr(setting, "nas_read_lanes", DEFAULT_READ_LANES)))
 
 
 def configured_worker_processes() -> int:
@@ -262,6 +263,19 @@ def read_lanes(setting: object = DEFAULT_READ_LANES) -> int:
 
     count = _count(getattr(setting, "nas_read_lanes", setting), DEFAULT_READ_LANES)
     return max(1, min(count, MAX_READ_LANES))
+
+
+def _submit_chunk[T, R](
+    executor: ProcessPoolExecutor,
+    function: Callable[[T], R],
+    items: Sequence[T],
+    shared_reads: bool,
+    should_stop: Callable[[], bool] | None,
+) -> Future[Any] | None:
+    def send() -> Future[Any]:
+        return executor.submit(_work_chunk, function, items)
+
+    return submit_read(send, should_stop) if shared_reads else send()
 
 
 def file_read_processes(settings: object) -> int:
@@ -626,6 +640,7 @@ class _PrivateWorker:
         should_stop: Callable[[], bool] | None,
         on_close: Callable[[list[Future[Any]]], None] | None,
         on_worker_loss: Callable[[T, str], R] | None,
+        shared_reads: bool,
     ) -> Generator[R, None, bool]:
         """Bisect only a lost chunk, left half first. False means the caller stopped."""
         ranges = [(start, end)]
@@ -639,7 +654,11 @@ class _PrivateWorker:
                     ready = _result_unless_stopped(self._executor.submit(os.getpid), should_stop)
                     if ready is None or (should_stop is not None and should_stop()):
                         return False
-                future = self._executor.submit(_work_chunk, function, items[left:right])
+                future = _submit_chunk(
+                    self._executor, function, items[left:right], shared_reads, should_stop
+                )
+                if future is None:
+                    return False
             except (OSError, RuntimeError) as error:
                 raise RuntimeError(_RESTART_FAILED) from error
             try:
@@ -688,6 +707,7 @@ def ordered_map[T, R](
     on_close: Callable[[list[Future[Any]]], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
     on_worker_loss: Callable[[T, str], R] | None = None,
+    shared_reads: bool = False,
 ) -> Generator[R]:
     """Yield ``function(item)`` for each item, in order, worked in up to ``processes`` worker
     processes (see the module).
@@ -715,13 +735,13 @@ def ordered_map[T, R](
         processes = 1
     if processes <= 1 or len(items) < max(2, minimum_items):
         counted.processes = 1
-        yield from _here(function, items, 0, counted, pause, should_stop)
+        yield from _here(function, items, 0, counted, pause, should_stop, shared_reads)
         return
     executor = chosen.acquire(processes)
     if executor is None:
         counted.processes = 1
         counted.fallback = "unavailable"
-        yield from _here(function, items, 0, counted, pause, should_stop)
+        yield from _here(function, items, 0, counted, pause, should_stop, shared_reads)
         return
     counted.processes = processes
     size = chunk_size or chunk_size_for(len(items), processes)
@@ -742,7 +762,9 @@ def ordered_map[T, R](
         if shut_down or broken_on_submit or executor is None:
             return None
         try:
-            return executor.submit(_work_chunk, function, items[start : start + size])
+            return _submit_chunk(
+                executor, function, items[start : start + size], shared_reads, should_stop
+            )
         except BrokenProcessPool as error:
             # A worker can die between two submissions. Handle the break in chunk order,
             # just like one reported by result(), after delivering any earlier results.
@@ -838,13 +860,20 @@ def ordered_map[T, R](
                     should_stop,
                     on_close,
                     on_worker_loss,
+                    shared_reads,
                 )
                 if not finished:
                     return
                 continue
             if outcomes is None:
                 yield from _here(
-                    function, items[start : start + size], 0, counted, pause, should_stop
+                    function,
+                    items[start : start + size],
+                    0,
+                    counted,
+                    pause,
+                    should_stop,
+                    shared_reads,
                 )
                 continue
             counted.note_chunk(cpu, peak, pid, len(outcomes))
@@ -892,6 +921,7 @@ def _here[T, R](
     stats: ParallelStats,
     pause: Callable[[], None] | None,
     should_stop: Callable[[], bool] | None = None,
+    shared_reads: bool = False,
 ) -> Generator[R]:
     for index in range(start, len(items)):
         if should_stop is not None and should_stop():
@@ -899,7 +929,14 @@ def _here[T, R](
         if pause is not None:
             pause()
         stats.items_here += 1
-        yield function(items[index])
+        if shared_reads:
+            with read_slot(should_stop) as acquired:
+                if not acquired:
+                    return
+                value = function(items[index])
+            yield value
+        else:
+            yield function(items[index])
 
 
 __all__ = [
@@ -926,6 +963,8 @@ __all__ = [
     "ordered_reads",
     "physical_cores",
     "read_lanes",
+    "read_slot",
     "shutdown_worker_pool",
+    "submit_read",
     "worker_processes",
 ]

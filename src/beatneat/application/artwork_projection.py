@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Collection
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from beatneat.application.artwork_mutation import (
@@ -19,6 +19,7 @@ from beatneat.application.audio_integrity import (
     UNREACHABLE_CODE,
     inspect_audio_integrity,
 )
+from beatneat.application.projection_lock import projection_lock, recover_projections
 from beatneat.audio.id3_reader import InspectionResult
 from beatneat.audio.media import inspect_media
 from beatneat.db.artwork_transaction_repository import (
@@ -45,6 +46,8 @@ class ArtworkProjectionRecoverySummary:
     examined: int = 0
     completed: int = 0
     failed: int = 0
+    # What failed for good, so the scan reads these songs itself (``recover_projections``).
+    refused: frozenset[str] = field(default=frozenset(), compare=False)
 
 
 class ArtworkProjectionService:
@@ -61,6 +64,10 @@ class ArtworkProjectionService:
         self._inspector = inspector
 
     def project(self, operation_id: str) -> ArtworkProjectionResult:
+        with projection_lock(operation_id):
+            return self._project_locked(operation_id)
+
+    def _project_locked(self, operation_id: str) -> ArtworkProjectionResult:
         events = self._event_store.list_events(operation_id)
         if not events:
             raise ArtworkProjectionError("Unknown artwork projection operation.")
@@ -97,6 +104,10 @@ class ArtworkProjectionService:
                 event_type="COMMITTED",
                 payload=latest.payload,
             )
+            if latest.transaction_kind == "artwork_undo" and latest.parent_operation_id:
+                from beatneat.application.review_tag_history import forget_undone
+
+                forget_undone(self._session_factory, [latest.parent_operation_id])
             return ArtworkProjectionResult(operation_id, resumed=resumed)
         if latest.event_type == "COMMITTED":
             return ArtworkProjectionResult(operation_id, resumed=resumed)
@@ -104,23 +115,28 @@ class ArtworkProjectionService:
             f"Artwork transaction is not ready for projection: {latest.event_type}."
         )
 
-    def recover_pending(self, *, limit: int = 100) -> ArtworkProjectionRecoverySummary:
-        pending = tuple(
-            event
-            for event in self._event_store.list_incomplete()[:limit]
-            if event.event_type
-            in {"FILESYSTEM_COMMITTED", "PROJECTION_INTENT", "PROJECTION_UPDATED"}
-        )
-        completed = failed = 0
-        for event in pending:
-            try:
-                self.project(event.operation_id)
-            except ArtworkProjectionError:
-                failed += 1
-            else:
-                completed += 1
+    def recover_pending(
+        self,
+        *,
+        limit: int = 100,
+        includes: Callable[[object], bool] | None = None,
+        cancelled: Callable[[], bool] | None = None,
+        only: Collection[str] | None = None,
+    ) -> ArtworkProjectionRecoverySummary:
+        def eligible(event: ArtworkTransactionEvent) -> bool:
+            key = "source_path"
+            return includes is None or includes(event.payload.get(key))
+
         return ArtworkProjectionRecoverySummary(
-            examined=len(pending), completed=completed, failed=failed
+            *recover_projections(
+                lambda after: self._event_store.list_incomplete(limit=limit, after_sequence=after),
+                eligible,
+                self._project_locked,
+                scanning=includes is not None,
+                cancelled=cancelled,
+                only=only,
+                expected_errors=(ArtworkProjectionError,),
+            )
         )
 
     def _project_atomically(self, event: ArtworkTransactionEvent) -> None:

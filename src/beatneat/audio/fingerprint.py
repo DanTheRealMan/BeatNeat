@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import BinaryIO, Final, Literal, Protocol, TypedDict
 
 from beatneat.filesystem.executables import find_executable
+from beatneat.media_reads import read_slot
 
 MAX_FINGERPRINT_PAYLOAD_CHARS = 1_000_000
 FPCALC_PREFIX_SECONDS: Final = 120
@@ -267,6 +268,7 @@ class ChromaprintAdapter:
         # The sources whose fingerprint this adapter computed from a decode (for reports).
         self.decoded_paths: set[str] = set()
 
+    @read_slot()
     def fingerprint_decoded(self, path: Path) -> FingerprintResult:
         """0.7.97 part A (P3-4): the fingerprint of ffmpeg's error-tolerant decode
         of ``path`` (``-err_detect ignore_err``: a corrupt frame is skipped, not the end), for a
@@ -350,6 +352,7 @@ class ChromaprintAdapter:
         with suppress(FingerprintDecodeError):  # it ran: whatever it says, it can start
             self._output([availability.executable, "-version"])
 
+    @read_slot()
     def fingerprint(self, path: Path, *, full_track: bool = False) -> FingerprintResult:
         """Generate a bounded fingerprint, optionally covering the entire track."""
         availability = self.availability()

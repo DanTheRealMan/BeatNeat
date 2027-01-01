@@ -7,11 +7,41 @@ checks.
 
 from __future__ import annotations
 
-from beatneat.ui.setting_details.model import SettingDetails, choice, level, off, on
+from beatneat.ui import messages_pages as words
+from beatneat.ui.setting_details.model import SettingDetails, SettingOption, choice, level, off, on
 
 _HOME_SAFETY = (
     "This changes the dashboard only. File writes keep their existing previews and confirmations."
 )
+
+
+def batch_details(*, display: bool = False) -> SettingDetails:
+    from beatneat.messages import Message
+    from beatneat.ui import messages_settings as batches
+
+    def text(message: Message) -> str:
+        return message() if display else message.text
+
+    return SettingDetails(
+        decides=text(batches.PREVIEW_NOTE),
+        options=(on(text(batches.BATCH_ON)), off(text(batches.BATCH_OFF))),
+        default=text(batches.BATCH_DEFAULT),
+        example=text(batches.BATCH_EXAMPLE),
+        interactions=text(batches.BATCH_OTHERS) + " " + text(batches.BATCH_SCOPE),
+        when_to_change=text(batches.BATCH_WHEN),
+        safety=text(batches.BATCH_SAFETY),
+    )
+
+
+def log_size_options(*, display: bool = False) -> tuple[SettingOption, ...]:
+    return tuple(
+        level(label(), effect()) if display else level(label.text, effect.text)
+        for label, effect in (
+            (words.LOG_SMALL_LIMIT, words.LOG_SMALL_EFFECT),
+            (words.LOG_LARGE_LIMIT, words.LOG_LARGE_EFFECT),
+        )
+    )
+
 
 DETAILS: dict[str, SettingDetails] = {
     "home_sections": SettingDetails(
@@ -473,26 +503,7 @@ DETAILS: dict[str, SettingDetails] = {
             "write, never change a file, and never open or repeat a dialog or a confirmation."
         ),
     ),
-    "tools_write_pilot_first": SettingDetails(
-        decides=(
-            "When on, BPM and key or an eligible Format conversion previews just the first 50 "
-            "candidates of a batch over 1,000 tracks, and the tracks left over need their own "
-            "Preview and Apply."
-        ),
-        options=(
-            on("Preview the first 50 eligible candidates as a pilot."),
-            off("Start the preview with the full selected scope."),
-        ),
-        default="On for eligible batches over 1,000 tracks.",
-        example="With 1,400 tracks checked, preview and confirm the first 50 as a pilot.",
-        interactions=(
-            "The tool records which tracks remain. Conversions beside or replacing the original "
-            "can use a pilot for independent tracks. Album scopes and cross-folder copies use "
-            "one preview."
-        ),
-        when_to_change="Turn it off if you prefer to review the whole checked batch at once.",
-        safety="The pilot and the remaining tracks each require their own Preview and Apply.",
-    ),
+    "tools_write_pilot_first": batch_details(),
     "font_size": SettingDetails(
         decides=(
             "At Medium the desktop shows 10-point body text, 22-point titles and 28-pixel "
@@ -678,8 +689,8 @@ DETAILS: dict[str, SettingDetails] = {
     "diagnostics_enabled": SettingDetails(
         decides=(
             "Whether the desktop keeps a local diagnostic log: structured JSON lines in "
-            "`beatneat.jsonl` in the application's log folder, rotated at 1 MiB with three "
-            "older files kept. Only the desktop application configures it, at start and when "
+            "`beatneat.jsonl` in the application's log folder, rotated at 1 MiB by default with "
+            "three older files kept. Only the desktop app configures it, at start and when "
             "Settings are saved. It records the desktop's start (version, Safe Mode) and close, "
             "every workflow activity Activity records (operation kind, event, file and "
             "message, including a recording that failed) and the names of the settings each "
@@ -717,6 +728,16 @@ DETAILS: dict[str, SettingDetails] = {
             "With Diagnostics on, changing the theme records that you saved Theme. The "
             "entry leaves out which theme you picked."
         ),
+    ),
+    "diagnostics_file_kib": SettingDetails(
+        decides="How large each local diagnostic file can grow before a new file starts.",
+        options=log_size_options(),
+        default="1024 KiB (1 MiB) per file, with three older files kept.",
+        interactions="Applies only while Diagnostics is on. Existing files age out as usual.",
+        when_to_change="Lower the limit to use less space, or raise it to investigate longer jobs.",
+        safety="Preview log summaries leaves out names, paths, keys and settings. "
+        "Keep the original files private.",
+        example="At 512 KiB, four files take about 2 MiB once the older files rotate.",
     ),
     "responsiveness_monitor_enabled": SettingDetails(
         decides=(

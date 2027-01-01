@@ -387,8 +387,9 @@ def test_a_re_encode_is_refused_under_exact_bytes_and_another_picture_always(
     assert _cover(item, seeded) == before
 
 
+@pytest.mark.parametrize("exact", [False, True])
 def test_a_cover_decision_records_the_pinned_picture_for_after_a_restart(
-    seeded: Any, monkeypatch: pytest.MonkeyPatch
+    seeded: Any, monkeypatch: pytest.MonkeyPatch, exact: bool
 ) -> None:
     service = AutomationService.open(seeded.app_paths)
     try:
@@ -409,20 +410,30 @@ def test_a_cover_decision_records_the_pinned_picture_for_after_a_restart(
     assert "perceptual_hash" not in decision["cover"]
 
     # A new process (a deploy, a restart) knows nothing of the preview; the decision does.
-    client = _Images({_DEEZER: _REENCODED})
+    before = _cover({}, seeded)
+    client = _Images({_DEEZER: _PINNED if exact else _REENCODED})
     _with(monkeypatch, {"deezer": client})
     restarted = AutomationService.open(seeded.app_paths)
     try:
         assert restarted._pin_fingerprints.get(_PINNED_SHA) is None
         _approve_kept_album(restarted, seeded, retitle=True)
         run = _full_auto(restarted, seeded, monkeypatch, None, full_auto_reviewed_cover_store=False)
+        evidence = restarted._verify_reviewed_artwork_evidence(_PINNED_SHA, _REENCODED, None)
+        assert evidence["match"] == "perceptual_reencoded"
+        assert evidence["reference"] == "decision_record"
     finally:
         restarted.close()
 
     item = run["item"]
-    assert item["artwork_embedded"] is True, item["warnings"]
-    assert item["artwork_reviewed_cover_match"] == "perceptual_reencoded"
-    assert item["artwork_reviewed_cover_evidence"]["reference"] == "decision_record"
+    # Recognition survives the restart, but a saved decision only authorizes
+    # the pinned bytes at the final write boundary.
+    if exact:
+        assert item["artwork_embedded"] is True, item["warnings"]
+        assert _cover(item, seeded) == _PINNED
+    else:
+        assert item["artwork_embedded"] is False
+        assert any("saved cover choice" in warning for warning in item["warnings"])
+        assert _cover(item, seeded) == before
 
 
 def test_a_decision_without_a_known_preview_records_no_reference(seeded: Any) -> None:

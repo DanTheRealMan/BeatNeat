@@ -100,6 +100,7 @@ from beatneat.domain.joint_credit_ids import same_act
 from beatneat.domain.naming import with_visible_filename
 from beatneat.domain.plex_agent_mismatch import musicbrainz_id
 from beatneat.domain.release_identity import MusicBrainzIdentifiers, MusicBrainzTags
+from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -127,11 +128,7 @@ _SKIPS: Final = {
         "is filled."
     ),
 }
-UNDO_NOTE: Final = (
-    "Undo restores every file from this rewrite from its verified backups. "
-    "With the 'Database history only' backup strategy the backups are released after the "
-    "write and it cannot be undone."
-)
+UNDO_NOTE: Final = RUN_HISTORY_UNDO.text
 
 
 @dataclass(frozen=True, slots=True)
@@ -606,7 +603,7 @@ class PlexAgentFileIdsOperations:
             "to_musicbrainz_id": planned["to"],
             "backup_retained": settings.backup_strategy == "full_file",
             "undo": {
-                "available": bool(written["files"]) and settings.backup_strategy == "full_file",
+                "available": bool(written["files"]),
                 "operation": "plex.artists.agent_mismatch.file_ids.undo",
                 "operation_id": undo_id,
                 "kind": "bulk" if bulk_id else "single" if file_ids else None,

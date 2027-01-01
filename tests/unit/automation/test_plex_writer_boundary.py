@@ -70,6 +70,7 @@ def test_only_journalled_or_reviewed_sources_can_authorize_moves_or_removals():
     # Pin each authority construction. An arbitrary fresh read cannot confer ownership.
     allowed = {
         "playlist_pages.py": {"identities(before)"},
+        "plex_playlist_refill.py": {"(*reviewed, *rows[len(reviewed):])"},
         "static_plex_playlist.py": {"identities(edit.before)"},
         "plex_playlist_repeat_writer.py": {"self.before"},
         "plex_playlist_operations.py": {"pairs(place['base'])"},
@@ -95,3 +96,37 @@ def test_only_journalled_or_reviewed_sources_can_authorize_moves_or_removals():
                 if isinstance(child, ast.Call) and ast.unparse(child.func) == "RecordedEntries":
                     sources.setdefault(file.name, set()).add(ast.unparse(child.args[0]))
     assert sources == allowed
+
+
+def test_arranging_records_only_the_exact_immediate_reply():
+    from unittest.mock import Mock
+
+    import pytest
+
+    from beatneat.application.plex_integration import (
+        PlexIntegrationError,
+        PlexPlaylistItem,
+        PlexUnavailableError,
+    )
+    from beatneat.application.plex_playlist_refill import PlaylistWrites
+
+    client = Mock()
+    record = Mock()
+    writes = PlaylistWrites(client, "server", Mock(), received=record)
+    first = PlexPlaylistItem(1, "40", None, None, None, ())
+    other = PlexPlaylistItem(2, "40", None, None, None, ())
+    last = PlexPlaylistItem(3, "41", None, None, None, ())
+    before = ((1, "40"),)
+    client.list_playlist_items.side_effect = [(other, last), (first,)]
+    with pytest.raises(PlexIntegrationError):
+        writes.append("7", before, ("41", "42"))
+    assert client.add_playlist_items.call_count == 1
+    record.assert_not_called()
+    client.add_playlist_items.side_effect = PlexUnavailableError("No answer", cause="timeout")
+    with pytest.raises(PlexUnavailableError):
+        writes.append("7", before, ("41",))
+    record.assert_not_called()
+    client.add_playlist_items.side_effect = None
+    client.list_playlist_items.side_effect = [(first, last)]
+    assert writes.append("7", before, ("41",)) == (*before, (3, "41"))
+    record.assert_called_once_with("7", ((3, "41"),))

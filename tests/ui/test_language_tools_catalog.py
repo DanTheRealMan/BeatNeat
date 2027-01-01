@@ -53,9 +53,9 @@ def test_tools_hub_keeps_index_and_actions(
             results = tools.list_page.results
             for query in (name, "Artist names"):
                 tools._finder.setText(query)
-                assert results.isVisibleTo(tools)
+                assert row.isVisibleTo(tools)
                 assert results.matches[0].key == "artist_names"
-                assert results.rows[0].accessibleName() == name
+                assert name in row.accessibleName()
             assert TOOLS_BY_KEY["artist_names"].name == "Artist names"
             tools._finder.setText("xxxxxxxxxx-0")
             assert results.no_match.isVisibleTo(tools)

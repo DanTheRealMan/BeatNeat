@@ -67,6 +67,7 @@ from beatneat.domain.sort_names import SortNamePlan
 from beatneat.providers.artwork import ArtworkImageBytes
 from beatneat.providers.artwork_policy import REVIEWER_FILE_PROVIDER
 from beatneat.providers.reviewer_artwork import file_url_path, read_reviewer_image_file
+from beatneat.ui import messages_activity
 from beatneat.ui import messages_review as run_words
 from beatneat.ui import review_messages as words
 from beatneat.ui.classical_credits import credit_label, credit_note
@@ -85,7 +86,12 @@ from beatneat.ui.write_confirmation import ChangeRow
 # 0.7.74: the settings a Review queue row is read with (IdentificationReviewRepository reads
 # them when it opens): a change reads the queue again after a settings save.
 REVIEW_QUEUE_SETTINGS: Final = frozenset(
-    {"featured_artist_policy", "featured_artist_join_style", "reviewer_decisions_close_research"}
+    {
+        "featured_artist_policy",
+        "featured_artist_join_style",
+        "reviewer_decisions_close_research",
+        "trusted_tag_folders",
+    }
 )
 
 
@@ -752,9 +758,12 @@ def cover_size_provider(
 
 def saved_cover_backup_words(kept: int, count: int) -> str:
     """The promise made for a saved cover in Review or Activity."""
-    if 0 < kept < count:
-        return words.APPLY_MIXED_COVERS(kept=kept, count=count)
-    return words.ACTIVITY_COVERS_WITH_BACKUP() if kept else words.ACTIVITY_COVERS_NO_BACKUP()
+    if kept == count:
+        return words.ACTIVITY_COVERS_WITH_BACKUP()
+    history = run_words.RUN_HISTORY_UNDO()
+    if kept:
+        return f"{messages_activity.RETAINED_COPIES(kept=kept, count=count)} {history}"
+    return history
 
 
 def apply_backup_count(manifests: Sequence[MutationManifest], retain_backup: bool) -> int:

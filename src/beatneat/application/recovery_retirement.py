@@ -7,7 +7,7 @@ import os
 import stat
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from io import BufferedReader
 from pathlib import Path
@@ -17,7 +17,7 @@ from uuid import uuid4
 from beatneat.filesystem import no_replace
 
 if TYPE_CHECKING:
-    from beatneat.application.exact_files import Opened
+    from beatneat.application.exact_files import Content, Opened
 
 # The folder beside a copy in which it waits for its removal.
 PRIVATE_FOLDER = ".beatneat-recovery-"
@@ -104,16 +104,22 @@ def _private_folder(parent: int) -> Iterator[tuple[Path, int]]:
                     os.rmdir(folder, dir_fd=parent)
 
 
-def _take(source: _Entry, held: _Entry) -> None:
+def _take(source: _Entry, held: _Entry, descriptor: Opened) -> Content | None:
+    """The bytes from before a plain move: the drive may need the file closed and opened again."""
+    from beatneat.application.exact_files import descriptor_content
+
     try:
         source.move_to(held)
+        return None
     except OSError as error:
         if error.errno not in no_replace.NO_EXCLUSIVE_MOVE or not held.absent():
             raise
+        proof = descriptor_content(descriptor)
         # Only this operation can write into its new private folder. Never use a replacing
         # rename in the other direction, where a writer can take the name.
         held.require_private()
         os.rename(source.name, held.name, src_dir_fd=source.directory, dst_dir_fd=held.directory)
+        return proof
 
 
 def _matches(entry: _Entry, descriptor: Opened, *, look: bool = False) -> bool:
@@ -239,18 +245,36 @@ def _retire(
     held: _Entry,
     folder: Path,
     verifier: Callable[[Opened], bool],
+    close_source: Callable[[], None],
+    release: Callable[[], None] | None,
 ) -> bool:
-    from beatneat.application.exact_files import same_id
+    from beatneat.application.exact_files import descriptor_content, same_id, version
 
-    _take(source, held)
+    proof = _take(source, held, descriptor)
     removed = False
     moved = descriptor
     try:
         # The move changes ctime. From here even a same-length write invalidates the proof.
-        linked = os.fstat(descriptor)
+        try:
+            linked = os.fstat(descriptor)
+        except FileNotFoundError:
+            # A Windows folder shared with a container finds a moved file when nobody has it open.
+            if proof is None:
+                raise
+            close_source()
+            if release is not None:
+                release()
+            moved = held.open_read()
+            if (
+                not same_id(descriptor.info, moved.info)
+                or version(descriptor.info) != version(moved.info)
+                or descriptor_content(moved) != proof
+            ):
+                return False
+            linked = moved.info
         if not linked.st_nlink:
             return False
-        if not same_id(descriptor.info, held.stat()):
+        if moved is descriptor and not same_id(descriptor.info, held.stat()):
             # Nothing says that the file in the private folder is the one opened before. Read
             # the file that will be removed.
             moved = held.open_read()
@@ -271,7 +295,7 @@ def _retire(
         removed = True
         return True
     finally:
-        if moved != descriptor:
+        if moved is not descriptor:
             os.close(moved)
         if not removed:
             try:
@@ -280,30 +304,35 @@ def _retire(
                 raise _return_error(path, source, held, folder, error) from error
 
 
-def retire_posix_copy(path: Path, verifier: Callable[[Opened], bool]) -> bool:
-    """Keep the inode and both directories open. Never unlink a name in the shared folder."""
+def retire_posix_copy(
+    path: Path, verifier: Callable[[Opened], bool], release: Callable[[], None] | None = None
+) -> bool:
+    """Keep the inode and both directories open. Never unlink a name in the shared folder.
+
+    ``release`` closes what the caller has open of this file. It is only called after a plain
+    move, on a drive that finds a moved file again when nobody has it open."""
     try:
         metadata = path.lstat()
         if not stat.S_ISREG(metadata.st_mode):
             return False
-        with _directory(path.parent) as parent:
+        with _directory(path.parent) as parent, ExitStack() as original:
             source = _Entry(parent, Path(path.name))
             descriptor = source.open_read()
-            try:
-                if (
-                    not _unchanged(metadata, os.fstat(descriptor))
-                    or not _matches(source, descriptor, look=True)
-                    or not verifier(descriptor)
-                    or not _unchanged(metadata, os.fstat(descriptor))
-                    or not _unchanged(metadata, source.stat())
-                    or not _matches(source, descriptor, look=True)
-                    or not _bound(parent, path.parent)
-                ):
-                    return False
-                with _private_folder(parent) as (folder, directory):
-                    held = _Entry(directory, source.name)
-                    return _retire(descriptor, path, source, held, folder, verifier)
-            finally:
-                os.close(descriptor)
+            original.callback(os.close, descriptor)
+            if (
+                not _unchanged(metadata, os.fstat(descriptor))
+                or not _matches(source, descriptor, look=True)
+                or not verifier(descriptor)
+                or not _unchanged(metadata, os.fstat(descriptor))
+                or not _unchanged(metadata, source.stat())
+                or not _matches(source, descriptor, look=True)
+                or not _bound(parent, path.parent)
+            ):
+                return False
+            with _private_folder(parent) as (folder, directory):
+                held = _Entry(directory, source.name)
+                return _retire(
+                    descriptor, path, source, held, folder, verifier, original.close, release
+                )
     except FileNotFoundError:
         return False

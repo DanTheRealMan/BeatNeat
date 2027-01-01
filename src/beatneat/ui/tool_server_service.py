@@ -27,6 +27,7 @@ from beatneat.automation.desktop_server import (
     DesktopServerDisconnected,
     DesktopServerRefused,
     DesktopServerUnavailable,
+    DesktopWriterChanged,
 )
 from beatneat.automation.desktop_versions import DESKTOP_TOOL_REQUESTS
 from beatneat.ui.action_availability import server_read_only_reason
@@ -151,6 +152,17 @@ _INVOKE: Final = frozenset(
         "media_servers.kodi.playlists.repair.preview",
         "media_servers.kodi.playlists.repair.execute",
         "library.playlists.catch_up.undo",
+        # 0.9.11: the Playlists page.
+        "library.playlists.list",
+        "library.playlists.read",
+        "library.playlists.arrange.preview",
+        "library.playlists.arrange.execute",
+        "library.playlists.arrange.undo",
+        "library.playlists.arrange.resolve",
+        "library.playlists.arrange.changes",
+        "library.playlists.export.targets",
+        "library.playlists.export.preview",
+        "library.playlists.export.execute",
         "media_servers.kodi.clean.preview",
         "media_servers.kodi.covers.preview",
         "media_servers.jriver.playlists.repair.preview",
@@ -193,6 +205,12 @@ _INVOKE: Final = frozenset(
         "library.leveling.preview",
         "library.leveling.undo",
         # 0.9.1: Trim song starts and ends.
+        "library.sound.plan",
+        "library.sound.rows",
+        "library.sound.undo",
+        "library.sound.recipes",
+        "library.sound.recipes.save",
+        "library.sound.recipes.delete",
         "audio.trim.findings",
         "audio.trim.dismiss",
         "audio.trim.preview",
@@ -251,6 +269,18 @@ _PLAYLIST_RECIPE_RUNS: Final = frozenset(
     f"plex.playlists.recipes.{action}"
     for action in ("preview", "execute", "undo", "delete.preview", "delete")
 ) | frozenset(f"plex.playlists.m3u.{action}" for action in ("preview", "execute", "undo"))
+# 0.9.11: long lists are read, changed and undone as runs with progress.
+_PLAYLIST_ARRANGE_RUNS: Final = frozenset(
+    {
+        "library.playlists.read",
+        "library.playlists.arrange.preview",
+        "library.playlists.arrange.execute",
+        "library.playlists.arrange.undo",
+        "library.playlists.arrange.resolve",
+        "library.playlists.export.preview",
+        "library.playlists.export.execute",
+    }
+)
 
 _SIDECAR_RUNS: Final = frozenset({"plex.nfo.preview", "plex.nfo.execute"})
 
@@ -318,6 +348,9 @@ _SUBMIT_RUNS: Final = frozenset(
         "library.leveling.measure",
         "library.leveling.preview",
         "library.leveling.execute",
+        "library.sound.check",
+        "library.sound.preview",
+        "library.sound.execute",
         "audio.trim.find",
         "audio.trim.execute",
         "library.tempo_key.batch.measure",
@@ -450,10 +483,18 @@ def start_run(
     have arrived all the same. Then its run is in the database. If it isn't so far, the error
     stays."""
 
+    if not isinstance(service, ServerRuns):
+        service.operation_runs.background = True
+    return submit_run(service, operation, arguments)
+
+
+def submit_run(
+    service: RunService, operation: str, arguments: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Follow a start without changing the scheduling of a service owned by another page."""
     values = dict(arguments or {})
     if isinstance(service, ServerRuns):
         return service.submit_operation_run(operation, values, transport="desktop")
-    service.operation_runs.background = True
     return _started(
         service,
         operation,
@@ -684,7 +725,7 @@ class ToolServerService(ServerRuns):
         on_document: Callable[[Mapping[str, Any]], None],
         reconnect_while: Callable[[], bool],
     ) -> dict[str, Any]:
-        if operation not in _PLAYLIST_RECIPE_RUNS:
+        if operation not in _PLAYLIST_RECIPE_RUNS | _PLAYLIST_ARRANGE_RUNS:
             raise DesktopServerUnavailable(server_read_only_reason("run this playlist action"))
         try:
             return self._server.run_operation(
@@ -841,7 +882,7 @@ class ToolWriteRoute:
             return None
         server = self.lease.connect_tool_server(expected_holder=self.holder)
         if server is None:
-            raise DesktopServerUnavailable("The database writer changed. Review the action again.")
+            raise DesktopWriterChanged("The database writer changed. Review the action again.")
         return server
 
     def service(self, local: AutomationService) -> ToolService:
@@ -880,16 +921,9 @@ class ToolWriteRoute:
         return True
 
 
-def undo_with_backups(service: object) -> Literal["undo", "no_undo"]:
-    """0.9.9: how a tool whose writes follow Settings > Backup strategy can take a file change
-    back now: "undo", or "no_undo" with Database history only. An adapter's ``read_undo`` can
-    answer this. The settings are this window's, also while the server writes."""
-
-    from beatneat.application.backup_policy import full_backups_are_on
-
-    local = service._local if isinstance(service, ToolServerService) else service
-    sessions = getattr(local, "session_factory", None)
-    return "undo" if sessions is None or full_backups_are_on(sessions) else "no_undo"
+def undo_with_backups(service: object) -> Literal["undo"]:
+    """Both local and server tag repairs have Undo with either backup setting."""
+    return "undo"
 
 
 @dataclass(frozen=True, slots=True)

@@ -9,7 +9,30 @@ and singles.
 
 from __future__ import annotations
 
+from beatneat.ui import messages_full_auto as auto
 from beatneat.ui.setting_details.model import SettingDetails, choice, level, off, on
+
+
+def reviewed_metadata_details(*, display: bool = False) -> SettingDetails:
+    from beatneat.messages import Message
+
+    def text(message: Message) -> str:
+        return message() if display else message.text
+
+    return SettingDetails(
+        decides=text(auto.REVIEW_DECIDES),
+        options=(
+            choice("protect", text(auto.REVIEW_PROTECT), text(auto.REVIEW_DEFAULT)),
+            choice("suggest", text(auto.REVIEW_SUGGEST), text(auto.REVIEW_SUGGESTION)),
+            choice("automatic", text(auto.REVIEW_AUTOMATIC), text(auto.REVIEW_UPDATES)),
+        ),
+        default=text(auto.REVIEW_DEFAULT),
+        interactions=text(auto.REVIEW_LOCKS),
+        when_to_change=text(auto.REVIEW_WHEN),
+        safety=text(auto.REVIEW_UPDATES),
+        example=text(auto.REVIEW_EXAMPLE),
+    )
+
 
 DETAILS: dict[str, SettingDetails] = {
     "scan_hidden_folders": SettingDetails(
@@ -1025,6 +1048,7 @@ DETAILS: dict[str, SettingDetails] = {
             "Activity offers one Undo for the album."
         ),
     ),
+    "full_auto_reviewed_metadata": reviewed_metadata_details(),
     "full_auto_moderate_evidence": SettingDetails(
         decides=(
             "How Full Auto Process (the Full Auto preview and confirmation, the desktop's "
@@ -1050,11 +1074,9 @@ DETAILS: dict[str, SettingDetails] = {
             choice(
                 "hold_track",
                 "Hold the whole track for Review",
-                "Every moderate route becomes a hold: nothing of the track is written and it "
-                "waits in Review for a reviewer. A file whose album is already "
-                "a compilation, collection or soundtrack and whose proposal is unproven is "
-                "declined as `compilation_release_unproven`.",
+                auto.HOLD_DETAIL(),
             ),
+            choice("skip", auto.SKIP_SONG(), auto.SKIP_DETAIL()),
         ),
         default=(
             "Write confident fields: a wrong title or artist is corrected without "
@@ -1073,12 +1095,7 @@ DETAILS: dict[str, SettingDetails] = {
             "curated library; keep the default to let Full Auto fix titles and artists while "
             "the release question waits in Review."
         ),
-        safety=(
-            "Neither value lets Full Auto write a field the evidence does not prove: uncertain "
-            "release fields are kept, never cleared, and every write still needs the preview, "
-            "a verified backup and the write transaction with Undo. An explicit manual approval "
-            "is written as approved either way."
-        ),
+        safety=auto.MODERATE_SAFE(),
         example=(
             "Research proves the album but finds conflicting years. Full Auto can write the "
             "album and keep the current year, or send the whole track to Review."

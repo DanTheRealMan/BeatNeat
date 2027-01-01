@@ -14,7 +14,6 @@ from tests.ui.test_v0747_desktop_playback import FakeOperations, _window
 from tests.unit.audio.test_v0747_playback_engine import FakeBackend, _engine, _media
 
 from beatneat.audio.playback import PlaybackEngine, PlaybackError, PlaybackRequest
-from beatneat.config import UserSettings
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.playback_controller import DesktopPlaybackController
 
@@ -128,7 +127,7 @@ def test_leaving_trim_stops_only_what_trim_started(
     operations = FakeOperations()
     window, songs = _window(qtbot, monkeypatch, tmp_path, operations)
     window.lazy_pages.ensure(Workspace.TOOLS)
-    window.tools_workspace.show_audio_trim((), UserSettings(), selection_count=0)
+    window.tools_wiring.open_audio_trim()
     page = window.tools_workspace._audio_trim_page
     assert page is not None
     controller = window._desktop_playback()

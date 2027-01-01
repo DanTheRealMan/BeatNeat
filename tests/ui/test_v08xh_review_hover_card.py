@@ -672,6 +672,10 @@ def test_hover_leaves_the_whole_review_row_visible(
     table = page.review_table
     row = 2
     qtbot.waitUntil(lambda: table.isVisible() and table.model().rowCount() == 3)
+    # The queue can be populated before its first layout. Measure the cell after
+    # the window is exposed, or the first resize moves a different row under it.
+    qtbot.waitExposed(window)
+    QApplication.processEvents()
     assert table.isColumnHidden(0)
     cell = table.visualRect(table.model().index(row, 2))
     assert table.viewport().rect().contains(cell.center())

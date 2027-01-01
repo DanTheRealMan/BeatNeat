@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
+from contextlib import nullcontext
 
 import pytest
 
 from beatneat.application.plex_integration import PlexClient, PlexIntegrationError, PlexPlaylistItem
+from beatneat.application.plex_playlist_writer import append_verified
 from beatneat.application.static_plex_playlist import PlaylistEdit, edit_static_playlist
 
 
@@ -83,6 +86,22 @@ def test_edit_and_undo_preserve_retained_entry_ids_and_exact_order() -> None:
     assert restored[0].playlist_item_id == 10
     assert restored[2].playlist_item_id == 12
     assert plex.receipts == [after[-1].playlist_item_id, restored[1].playlist_item_id]
+
+
+@pytest.mark.parametrize("size", [501, 10_000, 100_000])
+def test_long_edit_moves_only_the_displaced_entry_and_keeps_other_ids(size):
+    before = tuple(entry(i + 1000, str(i)) for i in range(1, size + 1))
+    plex = MemoryPlaylist(*before)
+    target = (*(row.rating_key for row in before[1:-1]), "1", str(size + 1))
+    intents = []
+    after = edit_static_playlist(
+        plex, "88", "server-1", before, target, intents.append, observed=plex.observed
+    )
+    assert tuple(row.rating_key for row in after) == target
+    assert after[:-1] == (*before[1:-1], before[0])
+    assert len(intents) == len(plex.commands) == 3
+    assert ("move", before[0].playlist_item_id) in plex.commands
+    assert plex.receipts == [after[-1].playlist_item_id]
 
 
 def test_edit_refuses_same_tracks_with_changed_entry_identity() -> None:
@@ -269,6 +288,94 @@ def test_verify_music_paths_counts_pages_and_refuses_unproven_rows(fault: str) -
             list(pages)
 
 
+def test_read_after_page_keeps_the_prefix_when_a_later_window_is_too_large():
+    reads = []
+    expected = tuple(entry(i, str(i)) for i in range(1, 10_001))
+
+    class Client(PlexClient):
+        def _playlist_window(self, key, offset, limit):
+            reads.append((offset, limit))
+            if offset == 5000 and limit == 5000:
+                raise PlexIntegrationError("Plex response exceeded the safe size limit.")
+            return expected[offset : offset + limit], len(expected)
+
+    client = Client("https://plex.example.test")
+    assert client.read_after_playlist_page("88") == expected
+    assert reads == [(0, 5000), (5000, 5000), (5000, 2500), (7500, 2500)]
+
+
+@pytest.mark.parametrize("fault", ["length", "body", "short", "cut", "changed", "single"])
+def test_read_back_large_songs_never_sends_the_add_twice(monkeypatch, fault):
+    from beatneat.application import plex_integration as plex
+
+    writes = []
+    reads = []
+    saved = []
+    before = tuple((i, str(i)) for i in range(1, 4751))
+    songs = tuple(str(i) for i in range(4751, 5001))
+
+    class Reply:
+        status = 200
+
+        def __init__(self, request):
+            self.url = request.full_url
+            self.headers = {}
+            self.body = b""
+            if request.get_method() == "PUT":
+                writes.append(self.url)
+                return
+            assert request.get_method() == "GET"
+            start = int(request.get_header("X-plex-container-start"))
+            limit = int(request.get_header("X-plex-container-size"))
+            reads.append((start, limit))
+            count = min(5000 - start, limit)
+            if fault == "single" or (
+                fault not in {"short", "cut"} and count * 3400 > plex._MAX_RESPONSE_BYTES
+            ):
+                length = max(count * 3400, plex._MAX_RESPONSE_BYTES + 1)
+                if fault == "body":
+                    self.body = b"x" * length
+                else:
+                    self.headers["Content-Length"] = str(length)
+                return
+            if fault in {"short", "cut"} and start == 0:
+                count = 4750
+            items = [
+                {"playlistItemID": i, "ratingKey": str(i)}
+                for i in range(start + 1, start + count + 1)
+            ]
+            page = {"offset": start, "size": count, "Metadata": items}
+            if fault != "short":
+                page["totalSize"] = 5001 if fault == "changed" and start else 5000
+            self.body = json.dumps({"MediaContainer": page}).encode()
+
+        def read(self, size):
+            return self.body[:size]
+
+        def geturl(self):
+            return self.url
+
+    class Opener:
+        def open(self, request, timeout):
+            return nullcontext(Reply(request))
+
+    monkeypatch.setattr(plex, "build_opener", lambda *_: Opener())
+    client = PlexClient("https://plex.example.test")
+    if fault in {"changed", "single"}:
+        with pytest.raises(PlexIntegrationError, match=r"count changed|safe size"):
+            append_verified(client, "88", "server", before, songs, saved.append, page=True)
+        assert not saved
+        if fault == "single":
+            assert reads[-1] == (0, 1) and len(reads) <= 14
+        else:
+            assert reads[-1][0] > 0
+    else:
+        result = append_verified(client, "88", "server", before, songs, saved.append, page=True)
+        assert saved == [result] and len(result) == 5000
+        assert reads[1] == ((4750, 2500) if fault in {"short", "cut"} else (0, 2500))
+    assert len(writes) == 1
+
+
 def test_append_ten_thousand_to_a_new_list_in_verified_pages() -> None:
     class CountingClient(PlexClient):
         def __init__(self):
@@ -320,7 +427,7 @@ def test_append_ten_thousand_to_a_new_list_in_verified_pages() -> None:
 def test_append_refuses_too_many_or_existing_entries_before_writing() -> None:
     plex = MemoryPlaylist()
     for before, target in [
-        ((), tuple(str(i) for i in range(1, 10_002))),
+        ((), tuple(str(i) for i in range(1, 1_000_002))),
         ((entry(9, "33"),), ("22", "11")),
     ]:
         with pytest.raises(ValueError):

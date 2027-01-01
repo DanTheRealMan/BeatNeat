@@ -17,6 +17,7 @@ from mutagen.id3 import ID3, TALB, TDRC, TIT2
 from PIL import Image
 from sqlalchemy import select
 from tests.retry_clock import clock_with_sleep
+from tests.unit.automation.full_auto_preview import confirmed_preview
 from tests.unit.automation.plex_path_cases import plex_path_cases
 
 import beatneat.application.artwork_mutation as artwork_mutation_module
@@ -3130,7 +3131,10 @@ def test_full_auto_batches_trusted_local_plex_fallback_research(
 ) -> None:
     service = AutomationService.open(AppPaths.from_base(tmp_path / "trusted-local-fallback-batch"))
     paths = [tmp_path / f"trusted-{index}.mp3" for index in range(3)]
-    records = [SimpleNamespace(path=path, recording_check_pending=False) for path in paths]
+    records = [
+        SimpleNamespace(id=index, path=path, recording_check_pending=False)
+        for index, path in enumerate(paths, 1)
+    ]
     processing_calls: list[list[Path]] = []
     inventory_calls = 0
     cached_backup_events = (object(),)
@@ -3150,11 +3154,7 @@ def test_full_auto_batches_trusted_local_plex_fallback_research(
         monkeypatch.setattr(
             service,
             "preview_full_auto",
-            lambda _paths: {
-                "preview_id": "confirmed",
-                "confirmation_id": "confirmed",
-                "preview": {"paths": [str(path) for path in paths]},
-            },
+            confirmed_preview(paths),
         )
 
         def inventory_records(*_args: object, **_kwargs: object) -> list[SimpleNamespace]:
@@ -4191,11 +4191,7 @@ def test_full_auto_prepares_exact_cohorts_concurrently_but_keeps_decisions_order
         monkeypatch.setattr(
             service,
             "preview_full_auto",
-            lambda _paths: {
-                "preview_id": "confirmed",
-                "confirmation_id": "confirmed",
-                "preview": {"paths": [str(path) for path in paths]},
-            },
+            confirmed_preview(paths),
         )
         monkeypatch.setattr(
             service,
@@ -4237,11 +4233,7 @@ def test_full_auto_default_preparation_wave_keeps_provider_lanes_full_without_96
         monkeypatch.setattr(
             service,
             "preview_full_auto",
-            lambda _paths: {
-                "preview_id": "confirmed",
-                "confirmation_id": "confirmed",
-                "preview": {"paths": [str(path) for path in paths]},
-            },
+            confirmed_preview(paths),
         )
         monkeypatch.setattr(
             service,
@@ -4292,11 +4284,7 @@ def test_full_auto_isolates_failed_preparation_path_without_replaying_successes(
         monkeypatch.setattr(
             service,
             "preview_full_auto",
-            lambda _paths: {
-                "preview_id": "confirmed",
-                "confirmation_id": "confirmed",
-                "preview": {"paths": [str(path) for path in paths]},
-            },
+            confirmed_preview(paths),
         )
         monkeypatch.setattr(service, "process_library", process)
         monkeypatch.setattr(service, "_inventory_records", lambda *_a, **_k: [])
@@ -4364,11 +4352,7 @@ def test_full_auto_production_sized_chunk_enables_preparation_lookahead(
         monkeypatch.setattr(
             service,
             "preview_full_auto",
-            lambda _paths: {
-                "preview_id": "confirmed",
-                "confirmation_id": "confirmed",
-                "preview": {"paths": [str(path) for path in paths]},
-            },
+            confirmed_preview(paths),
         )
         monkeypatch.setattr(service, "process_library", process)
         monkeypatch.setattr(service, "_inventory_records", lambda *_a, **_k: [])
@@ -4417,11 +4401,7 @@ def test_full_auto_overlaps_next_preparation_wave_with_serial_decisions(
         monkeypatch.setattr(
             service,
             "preview_full_auto",
-            lambda _paths: {
-                "preview_id": "confirmed",
-                "confirmation_id": "confirmed",
-                "preview": {"paths": [str(path) for path in paths]},
-            },
+            confirmed_preview(paths),
         )
         monkeypatch.setattr(service, "process_library", process)
         monkeypatch.setattr(service, "_inventory_records", lambda *_a, **_k: [])
@@ -4485,11 +4465,7 @@ def test_full_auto_capacity_stop_cancels_overlapped_preparation(
         monkeypatch.setattr(
             service,
             "preview_full_auto",
-            lambda _paths: {
-                "preview_id": "confirmed",
-                "confirmation_id": "confirmed",
-                "preview": {"paths": [str(path) for path in paths]},
-            },
+            confirmed_preview(paths),
         )
         monkeypatch.setattr(service, "process_library", process)
         monkeypatch.setattr(service, "_inventory_records", lambda *_a, **_k: [])
@@ -4554,11 +4530,7 @@ def test_full_auto_lookahead_progress_never_regresses_behind_completed_decisions
         monkeypatch.setattr(
             service,
             "preview_full_auto",
-            lambda _paths: {
-                "preview_id": "confirmed",
-                "confirmation_id": "confirmed",
-                "preview": {"paths": [str(path) for path in paths]},
-            },
+            confirmed_preview(paths),
         )
         monkeypatch.setattr(service, "process_library", process)
         monkeypatch.setattr(service, "_inventory_records", lambda *_a, **_k: [])
@@ -4622,11 +4594,7 @@ def test_full_auto_coalesces_fast_provider_stage_counters_without_losing_eta_hea
         monkeypatch.setattr(
             service,
             "preview_full_auto",
-            lambda _paths: {
-                "preview_id": "confirmed",
-                "confirmation_id": "confirmed",
-                "preview": {"paths": [str(path)]},
-            },
+            confirmed_preview([path]),
         )
         monkeypatch.setattr(service, "process_library", process)
         monkeypatch.setattr(service, "_inventory_records", lambda *_a, **_k: [])
@@ -4702,11 +4670,7 @@ def test_full_auto_throttles_stagnant_provider_counters_but_emits_changed_state(
         monkeypatch.setattr(
             service,
             "preview_full_auto",
-            lambda _paths: {
-                "preview_id": "confirmed",
-                "confirmation_id": "confirmed",
-                "preview": {"paths": [str(path)]},
-            },
+            confirmed_preview([path]),
         )
         monkeypatch.setattr(service, "process_library", process)
         monkeypatch.setattr(service, "_inventory_records", lambda *_a, **_k: [])
@@ -5881,7 +5845,7 @@ def test_full_auto_rechecks_source_health_after_bulk_integrity_audit(
 ) -> None:
     service = AutomationService.open(AppPaths.from_base(tmp_path / "full-auto-integrity-preflight"))
     source = (tmp_path / "became-unreadable.mp3").absolute()
-    record = SimpleNamespace(path=source, recording_check_pending=False)
+    record = SimpleNamespace(id=1, path=source, recording_check_pending=False)
     audit_completed = False
     events: list[dict[str, object]] = []
 
@@ -5905,11 +5869,7 @@ def test_full_auto_rechecks_source_health_after_bulk_integrity_audit(
     monkeypatch.setattr(
         service,
         "preview_full_auto",
-        lambda _paths: {
-            "preview_id": "confirmed",
-            "confirmation_id": "confirmed",
-            "preview": {"paths": [str(source)]},
-        },
+        confirmed_preview([source]),
     )
     monkeypatch.setattr(service, "_inventory_records", lambda *_a, **_k: [record])
     monkeypatch.setattr(service, "_full_auto_source_health_outcome", source_health)
@@ -5949,7 +5909,7 @@ def test_full_auto_bulk_rechecks_source_health_after_preparation(
 ) -> None:
     service = AutomationService.open(AppPaths.from_base(tmp_path / "post-preparation-health"))
     source = (tmp_path / "became-unreadable-during-preparation.mp3").absolute()
-    record = SimpleNamespace(path=source, recording_check_pending=False)
+    record = SimpleNamespace(id=1, path=source, recording_check_pending=False)
     prepared = False
     events: list[dict[str, object]] = []
 
@@ -5971,11 +5931,7 @@ def test_full_auto_bulk_rechecks_source_health_after_preparation(
     monkeypatch.setattr(
         service,
         "preview_full_auto",
-        lambda _paths: {
-            "preview_id": "confirmed",
-            "confirmation_id": "confirmed",
-            "preview": {"paths": [str(source)]},
-        },
+        confirmed_preview([source]),
     )
     monkeypatch.setattr(service, "_inventory_records", lambda *_a, **_k: [record])
     monkeypatch.setattr(service, "_full_auto_source_health_outcome", source_health)
@@ -7702,6 +7658,11 @@ def test_plex_sync_never_adds_a_cover_after_metadata_reparent(
             "rating_key": "42",
             "artist_rating_key": "new-artist",
             "artwork_rating_key": "new-album" if fake.updated else "old-album",
+            "plex_parents": (
+                {"album": "Synthetic Source Album", "album_artist": "MP3 Cleaner UAT"}
+                if fake.updated
+                else {"album": "Old compilation", "album_artist": "Various Artists"}
+            ),
             "status": status,
             "differences": differences,
             "expected": expected,
@@ -9582,9 +9543,9 @@ def test_automation_selection_and_generic_dispatch_validation(tmp_path: Path) ->
             service.integrity_audit([tmp_path / "missing.mp3"])
         with pytest.raises(ValueError, match="not available"):
             service.invoke("not.real", {})
-        with pytest.raises(ValueError, match="list of non-empty"):
+        with pytest.raises(ValueError, match='"paths" must be a list'):
             service.invoke("library.fingerprint", {"paths": "wrong"})
-        with pytest.raises(ValueError, match="non-empty"):
+        with pytest.raises(ValueError, match='"path" names no file or folder'):
             service.invoke("library.inventory.get", {"path": ""})
         with pytest.raises(ValueError, match="History limit"):
             service.history(limit=0)
@@ -9616,11 +9577,11 @@ def test_automation_selection_and_generic_dispatch_validation(tmp_path: Path) ->
                     "path_privacy": "secret",
                 },
             )
-        with pytest.raises(ValueError, match="JSON object"):
+        with pytest.raises(ValueError, match='"changes" must be an object'):
             service.invoke("settings.update", {"changes": []})
-        with pytest.raises(ValueError, match="JSON array"):
+        with pytest.raises(ValueError, match='"selections" must be a list'):
             service.invoke("review.apply.bulk_preview", {"selections": {}})
-        with pytest.raises(ValueError, match="Each selection"):
+        with pytest.raises(ValueError, match=r"selections\[0\]"):
             service.invoke("review.apply.bulk_preview", {"selections": ["wrong"]})
         with pytest.raises(ValueError, match="backup directory"):
             service.invoke(

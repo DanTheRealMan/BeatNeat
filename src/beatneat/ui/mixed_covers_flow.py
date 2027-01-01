@@ -45,6 +45,7 @@ from beatneat.application.mixed_covers import folder_of
 from beatneat.ui import review_messages as texts
 from beatneat.ui.image_decode import decode_image, encode_image
 from beatneat.ui.job_controls import track_progress
+from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.window_jobs import JobControls, WindowJob
 from beatneat.ui.write_confirmation import (
@@ -231,7 +232,7 @@ def _track_choices(
 
     choices: list[CoverChoice] = []
     for track in tracks:
-        if not track.get("current", True):
+        if not track.get("current", True) or track.get("pinned"):
             continue
         path = str(track["path"])
         picture = track.get("picture")
@@ -248,7 +249,7 @@ def _track_choices(
                 track=str(track.get("title") or _name(path)) + f" ({_name(path)})",
                 detail=detail,
                 picture=CoverPicture(pictures.get(path), words) if picture else None,
-                checked=retained and bool(track.get("checked")),
+                checked=bool(track.get("checked")),
                 flagged=bool(protection),
             )
         )
@@ -383,9 +384,8 @@ def mixed_covers_spec(
         reversibility=(
             "Undo in the completion message restores every file from its verified backup."
             if retained
-            else "The old pictures are not kept. These cover writes cannot be undone."
+            else RUN_HISTORY_UNDO()
         ),
-        no_undo=not retained,
         scope=_plural(len(sections), "album"),
         cover_sections=tuple(sections),
         count_label=write_label,
@@ -726,11 +726,7 @@ class MixedCoversFlow(QObject):
             self.host.status(f"{ACTION_NAME}: {told}" + self._unpicked_words())
             return
         albums = sum(1 for album in result.get("albums") or () if album.get("written"))
-        detail = (
-            "backups verified"
-            if result.get("backup_retained", True)
-            else "old pictures not kept. These cover writes cannot be undone."
-        )
+        detail = "backups verified" if result.get("backup_retained", True) else RUN_HISTORY_UNDO()
         self.host.announce(
             f"Wrote the album's main cover to {_plural(written, 'track')}",
             f"{_plural(albums, 'album')} · {detail}" + self._unpicked_words(),

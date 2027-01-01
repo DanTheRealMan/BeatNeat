@@ -168,6 +168,12 @@ class DesktopServerUnavailable(RuntimeError):
     recovery: Mapping[str, Any] | None = None
 
 
+class DesktopWriterChanged(DesktopServerUnavailable):
+    """The process that accepted the preview no longer owns writing."""
+
+    worker_failure_code = "writer_changed"
+
+
 CONTINUED_ELSEWHERE: Final = (
     "This paused job was already continued elsewhere (Home's Running and next or another "
     "window), so it was not started again here."
@@ -851,7 +857,7 @@ class DesktopServer(RunsClient):
         timeout: float | None = None,
     ) -> dict[str, Any]:
         if live_holder_record(self._database) != self._holder:
-            raise DesktopServerUnavailable(
+            raise DesktopWriterChanged(
                 "The database writer changed. Open a fresh preview before trying again."
             )
         if (

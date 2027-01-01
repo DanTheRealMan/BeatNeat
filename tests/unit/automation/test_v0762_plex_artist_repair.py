@@ -143,7 +143,7 @@ class FakePlex:
 
     @staticmethod
     def _container(items: list[dict[str, Any]]) -> bytes:
-        return json.dumps({"MediaContainer": {"Metadata": items}}).encode()
+        return json.dumps({"MediaContainer": {"Metadata": items, "librarySectionID": "1"}}).encode()
 
     def _page(self, items: list[dict[str, Any]], headers: Mapping[str, str]) -> bytes:
         start = int(headers.get("X-Plex-Container-Start", "0"))
@@ -212,6 +212,8 @@ class FakePlex:
                 return b""
             raise AssertionError((method, path))
         assert method == "GET", (method, path)
+        if path == "/":
+            return b'{"MediaContainer":{"machineIdentifier":"music"}}'
         if path == "/library/sections/1/all":
             if query["type"] == ["8"]:
                 keys = sorted(self.artists, key=int)

@@ -4,9 +4,11 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
+from mutagen.flac import FLAC
 from mutagen.id3 import APIC, COMM, POPM, TXXX, USLT
 from mutagen.wave import WAVE
 from PIL import Image
+from tests.unit.audio.duration_header_fixtures import flac_with_tags
 from tests.unit.audio.test_format_conversion_codec import codec as codec_fixture
 from tests.unit.audio.test_format_conversion_codec import pcm_source as pcm_source_fixture
 
@@ -76,3 +78,46 @@ def test_conversion_tags_round_trip_to_other_tag_systems(
     with Image.open(BytesIO(result.cover.data)) as image:
         assert image.size == (16, 10)
     assert stage_codec.verify(source, stage, recipe).method == "identical_pcm"
+
+
+@pytest.mark.parametrize("system", ["vorbis", "id3"])
+@pytest.mark.parametrize(
+    ("rating", "carried", "named"),
+    [
+        ({"RATING": "80"}, ("0.8",), False),
+        ({"rating": "4"}, ("0.8",), False),
+        ({"RATING": "80", "FMPS_RATING": "0.8"}, ("0.8",), False),
+        ({"RATING": ["80", "20"]}, ("0.8",), True),
+        ({"RATING": "80", "FMPS_RATING": "0.2"}, None, True),
+        ({"RATING": "explicit"}, None, True),
+    ],
+)
+def test_a_rating_that_goes_along_is_not_named_as_lost(
+    tmp_path: Path,
+    pcm_source: Path,
+    system: str,
+    rating: dict[str, str | list[str]],
+    carried: tuple[str, ...] | None,
+    named: bool,
+) -> None:
+    """The question before a conversion said "These tags can't go along: RATING", and it went."""
+
+    from beatneat.audio.format_conversion_tags import read_conversion_tags
+
+    if system == "vorbis":
+        song = tmp_path / "song.flac"
+        song.write_bytes(flac_with_tags())
+        flac = FLAC(song)
+        flac.update(rating)
+        flac.save()
+    else:
+        song = tmp_path / "song.wav"
+        song.write_bytes(pcm_source.read_bytes())
+        wav = WAVE(song)
+        wav.add_tags()
+        for name, value in rating.items():
+            wav.tags.add(TXXX(encoding=3, desc=name, text=value))
+        wav.save()
+    found = read_conversion_tags(song, ConversionTarget.MP3)
+    assert found.fields.get("rating") == carried
+    assert any(name.casefold() == "rating" for name in found.unmapped) is named

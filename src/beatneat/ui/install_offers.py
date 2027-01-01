@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from beatneat.ui.closing import accepted
 from beatneat.ui.notices import show_notice
 
 if TYPE_CHECKING:
@@ -303,7 +304,7 @@ class InstallOffers:
         dialog = SignInDialog(self._window, initial)
         self._asking = True
         try:
-            if not dialog.exec():
+            if not accepted(dialog):
                 self._window.status_label.setText("Your sign-in choices are unchanged.")
                 return
             choice = dialog.choice()

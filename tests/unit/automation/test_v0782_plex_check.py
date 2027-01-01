@@ -539,7 +539,7 @@ def test_a_folder_plex_never_adds_back_is_diagnosed_with_what_to_try(world: _Wor
     assert scan["operation"] == "plex.sync.preview"
     assert scan["arguments"]["scan_roots"] == [str(folder)]
     assert sorted(scan["arguments"]["paths"]) == [str(path) for path in files]
-    assert "5 audio file(s) present (5 in the Library)" in diagnosis["summary"]
+    assert "5 audio files present (5 in the Library)" in diagnosis["summary"]
     assert result["read_only"] is True
     # Read-only: only GET requests reached Plex.
     assert all(request.startswith("GET ") for request in world.plex.requests)

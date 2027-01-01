@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Collection
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,6 +16,7 @@ from beatneat.application.metadata_mutation import (
 )
 from beatneat.application.mutation_plan import PathIdentity
 from beatneat.application.playlist_audio_facts import inspect_with_playlist_tags
+from beatneat.application.projection_lock import projection_lock, recover_projections
 from beatneat.audio.id3_reader import InspectionResult
 from beatneat.db.engine import SessionFactory
 from beatneat.db.file_transaction_repository import (
@@ -24,6 +25,7 @@ from beatneat.db.file_transaction_repository import (
     FileTransactionEventStore,
 )
 from beatneat.db.identification_carry import PRIOR_EVIDENCE, SETTLED_IDENTIFICATION_STATES
+from beatneat.db.recovery_resolution_fields import is_closed
 from beatneat.db.repositories import InventoryRepository
 from beatneat.db.review_repository import IdentificationReviewRepository
 
@@ -32,11 +34,26 @@ class FileProjectionError(RuntimeError):
     """Raised when a verified filesystem commit cannot be projected safely."""
 
 
+class _SongChanged(FileProjectionError):
+    """The song no longer holds what the change wrote or put back."""
+
+    def __init__(
+        self, event: FileTransactionEvent, found: tuple[Path, PathIdentity] | None = None
+    ) -> None:
+        done = "written" if event.transaction_kind == "file_apply" else "put back"
+        super().__init__(
+            f"The file changed right after it was {done}, so the Library was not updated."
+        )
+        self.found = found
+
+
 @dataclass(frozen=True, slots=True)
 class FileProjectionRecoverySummary:
     examined: int = 0
     completed: int = 0
     failed: int = 0
+    # What failed for good, so the scan reads these songs itself (``recover_projections``).
+    refused: frozenset[str] = field(default=frozenset(), compare=False)
 
 
 class FileProjectionService:
@@ -53,6 +70,50 @@ class FileProjectionService:
         self._inspector = inspector
 
     def project(self, operation_id: str) -> None:
+        """Record a finished write. Its writer hears of it when the song changed since."""
+        with projection_lock(operation_id):
+            return self._project_locked(operation_id)
+
+    def settle(self, operation_id: str) -> None:
+        """As ``project``, for a write that was interrupted. If something else has changed its
+        song since and the Library already shows that, the entry is closed: there is nothing
+        left to record, and nothing that an Undo could put back."""
+        with projection_lock(operation_id):
+            self._settle_locked(operation_id)
+
+    def _settle_locked(self, operation_id: str) -> None:
+        try:
+            self._project_locked(operation_id)
+        except _SongChanged as changed:
+            if not self._close_changed(operation_id, changed):
+                raise
+
+    def _close_changed(self, operation_id: str, changed: _SongChanged) -> bool:
+        from beatneat.application.bulk_undo_recovery import in_open_undo
+
+        event = self._event_store.load_transaction(operation_id)[-1]
+        if event.event_type == "RECOVERY_REQUIRED":
+            return is_closed(event.payload)
+        if changed.found is None or in_open_undo(event, self._event_store):
+            return False  # its batch finishes it
+        with self._session_factory.begin() as session:
+            if not _follows(InventoryRepository(session), *changed.found):
+                return False  # a scan reads the song first
+            self._event_store.append_in_session(
+                session,
+                operation_id=event.operation_id,
+                parent_operation_id=event.parent_operation_id,
+                transaction_kind=event.transaction_kind,
+                event_type="RECOVERY_REQUIRED",
+                payload={
+                    **event.payload,
+                    "recovery_resolution": "superseded",
+                    "superseded_by_current_inventory": True,
+                },
+            )
+        return True
+
+    def _project_locked(self, operation_id: str) -> None:
         events = self._event_store.load_transaction(operation_id)
         if not events:
             raise FileProjectionError("Unknown file transaction projection operation.")
@@ -74,6 +135,9 @@ class FileProjectionService:
             latest.event_type == "RECOVERY_REQUIRED"
             and latest.payload.get("recovery_resolution") == "superseded"
         ):
+            if latest.payload.get("superseded_by_current_inventory"):
+                # A scan read the song and closed the entry before its writer came to this.
+                raise _SongChanged(latest)
             return
         if latest.event_type == "PROJECTION_UPDATED":
             self._event_store.append(
@@ -89,28 +153,37 @@ class FileProjectionService:
                 f"File transaction is not ready for projection: {latest.event_type}."
             )
 
-    def recover_pending(self, *, limit: int = 100) -> FileProjectionRecoverySummary:
+    def recover_pending(
+        self,
+        *,
+        limit: int = 100,
+        includes: Callable[[object], bool] | None = None,
+        cancelled: Callable[[], bool] | None = None,
+        only: Collection[str] | None = None,
+    ) -> FileProjectionRecoverySummary:
         from beatneat.application.bulk_undo_recovery import in_open_undo
 
-        pending = tuple(
-            event
-            for event in self._event_store.list_incomplete(limit=limit)
-            if event.event_type
-            in {"FILESYSTEM_COMMITTED", "PROJECTION_INTENT", "PROJECTION_UPDATED"}
-            and not in_open_undo(event, self._event_store)
-        )
-        completed = failed = 0
-        for event in pending:
-            try:
-                self.project(event.operation_id)
-            except (FileProjectionError, MetadataMutationError, OSError, ValueError):
-                failed += 1
-            else:
-                completed += 1
+        def eligible(event: FileTransactionEvent) -> bool:
+            key = "target" if event.transaction_kind == "file_apply" else "source"
+            return (includes is None or includes(event.payload.get(key))) and not in_open_undo(
+                event, self._event_store
+            )
+
         return FileProjectionRecoverySummary(
-            examined=len(pending),
-            completed=completed,
-            failed=failed,
+            *recover_projections(
+                lambda after: self._event_store.list_incomplete(limit=limit, after_sequence=after),
+                eligible,
+                self._settle_locked,
+                scanning=includes is not None,
+                cancelled=cancelled,
+                only=only,
+                expected_errors=(
+                    FileProjectionError,
+                    MetadataMutationError,
+                    OSError,
+                    ValueError,
+                ),
+            )
         )
 
     def _project_atomically(self, event: FileTransactionEvent) -> None:
@@ -148,12 +221,7 @@ class FileProjectionService:
             before_write = parent_events[-1].payload.get(PRIOR_EVIDENCE)
         identity = capture_source_identity(inspect_path)
         if not _same_content(identity, expected_identity):
-            # Before 0.8.65: "Projection source bytes do not match the durable transaction
-            # identity.", which a stopped Bulk Apply showed as its reason.
-            done = "written" if event.transaction_kind == "file_apply" else "put back"
-            raise FileProjectionError(
-                f"The file changed right after it was {done}, so the Library was not updated."
-            )
+            raise _SongChanged(event, (inspect_path, identity))
         inspection = self._inspector(inspect_path)
         if inspection.status == "error":
             raise FileProjectionError(inspection.error_message or "MP3 inspection failed.")
@@ -173,12 +241,16 @@ class FileProjectionService:
             )
             payload = dict(event.payload)
             independent = event.transaction_kind == "file_undo"
+            recorded = False
             if event.transaction_kind == "file_apply":
                 payload = _with_evidence(
                     payload, inventory.sound_evidence(source_path), previous_identity
                 )
+                review = IdentificationReviewRepository(session)
                 try:
-                    independent = not IdentificationReviewRepository(session).mark_decision_applied(
+                    if review.approval_replaced(receipt.manifest.decision_id):
+                        raise ValueError("The proposal was approved again with other values.")
+                    independent = not review.mark_decision_applied(
                         source_path,
                         decision_id=receipt.manifest.decision_id,
                     )
@@ -190,26 +262,11 @@ class FileProjectionService:
                             else datetime.now(UTC),
                         )
                 except ValueError:
-                    current_record = inventory.get_by_path(target_path)
-                    if (
-                        current_record is None
-                        or current_record.status == "unavailable"
-                        or current_record.size_bytes != identity.size_bytes
-                        or current_record.modified_time_ns != identity.modified_time_ns
-                    ):
-                        raise
-                    payload = dict(event.payload)
-                    payload["recovery_resolution"] = "superseded"
-                    payload["superseded_by_current_inventory"] = True
-                    self._event_store.append_in_session(
-                        session,
-                        operation_id=event.operation_id,
-                        parent_operation_id=event.parent_operation_id,
-                        transaction_kind=event.transaction_kind,
-                        event_type="RECOVERY_REQUIRED",
-                        payload=payload,
-                    )
-                    return
+                    # 0.9.11: the approval was taken back or replaced after the write began. The
+                    # song holds exactly what was written, so the Library follows it and the
+                    # change keeps its Undo. No approval is used up: the later decision stays.
+                    independent = True
+                    recorded = _follows(inventory, target_path, identity)
             # The musical-tag staging verifier proves audio and unmanaged tags are preserved.
             # Carry the Review facts only when the journal matches their exact previous bytes.
             hashes = (previous_identity.sha256_hex, identity.sha256_hex)
@@ -225,17 +282,20 @@ class FileProjectionService:
 
                 note_edits(session, receipt.manifest.decision_id, inspection.to_record(), payload)
             kept_open = (
-                independent
-                and source_path == target_path == receipt.source_path
-                and inventory.project_review_write(
-                    path=source_path,
-                    previous=(previous_identity.size_bytes, previous_identity.modified_time_ns),
-                    size_bytes=identity.size_bytes,
-                    modified_time_ns=identity.modified_time_ns,
-                    inspection=inspection,
-                    payload=payload,
-                    undo=before_write,
-                    hashes=hashes,
+                recorded
+                or (
+                    independent
+                    and source_path == target_path == receipt.source_path
+                    and inventory.project_review_write(
+                        path=source_path,
+                        previous=(previous_identity.size_bytes, previous_identity.modified_time_ns),
+                        size_bytes=identity.size_bytes,
+                        modified_time_ns=identity.modified_time_ns,
+                        inspection=inspection,
+                        payload=payload,
+                        undo=before_write,
+                        hashes=hashes,
+                    )
                 )
             ) or (
                 (letter_run is not None or (patch is not None and patch.release_fill))
@@ -251,18 +311,24 @@ class FileProjectionService:
                 )
             )
             if not kept_open:
-                inventory.project_committed_file(
-                    source_path=source_path,
-                    target_path=target_path,
-                    size_bytes=identity.size_bytes,
-                    modified_time_ns=identity.modified_time_ns,
-                    status=inspection.status,
-                    verified_previous=(
-                        previous_identity.size_bytes,
-                        previous_identity.modified_time_ns,
-                    ),
-                    hashes=hashes,
-                )
+                try:
+                    inventory.project_committed_file(
+                        source_path=source_path,
+                        target_path=target_path,
+                        size_bytes=identity.size_bytes,
+                        modified_time_ns=identity.modified_time_ns,
+                        status=inspection.status,
+                        verified_previous=(
+                            previous_identity.size_bytes,
+                            previous_identity.modified_time_ns,
+                        ),
+                        hashes=hashes,
+                    )
+                except ValueError:
+                    # The old record is gone, or a scan already made one with facts of its own.
+                    if not _follows(inventory, target_path, identity):
+                        raise
+                    kept_open = True
             inventory.mark_inspected(
                 keep_duration=before is not None,
                 path=target_path,
@@ -292,6 +358,17 @@ class FileProjectionService:
                 event_type="PROJECTION_UPDATED",
                 payload=payload,
             )
+
+
+def _follows(inventory: InventoryRepository, path: Path, identity: PathIdentity) -> bool:
+    """Whether the Library's record of ``path`` is the one of the file as it is now."""
+    record = inventory.get_by_path(path)
+    return (
+        record is not None
+        and record.status != "unavailable"
+        and (record.size_bytes, record.modified_time_ns)
+        == (identity.size_bytes, identity.modified_time_ns)
+    )
 
 
 def _with_evidence(

@@ -163,7 +163,7 @@ class BackupRule:
 def backup_rule(settings: UserSettings) -> BackupRule:
     folder = settings.backup_directory
     return BackupRule(
-        keep=settings.backup_strategy == "full_file",
+        keep=True,
         root=Path(folder).expanduser().resolve(strict=False) if folder else None,
     )
 
@@ -277,8 +277,10 @@ def complete_receipt(session_factory: SessionFactory, operation_id: str, rule: B
     )
     if _project(session_factory, receipt.path, identity, priors) != "judged":
         return False
-    if receipt.state == DONE:
-        _release_moved_aside(receipt, identity, at_name, undone=undone)
+    if receipt.state == DONE and not _release_moved_aside(
+        receipt, identity, at_name, undone=undone
+    ):
+        return False
     backup = receipt.backup_path
     if backup is not None and (restored or not rule.keep) and rule.root is not None:
         # It may be the last full copy of the original: it goes only while the file at the name
@@ -306,7 +308,7 @@ def complete_receipt(session_factory: SessionFactory, operation_id: str, rule: B
 
 def _release_moved_aside(
     receipt: AudioRepairReceipt, identity: ProvenFile, at_name: str, *, undone: bool
-) -> None:
+) -> bool:
     """Delete the original a finished trim moved aside (only after an audit judged the file at
     the name) when that file rebuilds the original: after an Undo it is the original; else the
     repaired file, with the trimmed bytes. It is proven again and held while the original goes.
@@ -316,21 +318,22 @@ def _release_moved_aside(
 
     if not filesystem_safety.files_can_be_held():
         diagnostic_event("frame_trim_copies_kept", reason="cannot_hold")
-        return
+        return True
     if not (undone or (receipt.removed_data is not None and receipt.removed_offset is not None)):
         diagnostic_event("frame_trim_moved_aside_kept", reason="no_trimmed_bytes")
-        return
+        return True
     try:
         with held_proof(receipt.path, at_name, identity) as held:
             if held is None:
                 diagnostic_event("frame_trim_moved_aside_kept", reason="not_proven")
-            else:
-                _delete_moved_aside(receipt, held)
+                return False
+            _delete_moved_aside(receipt, held)
     except HoldNotProvenError:
         if receipt.backup_path is not None:
             release_beside_backup(
                 receipt.path, receipt.operation_id, receipt.before_sha256, receipt.backup_path
             )
+    return True
 
 
 def _delete_moved_aside(receipt: AudioRepairReceipt, held: ProvenFile) -> None:

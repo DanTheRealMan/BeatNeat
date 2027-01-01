@@ -274,7 +274,10 @@ class _ListingAhead:
                     self._claimed.discard(directory)
                     continue
                 self._listing.add(directory)
-            listing = self._read(directory)
+            from beatneat.application.parallel_work import read_slot
+
+            with read_slot():
+                listing = self._read(directory)
             with self._condition:
                 self._listing.discard(directory)
                 if self._closed():

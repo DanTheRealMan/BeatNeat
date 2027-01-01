@@ -353,7 +353,12 @@ SQL, no ORM model). Evidence only: no write authority reads them.
 - **`ai_cover_readings`.** One reading per (`image_sha256`, `provider`, `model`, `prompt_version`).
 - **`ai_evidence_spend`.** One row per request sent (paid or local): tokens, web searches,
   `cost_microusd` and the UTC `month` (`ix_ai_evidence_spend_month`), for the monthly and run
-  budgets. Rows are only ever added.
+  budgets. Rows are only ever added. The optional `ai_evidence_monthly_ceiling_usd`
+  also counts AudD reservations for the same UTC month (`reserved_at`), excluding only
+  confirmed uncharged results. The writer holds `paid_budget.PAID_REQUEST` during the
+  AI budget check, request and spend commit, or the AudD check and reservation. AudD
+  still checks its independent cumulative limit in the database. No profile can raise
+  or remove this computer's combined limit.
 - Plain CHECK constraints only (statuses, providers, lengths, `json_valid`, non-negative counts).
   The downgrade drops the three tables (answers can be asked again).
 

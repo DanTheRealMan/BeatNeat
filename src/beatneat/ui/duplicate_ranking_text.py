@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 
 from beatneat.messages import Message, viewing_draft
@@ -32,6 +33,7 @@ _CRITERIA = {
     "authenticity.source": msg.DUP_FACTOR_AUTHENTICITY_SOURCE,
     "origin": msg.DUP_FACTOR_ORIGIN,
     "origin.source": msg.DUP_FACTOR_ORIGIN_SOURCE,
+    "origin.sound": msg.DUP_FACTOR_ORIGIN_SOUND,
     "origin.original": msg.DUP_FACTOR_ORIGIN,
     "resolution.padding": msg.DUP_FACTOR_RESOLUTION_PADDING,
     "resolution.channels": msg.DUP_FACTOR_RESOLUTION_CHANNELS,
@@ -103,16 +105,41 @@ _ORIGINS = (
 )
 
 
-def origin_text(text: str) -> str:
-    """The words "made from an MP3 file" in a saved fact, as displayed."""
+_SOUND_PHRASE = re.compile(r"(sound changed|enhanced) in the Sound workshop(?: \(([^()]+)\))?")
 
-    if "made from " not in text or not viewing_draft():
+
+def _shown_sound(found: re.Match[str]) -> str:
+    steps = found[2]
+    mark = "adds" if found[1] == "enhanced" else "changes"
+    return sound_text({"changed": True, "mark": mark, "steps": steps.split(", ") if steps else []})
+
+
+def origin_text(text: str) -> str:
+    """The words "made from an MP3 file", and what the Sound workshop did, in a saved fact, as
+    displayed."""
+
+    if not viewing_draft():
+        return text
+    text = _SOUND_PHRASE.sub(_shown_sound, text)
+    if "made from " not in text:
         return text
     for source in _ORIGINS:
         original = msg.DUP_ORIGIN_MADE.text.format(source=source.text)
         if original in text:
             return text.replace(original, msg.DUP_ORIGIN_MADE(source=source()))
     return text
+
+
+def sound_text(sound: Mapping[str, object]) -> str:
+    """What the Sound workshop did to a copy's sound, in words ("" when nothing)."""
+
+    if not sound.get("changed"):
+        return ""
+    named = sound.get("steps")
+    steps = ", ".join(map(str, named)) if isinstance(named, list) else ""
+    if sound.get("mark") == "adds":
+        return msg.DUP_SOUND_ENHANCED(steps=steps) if steps else msg.DUP_SOUND_ENHANCED_PLAIN()
+    return msg.DUP_SOUND_CHANGED(steps=steps) if steps else msg.DUP_SOUND_CHANGED_PLAIN()
 
 
 def _origin_value(text: str) -> str:
@@ -133,7 +160,7 @@ def step_value(step: Mapping[str, object], value: object) -> str:
         count, _, unit = original.partition(" ")
         if unit == "characters" and count.isascii() and count.isdecimal() and len(count) <= 8:
             return msg.DUP_RANK_CHARACTER(n=int(count))
-    if original.startswith("Made from "):
+    if original.startswith("Made from ") or "in the Sound workshop" in original:
         return _origin_value(original)
     return next((word() for word in _VALUES.get(step_id, ()) if word.text == original), original)
 

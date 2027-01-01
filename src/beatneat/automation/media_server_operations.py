@@ -428,6 +428,9 @@ def _after_write[Owner: _OperationsOwner, **Params](
             _active_writes.reset(token)
             if ids:
                 _attach_refresh(operations, tuple(ids), result, queue_only=capture.queue_only)
+            prepare = getattr(service, "_prepare_plex_after_write", None)
+            if prepare is not None:
+                prepare()
 
     return wrapped
 

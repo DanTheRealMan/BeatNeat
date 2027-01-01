@@ -34,7 +34,7 @@ own execute re-plans and refuses on any change, so a batch that changed is skipp
 (``RefusalMemory``: a write refusal, a duplicate group's refusal, an occupied restore target)
 are skipped as **standing refusals** while their state is unchanged
 (``batch_skip_standing_refusals``, ``retry_refused`` takes them in again). A failed batch stops
-the run unless ``batch_failure_policy`` is ``continue``; cancel and pause stop between batches
+the run by default. File policies use ``BatchFailures``. Cancel and pause stop between batches
 (and between tracks inside a Full Auto batch).
 
 0.7.88 (part A): the duplicates and Full Auto previews forecast recovery capacity
@@ -76,7 +76,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 from uuid import uuid4
@@ -118,6 +118,7 @@ from beatneat.application.review_recording import FPCALC_MISSING, RECORDING_INCO
 from beatneat.application.unfinished_carries import said_unfinished, takes_back
 from beatneat.application.video_tracks import VideoTrackIndex
 from beatneat.application.volume_reachability import volume_answers_cached, volume_root
+from beatneat.automation.batch_failures import THRESHOLD, BatchFailures, policy_settings, unsafe
 from beatneat.automation.duplicate_receipts import (
     batch_group_receipt,
     latest_report,
@@ -135,7 +136,6 @@ from beatneat.db.duplicate_recovery_repository import payload_path
 from beatneat.db.models import DuplicateRecoveryEventModel, InventoryRecordModel
 from beatneat.db.recording_notice import FullAutoRecordingNotice
 from beatneat.db.repositories import RETIRED_PATH_KEY_MARKER, normalize_path
-from beatneat.db.writer_lease import WriterLeaseUnavailableError
 from beatneat.domain import duplicate_albums as albums
 from beatneat.domain.transient_errors import is_transient_message
 from beatneat.platform_paths import managed_path
@@ -234,7 +234,14 @@ def _pattern_preview_detail(preview: Mapping[str, Any]) -> dict[str, Any]:
             }
             for group in preview.get("groups", ())
         ],
-        "refused": [{"refused": group["refused"]} for group in preview.get("refused", ())],
+        # Their files stay where they are: the window's question accounts for every named file.
+        "refused": [
+            {
+                "refused": group["refused"],
+                "paths": [member["path"] for member in group.get("members", ())],
+            }
+            for group in preview.get("refused", ())
+        ],
     }
 
 
@@ -591,9 +598,91 @@ class _Outcomes:
         ran = [status for status in statuses if status == "completed"]
         if self.stop_reason == "cancelled":
             return "cancelled"
-        if ran and len(ran) == len(statuses) and self.stop_reason is None:
+        if (
+            ran
+            and len(ran) + statuses.count("previously_checked") == len(statuses)
+            and self.stop_reason is None
+        ):
             return "completed"
         return "partial" if ran else "failed"
+
+
+def _remaining_full_auto(
+    batch: BoundBatch, saved: Mapping[str, Any]
+) -> tuple[BoundBatch, list[str]]:
+    """Narrow a verified confirmation, never approve a newly calculated preview.
+
+    Recheck the bytes even if a size/mtime memo exists. Keep every shared condition
+    (including album moves) intact. A different plan fails the usual execute check.
+    """
+    from beatneat.application.metadata_mutation import (
+        MetadataMutationError,
+        capture_source_identity,
+    )
+    from beatneat.automation.service import _confirmation_digest
+    from beatneat.ui.messages_write_safety import FILE_AGAIN
+
+    original = saved.get("preview")
+    if not isinstance(original, Mapping) or _confirmation_digest(original) != batch.confirmation_id:
+        raise ValueError(FILE_AGAIN())
+    wanted = set(saved["paths"])
+    if not wanted or not wanted <= set(batch.paths) or "sources" not in original:
+        raise ValueError(FILE_AGAIN())
+    sources = []
+    changed: list[str] = []
+    for source in original["sources"]:
+        name = source["path"]
+        if name not in wanted:
+            continue
+        try:
+            current = capture_source_identity(Path(name))
+        except (OSError, MetadataMutationError):
+            current = None
+        if current is None or (
+            current.size_bytes != source["size_bytes"]
+            or current.modified_time_ns != source["modified_time_ns"]
+            or current.sha256_hex != source["sha256"]
+        ):
+            changed.append(name)
+        else:
+            sources.append(source)
+    paths = tuple(row["path"] for row in sources)
+    if len(paths) + len(changed) != len(wanted):
+        raise ValueError(FILE_AGAIN())
+    scope = {**original, "paths": list(paths), "sources": sources}
+    for key in (
+        "automatic_covers",
+        "keep_album_paths",
+        "album_review_holds",
+        "pending_album_folders",
+    ):
+        if key in original:
+            scope[key] = {p: value for p, value in original[key].items() if p in paths}
+            if not scope[key] and key != "automatic_covers":
+                del scope[key]
+    for key in (
+        "artwork_choices",
+        "playlist_review_holds",
+        "media_server_review_holds",
+        "cue_sheet_holds",
+        "companion_moves",
+        "folder_rests",
+        "folder_image_holds",
+    ):
+        if key in original:
+            scope[key] = [row for row in original[key] if row["path"] in paths]
+            if not scope[key]:
+                del scope[key]
+    if "artwork_choices" in original and "artwork_choices" not in scope:
+        settings = dict(original["settings"])
+        for name in (
+            "full_auto_reviewed_cover_on_held_tracks",
+            "full_auto_reviewed_cover_retry",
+            "full_auto_cover_only_without_candidate",
+        ):
+            settings.pop(name, None)
+        scope["settings"] = settings
+    return replace(batch, paths=paths, confirmation_id=_confirmation_digest(scope)), changed
 
 
 def _continued_duplicate_batches(
@@ -710,7 +799,7 @@ class BatchedOperations:
         return {
             "duplicates_batch_max_groups": settings.duplicates_batch_max_groups,
             "duplicates_batch_max_files": settings.duplicates_batch_max_files,
-            "batch_failure_policy": settings.batch_failure_policy,
+            **policy_settings(settings),
         }
 
     def _split_settings(
@@ -757,6 +846,7 @@ class BatchedOperations:
         split_settings = self._split_settings(oversized_components, split_groups)
         started = time.monotonic()
         user_settings = self._settings()
+        synchronize_plex = synchronize_plex and user_settings.plex_sync_mode != "prepare"
         # 0.7.98 part B: Plex unavailable: say so first and pause the run (it is
         # resumed when Plex answers) instead of refusing every group playlists_unreadable.
         if user_settings.plex_enabled and user_settings.duplicates_plex_outage == (
@@ -1316,6 +1406,7 @@ class BatchedOperations:
         """Run a confirmed plan batch by batch (see the module)."""
 
         bound = bound_batches(batches)
+        synchronize_plex = synchronize_plex and self._settings().plex_sync_mode != "prepare"
         authority = self._duplicates_authority(bound, synchronize_plex=synchronize_plex)
         if plan_digest(authority) != confirmation_id:
             raise ValueError(
@@ -1323,7 +1414,6 @@ class BatchedOperations:
                 "was removed. Preview again."
             )
         started = time.monotonic()
-        stop_on_failure = self._settings().batch_failure_policy == "stop"
         previous = _continued_duplicate_batches(bound, previous_result)
         previous_id = previous_result.get("batch_run_id") if previous_result is not None else None
         if previous_result is not None and (
@@ -1333,8 +1423,18 @@ class BatchedOperations:
         ):
             raise ValueError("The previous removal checkpoint lacks its Undo identifier.")
         batch_run_id = str(previous_id or operation_run_id or uuid4().hex)
-        outcomes = _Outcomes(batches=previous)
         total = sum(len(batch.paths) for batch in bound)
+        report = BatchFailures(self._settings(), total, "duplicates")
+        # Only a batch with no removal or transfer can be entered again. Revalidate the
+        # original plan in full, omitting the files that already failed at the move.
+        if previous and previous[-1].get("resume_in_batch"):
+            partial = previous.pop()
+            report.failed_removals = {
+                str(entry["path"]): entry
+                for group in partial["groups"]
+                for entry in group["failed"]
+            }
+        outcomes = _Outcomes(batches=previous)
         done = sum(int(batch["path_count"]) for batch in previous)
         run_ids = [str(batch["run_id"]) for batch in previous if batch.get("run_id")]
         removed = sum(int(batch.get("files_removed") or 0) for batch in previous)
@@ -1361,6 +1461,16 @@ class BatchedOperations:
         if progress is not None:
             progress(done, total, "Checking the confirmed duplicate removal batches.")
         start_at = len(previous)
+        report.done = report.start = 0
+        planned_counts = [
+            int(entry["files_removed"])
+            if type(entry.get("files_removed")) is int
+            and 0 <= entry["files_removed"] <= len(batch.paths)
+            else len(batch.paths)
+            for batch, entry in zip(bound, cast(list[dict[str, Any]], batches), strict=True)
+        ]
+        left_in_batch = 0
+        preview_required = False
         for position, batch in enumerate(bound[start_at:], start=start_at):
             if _cancelled(is_cancelled):
                 outcomes.stop_reason = "cancelled"
@@ -1378,17 +1488,28 @@ class BatchedOperations:
                     document["recovery_need"] = _need_document(batch.recovery_need)
                 recorded(document)
                 continue
+            before_files = report.done
             try:
-                result = self._service._duplicate_copies().execute(
-                    paths=[Path(path) for path in batch.paths],
-                    confirmation_id=batch.confirmation_id,
-                    synchronize_plex=synchronize_plex,
-                    batch_run_id=batch_run_id,
-                    # 0.7.86: the removed copies' folders are rescanned once after the run.
-                    rescan_removed_folders=False,
-                    held_paths=[Path(path) for path in batch.held_paths],
-                )
+                with report.listen():
+                    result = self._service._duplicate_copies().execute(
+                        paths=[Path(path) for path in batch.paths],
+                        confirmation_id=batch.confirmation_id,
+                        synchronize_plex=synchronize_plex,
+                        batch_run_id=batch_run_id,
+                        # 0.7.86: the removed copies' folders are rescanned once after the run.
+                        rescan_removed_folders=False,
+                        held_paths=[Path(path) for path in batch.held_paths],
+                    )
             except ValueError as exc:
+                # A preflight ceiling is an ordinary refusal before any backup.
+                # Its advice mentions backups, but no copy has failed.
+                from beatneat.automation.service import _RecoveryCapacityBlocked
+
+                if not isinstance(exc, _RecoveryCapacityBlocked) and unsafe(exc):
+                    report.record(exc)
+                    outcomes.stop_reason = report.reason
+                    recorded({**document, "status": "failed", "detail": str(exc)})
+                    break
                 settings_now = self._settings()
                 if (
                     settings_now.plex_enabled
@@ -1401,6 +1522,7 @@ class BatchedOperations:
                     outcomes.stop_reason = DUPLICATES_PLEX_UNREACHABLE
                     plex_outage = outage
                     break
+                report.record(skipped=True, count=planned_counts[position])
                 document.update(status=_refusal_status(exc), detail=str(exc))
                 assessment = getattr(exc, "assessment", None)
                 if isinstance(assessment, RecoveryCapacityAssessment):
@@ -1415,18 +1537,17 @@ class BatchedOperations:
                     )
                 recorded(document)
                 continue
-            except WriterLeaseUnavailableError as exc:
-                document.update(status="failed", detail=str(exc))
-                recorded(document)
-                outcomes.stop_reason = "writer_unavailable"
-                break
             except Exception as exc:
                 document.update(status="failed", detail=str(exc) or type(exc).__name__)
                 recorded(document)
-                if stop_on_failure:
-                    outcomes.stop_reason = "batch_failed"
+                if report.record(exc, batch=True, count=max(1, planned_counts[position])) == "stop":
+                    outcomes.stop_reason = report.reason
                     break
                 continue
+            if report.done == before_files:
+                report.record(count=int(result.get("files_removed") or 0))
+                report.record(result, count=int(result.get("files_failed") or 0))
+            left_in_batch = int(result.get("not_started_count") or 0)
             run_ids.append(str(result.get("run_id")))
             removed += int(result.get("files_removed") or 0)
             failed += int(result.get("files_failed") or 0)
@@ -1452,12 +1573,28 @@ class BatchedOperations:
                     for group in cast(list[dict[str, Any]], result.get("groups") or [])
                 ],
             )
+            if left_in_batch and report.reason == "failure_threshold":
+                if (
+                    not result.get("files_removed")
+                    and not result.get("metadata_carry")
+                    and not (result.get("user_data_carry") or {}).get("carries")
+                    and result.get("files_failed")
+                ):
+                    document["resume_in_batch"] = True
+                else:
+                    preview_required = True
+                    if position + 1 == len(bound):
+                        report.reason = "preview_required"
             for key in ("companion_completed", "companion_failed"):
                 if companions := result.get(key):
                     document[key] = companions
             recorded(document)
+            if report.reason or result.get("cancelled"):
+                outcomes.stop_reason = report.reason or "cancelled"
+                break
             if capacity is not None:
                 capacity.take(batch.recovery_need)
+        report.total = report.done + left_in_batch + sum(planned_counts[len(outcomes.batches) :])
         for position in range(len(outcomes.batches), len(bound)):
             outcomes.add(
                 {"index": position, "path_count": len(bound[position].paths), "status": "not_run"}
@@ -1469,7 +1606,12 @@ class BatchedOperations:
         # 0.7.86: the folders every removed copy left, once for the whole run (deduplicated
         # across batches), then Plex is verified to list the removed paths no longer.
         plex_rescan: dict[str, Any] | None = None
-        if synchronize_plex and removed_paths and self._settings().plex_enabled:
+        if (
+            not report.reason
+            and synchronize_plex
+            and removed_paths
+            and self._settings().plex_enabled
+        ):
             if progress is not None:
                 progress(done, total, "Updating Plex for the confirmed removals.")
             plex_rescan = self._service._plex_folder_rescan().run(
@@ -1497,8 +1639,10 @@ class BatchedOperations:
         ]
         return {
             **paused,
-            "status": "paused" if plex_outage is not None else outcomes.status(),
-            "stop_reason": outcomes.stop_reason,
+            **report.document(
+                "paused" if plex_outage is not None else outcomes.status(), outcomes.stop_reason
+            ),
+            **({"preview_required": True} if preview_required else {}),
             "oversized_summary": plan_oversized,
             "batches_from_split_components": sum(
                 1 for batch in bound if batch.split_component is not None
@@ -1558,7 +1702,7 @@ class BatchedOperations:
         settings = self._settings()
         return {
             "full_auto_batch_size": settings.full_auto_batch_size,
-            "batch_failure_policy": settings.batch_failure_policy,
+            **policy_settings(settings),
         }
 
     def _inventory(self, paths: Sequence[Path]) -> dict[str, dict[str, Any]]:
@@ -1852,10 +1996,28 @@ class BatchedOperations:
                 "changed since the plan's preview; nothing was written. Preview again."
             )
         started = time.monotonic()
-        stop_on_failure = self._settings().batch_failure_policy == "stop"
         batch_run_id = uuid4().hex
         outcomes = _Outcomes()
         total = sum(len(batch.paths) for batch in bound)
+        report = BatchFailures(self._settings(), total, "full_auto")
+        pending: dict[str, dict[str, Any]] = {
+            batch.confirmation_id: {"paths": list(batch.paths)} for batch in bound
+        }
+        unchecked: list[str] = []
+        changed_songs: dict[int, str] = {}
+        if report.previous:
+            from beatneat.ui.messages_write_safety import FILE_AGAIN
+
+            saved = report.previous.get("full_auto_remaining")
+            if (
+                report.previous.get("full_auto_plan") != confirmation_id
+                or not isinstance(saved, dict)
+                or not saved
+                or not saved.keys() <= pending.keys()
+            ):
+                raise ValueError(FILE_AGAIN())
+            pending = dict(saved)
+            report.done = report.start = total - sum(len(row["paths"]) for row in pending.values())
         recording_notice = FullAutoRecordingNotice(
             self._service.session_factory, (path for batch in bound for path in batch.paths)
         )
@@ -1870,7 +2032,12 @@ class BatchedOperations:
         timings: list[dict[str, Any]] = []
         # 0.7.94 (part A, F2): the next batch writes while this one's Plex tail runs
         # (full_auto_plex_tail overlap_next_batch; folders disjoint; one tail at a time).
-        overlap = len(bound) > 1 and self._settings().full_auto_plex_tail == "overlap_next_batch"
+        overlap = (
+            not report.per_file
+            and not report.previous
+            and len(bound) > 1
+            and self._settings().full_auto_plex_tail == "overlap_next_batch"
+        )
         offsets: list[int] = []
         running = 0
         for batch in bound:
@@ -1885,17 +2052,19 @@ class BatchedOperations:
                     progress(before + index, total, str(path))
 
             def run() -> dict[str, Any]:
-                return self._service.execute_full_auto(
-                    [Path(path) for path in batch.paths],
-                    _recording_notice=recording_notice,
-                    confirmation_id=batch.confirmation_id,
-                    naming_template=naming_template,
-                    path_update_mode=cast(Any, path_update_mode),
-                    progress=batch_progress,
-                    is_cancelled=is_cancelled,
-                    event_callback=event_callback,
-                    artwork_choices=self._choices_for(artwork_choices, batch.paths),
-                )
+                report.changed_song = None
+                with report.listen():
+                    return self._service.execute_full_auto(
+                        [Path(path) for path in batch.paths],
+                        _recording_notice=recording_notice,
+                        confirmation_id=batch.confirmation_id,
+                        naming_template=naming_template,
+                        path_update_mode=cast(Any, path_update_mode),
+                        progress=batch_progress,
+                        is_cancelled=is_cancelled,
+                        event_callback=event_callback,
+                        artwork_choices=self._choices_for(artwork_choices, batch.paths),
+                    )
 
             return run
 
@@ -1912,23 +2081,64 @@ class BatchedOperations:
             document: dict[str, Any] = {"index": position, "path_count": len(batch.paths)}
             if tail is not None:
                 document["plex_tail"] = tail
-            if isinstance(outcome, ValueError):
+            size = len(batch.paths)
+            if isinstance(outcome, ValueError) and not unsafe(outcome):
+                if report.previous:
+                    unchecked.extend(batch.paths)
+                    if report.changed_song is not None:
+                        from beatneat.ui.messages_full_auto import CONTINUE_CHANGED
+
+                        changed_songs[position] = CONTINUE_CHANGED(name=report.changed_song)
+                else:
+                    report.record(skipped=True, count=size)
+                    pending.pop(batch.confirmation_id, None)
                 document.update(status=_refusal_status(outcome), detail=str(outcome))
                 outcomes.add(document)
                 return True
-            if isinstance(outcome, WriterLeaseUnavailableError):
-                document.update(status="failed", detail=str(outcome))
-                outcomes.add(document)
-                outcomes.stop_reason = "writer_unavailable"
-                return False
             if isinstance(outcome, BaseException):
                 document.update(status="failed", detail=str(outcome) or type(outcome).__name__)
                 outcomes.add(document)
-                if stop_on_failure:
-                    outcomes.stop_reason = "batch_failed"
-                    return False
-                return True
+                report.record(outcome, count=size, batch=True)
+                outcomes.stop_reason = report.reason
+                return not report.reason
             result = outcome
+            if result.get("cancelled") or report.policy == "pause":
+                # A failure before writing is still work. Use receipts, since the safe
+                # order of departures from a folder can differ from the input order.
+                key = bound[position].confirmation_id
+                completed = {
+                    row["path"]
+                    for row in result.get("items") or ()
+                    if row.get("path") and not row.get("error") and row.get("outcome") != "failed"
+                }
+                left = [path for path in pending[key]["paths"] if path not in completed]
+                if left:
+                    pending[key] = {
+                        "paths": left,
+                        "preview": pending[key].get("preview", result.get("_batch_preview")),
+                    }
+                else:
+                    del pending[key]
+            else:
+                pending.pop(bound[position].confirmation_id, None)
+            # A delegated batch can return receipts without emitting live decisions.
+            if not result.get("_reported_files"):
+                reported = 0
+                errors = 0
+                for receipt in result.get("items") or ():
+                    failed = bool(receipt.get("error") or receipt.get("outcome") == "failed")
+                    report.record(
+                        receipt if failed else None,
+                        skipped=receipt.get("outcome") in FULL_AUTO_REFUSALS,
+                    )
+                    reported += 1
+                    errors += int(failed)
+                missing = min(size - reported, int(result.get("failed_count") or 0) - errors)
+                if missing > 0:
+                    report.record(result, count=missing)
+                    reported += missing
+                if not result.get("cancelled"):
+                    report.record(count=size - reported)
             review_servers.update(result.get("media_server_review_servers", ()))
             for key, value in result.items():
                 if (
@@ -1987,6 +2197,11 @@ class BatchedOperations:
                 attention_count=result.get("attention_count"),
                 failed_count=result.get("failed_count"),
             )
+            if position in changed_songs:
+                detail = changed_songs[position]
+                document.update(status="batch_changed", message=detail, detail=detail)
+            elif result.get("cancelled"):
+                document["status"] = "paused" if report.reason == THRESHOLD else "stopped"
             batch_timing = batch_timing_document(result, track_count=len(batch.paths))
             if batch_timing:
                 document["timing"] = batch_timing
@@ -2008,6 +2223,9 @@ class BatchedOperations:
             elif capacity is not None:
                 capacity.take(batch.recovery_need)
             outcomes.add(document)
+            if report.reason:
+                outcomes.stop_reason = report.reason
+                return False
             if result.get("cancelled"):
                 outcomes.stop_reason = "cancelled"
                 return False
@@ -2042,6 +2260,45 @@ class BatchedOperations:
                 if _cancelled(is_cancelled):
                     outcomes.stop_reason = "cancelled"
                     break
+                if report.previous and batch.confirmation_id not in pending:
+                    outcomes.add(
+                        {
+                            "index": position,
+                            "path_count": len(batch.paths),
+                            "status": "previously_checked",
+                        }
+                    )
+                    continue
+                if report.previous and "preview" in pending[batch.confirmation_id]:
+                    from beatneat.ui.messages_full_auto import CONTINUE_CHANGED
+
+                    saved_batch = pending[batch.confirmation_id]
+                    try:
+                        batch, changed = _remaining_full_auto(batch, saved_batch)
+                    except ValueError as exc:
+                        unchecked.extend(saved_batch["paths"])
+                        outcomes.add(
+                            {
+                                "index": position,
+                                "status": "batch_changed",
+                                "path_count": len(saved_batch["paths"]),
+                                "detail": str(exc),
+                            }
+                        )
+                        continue
+                    unchecked.extend(changed)
+                    if changed:
+                        changed_songs[position] = CONTINUE_CHANGED(name=Path(changed[0]).name)
+                    if not batch.paths:
+                        outcomes.add(
+                            {
+                                "index": position,
+                                "status": "batch_changed",
+                                "path_count": len(changed),
+                                "detail": changed_songs[position],
+                            }
+                        )
+                        continue
                 if not_attempted(position, batch):
                     continue
                 identities = identities_of(batch)
@@ -2079,16 +2336,26 @@ class BatchedOperations:
             self.memory.record(
                 FULL_AUTO, refusals, cleared=cleared, max_age_days=self._memory_days()
             )
-        if outcomes.status() == "completed":
+        if outcomes.status() == "completed" and not unchecked:
             recording_notice.finish()
         written = [
             str(item.get("target_path") or item.get("path"))
             for item in items
             if item.get("applied")
         ]
+        summary = report.document(outcomes.status(), outcomes.stop_reason)
+        if pending and (summary.get("paused") or outcomes.stop_reason == "cancelled"):
+            summary.update(
+                file_run="full_auto", full_auto_plan=confirmation_id, full_auto_remaining=pending
+            )
+        elif report.previous and summary["file_counts"]["not_started"]:
+            from beatneat.ui.messages_write_safety import FILE_AGAIN
+
+            summary["status"] = "partial" if items else "failed"
+            summary["unchecked_paths"] = unchecked
+            summary["continue_error"] = next(iter(changed_songs.values()), FILE_AGAIN())
         return {
-            "status": outcomes.status(),
-            "stop_reason": outcomes.stop_reason,
+            **summary,
             "batch_run_id": batch_run_id,
             "batches": outcomes.batches,
             "batch_count": len(bound),
@@ -2208,7 +2475,7 @@ class BatchedOperations:
         return {
             "recovery_restore_batch_size": settings.recovery_restore_batch_size,
             "recovery_restore_whole_albums": settings.recovery_restore_whole_albums,
-            "batch_failure_policy": settings.batch_failure_policy,
+            **policy_settings(settings),
         }
 
     def _removals(
@@ -2409,8 +2676,9 @@ class BatchedOperations:
         if waits:
             # 0.9.10: a playlist that can't be opened now would lose its lines for good.
             entries, batches = [], []
-        synchronize = (
-            self._settings().recovery_restore_plex_sync
+        current = self._settings()
+        synchronize = current.plex_sync_mode != "prepare" and (
+            current.recovery_restore_plex_sync
             if synchronize_plex is None
             else bool(synchronize_plex)
         )
@@ -2593,9 +2861,10 @@ class BatchedOperations:
         # 0.9.10: each restore also names what it takes back from its kept copy, in case it breaks
         # off before that.
         promised = self._carries_to_take_back(plan) if undo_metadata_carry else frozenset()
-        stop_on_failure = self._settings().batch_failure_policy == "stop"
         batches = cast(list[list[dict[str, Any]]], plan["batches"])
         total = sum(len(batch) for batch in batches)
+        report = BatchFailures(self._settings(), total, "restore")
+        prior = set(report.previous.get("failed_restores", ()))
         done = 0
         playlists = RemovalPlaylistUndo(
             self._service.session_factory,
@@ -2622,6 +2891,10 @@ class BatchedOperations:
                     outcomes.stop_reason = "cancelled"
                     break
                 operation_id = str(entry["operation_id"])
+                if operation_id in prior:
+                    report.record(skipped=True)
+                    done += 1
+                    continue
                 try:
                     result = self._service.restore_duplicate(
                         operation_id,
@@ -2669,7 +2942,10 @@ class BatchedOperations:
                             )
                         )
                     batch_failed += 1
+                    prior.add(operation_id)
+                    report.record(failed[-1] if failed[-1].get("recovery_required") else exc)
                 else:
+                    report.record()
                     restored.append(
                         {
                             "operation_id": operation_id,
@@ -2695,6 +2971,9 @@ class BatchedOperations:
                 done += 1
                 if progress is not None:
                     progress(done, total, str(entry["path"]))
+                if report.reason:
+                    outcomes.stop_reason = report.reason
+                    break
             status = "completed" if not batch_failed else "failed"
             outcomes.add(
                 {
@@ -2705,9 +2984,9 @@ class BatchedOperations:
                     "status": status,
                 }
             )
-            if outcomes.stop_reason == "cancelled":
+            if outcomes.stop_reason:
                 break
-            if batch_failed and stop_on_failure:
+            if batch_failed and report.policy == "stop":
                 outcomes.stop_reason = "batch_failed"
                 break
         for position in range(len(outcomes.batches), len(batches)):
@@ -2715,6 +2994,7 @@ class BatchedOperations:
         if refusals or cleared:
             self.memory.record(RESTORE, refusals, cleared=cleared, max_age_days=self._memory_days())
         # 0.7.98 part A: the user-data carries first (Plex, frames-only writes).
+        undo_metadata_carry = undo_metadata_carry and not report.reason
         user_data_undo = (
             self._undo_user_data(plan, restored, restore_run_id) if undo_metadata_carry else []
         )
@@ -2730,6 +3010,7 @@ class BatchedOperations:
         ]
         if (
             plan["synchronize_plex"]
+            and not report.reason
             and restored_paths
             and self._settings().plex_enabled
             and not _cancelled(is_cancelled)
@@ -2762,18 +3043,25 @@ class BatchedOperations:
                     },
                 }
         # 0.9.10: then their own stars, plays and playlist places; Plex has read the folders.
-        in_plex = self._service._restored_songs().finish(
-            restore_run_id,
-            restored_paths,
-            origin="library.recovery.restore.execute",
-            told=not plan["synchronize_plex"]
-            or (plex_rescan or {}).get("status", "unavailable") not in {"failed", "unavailable"},
-            patient=False,
-            is_cancelled=is_cancelled,
+        in_plex = (
+            {}
+            if report.reason or (plex_sync or {}).get("stop_reason")
+            else self._service._restored_songs().finish(
+                restore_run_id,
+                restored_paths,
+                origin="library.recovery.restore.execute",
+                told=not plan["synchronize_plex"]
+                or (plex_rescan or {}).get("status", "unavailable")
+                not in {"failed", "unavailable"},
+                patient=False,
+                is_cancelled=is_cancelled,
+            )
         )
         return {
-            "status": outcomes.status() if restored or failed else "failed",
-            "stop_reason": outcomes.stop_reason,
+            **report.document(
+                outcomes.status() if restored or failed else "failed", outcomes.stop_reason
+            ),
+            **({"failed_restores": sorted(prior)} if report.reason == "failure_threshold" else {}),
             "restored": restored,
             "restored_count": len(restored),
             "failed": failed,

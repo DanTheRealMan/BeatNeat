@@ -4,16 +4,17 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Plex and media servers](plex.md) · Next: [Automation](automation.md)
 
-The Assistant, the AI apps that may use BeatNeat, and AI evidence. This page explains the 30 settings of **Settings > AI providers**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+The Assistant, the AI apps that may use BeatNeat, and AI evidence. This page explains the 31 settings of **Settings > AI providers**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 30 AI providers settings at a glance</summary>
+<summary>The 31 AI providers settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
 | `assistant_enabled` | [AI providers → Assistant → Assistant](#setting-assistant-enabled) | On | On · Off | Show the Assistant for Library questions and research proposals. | yes |
 | `assistant_provider` | [AI providers → Assistant → Assistant provider](#setting-assistant-provider) | Not chosen | `none` · `claude` · `openai_compatible` · `ollama` · `openai` · `xai` · `gemini` · `lm_studio` | Choose which provider answers questions in the Assistant. | yes |
 | `assistant_privacy` | [AI providers → Assistant → Assistant privacy](#setting-assistant-privacy) | Titles, artists and albums; folder paths hidden | `tags` · `tags_and_paths` | Choose tag values alone or include file and folder names. | yes |
+| `ai_evidence_monthly_ceiling_usd` | [AI providers → AI evidence → Combined monthly limit](#setting-ai-evidence-monthly-ceiling-usd) | No shared limit | No shared limit · 0 to 10,000 US dollars | Limit total spending on research reports, cover reading and AudD each month. | machine-local |
 | `ai_research_report_provider` | [AI providers → AI evidence → AI report provider](#setting-ai-research-report-provider) | Off | `off` · `claude` · `ollama` · `openai` · `xai` · `gemini` · `lm_studio` · `openai_compatible` | Choose a provider for cited AI research, a one-time Gemini view or local hints. | yes |
 | `ai_research_report_sends` | [AI providers → AI evidence → AI report sends](#setting-ai-research-report-sends) | Tags, length and research's findings | `tags` · `tags_and_names` | Choose whether AI research sends file and folder names with tags and findings. | yes |
 | `ai_research_report_monthly_budget_usd` | [AI providers → AI evidence → AI report budget per month](#setting-ai-research-report-monthly-budget-usd) | $20.00 | 0 to 5,000 US dollars · 0 | The most the research report may spend in a calendar month, across runs. | yes |
@@ -122,6 +123,31 @@ The Assistant, the AI apps that may use BeatNeat, and AI evidence. This page exp
 **What never changes.** Whatever the provider, the Assistant only reads the Library and offers Deep Research, which starts only when you click: it never writes a file, a tag, Plex or a setting, every change still goes through Review, Apply and their backups, and nothing is sent before a provider is chosen and its privacy choice confirmed once.
 
 *Settings → AI providers → Assistant → Assistant privacy · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-ai-evidence-monthly-ceiling-usd"></a>
+<details>
+<summary><b>Combined monthly limit</b> · <code>ai_evidence_monthly_ceiling_usd</code> · default: No shared limit</summary>
+
+**What it decides.** How much reports, cover readings and AudD together can cost in a UTC month.
+
+**Choices and their effect**
+
+- **No shared limit**: Each service still has its own limits.
+- **0 to 10,000 US dollars**: Zero blocks paid requests. Local answers stay available.
+
+**Default.** No shared limit. Individual limits still apply.
+
+**Example.** With four cents left, a five-cent cover reading waits until next month.
+
+**Works with other settings.** A request must fit its own budget and the combined balance. The check uses the item cap for AI and the quote for AudD. Actual AI costs can exceed estimates.
+
+**When to change it.** Set a limit to keep track of total spending on this computer.
+
+**What never changes.** No budget grants permission. AudD still needs approval for each excerpt. Its own limit never resets and includes uncertain charges.
+
+*Settings → AI providers → AI evidence → Combined monthly limit · machine-local: settings profiles do not export it.*
 
 </details>
 

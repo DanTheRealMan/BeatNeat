@@ -16,11 +16,19 @@ from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import QComboBox, QFormLayout, QLineEdit, QPlainTextEdit, QWidget
 
 from beatneat.config import UserSettings
+from beatneat.ui import messages_folder_trust as trust
 from beatneat.ui.genre_settings import _Row
 from beatneat.ui.settings_captions import choice_caption
 from beatneat.ui.settings_workspace import set_search_terms
 
 ROWS: Final[tuple[_Row, ...]] = (
+    _Row(
+        "trusted_tag_folders",
+        trust.FOLDER_TRUST_LABEL.text,
+        "trustedTagFoldersEdit",
+        trust.FOLDER_TRUST_LABEL.text,
+        terms=("trust", "tags", "covers", "Plex", "research", "curated", "Full Auto"),
+    ),
     _Row(
         "intake_folders",
         "Intake folders",
@@ -123,6 +131,7 @@ TIME_FIELD: Final = "library_manifest_check_time"
 LIST_FIELD: Final = "backup_compare_mirror_roots"
 _TIME_FIELDS: Final = {TIME_FIELD, "intake_check_time"}
 _LIST_PLACEHOLDERS: Final = {
+    "trusted_tag_folders": trust.FOLDER_TRUST_HINT.text,
     LIST_FIELD: "Empty: the genre repair's mirror folders are compared",
     "intake_folders": "One absolute folder per line",
 }
@@ -152,7 +161,11 @@ class IntegritySettingsGroup:
             elif row.field in _LIST_PLACEHOLDERS:
                 edit = QPlainTextEdit()
                 edit.setMaximumHeight(96)
-                edit.setPlaceholderText(_LIST_PLACEHOLDERS[row.field])
+                edit.setPlaceholderText(
+                    trust.FOLDER_TRUST_HINT()
+                    if row.field == "trusted_tag_folders"
+                    else _LIST_PLACEHOLDERS[row.field]
+                )
                 control = edit
             else:
                 combo = QComboBox()
@@ -160,14 +173,19 @@ class IntegritySettingsGroup:
                     combo.addItem(choice_caption(row.field, value, label), value)
                 control = combo
             control.setObjectName(row.object_name)
-            control.setAccessibleName(row.accessible)
+            if row.field == "trusted_tag_folders":
+                control.setAccessibleName(trust.FOLDER_TRUST_LABEL())
+                control.setAccessibleDescription(trust.FOLDER_TRUST_HINT())
+            else:
+                control.setAccessibleName(row.accessible)
             set_search_terms(control, *row.terms)
             self.controls[row.field] = control
         self.set_values(settings)
 
     def add_rows(self, form: QFormLayout) -> None:
         for row in self._rows:
-            form.addRow(row.label, self.controls[row.field])
+            label = trust.FOLDER_TRUST_LABEL() if row.field == "trusted_tag_folders" else row.label
+            form.addRow(label, self.controls[row.field])
 
     def set_values(self, settings: UserSettings) -> None:
         for field, control in self.controls.items():

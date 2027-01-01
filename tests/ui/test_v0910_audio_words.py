@@ -103,7 +103,7 @@ def test_repair_selection_comes_from_this_result_only() -> None:
     assert results.repair_paths == (Path("One.flac"),)
     assert "FLAC" in integrity_check_page._why(results.rows[0]).note
     assert "good copy" not in integrity_check_page._why(results.rows[0]).note
-    assert "good copy" in integrity_check_page._why(results.rows[1]).note
+    assert "Full decode check" in integrity_check_page._why(results.rows[1]).note
     assert integrity_check_page.words.INTEGRITY_CHECK_OPEN_REPAIR() == "Repair these files"
 
 

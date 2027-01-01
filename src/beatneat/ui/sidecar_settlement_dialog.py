@@ -26,6 +26,7 @@ from beatneat.application.activity_feed import ActivityEntry
 from beatneat.application.sidecar_settlements import settlement_choices
 from beatneat.messages import display_date, display_time, viewing_draft
 from beatneat.ui import review_messages as msg
+from beatneat.ui.closing import accepted
 from beatneat.ui.kodi_album_cover_tool import _picture
 from beatneat.ui.write_confirmation import _picture_label
 
@@ -245,6 +246,6 @@ class SidecarSettlementDialog(QDialog):
 def ask_sidecar_choice(parent: QWidget, preview: dict[str, Any]) -> str | None:
     dialog = SidecarSettlementDialog(parent, preview)
     try:
-        return dialog.choice if dialog.exec() == QDialog.DialogCode.Accepted else None
+        return dialog.choice if accepted(dialog) else None
     finally:
         dialog.deleteLater()

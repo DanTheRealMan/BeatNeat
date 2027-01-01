@@ -681,7 +681,7 @@ def test_an_undo_still_stands_when_its_stale_decision_takes_the_ordinary_route(
 
     item = again["item"]
     assert item["outcome"] == "manual_release_review", item
-    assert item["reviewer_decision"]["stale_route"] == "ordinary"
-    assert item["reviewer_decision"]["stale_reason"] == "written_values_changed"
+    assert "You undid this change" in item["reason"]
+    assert not item["applied"]
     assert path.read_bytes() == undone
     assert inspect_media(path).metadata.title == "Synthetic Source"

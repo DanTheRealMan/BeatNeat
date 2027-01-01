@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.ui import review_messages as words
+from beatneat.ui.closing import accepted
 from beatneat.ui.notices import show_notice
 
 _ORIGINAL_QUESTION = QMessageBox.question
@@ -151,4 +152,4 @@ class WriteConfirmationDialog(QDialog):
                 QMessageBox.StandardButton.No,
             )
             return answer == QMessageBox.StandardButton.Yes
-        return cls(spec, parent).exec() == QDialog.DialogCode.Accepted
+        return accepted(cls(spec, parent))

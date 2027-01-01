@@ -531,7 +531,7 @@ def test_done_counts_what_plex_shows_and_lists_what_needs_you(qtbot: Any) -> Non
     # Counts and one attention item give no evidence about the other two tracks.
     assert "Plex shows" not in text and "Read back from Plex at" not in text
     assert "Compare again" in text
-    assert "1 needs you." in text and "no Undo" in text
+    assert "1 needs you." in text and msg.PLEX_SYNC_DONE_KEPT() in text
     assert page.summary.headline_label.text() == "3 results need you"
     assert page.table.model().rowCount() == 3
     assert {row[:2] for row in _shown(page)[1:]} == {
@@ -561,7 +561,7 @@ def test_done_counts_what_plex_shows_and_lists_what_needs_you(qtbot: Any) -> Non
     assert [row.kind for row in page.review.rows] == ["sent"]
 
 
-def test_the_confirmation_lists_every_change_and_says_no_undo() -> None:
+def test_the_confirmation_lists_every_change_and_limits_undo() -> None:
     folders = {"target_directories": ["/music/Paper Moons"]}
     split = {"album": "Paper Moons", "plex_album_count": 2, "paths": [_path("Cinder")]}
     review = sync_review(
@@ -581,7 +581,7 @@ def test_the_confirmation_lists_every_change_and_says_no_undo() -> None:
     assert "4 changes" not in spec.summary
     assert msg.PLEX_SYNC_STEP_SEND() in spec.steps
     assert "1 track is not in Plex yet" in spec.summary
-    assert spec.no_undo and spec.reversibility.startswith("No Undo:")
+    assert spec.no_undo and spec.reversibility.startswith(msg.PLEX_SYNC_NO_UNDO())
     assert msg.SCOPE_MERGES() in spec.reversibility
     assert msg.PLEX_SYNC_STEP_SCAN() in spec.steps
 
@@ -1024,7 +1024,7 @@ def test_a_split_album_never_starts_ticked_and_has_its_own_tick(qtbot: Any) -> N
     assert [_tick(page, row) for row in range(5)] == [on] * 5, "the album and its other track"
     said = page.bar.why_label.text()
     assert said.startswith("Merges 1 split album. Plex has no Undo for a merge.")
-    assert said.endswith("A sync has no Undo.") and "not ticked" not in said
+    assert said.endswith("Activity can undo verified fields.") and "not ticked" not in said
     page.apply_button.click()
     assert len(controller.applied[1]) == 4
 

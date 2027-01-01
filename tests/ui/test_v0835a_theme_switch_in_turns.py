@@ -30,8 +30,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from tests.temporary_inventory import temporary_inventory
+from tests.ui.home_clock import freeze_home_clock, local_moment
 
+from beatneat.application import home_status
 from beatneat.config import UserSettings
+from beatneat.ui import home_running
 from beatneat.ui.app import build_main_window
 from beatneat.ui.appearance import (
     WindowsThemeFollower,
@@ -356,8 +359,12 @@ def _grab(window: MainWindow, workspace: Workspace) -> Any:
 
 
 def test_the_window_switched_looks_like_the_window_started_in_that_theme(
-    qtbot: Any, application: QApplication, tmp_path: Path
+    qtbot: Any, application: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # One moment for both windows: a new library's Home starts with Running and next, which
+    # says how long ago it checked and when the next check is due.
+    freeze_home_clock(monkeypatch, local_moment(2026, 11, 4))
+    monkeypatch.setattr(home_status, "datetime", home_running.datetime)
     # As the application does: a page measured before the style sheet reached its children
     # (Settings' left column) takes the bundled fonts' measures either way.
     register_bundled_fonts()

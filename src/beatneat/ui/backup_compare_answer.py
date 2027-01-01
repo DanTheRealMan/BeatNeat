@@ -47,6 +47,7 @@ from beatneat.application.backup_comparison import (
 )
 from beatneat.domain.naming import DISC_FOLDER
 from beatneat.messages import display_date, display_number, display_time
+from beatneat.ui import messages_tools_audio as audio_words
 from beatneat.ui import review_messages as words
 from beatneat.ui.theme_restyle import restyle
 from beatneat.ui.tool_common import mapping
@@ -91,6 +92,7 @@ class BackupFacts:
     """What a comparison read, besides its rows."""
 
     complete: bool = True
+    selected: bool = False
     listed: int = 0
     # Backup copies that were compared, and the Library folders they belong to.
     copies: int = 0
@@ -236,6 +238,8 @@ def unread_words(item: Mapping[str, Any]) -> str:
     problem = str(item.get("problem") or "")
     if item.get("note") == EMPTY_COPY_NOTE:
         return words.BACKUPS_EMPTY_COPY_ROW(path=path)
+    if problem == "no_copy":
+        return audio_words.BACKUPS_NO_COPY_ROW(path=path)
     if problem == LINK:
         return words.BACKUPS_LINK_ROW(path=path)
     if problem == NO_ORIGINAL:
@@ -817,7 +821,11 @@ class BackupAnswer(QWidget):
         self._tiles.setVisible(answer)
         there = words.BACKUPS_CLEAR_ELSE_TEXT if removed else words.BACKUPS_CLEAR_TEXT
         self.clear_label.setText(
-            there(copies=words.BACKUPS_COPIES(n=facts.copies)) if answer and facts else ""
+            audio_words.BACKUPS_SELECTED_CLEAR()
+            if answer and facts and facts.selected
+            else there(copies=words.BACKUPS_COPIES(n=facts.copies))
+            if answer and facts
+            else ""
         )
         self.clear_label.setVisible(answer)
         self.explained_label.setText(

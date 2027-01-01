@@ -215,6 +215,7 @@ _RULES: Final = Template(
         font-size: $font_heading;
         font-weight: 600;
     }
+    QLabel#toolRowImpact, QLabel#toolRowStatus,
     QLabel#toolRowName, QLabel#toolsResultName, QLabel#toolsDialogTitle, QLabel#toolsNoMatch {
         color: $text;
         background: transparent;
@@ -222,7 +223,8 @@ _RULES: Final = Template(
     QLabel#toolsDialogTitle, QLabel#toolsNoMatch {
         font-weight: 600;
     }
-    QLabel#toolRowWhat, QLabel#toolsResultWhat, QLabel#toolRowArrow, QLabel#toolsGroupArrow {
+    QLabel#toolRowCaption, QLabel#toolRowWhat, QLabel#toolsResultWhat,
+    QLabel#toolRowArrow, QLabel#toolsGroupArrow {
         color: $muted;
         background: transparent;
     }
@@ -307,8 +309,9 @@ _RULES: Final = Template(
         background: $accent_bg;
         border-color: $accent;
     }
-    QFrame#toolRunStepCard[writes="true"] {
-        border: 1px dashed $write_text;
+    QFrame#toolRunStepCard[writes="true"][step="todo"] {
+        border: 1px solid transparent;
+        color: $write_text;
     }
     QFrame#toolRunStepCard[step="now"][writes="true"] {
         background: $write_soft;

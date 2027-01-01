@@ -9,9 +9,10 @@ from typing import Any
 
 import pytest
 from tests.retry_clock import clock_with_sleep
+from tests.unit.automation.full_auto_preview import confirmed_preview
 
 import beatneat.automation.service as automation_module
-from beatneat.application.plex_integration import PlexClient, PlexTrack
+from beatneat.application.plex_integration import PlexArtist, PlexClient, PlexTrack
 from beatneat.application.uat_seed import seed_synthetic_uat
 from beatneat.automation.service import (
     AutomationService,
@@ -92,7 +93,7 @@ class _MixedFolderPlex:
             has_artwork=True,
             album_artist=self.state["album_artist"],
             parent_rating_key=f"album-{self.state['album']}",
-            artist_rating_key="artist-7",
+            artist_rating_key=f"artist-{self.state['album_artist']}",
         )
 
     def list_tracks_for_paths(self, _library_key: str, **_kwargs: object) -> tuple[PlexTrack, ...]:
@@ -100,6 +101,11 @@ class _MixedFolderPlex:
 
     def list_tracks(self, _library_key: str, **_kwargs: object) -> tuple[PlexTrack, ...]:
         return (self._track(),) if self.visible else ()
+
+    def read_artists(self, keys: list[str]) -> tuple[PlexArtist, ...]:
+        return tuple(
+            PlexArtist(rating_key=key, title=key.removeprefix("artist-"), guid=None) for key in keys
+        )
 
     def update_track_metadata(
         self, _library_key: str, _rating_key: str, *, values: dict[str, str]
@@ -610,6 +616,7 @@ def test_full_auto_overlaps_path_stable_plex_waves_with_later_writes(
         confidence_score=0.99,
         provider="musicbrainz",
         reason="Supported fixture release.",
+        trusted_tag_folder=None,
         current_album="Album",
         proposed_album="Album",
         current_album_artist="Artist",
@@ -633,11 +640,7 @@ def test_full_auto_overlaps_path_stable_plex_waves_with_later_writes(
         monkeypatch.setattr(
             service,
             "preview_full_auto",
-            lambda _paths: {
-                "preview_id": "confirmed",
-                "confirmation_id": "confirmed",
-                "preview": {"paths": [str(path) for path in paths]},
-            },
+            confirmed_preview(paths),
         )
         monkeypatch.setattr(service, "_inventory_records", lambda *_a, **_k: [])
         monkeypatch.setattr(service, "_full_auto_source_health_outcome", lambda *_a, **_k: None)

@@ -32,7 +32,7 @@ def test_rail_keeps_filter_identity(
     with using_catalog(load_catalog(language)):
         rail = ReviewFiltersRail()
         qtbot.addWidget(rail)
-        assert rail.headings["issue"].text() == issues.upper()
+        assert rail.headings["issue"].label.text() == issues
         assert rail.headings["queue"].accessibleName() == saved
         assert rail.entries["change:path"].name.text() == path
         assert rail.entries["change:producer"].name.text() == words.FIELD_PRODUCER()

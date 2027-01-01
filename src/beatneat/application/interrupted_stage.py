@@ -48,6 +48,7 @@ from typing import Any
 from beatneat import platform_paths
 from beatneat.application.filesystem_safety import discard_partial_copy
 from beatneat.domain.path_limits import bounded_plain_name
+from beatneat.media_reads import read_slot
 
 INTERRUPTED_STAGE_FOLDER = "interrupted-stage"
 RECEIPT_NAME = "receipt.json"
@@ -154,6 +155,7 @@ def _names(folder: Path, name: str) -> Iterator[Path]:
         )
 
 
+@read_slot()
 def _copy_into(folder: Path, staged: Path, size: int, digest: str) -> Path:
     """The verified copy of ``staged`` in ``folder``: one that is there already, or a new one."""
 
@@ -300,6 +302,7 @@ def _write_receipt(
         os.fsync(stream.fileno())
 
 
+@read_slot()
 def _content_digest(path: Path) -> tuple[int, str]:
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(path, flags)
@@ -319,6 +322,7 @@ def _content_digest(path: Path) -> tuple[int, str]:
         os.close(descriptor)
 
 
+@read_slot()
 def _descriptor_holds(descriptor: int, size: int, sha256_hex: str) -> bool:
     before = os.fstat(descriptor)
     os.lseek(descriptor, 0, os.SEEK_SET)

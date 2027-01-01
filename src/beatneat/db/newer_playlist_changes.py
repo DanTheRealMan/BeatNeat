@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Final, Protocol
 
 from sqlalchemy import DateTime, bindparam, func, select, text
+from sqlalchemy.orm import aliased
 
 from beatneat.application.companion_files import CompanionFileError
 from beatneat.application.playlist_file_updates import MAX_PLAYLIST_BYTES, PlaylistEdit
@@ -27,7 +28,9 @@ from beatneat.db.models import (
     FilenamePlaylistCheckpointModel,
     FilenameRenameEventModel,
     FileTransactionEventModel,
+    PlaylistFileEventModel,
 )
+from beatneat.db.plex_nfo_repository import playlist_target_key
 
 # What each removal recorded before it replaced a playlist. A restore names the state that it found,
 # which something else can have made.
@@ -304,6 +307,8 @@ def _changed_by_another(
     sessions: SessionFactory, edit: PlaylistEdit, since: datetime, sha256: str
 ) -> bool:
     key = normalize_path(edit.path)
+    if newer_order(sessions, edit.path, since, sha256):
+        return True
     for document in _others_changes(sessions, since, sha256):
         for found in _edits(document, sha256):
             newer = PlaylistEdit.from_document(found)
@@ -312,6 +317,33 @@ def _changed_by_another(
             ):
                 return True
     return False
+
+
+def newer_order(sessions: SessionFactory, path: Path, since: datetime, sha256: str) -> bool:
+    """0.9.11: whether the Playlists page wrote the playlist as it is now. A saved rule's file is
+    another matter: the rule fills it again."""
+
+    event = PlaylistFileEventModel
+    later = aliased(PlaylistFileEventModel)
+    moment = since if since.tzinfo is not None else since.replace(tzinfo=UTC)
+    with sessions() as session:
+        return (
+            session.scalar(
+                select(event.sequence)
+                .where(
+                    event.target_key == playlist_target_key(path),
+                    event.phase == "COMMITTED",
+                    event.occurred_at >= int(moment.timestamp()),
+                    func.json_type(event.plan_document, "$.purpose") == "text",
+                    func.json_extract(event.plan_document, "$.sha256") == sha256,
+                    ~select(later.sequence)
+                    .where(later.operation_id == event.operation_id, later.phase == "UNDONE")
+                    .exists(),
+                )
+                .limit(1)
+            )
+            is not None
+        )
 
 
 def _others_changes(sessions: SessionFactory, since: datetime, sha256: Any) -> Iterator[Any]:

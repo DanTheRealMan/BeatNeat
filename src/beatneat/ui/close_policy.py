@@ -16,7 +16,9 @@ automation server was left running on purpose. Now:
     each is asked to pause (``OperationRunManager.pause_live_runs``) and waited for a few
     seconds (``pause_local_runs``); its run keeps its saved position for Continue, and one that
     does not end in time is recorded interrupted at the next start and continues from its last
-    saved item.
+    saved item;
+  - 0.9.11: one that still changes the library, and every other change of this window, is waited
+    for longer (``ui/desktop_end``), since writing is not given back before it has ended.
 
 * **Jobs this window started or continued on the automation server** (``FOLLOWED_RUNS``: a
   track menu's fingerprinting or identification, Full Auto, a removal, Plex sync, a tool's run,
@@ -45,6 +47,7 @@ from beatneat.automation.desktop_server import (
     FollowedRuns,
 )
 from beatneat.logging import diagnostic_event
+from beatneat.ui.desktop_end import ChangesHere, wait_for_changes
 
 if TYPE_CHECKING:
     from beatneat.automation.runs import OperationRunManager
@@ -61,6 +64,8 @@ class CloseReport:
 
     local_paused: list[str] = field(default_factory=list)
     local_still_running: list[str] = field(default_factory=list)
+    # 0.9.11: what still changed the library when the close waited no longer (internal names).
+    still_writing: list[str] = field(default_factory=list)
     server_paused: list[str] = field(default_factory=list)
     server_kept: list[str] = field(default_factory=list)
     server_unanswered: list[str] = field(default_factory=list)
@@ -138,17 +143,24 @@ def apply_close_policy(
     followed: FollowedRuns = FOLLOWED_RUNS,
     wait_seconds: float = LOCAL_PAUSE_WAIT_SECONDS,
     timeout: float = CLOSE_PAUSE_TIMEOUT_SECONDS,
+    writer: ChangesHere | None = None,
+    deadline: float | None = None,
 ) -> CloseReport:
-    """The window is closing (its close was allowed): pause its own runs, then apply the
-    setting to its server runs (see the module)."""
+    """The window is closing (its close was allowed): pause its own runs, apply the setting to
+    its server runs, then wait until ``deadline`` for what still changes the library here (see
+    the module)."""
 
     report = CloseReport()
-    pause_local_runs(managers, report, wait_seconds=wait_seconds)
+    held = tuple(managers)
+    pause_local_runs(held, report, wait_seconds=wait_seconds)
     pause_server_runs(choice, report, followed=followed, timeout=timeout)
+    if deadline is not None:
+        report.still_writing.extend(wait_for_changes(held, writer, deadline=deadline))
     if any(
         (
             report.local_paused,
             report.local_still_running,
+            report.still_writing,
             report.server_paused,
             report.server_kept,
             report.server_unanswered,
@@ -159,6 +171,7 @@ def apply_close_policy(
             choice=choice,
             local_paused=len(report.local_paused),
             local_still_running=len(report.local_still_running),
+            still_writing=", ".join(report.still_writing),
             server_paused=len(report.server_paused),
             server_kept_running=len(report.server_kept),
             server_not_answered=len(report.server_unanswered),

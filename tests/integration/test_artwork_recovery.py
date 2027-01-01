@@ -286,7 +286,7 @@ def _payload(
         "staged_path": str(staged),
         "before": asdict(before),
         "after": None if after is None else asdict(after),
-        "artwork_provenance": asdict(_provenance()),
+        "artwork_provenance": _provenance().document(),
         "review_decision_id": _DECISION_ID,
         "review_candidate_id": _CANDIDATE_ID,
         "apply_authorized": True,

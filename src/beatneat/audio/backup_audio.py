@@ -32,6 +32,7 @@ from typing import Any, Final, Literal
 
 from beatneat.audio.mpeg_header_repair import id3v2_end, trailer_start
 from beatneat.domain.genre_restore import MirrorRoot, mirror_paths
+from beatneat.media_reads import read_song_bytes
 
 SAME_RECORDING_SECONDS: Final = 1.0
 SUPPORTED_SUFFIXES: Final = frozenset({".mp3", ".flac"})
@@ -119,7 +120,7 @@ def mp3_audio(data: bytes) -> bytes:
 def _encoded_audio(path: Path) -> bytes:
     """The encoded audio alone. Tags are left out: two songs of an album share their cover."""
 
-    data = path.read_bytes()
+    data = read_song_bytes(path)
     if path.suffix.casefold() == ".flac":
         from beatneat.audio.flac_media import FlacStructureError, read_flac_layout
 
@@ -180,8 +181,8 @@ def build_replacement(library: Path, copy: Path, staged: Path) -> dict[str, Any]
     if staged.exists():
         raise BackupAudioError("The staging name is taken.", code="staging_exists")
     if suffix == ".mp3":
-        library_bytes = library.read_bytes()
-        data = build_replacement_mp3(library_bytes, copy.read_bytes())
+        library_bytes = read_song_bytes(library)
+        data = build_replacement_mp3(library_bytes, read_song_bytes(copy))
         with staged.open("xb") as handle:
             handle.write(data)
         try:
@@ -196,7 +197,7 @@ def build_replacement(library: Path, copy: Path, staged: Path) -> dict[str, Any]
             raise BackupAudioError(str(exc)[:300], code="tags_not_preserved") from exc
         return {"method": "mp3_audio_region", "audio_bytes": len(mp3_audio(data))}
     with staged.open("xb") as handle:
-        handle.write(copy.read_bytes())
+        handle.write(read_song_bytes(copy))
     try:
         carried = carry_flac_metadata(library, staged)
     except (FlacRebuildError, OSError, ValueError) as exc:

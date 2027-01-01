@@ -573,7 +573,12 @@ class JRiverPlaylistsTool(ServerTask):
             if started:
                 self._sent, self.repair = confirmation, None
             return job_outcome(started, words.JRIVER_STARTED())
-        result = service.invoke(EXECUTE, arguments)
+        try:
+            result = service.invoke(EXECUTE, arguments)
+        except ValueError as error:
+            if str(error) == words.JRIVER_REPAIR_ADDRESS.text:
+                raise ValueError(words.JRIVER_REPAIR_ADDRESS()) from error
+            raise
         undo = mapping(result.get("undo"))
         count = int(result.get("repaired_count") or 0)
         return ApplyOutcome(
@@ -603,7 +608,12 @@ class JRiverPlaylistsTool(ServerTask):
         return JobEnd(text, "ok")
 
     def undo(self, service: Any, operation_id: str) -> ActionOutcome:
-        result = service.invoke(UNDO, {"operation_id": operation_id})
+        try:
+            result = service.invoke(UNDO, {"operation_id": operation_id})
+        except ValueError as error:
+            if str(error) == words.JRIVER_REPAIR_ADDRESS.text:
+                raise ValueError(words.JRIVER_REPAIR_ADDRESS()) from error
+            raise
         if result.get("cancelled"):
             raise ValueError(words.JRIVER_UNDO_CANCELLED())
         left = entries(result.get("left_alone"))

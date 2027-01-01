@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from beatneat.application.audio_origins import AudioOrigins, ScannedFile
 from beatneat.application.duplicate_copies import AuditSettings
 from beatneat.application.intake_inbox import IntakeFile, discover_intake_files, settled_file
+from beatneat.application.sound_marks import counted_file, note_in
 from beatneat.config import UserSettings
 from beatneat.db.intake_repository import IntakeRepository, IntakeVerdict, intake_membership
 from beatneat.db.inventory_scope import library_files, normalize_path
@@ -230,7 +231,7 @@ def _comparisons(
             match: str | None = None
             if row.fingerprint_state == "ready" and row.current_fingerprint_id is not None:
                 existing = copies.get(row.current_fingerprint_id, [])
-                source = _copy_facts(row, origins, doubtful)
+                source = _copy_facts(row, origins, doubtful, arrival=True)
                 verdict, match = _assess(source, existing, ranking)
                 counted = [
                     replace(copy, origin=doubtful.get(copy.path, copy.origin))
@@ -244,25 +245,24 @@ def _comparisons(
 
 
 def _copy_facts(
-    row: InventoryRecordModel, origins: AudioOrigins, doubtful: dict[str, LossyOrigin]
+    row: InventoryRecordModel,
+    origins: AudioOrigins,
+    doubtful: dict[str, LossyOrigin],
+    *,
+    arrival: bool = False,
 ) -> CopyFacts:
     lossless = lossless_suffix(Path(row.path).suffix)
-    # 0.9.9: a file made from a lossy one counts as that file.
-    made = (
-        origins.of(
-            ScannedFile(
-                row.id, row.path, row.size_bytes, row.modified_time_ns, row.duration_seconds
-            )
-        )
-        if lossless
-        else None
-    )
-    if made is not None and not made.certain:
-        doubtful[row.path] = made.origin
+    # 0.9.9: a file made from a lossy one counts as that file. 0.9.11: ``arrival``, a file from
+    # elsewhere, may come from the Sound workshop of another library: its tags say so.
+    file = ScannedFile(row.id, row.path, row.size_bytes, row.modified_time_ns, row.duration_seconds)
+    made = counted_file(origins, file, note_in(file) if arrival else None, lossless=lossless)
+    if made.possible is not None:
+        doubtful[row.path] = made.possible
     return CopyFacts(
         path=row.path,
         lossless=lossless,
-        origin=None if made is None or not made.certain else made.origin,
+        origin=made.origin,
+        sound=made.sound,
         bitrate=row.bitrate,
         # 0.8.63: an outdated saved verdict ranks as unknown.
         integrity=classify_source_integrity(*effective_verdict(row)).classification,
@@ -292,5 +292,7 @@ def _assess(
         and library.decided_by is not None
         and library.decided_by not in TIE_BREAK_CRITERIA
     ):
+        if source.sound is not None and source.sound.changed:
+            return "uncertain", library.facts.path
         return "better_copy", library.facts.path
     return "duplicate", library.facts.path

@@ -144,6 +144,23 @@ def _details() -> list[DetailsSong]:
     ]
 
 
+def test_copy_details_wraps_full_values_and_clears_them_on_source_change(qtbot) -> None:
+    from dataclasses import replace
+
+    songs = _details()
+    title = "Long album title " * 10 + "<edition>"
+    songs[1] = replace(songs[1], values={"album": title})
+    dialog = AlbumDetailsDialog(songs, lambda: None)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    assert dialog.minimumSizeHint().width() <= 640
+    label = dialog.values["album"]
+    assert label.text() == title and label.wordWrap() and label.indent() > 0
+    assert dialog.fields["album"].accessibleDescription() == title
+    dialog.source.setCurrentIndex(0)
+    assert label.isHidden() and not label.text()
+
+
 def test_copy_album_details_shows_the_values_and_both_undos(qtbot) -> None:
     preview = {
         "status": "ready",
@@ -184,9 +201,8 @@ def test_copy_album_details_shows_the_values_and_both_undos(qtbot) -> None:
     dialog = AlbumDetailsDialog(_details(), lambda: service, confirm=confirm)
     qtbot.addWidget(dialog)
     assert dialog.source.currentIndex() == 1
-    assert dialog.fields["album"].text() == words.COPY_DETAILS_VALUE(
-        field=words.FIELD_ALBUM(), value="Harbor Lights"
-    )
+    assert dialog.fields["album"].text() == words.FIELD_ALBUM()
+    assert dialog.values["album"].text() == "Harbor Lights"
     assert not dialog.fields["disc_number"].isChecked()
     assert dialog.targets.text() == words.COPY_DETAILS_TARGETS(n=2)
     for field in ("date", "disc_total", "track_total", "album_artist"):

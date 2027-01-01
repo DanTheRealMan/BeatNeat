@@ -305,7 +305,7 @@ def test_m3u_help_explains_omissions_and_undo(qtbot):
     assert not dialog.m3u.advice.isVisible()
     dialog.m3u.help_button.click()
     assert dialog.m3u.advice.isVisible()
-    assert "10,000" in dialog.m3u.advice.text()
+    assert "10,000" not in dialog.m3u.advice.text()
     assert "Undo" in dialog.m3u.advice.text()
     assert "Keep the list and close this change" in dialog.m3u.advice.text()
     assert "Keep the list" in help_topic("plex").intro

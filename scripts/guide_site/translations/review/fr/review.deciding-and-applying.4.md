@@ -16,7 +16,7 @@ la tâche. Vous pouvez examiner une autre ligne entre-temps. **Cancel… (Annule
 pendant les contrôles préalables à l’écriture. Ces contrôles ne modifient rien. Si vous
 annulez, le fichier reste en l’état et l’approbation est maintenue. L’écriture elle-même n’est
 jamais interrompue. La sauvegarde, la vérification et la consignation dans le journal vont à
-leur terme. Pour annuler la modification, il faut avoir conservé la sauvegarde.
+leur terme. Les deux stratégies de sauvegarde permettent d’annuler la modification.
 
 | Autre commande | Fonction |
 |---|---|

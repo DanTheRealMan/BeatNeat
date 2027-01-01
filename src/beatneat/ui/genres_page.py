@@ -55,6 +55,7 @@ from beatneat.ui import review_messages as words
 from beatneat.ui import run_capacity
 from beatneat.ui.action_availability import ask_at_click, report_blocker, set_action_blocker
 from beatneat.ui.deferred_layout import deferred_layout_timer
+from beatneat.ui.external_edits import collect_write_result, display_write_result
 from beatneat.ui.genre_group_view import GenrePane, GroupTracks
 from beatneat.ui.genre_groups import GenreGroup, GroupCards, Part, read_groups
 from beatneat.ui.genre_repair_text import (
@@ -895,8 +896,7 @@ class GenresPage(ToolShell):
         return True
 
     def count_unread(self) -> None:
-        """How many tracks list only their first genre, and whether a repair keeps its backups
-        now (read off the GUI thread each time the page shows)."""
+        """Count tracks listing only their first genre, off the GUI thread."""
 
         if self._closed or self._counter.busy:
             return
@@ -904,7 +904,7 @@ class GenresPage(ToolShell):
 
         def work(_progress: Callable[[int, int, str], None]) -> object:
             service = factory()
-            return {**service.read_genres(count_only=True), "backups_kept": _backups_kept(service)}
+            return service.read_genres(count_only=True)
 
         self._counter.start("unread", work)
 
@@ -915,14 +915,6 @@ class GenresPage(ToolShell):
         self._unread = int(result.get("remaining") or 0)
         self._left_out = {name: int(result.get(name) or 0) for name in LeftOutFiles().document()}
         self.unread_label.setText(words.GENRES_UNREAD(n=self._unread))
-        kept = result.get("backups_kept")
-        if kept is not None and not self.running:
-            lost = self._keeps_undo and not kept
-            self._show_undo(bool(kept))
-            if lost:
-                # What has no Undo is never chosen for the person.
-                self.cards.untick([group.key for group in self._groups])
-                self._show_cards()
         self._update()
 
     def show_plan(self, plan: Mapping[str, Any]) -> None:
@@ -935,7 +927,8 @@ class GenresPage(ToolShell):
         self._picks, self._pick_groups = {}, {}
         self._written, self._taken, self._undo_runs = False, set(), {}
         self._in_doubt = False
-        self._show_undo((plan.get("recovery") or {}).get("backups_kept") is not False)
+        recovery = plan.get("recovery") or {}
+        self._show_undo(recovery.get("undo_available", recovery.get("backups_kept")) is not False)
         groups = read_groups(plan)
         self.cards.offer_sources(groups)
         # What has no Undo is never chosen for the person.
@@ -1233,7 +1226,11 @@ class GenresPage(ToolShell):
             steps=(
                 words.GENRE_BATCH(),
                 words.GENRE_VERIFY(),
-                words.GENRE_SYNC(provider="Plex") if synchronize_plex else words.GENRE_RECORD(),
+                words.CONTENT_PREPARE_NOTE()
+                if preview.get("plex_sync_mode") == "prepare"
+                else words.GENRE_SYNC(provider="Plex")
+                if synchronize_plex
+                else words.GENRE_RECORD(),
             ),
             confirm_label=words.GENRE_CONFIRM(n=count),
             problems=tuple(problems),
@@ -1341,7 +1338,7 @@ class GenresPage(ToolShell):
                 progress=progress,
             )
 
-        if not self._runner.start("execute", work):
+        if not self._runner.start("execute", lambda progress: collect_write_result(work, progress)):
             return False
         self._token = token
         self._execution = (confirmation_id, total, synchronize_plex)
@@ -1562,6 +1559,8 @@ class GenresPage(ToolShell):
 
     @Slot(str, object)
     def _on_succeeded(self, phase: str, result: object) -> None:
+        if not self._closed and phase == "execute":
+            result = display_write_result(self, result)
         document: Mapping[str, Any] = result if isinstance(result, Mapping) else {}
         cancelled = self._end_reading_job(phase)
         if phase == "execute":
@@ -1769,15 +1768,6 @@ class GenresPage(ToolShell):
         for runner in (self._runner, self._pages, self._counter, self._journal):
             runner.discard()
         self.hide()
-
-
-def _backups_kept(service: object) -> bool | None:
-    """Whether a repair would keep its backups for Undo now, as a check says it."""
-
-    from beatneat.automation.genre_repair_operations import keeps_genre_backups
-
-    settings = getattr(service, "_settings", None)
-    return keeps_genre_backups(settings()) if callable(settings) else None
 
 
 def _left_out(preview: Mapping[str, Any]) -> list[str]:

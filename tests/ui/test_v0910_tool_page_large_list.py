@@ -288,6 +288,28 @@ def test_the_window_asks_nothing_of_each_result(
     assert not tool.looks["chip", True] and tool.looks["undo", True] <= 4 * lines
 
 
+def test_a_recheck_does_not_scan_the_write_for_every_returning_row(qtbot, monkeypatch):
+    from beatneat.ui import tool_run
+    from beatneat.ui.tool_recheck import Written
+
+    rows = tuple(_row(i, "plain") for i in range(80))
+    page, _tool, _service = _open(qtbot, rows)
+    counted = []
+    original = tool_run.finished
+
+    def finished_once(written, result):
+        counted.append(len(written.rows))
+        return original(written, result)
+
+    monkeypatch.setattr(tool_run, "finished", finished_once)
+    page._written = Written(rows, rows, page._check_number)
+    stopped = tuple(row.key for row in rows[60:])
+    page._check_applied(ApplyOutcome("", None, count=60, written=(), not_reached=stopped))
+    idle(qtbot, page)
+    assert [row.key for row in page.checked_rows()] == list(stopped)
+    assert len(counted) <= 1
+
+
 def test_the_list_after_a_write_is_made_beside_the_window(qtbot: Any) -> None:
     page, tool, _service = _open(qtbot, _rows(3_000))
     view = page._view
@@ -295,9 +317,16 @@ def test_the_list_after_a_write_is_made_beside_the_window(qtbot: Any) -> None:
     first = page.checked_rows()[:3]
     page.set_checked([row.key for row in first])
     tool.looks.clear()
+
+    def count(found):
+        tool._look("count")
+        return len(found)
+
+    tool.found_in = count
     apply(qtbot, page)
     idle(qtbot, page)
     assert page.rows == tool.rows and len(page.rows) == 2_997
+    assert not tool.looks["count", True] and tool.looks["count", False]
     assert not tool.looks["chip", True]
     fresh = ListFacts(page.rows, tool.filters, tool.undo_kind)
     assert (

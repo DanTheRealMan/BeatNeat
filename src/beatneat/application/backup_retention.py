@@ -52,6 +52,7 @@ from beatneat.db.models import (
 )
 from beatneat.db.pending_file_recovery import open_group_members
 from beatneat.filesystem import path_identity
+from beatneat.writing_authority import changes_files, changing_files
 
 
 def send2trash(path: object) -> None:
@@ -884,7 +885,7 @@ class BackupRetentionService:
             return states
         return tuple(
             replace(state, history=tags[state.operation_id])
-            if state.transaction_kind == "file_apply"
+            if state.transaction_kind in {"file_apply", "artwork_apply"}
             and state.event_type in _SUCCESSFUL_EVENTS
             and state.operation_id in tags
             else state
@@ -1261,6 +1262,7 @@ def _revalidate_entries(
     return rescanned
 
 
+@changes_files
 def _recycle_revalidated_entries(
     backup_root: Path,
     rescanned: list[tuple[BackupRetentionEntry, tuple[BackupFileIdentity, ...]]],
@@ -1321,14 +1323,15 @@ def _delete_revalidated_entries(
         if not entry.on_disk:
             continue
         removed = 0
-        for file in entry.files:
-            (entry.path / Path(file.relative_path)).unlink()
-            removed += 1
-            if progress_callback is not None and removed % 25 == 0:
-                progress_callback(entry, 25)
-        directories = [path for path, _dirs, _files in os.walk(entry.path, topdown=False)]
-        for directory in directories:
-            Path(directory).rmdir()
+        with changing_files():
+            for file in entry.files:
+                (entry.path / Path(file.relative_path)).unlink()
+                removed += 1
+                if progress_callback is not None and removed % 25 == 0:
+                    progress_callback(entry, 25)
+            directories = [path for path, _dirs, _files in os.walk(entry.path, topdown=False)]
+            for directory in directories:
+                Path(directory).rmdir()
         remainder = removed % 25
         if progress_callback is not None and remainder:
             progress_callback(entry, remainder)

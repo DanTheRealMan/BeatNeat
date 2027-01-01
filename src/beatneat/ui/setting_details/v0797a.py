@@ -9,7 +9,30 @@ seconds apart. Settings > Safety: frames-only write backups. Rows: ``ui/v0797a_s
 
 from __future__ import annotations
 
+from beatneat.messages import Message
+from beatneat.ui import messages_write_safety as safety
 from beatneat.ui.setting_details.model import SettingDetails, choice, level
+
+
+def taken_name_details(*, translated: bool) -> SettingDetails:
+    """The same wording in Settings, Help and the generated English reference."""
+
+    def label(message: Message) -> str:
+        return message() if translated else message.text
+
+    return SettingDetails(
+        decides=label(safety.NAMES_DECIDES),
+        options=tuple(
+            choice(value, label(name), label(safety.NAME_EFFECTS[value]))
+            for value, name in safety.NAME_CHOICES.items()
+        ),
+        default=label(safety.NAMES_START),
+        example=label(safety.NAMES_EXAMPLE),
+        interactions="",
+        when_to_change=label(safety.NAMES_WHEN),
+        safety=label(safety.NAMES_SAFE),
+    )
+
 
 _WRITE_SAFE = (
     "Every write still goes through the Apply preview, a verified backup, a staged copy, the "
@@ -175,8 +198,7 @@ DETAILS: dict[str, SettingDetails] = {
             "whatever the backup strategy says, so Undo of the item's operation restores the exact "
             "bytes. The artist sort concerned is a Various Artists album-artist sort. Such writes "
             "are a tranche `frames_only` row, or Full Auto on an approval whose only change is "
-            "stale frames. Under `database_history` the write would release its backup after the "
-            "commit, and Undo would identify the file and explain that its backup is gone."
+            "stale frames. If you follow the backup strategy, Undo can use saved tags."
         ),
         options=(
             choice(
@@ -189,17 +211,13 @@ DETAILS: dict[str, SettingDetails] = {
             choice(
                 "backup_strategy",
                 "Follow the backup strategy",
-                "Under `database_history` the backup is released after the commit: no file Undo.",
+                "Database history saves the old tags for Undo before releasing the backup.",
             ),
         ),
-        default=(
-            "Keep the backup: rewriting stale album frames already keeps it, and the tranche "
-            "rows are the same rewrite at scale."
-        ),
+        default=("Keep the verified copy of the whole file."),
         example=(
             "A tranche `frames_only` row rewrites a file's original-date frames while Backup "
-            "strategy is `database_history`. With Keep the backup, Undo of its operation "
-            "restores the file; with Follow the backup strategy, Undo is refused."
+            "strategy is Database history. Undo restores the original with either choice."
         ),
         interactions=(
             "Backup strategy decides every other write; backups follow Retention (days) and "
@@ -250,9 +268,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         interactions=(
             "Settings > Albums and releases > Rule conflicts: the rule numbers a reviewer's "
-            "repeated title even under Reviewer values set to Write them as given, and a copy "
-            "of the same audio holding the name is a duplicate, never numbered (Taken file "
-            "names)."
+            "repeated title even under Reviewer values set to Write them as given. "
+            + safety.NAMES_DECIDES.text
         ),
         when_to_change=(
             "Choose Leave them only for albums whose repeated titles are distinct songs the "
@@ -413,48 +430,7 @@ DETAILS: dict[str, SettingDetails] = {
         when_to_change="Choose Never to leave display differences to the Library's tags.",
         safety=_WRITE_SAFE,
     ),
-    "tranche_filename_collisions": SettingDetails(
-        decides=(
-            "What a write does when its standardized file name is taken by another file (Full "
-            "Auto and Apply through the automation service)."
-        ),
-        options=(
-            choice(
-                "report_duplicates",
-                "Duplicates lane or a numbered name · Recommended",
-                "The holder is compared with the duplicate model: the same audio keeps the "
-                "file's name and the receipt names a follow-up duplicates preview; other audio "
-                'takes the first free numbered name ("Artist - Title (2).mp3"), reported '
-                "(`filename_numbered`).",
-            ),
-            choice(
-                "attention_only",
-                "Attention only",
-                'The file keeps its current name and the item asks for attention ("the '
-                'standardized file name is taken").',
-            ),
-        ),
-        default=(
-            "Duplicates lane or a numbered name: a copy of the same audio belongs in the "
-            "duplicates lane and a different recording can take a numbered name, so no taken "
-            "name waits for a person."
-        ),
-        example=(
-            '"Grateful Dead - Sugaree.mp3" holds a Steal Your Face copy; a Reckoning copy of '
-            'other audio is written "Grateful Dead - Sugaree (2).mp3"; a byte-identical copy '
-            "keeps its name for the duplicates lane."
-        ),
-        interactions=(
-            "The repeated-titles rule (Repeated titles) numbers a distinct track of the same "
-            "show with its title too; the desktop's own Review Apply keeps the current name "
-            "and shows the collision."
-        ),
-        when_to_change="Choose Attention only to decide every taken name by hand.",
-        safety=(
-            "The file holding the name is only read, never moved, renamed or deleted. "
-            + _WRITE_SAFE
-        ),
-    ),
+    "tranche_filename_collisions": taken_name_details(translated=False),
     "approval_conflict_seconds": SettingDetails(
         decides=(
             "Within how many seconds a second approval of one file that names other values is "

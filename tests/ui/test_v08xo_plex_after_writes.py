@@ -20,13 +20,12 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
 
 import pytest
 from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QLabel, QListWidget, QMessageBox, QPushButton, QTableView
 from tests.ui.test_uat_workflow import _ONE_PIXEL_PNG, _select_and_approve
-from tests.unit.automation.plex_fakes import FakePlex
+from tests.unit.automation.plex_fakes import UpdatingPlex as _UpdatingPlex
 from tests.unit.automation.test_v0861_repair_on_apply import _second_track
 
 from beatneat.application.artwork_service import ArtworkCandidate, ArtworkDiscovery
@@ -44,29 +43,6 @@ from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.shell_banners import Banner
 
 _WAIT_MS = 60_000
-
-
-class _UpdatingPlex(FakePlex):
-    """The fake Plex, also applying the metadata PUTs a sync sends (so it can verify them)."""
-
-    def __call__(self, method: str, url: str, headers: Any, _timeout: float, _size: int) -> bytes:
-        if method == "PUT":
-            query = parse_qs(urlparse(url).query)
-            key = (query.get("id") or [""])[0]
-            track = self.tracks.get(key)
-            if track is not None:
-                if "title.value" in query:
-                    track.title = query["title.value"][0]
-                if "originalTitle.value" in query:
-                    track.artist = query["originalTitle.value"][0]
-                if "originallyAvailableAt.value" in query:
-                    track.date = query["originallyAvailableAt.value"][0]
-                if "album.title.value" in query:
-                    self.albums[track.album_key].title = query["album.title.value"][0]
-                if "artist.title.value" in query:
-                    album = self.albums[track.album_key]
-                    self.artists[album.artist_key].title = query["artist.title.value"][0]
-        return super().__call__(method, url, headers, _timeout, _size)
 
 
 def _seed(tmp_path: Path, name: str, **settings: object) -> tuple[UatSeedResult, Any]:
@@ -116,6 +92,21 @@ class _Calls:
         return [call[0] for call in self.calls]
 
 
+def _verified_sync(paths: list[Path]) -> dict[str, Any]:
+    """Plex listed each exact path again with the requested values."""
+    return {
+        "status": "accepted",
+        "targeted_scan_count": 0,
+        "metadata_update_count": len(paths),
+        "track_count": len(paths),
+        "failed_count": 0,
+        "attention_count": 0,
+        "verification": {
+            "items": [{"source_path": str(path), "status": "synchronized"} for path in paths],
+        },
+    }
+
+
 def _record_plex(monkeypatch: pytest.MonkeyPatch) -> _Calls:
     calls = _Calls()
 
@@ -132,7 +123,7 @@ def _record_plex(monkeypatch: pytest.MonkeyPatch) -> _Calls:
     def execute(self: AutomationService, paths: list[Path], **kwargs: Any) -> dict[str, Any]:
         calls.calls.append(("execute", tuple(paths), kwargs.get("scan_required"), id(self)))
         assert kwargs["confirmation_id"] == "confirmed"
-        return {"targeted_scan_count": 0, "metadata_update_count": len(paths)}
+        return _verified_sync(paths)
 
     monkeypatch.setattr(AutomationService, "preview_plex_sync", preview)
     monkeypatch.setattr(AutomationService, "execute_plex_sync", execute)
@@ -156,6 +147,8 @@ def test_review_can_finish_an_apply_during_automatic_plex_followup(
         plex._plex_sync_automatic = True
         _apply_review(qtbot, window)
         assert window._last_file_receipt is not None
+        receipt = window._last_file_receipt
+        assert plex._pending_apply_ids == {receipt.target_path: receipt.operation_id}
         assert plex.sync_job.thread is not None
     finally:
         plex.sync_job.thread = None
@@ -182,6 +175,10 @@ def test_bulk_apply_writes_all_approved_files_during_automatic_plex_followup(
         window.review_apply_controller.bulk_apply_selected_file_changes()
         qtbot.waitUntil(lambda: window._last_bulk_file_receipt is not None, timeout=_WAIT_MS)
         assert plex.sync_job.thread is not None
+        assert plex._pending_apply_ids == {
+            member.target_path: member.operation_id
+            for member in window._last_bulk_file_receipt.member_receipts
+        }
         assert {
             member.source_path for member in window._last_bulk_file_receipt.member_receipts
         } == {
@@ -457,7 +454,7 @@ def test_bulk_review_refusals_name_the_active_blocker(qtbot: Any, tmp_path: Path
         controller = window.review_apply_controller
         status = window.review_page.review_action_status
         controller.bulk_apply_selected_file_changes()
-        assert "Bulk Apply refused" in status.text() and "another task" in status.text()
+        assert "Syncing Plex" in status.text() and "Click again" in status.text()
         window._last_bulk_file_receipt = object()
         controller.undo_last_bulk_file_changes()
         assert "Bulk Undo refused" in status.text() and "another task" in status.text()
@@ -602,7 +599,7 @@ def test_a_second_move_captures_history_before_the_automatic_carry(
             sequence.append("deferred")
             return {"history_carries_deferred": True}
         sequence.append("carried")
-        return {"metadata_update_count": len(paths)}
+        return _verified_sync(paths)
 
     monkeypatch.setattr(AutomationService, "execute_plex_sync", execute)
     window = _window(qtbot, seeded, session_factory)
@@ -738,8 +735,9 @@ def test_review_apply_updates_plex_through_one_service(
     assert "id=300" in plex.queries("PUT ")[0]
     assert plex.tracks["300"].title == "Synthetic Verified Title"
     assert len(set(services)) == 1, "the preview and the execute share one service"
-    assert _not_updated(window) is None
-    # "finished", not "verified": this Plex gives no picture to compare the cover with.
+    # This Plex gives no picture to compare. A successful title update does not clear it.
+    notice = _not_updated(window)
+    assert notice is not None and "not confirmed" in notice.spec.text
     assert "Plex Sync finished" in window.status_label.text()
     window.close()
 
@@ -1019,6 +1017,31 @@ def test_plex_off_or_a_manual_sync_mode_queues_nothing_and_says_nothing(
     window.close()
 
 
+@pytest.mark.parametrize("other_path", [False, True], ids=["count-only", "wrong-song"])
+def test_an_update_count_without_a_matching_reply_keeps_the_warning(
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, other_path: bool
+) -> None:
+    seeded, session_factory = _seed(tmp_path, "plex-unconfirmed")
+    _record_plex(monkeypatch)
+
+    def execute(_service: AutomationService, paths: list[Path], **_kwargs: Any) -> dict[str, Any]:
+        assert paths == [seeded.source_path]
+        if other_path:
+            return _verified_sync([seeded.media_directory / "Another.mp3"])
+        return {"targeted_scan_count": 0, "metadata_update_count": 1}
+
+    monkeypatch.setattr(AutomationService, "execute_plex_sync", execute)
+    window = _window(qtbot, seeded, session_factory)
+    try:
+        window.plex_sync_controller.queue_automatic_plex_sync((seeded.source_path,))
+        qtbot.waitUntil(lambda: _not_updated(window) is not None, timeout=_WAIT_MS)
+        notice = _not_updated(window)
+        assert notice is not None and "not confirmed" in notice.spec.text
+        assert notice.findChild(QPushButton, "plexSynchronizeNowButton") is not None
+    finally:
+        window.close()
+
+
 def test_a_failed_automatic_sync_is_a_banner_and_synchronize_now_runs_it_again(
     qtbot: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1184,7 +1207,7 @@ def test_a_track_plex_never_indexes_gets_a_check_now_after_reopening(
         catalog_checks.append(check_catalog)
         assert paths == [seeded.source_path]
         if check_catalog:
-            return {"metadata_update_count": 1}
+            return _verified_sync(paths)
         return {
             "attention_count": 1,
             "attention_items": [{"path": str(paths[0]), "status": "not_in_plex"}],

@@ -63,7 +63,7 @@ from beatneat.db.audit_currency_sql import (
     outdated_audit_expression,
 )
 from beatneat.db.custom_tag_values import CustomTagSnapshot, store_custom_tag_snapshots
-from beatneat.db.folded_text import contains_text
+from beatneat.db.folded_text import contains_text, folded_text, text_key
 from beatneat.db.identification_carry import SETTLED_IDENTIFICATION_STATES, is_carried
 from beatneat.db.inventory_scope import (
     MISSING_FROM_SCAN_REASON,
@@ -482,6 +482,68 @@ def _pipeline_counts_key(
     except TypeError:
         return None
     return (inventory_filter, generations)
+
+
+def pipeline_outcome(session: Session) -> ColumnElement[str]:
+    """How far a song is, as a column: every song has exactly one of these."""
+
+    applied_candidate = InventoryRecordModel.id.in_(applied_record_ids(session))
+    failed_or_blocked = or_(
+        InventoryRecordModel.metadata_state == MetadataState.FAILED.value,
+        InventoryRecordModel.fingerprint_state.in_(
+            (FingerprintState.BLOCKED.value, FingerprintState.FAILED.value)
+        ),
+        InventoryRecordModel.provider_lookup_state.in_(
+            (
+                ProviderLookupState.NO_MATCH.value,
+                ProviderLookupState.BLOCKED.value,
+                ProviderLookupState.FAILED_RETRYABLE.value,
+                ProviderLookupState.FAILED_TERMINAL.value,
+            )
+        ),
+        InventoryRecordModel.identification_state.in_(
+            (
+                IdentificationState.AMBIGUOUS.value,
+                IdentificationState.UNRESOLVED.value,
+                IdentificationState.BLOCKED.value,
+                IdentificationState.FAILED.value,
+            )
+        ),
+        InventoryRecordModel.review_state == ReviewState.REJECTED.value,
+    )
+    preparing = or_(
+        InventoryRecordModel.metadata_state.in_(
+            (MetadataState.PENDING.value, MetadataState.READING.value)
+        ),
+        InventoryRecordModel.fingerprint_state.in_(
+            (
+                FingerprintState.NOT_STARTED.value,
+                FingerprintState.QUEUED.value,
+                FingerprintState.RUNNING.value,
+            )
+        ),
+        InventoryRecordModel.identification_state.in_(
+            (
+                IdentificationState.NOT_STARTED.value,
+                IdentificationState.QUEUED.value,
+                IdentificationState.QUERYING.value,
+            )
+        ),
+    )
+    return case(
+        (
+            and_(
+                InventoryRecordModel.review_state == ReviewState.NOT_READY.value,
+                applied_candidate,
+            ),
+            "applied",
+        ),
+        (InventoryRecordModel.review_state == ReviewState.APPROVED.value, "approved"),
+        (InventoryRecordModel.review_state == ReviewState.REQUIRED.value, "review"),
+        (failed_or_blocked, "attention"),
+        (preparing, "preparing"),
+        else_="no_changes",
+    ).label("outcome")
 
 
 class InventoryRepository:
@@ -2240,8 +2302,11 @@ class InventoryRepository:
         return self._session.scalar(query) or 0
 
     def track_view_counts(self, inventory_filter: InventoryFilter) -> LibraryTrackViewCounts:
-        """Count each built-in view over the same current roots and explicit files."""
+        """Count each built-in view over the same current roots and explicit files, and within
+        the filters that stay on when a view is chosen (0.9.11: a view lists what it says)."""
 
+        within = replace(inventory_filter, browse=replace(inventory_filter.browse, view="all"))
+        condition = _inventory_filter_expression(within)
         needs = _indexed_track_needs(inventory_filter)
         recent = _read_recent_track_window(self._session, inventory_filter.browse)
         views = _track_view_expressions(needs)
@@ -2252,7 +2317,7 @@ class InventoryRepository:
             func.count().filter(_recent_change_expression(recent)),
             func.count().filter(views["no_cover"]),
             func.count().filter(views["lossless"]),
-        ).where(*scope_expressions(inventory_filter))
+        ).where(*(() if condition is None else (condition,)))
         total, attention, ready, changed, no_cover, lossless = self._session.execute(
             statement
         ).one()
@@ -2326,63 +2391,7 @@ class InventoryRepository:
     def _read_pipeline_counts(
         self, inventory_filter: InventoryFilter | None
     ) -> InventoryPipelineCounts:
-        applied_candidate = InventoryRecordModel.id.in_(applied_record_ids(self._session))
-        failed_or_blocked = or_(
-            InventoryRecordModel.metadata_state == MetadataState.FAILED.value,
-            InventoryRecordModel.fingerprint_state.in_(
-                (FingerprintState.BLOCKED.value, FingerprintState.FAILED.value)
-            ),
-            InventoryRecordModel.provider_lookup_state.in_(
-                (
-                    ProviderLookupState.NO_MATCH.value,
-                    ProviderLookupState.BLOCKED.value,
-                    ProviderLookupState.FAILED_RETRYABLE.value,
-                    ProviderLookupState.FAILED_TERMINAL.value,
-                )
-            ),
-            InventoryRecordModel.identification_state.in_(
-                (
-                    IdentificationState.AMBIGUOUS.value,
-                    IdentificationState.UNRESOLVED.value,
-                    IdentificationState.BLOCKED.value,
-                    IdentificationState.FAILED.value,
-                )
-            ),
-            InventoryRecordModel.review_state == ReviewState.REJECTED.value,
-        )
-        preparing = or_(
-            InventoryRecordModel.metadata_state.in_(
-                (MetadataState.PENDING.value, MetadataState.READING.value)
-            ),
-            InventoryRecordModel.fingerprint_state.in_(
-                (
-                    FingerprintState.NOT_STARTED.value,
-                    FingerprintState.QUEUED.value,
-                    FingerprintState.RUNNING.value,
-                )
-            ),
-            InventoryRecordModel.identification_state.in_(
-                (
-                    IdentificationState.NOT_STARTED.value,
-                    IdentificationState.QUEUED.value,
-                    IdentificationState.QUERYING.value,
-                )
-            ),
-        )
-        outcome = case(
-            (
-                and_(
-                    InventoryRecordModel.review_state == ReviewState.NOT_READY.value,
-                    applied_candidate,
-                ),
-                "applied",
-            ),
-            (InventoryRecordModel.review_state == ReviewState.APPROVED.value, "approved"),
-            (InventoryRecordModel.review_state == ReviewState.REQUIRED.value, "review"),
-            (failed_or_blocked, "attention"),
-            (preparing, "preparing"),
-            else_="no_changes",
-        ).label("outcome")
+        outcome = pipeline_outcome(self._session)
         filter_expression = _inventory_filter_expression(
             inventory_filter, self._read_recent_filter(inventory_filter)
         )
@@ -2715,9 +2724,8 @@ class InventoryRepository:
         ``companions`` (``companion_filter``; None: the library's files).
 
         Artwork sharing is initiated from the GUI thread, so walking every full inventory ORM
-        record is both unnecessary and visibly expensive for six-figure libraries. SQLite's
-        case-insensitive comparison provides the fast common path; the cohort service retains a
-        Unicode-normalized fallback for unusual stored values that this prefilter cannot express.
+        record is both unnecessary and visibly expensive for six-figure libraries.
+        Fold both tags and parameters here, even when the source already matches.
         """
 
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 501:
@@ -2734,8 +2742,8 @@ class InventoryRepository:
             select(InventoryRecordModel.path)
             .where(
                 *scope_expressions(companions or library_filter(self._session)),
-                func.trim(InventoryRecordModel.album).collate("NOCASE") == album_value,
-                func.trim(owner).collate("NOCASE") == artist_value,
+                text_key(func.trim(InventoryRecordModel.album)) == folded_text(album_value),
+                text_key(func.trim(owner)) == folded_text(artist_value),
             )
             .order_by(InventoryRecordModel.id)
             .limit(limit)
@@ -3019,7 +3027,8 @@ class ScanJobRepository:
 # for the next check and the values offered). No cache prune removes them.
 # 0.9.8: "artist-alphabet" holds artist names in your own alphabet: the files a conversion wrote
 # and the library's evidence (``db/artist_alphabet.LIBRARY_PROVIDER``), records too.
-PRUNE_EXEMPT_PROVIDERS: Final = frozenset({RECHECK_PROVIDER, "artist-alphabet"})
+# 0.9.11: "sound-new-songs" holds the new songs that a sound recipe was through with.
+PRUNE_EXEMPT_PROVIDERS: Final = frozenset({RECHECK_PROVIDER, "artist-alphabet", "sound-new-songs"})
 # 0.9.8: saved MusicBrainz artist aliases stay in effect past their cache days (artist names in
 # your own alphabet; a lookup refreshes them), so no prune deletes them: (provider, key prefix).
 PRUNE_KEPT_KEYS: Final = (("musicbrainz", "artist-aliases:v1:"),)

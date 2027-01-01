@@ -12,6 +12,10 @@ payload of its latest ``RECOVERY_REQUIRED`` event (``recovery_resolution``):
   Check and resolve and recorded it as resolved. ``resolution_facts`` is the digest of the facts
   they saw (``application/recovery_check``); nothing else changes and no file is written. Undo
   appends the entry's earlier payload again, so the entry needs attention as before.
+
+A stopped Rename (``filename_recovery_events``) also knows ``playlist_saved_elsewhere`` (0.9.11):
+another program saved one of its playlists meanwhile. Its songs and its other playlists were
+settled, and that playlist stays.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ RESOLUTION_FACTS_KEY: Final = "resolution_facts"
 MARKED_RESOLVED: Final = "marked_resolved"
 SUPERSEDED: Final = "superseded"
 SETTLED_PARTIAL: Final = "settled_partial"
+PLAYLIST_SAVED_ELSEWHERE: Final = "playlist_saved_elsewhere"
 FILE_RESOLUTIONS: Final = frozenset({SUPERSEDED, MARKED_RESOLVED})
 SUPERSEDING_KINDS: Final = frozenset({"metadata", "artwork", "repair"})
 # The payload keys a manual resolution adds; its Undo removes exactly these.
@@ -54,6 +59,7 @@ __all__ = [
     "FILE_RESOLUTIONS",
     "MARKED_RESOLUTION_KEYS",
     "MARKED_RESOLVED",
+    "PLAYLIST_SAVED_ELSEWHERE",
     "RESOLUTION_FACTS_KEY",
     "SETTLED_PARTIAL",
     "SUPERSEDED",

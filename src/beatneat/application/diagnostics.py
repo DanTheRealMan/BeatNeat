@@ -232,6 +232,9 @@ _SUPPORTED_SCHEMA_REVISIONS = frozenset(
         "0201_conversion_settled_later",
         "0202_file_comparison_decisions",
         "0203_proven_flac_decodes",
+        "0204_playlist_versions_kept",
+        "0205_long_playlist_files",
+        "0206_plex_field_locks",
     }
 )
 

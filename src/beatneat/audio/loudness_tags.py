@@ -35,6 +35,7 @@ from beatneat.domain.loudness import (
     LoudnessTags,
     managed_name,
 )
+from beatneat.media_reads import read_slot
 
 _MP4_PREFIX = "----:com.apple.iTunes:"
 _MP4_HANDLER = "MP4:meta/hdlr"
@@ -201,7 +202,7 @@ def stage_loudness_copy(
         digest = media_audio_payload_digest(source)
         keeps_id3v1 = id3 or media_format.key == "ape"
         trailer = tag_preservation.id3v1_trailer(source, strict=True) if keeps_id3v1 else None
-        with source.open("rb") as reader, destination.open("xb") as writer:
+        with read_slot(), source.open("rb") as reader, destination.open("xb") as writer:
             created = True
             shutil.copyfileobj(reader, writer)
         shutil.copystat(source, destination)

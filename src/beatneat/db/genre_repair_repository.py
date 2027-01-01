@@ -104,6 +104,20 @@ def is_genre_repair_candidate(candidate_id: str | None) -> bool:
     return bool(candidate_id) and str(candidate_id).startswith(GENRE_REPAIR_CANDIDATE_PREFIX)
 
 
+def latest_genre_repair_decision(session: Session, record_id: int) -> str | None:
+    """Look up one song's last repair decision for reporting a continued run."""
+
+    return session.scalar(
+        select(ReviewDecisionModel.id)
+        .where(
+            ReviewDecisionModel.inventory_record_id == record_id,
+            ReviewDecisionModel.provider == GENRE_REPAIR_PROVIDER,
+        )
+        .order_by(ReviewDecisionModel.sequence.desc())
+        .limit(1)
+    )
+
+
 def genre_repair_decision_ids(session: Session, decision_ids: list[str]) -> set[str]:
     """Which of ``decision_ids`` are ``genre-repair`` decisions."""
 
@@ -179,5 +193,6 @@ __all__ = [
     "genre_repair_open_writes_since",
     "genre_repair_writes_since",
     "is_genre_repair_candidate",
+    "latest_genre_repair_decision",
     "record_genre_repair_decision",
 ]

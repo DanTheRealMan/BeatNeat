@@ -1163,6 +1163,76 @@ SETTINGS_ADVANCED_RULES = Message(
     fields={"n": "number"},
 )
 _PROGRAM_ROW = "Activity, a row for what BeatNeat changed outside your music files."
+JOB_WRITER_CHANGED = Message(
+    "jobs.writer_changed",
+    "Another window or the background server took over writing. Check again.",
+    "A job cannot use the same writer any more.",
+)
+TAKEOVER_HOLDER = Message(
+    "jobs.takeover_holder",
+    "{holder} can save changes now. This window is read-only.",
+    "Take over writing, name of the server that can currently write.",
+    fields={"holder": "text"},
+)
+TAKEOVER_STOP = Message(
+    "jobs.takeover_stop",
+    "If you take over, the server refuses new writes at once. Other windows and scheduled "
+    "tasks cannot save changes through it. If the server is busy, a batch it is already "
+    "running finishes first. This may take many minutes. Then the server stops.",
+    "Take over writing, what happens to work in progress.",
+)
+TAKEOVER_RESTART = Message(
+    "jobs.takeover_restart",
+    "It stays stopped while this window writes, and this window starts it again when it closes.",
+    "Take over writing, when automatic restart is on.",
+)
+TAKEOVER_MANUAL = Message(
+    "jobs.takeover_manual",
+    "It stays stopped until it is started again (beatneat automation api).",
+    "Take over writing, when automatic restart is off. Keep the command unchanged.",
+)
+TAKEOVER_WAIT = Message(
+    "jobs.takeover_wait",
+    "This window checks for interrupted changes before you can save. If the server has not "
+    "stopped within {n} minute, this window stays read-only and tells you why.",
+    "Take over writing, recovery and maximum wait.",
+    plural="This window checks for interrupted changes before you can save. If the server has "
+    "not stopped within {n} minutes, this window stays read-only and tells you why.",
+    fields={"n": "number"},
+)
+RENAME_UNDO_OCCUPIED = Message(
+    "rename.undo_occupied",
+    'Undo refused. The original name is in use for "{file}".',
+    "Rename, the old name of the file is taken.",
+    fields={"file": "text"},
+)
+RENAME_UNDO_CHANGED = Message(
+    "rename.undo_changed",
+    'Undo refused. The renamed file changed or is missing. "{file}"',
+    "Rename, the file does not match the one that was renamed.",
+    fields={"file": "text"},
+)
+RENAME_UNDO_BACKUP = Message(
+    "rename.undo_backup",
+    'Undo refused. The backup changed or is missing for "{file}".',
+    "Rename, the original copy cannot be verified.",
+    fields={"file": "text"},
+)
+ACTIVITY_ENTRY_UNREADABLE = Message(
+    "activity.entry_unreadable",
+    "One Activity entry could not be read.",
+    "Activity shows this warning in place of an unreadable entry.",
+)
+ACTIVITY_KODI_UNCERTAIN = Message(
+    "activity.program.kodi_uncertain",
+    "Kodi may have received the Clean request. Continue checks the result.",
+    _PROGRAM_ROW,
+)
+ACTIVITY_KODI_SUPERSEDED = Message(
+    "activity.program.kodi_superseded",
+    "A newer check took its place",
+    _PROGRAM_ROW,
+)
 ACTIVITY_KODI_FORGOT = Message(
     "activity.program.kodi_forgot",
     "Kodi forgot {n} picture",
@@ -1181,6 +1251,11 @@ TOOL_DELETE_UNFINISHED = Message(
     "tools.delete_unfinished",
     "Delete did not finish. Activity shows which files were moved.",
     "Status line, after a removal to the recovery folder that broke off part way.",
+)
+TOOL_RESTORE_NONE = Message(
+    "tools.restore_none",
+    "No files were restored.",
+    "Status line after a restore that did not put any files back.",
 )
 TOOL_RESTORE_UNFINISHED = Message(
     "tools.restore_unfinished",
@@ -1289,3 +1364,135 @@ REVIEW_UNDO_AGAIN = Message(
 )
 
 OPEN_LEVELING = Message("tools.open_leveling", "Opening Audio leveling…", "Opening a tool.")
+
+DIR_COVERS = Message("tools.dir_covers", "Covers and art", "Tools navigation and choices.")
+DIR_RESEARCH = Message("tools.dir_research", "Research and Review", "Tools navigation and choices.")
+DIR_HEALTH = Message(
+    "tools.dir_health", "File health and recovery", "Tools navigation and choices."
+)
+DIR_AUDIO = Message("tools.dir_audio", "Duplicates and audio", "Tools navigation and choices.")
+DIR_SERVERS = Message(
+    "tools.dir_servers", "Plex and media servers", "Tools navigation and choices."
+)
+DIR_CONSISTENCY = Message("tools.dir_consistency", "Consistency", "Tools navigation and choices.")
+DIR_PREVIOUS = Message(
+    "tools.dir_previous", "Repair previous tag writes", "Tools navigation and choices."
+)
+DIR_COMPARE = Message("tools.dir_compare", "Check and compare", "Tools navigation and choices.")
+DIR_REPAIR = Message("tools.dir_repair", "Repair and convert", "Tools navigation and choices.")
+DIR_COPIES = Message("tools.dir_copies", "Compare copies", "Tools navigation and choices.")
+DIR_MEASURE = Message("tools.dir_measure", "Measure and edit", "Tools navigation and choices.")
+DIR_LIBRARY = Message("tools.dir_library", "Library", "Tools navigation and choices.")
+DIR_LISTS = Message("tools.dir_lists", "Playlists", "Tools navigation and choices.")
+DIR_OTHER = Message("tools.dir_other", "Other servers", "Tools navigation and choices.")
+DIR_BUILD = Message("tools.dir_build", "Build or update", "Tools navigation and choices.")
+DIR_REPEATS = Message("tools.dir_repeats", "Check Plex repeats", "Tools navigation and choices.")
+DIR_FIND = Message("tools.dir_find", "Find a tool or task", "Tools navigation and choices.")
+DIR_TOOL = Message("tools.dir_tool", "Tool", "Tools navigation and choices.")
+DIR_IMPACT = Message("tools.dir_impact", "Impact", "Tools navigation and choices.")
+DIR_STATUS = Message("tools.dir_status", "Status", "Tools navigation and choices.")
+DIR_DESCRIBE = Message("tools.dir_describe", "Show descriptions", "Tools navigation and choices.")
+DIR_CLEAR = Message("tools.dir_clear", "Clear filters", "Tools navigation and choices.")
+DIR_OF = Message(
+    "tools.dir_of",
+    "{n} of {total} tools",
+    "Tools navigation and choices.",
+    fields={"n": "number", "total": "number"},
+)
+DIR_READ = Message("tools.dir_read", "Read only", "Tools navigation and choices.")
+DIR_FILE = Message("tools.dir_file", "Files", "Tools navigation and choices.")
+DIR_AUDIO_DATA = Message("tools.dir_audio_data", "Audio", "Tools navigation and choices.")
+DIR_TAGS = Message("tools.dir_tags", "File tags", "Tools navigation and choices.")
+DIR_RECORDS = Message("tools.dir_records", "BeatNeat records", "Tools navigation and choices.")
+DIR_SIDECARS = Message("tools.dir_sidecars", "Sidecar files", "Tools navigation and choices.")
+DIR_EXPORT = Message("tools.dir_export", "Playlist files", "Tools navigation and choices.")
+DIR_RESTORE = Message("tools.dir_restore", "Files on restore", "Tools navigation and choices.")
+DIR_LEVEL = Message("tools.dir_level", "Tags or audio", "Tools navigation and choices.")
+DIR_OPTION = Message("tools.dir_option", "Optional Plex changes", "Tools navigation and choices.")
+DIR_UNKNOWN = Message("tools.dir_unknown", "No history", "Tools navigation and choices.")
+DIR_NEVER = Message(
+    "tools.dir_never", "{n} never run", "Tools navigation and choices.", fields={"n": "number"}
+)
+DIR_ATTEND = Message(
+    "tools.dir_attend",
+    "Need attention · {n}",
+    "Tools navigation and choices.",
+    fields={"n": "number"},
+)
+DIR_STALE = Message("tools.dir_stale", "Out of date", "Tools navigation and choices.")
+DIR_BLOCKED = Message("tools.dir_blocked", "Blocked", "Tools navigation and choices.")
+DIR_FAILED = Message("tools.dir_failed", "Failed", "Tools navigation and choices.")
+DIR_DONE = Message("tools.dir_done", "Completed", "Tools navigation and choices.")
+
+DIR_SETTINGS = Message(
+    "tools.dir_settings", "Restoration settings", "Tools navigation and choices."
+)
+DIR_ENABLED = Message("tools.dir_enabled", "On", "Tools navigation and choices.")
+DIR_DISABLED = Message("tools.dir_disabled", "Off", "Tools navigation and choices.")
+
+DIR_CHANGE = Message("tools.dir_change", "Show changes", "Tools navigation and choices.")
+DIR_TASK = Message("tools.dir_task", "Task", "Tools navigation and choices.")
+
+CHECK_DECODE = Message(
+    "tools.check_decode",
+    "The quick check found damage. Use Full decode check to look for errors from start to finish.",
+    "Tools navigation and choices.",
+)
+CHECK_BACKUP = Message(
+    "tools.check_backup",
+    "No repair was found. Compare this file with its backup before deciding whether to restore it.",
+    "Tools navigation and choices.",
+)
+CHECK_UNKNOWN = Message(
+    "tools.check_unknown",
+    "The repair check could not finish. Check the file again before replacing it.",
+    "Tools navigation and choices.",
+)
+
+PICK_ARTIST = Message(
+    "tools.pick_artist",
+    "All artists, or enter names separated by semicolons",
+    "Tools navigation and choices.",
+)
+PICK_PART = Message(
+    "tools.pick_part",
+    "Type part of a name to search, or choose a suggestion for that Plex artist only.",
+    "Tools navigation and choices.",
+)
+PICK_AGAIN = Message(
+    "tools.pick_again",
+    "The Plex artist or library changed. Choose the artist again.",
+    "Tools navigation and choices.",
+)
+PICK_GROUP = Message(
+    "tools.pick_group",
+    "This merge includes other Plex artists. Select all the artists in the merge to review it.",
+    "Tools navigation and choices.",
+)
+PICK_EMPTY = Message(
+    "tools.pick_empty",
+    "Enter an artist name or clear the field to check all artists.",
+    "Tools navigation and choices.",
+)
+
+PICK_RECEIPT = Message(
+    "tools.pick_receipt",
+    "Find a write by artist, file or date, or paste a receipt ID",
+    "Tools navigation and choices.",
+)
+
+DIR_FOLDER = Message(
+    "tools.dir_folder",
+    "Compare folder images and move shared pictures to recovery.",
+    "Tools navigation and choices.",
+)
+DIR_NAMES = Message(
+    "tools.dir_names",
+    "Use one spelling for each artist in your files.",
+    "Tools navigation and choices.",
+)
+DIR_COVER = Message(
+    "tools.dir_cover",
+    "Preview a front cover and write it to the tags of selected tracks.",
+    "Tools navigation and choices.",
+)

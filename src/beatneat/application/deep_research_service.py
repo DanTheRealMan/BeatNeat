@@ -51,6 +51,7 @@ from beatneat.application.discogs_proof import (
     with_discogs_markers,
 )
 from beatneat.application.exact_edition import ExactEditionGateway, with_exact_edition_evidence
+from beatneat.application.home_overview import plural
 from beatneat.application.identification_service import (
     CurrentFingerprintRequired,
     IdentificationOutcome,
@@ -388,6 +389,7 @@ from beatneat.domain.embedded_identity import (
     identity_conflict,
     repeats_tags,
 )
+from beatneat.domain.folder_trust import research_version, trusted_folder
 from beatneat.domain.genre import GenreSelection, select_preferred_genre
 from beatneat.domain.identification import (
     CandidateProposal,
@@ -2380,6 +2382,7 @@ class DeepResearchService:
         musicbrainz_bands: MusicBrainzBandMembershipGateway | None = None,
         musicbrainz_release_credits: MusicBrainzReleaseCreditsGateway | None = None,
         embedded_identity_conflict: str = "review",
+        trusted_tag_folders: Sequence[str] = (),
         plain_punctuation: bool = True,
         # 0.8.59: the user's library container and intake folders, which name no act or album.
         generic_folders: tuple[str, ...] = (),
@@ -2487,6 +2490,7 @@ class DeepResearchService:
         self._musicbrainz_release_credits = musicbrainz_release_credits
         # 0.7.90 (part B): research_embedded_identity_conflict ("review" or "off").
         self._embedded_identity_conflict = embedded_identity_conflict
+        self._trusted_tag_folders = tuple(trusted_tag_folders)
         self._generic_folders = generic_folders
         self._progress_callback: Callable[[str], None] | None = None
         # Original-era album tracklists by (release group, first year); bounded per service.
@@ -2739,7 +2743,7 @@ class DeepResearchService:
                     "Deep Research requires a current fingerprint for duration proof."
                 )
             inventory = _with_shareable_facts(inventory)
-            cues = research_cues(inventory)
+            cues = research_cues(inventory, trusted_tag_folders=self._trusted_tag_folders)
             work = IdentificationWorkRepository(session)
             # 0.7.90 (ruling ab): the file name and the tags name different acts and no AcoustID
             # match of the fingerprint tells which one the audio is.
@@ -2772,11 +2776,15 @@ class DeepResearchService:
             run = work.begin_identification_run(
                 inventory_record_id=inventory.id,
                 resolver_version=DEEP_RESEARCH_RESOLVER_VERSION,
-                scoring_policy_version=deep_research_scoring_policy_version(
-                    self._original_album_policy,
-                    self._featured_artist_policy,
-                    self._featured_artist_join_style,
-                    self._policy,
+                scoring_policy_version=research_version(
+                    deep_research_scoring_policy_version(
+                        self._original_album_policy,
+                        self._featured_artist_policy,
+                        self._featured_artist_join_style,
+                        self._policy,
+                    ),
+                    path,
+                    self._trusted_tag_folders,
                 ),
                 now=timestamp,
             )
@@ -2838,9 +2846,12 @@ class DeepResearchService:
                     f"{renamed[0]} - {renamed[1]}{inventory.path.suffix}".replace("/", " ")
                 ),
             )
-            cues = research_cues(inventory)
+            cues = research_cues(inventory, trusted_tag_folders=self._trusted_tag_folders)
             name_tag_conflict = None
-        if name_tag_conflict is not None:
+        if name_tag_conflict is not None and trusted_folder(path, self._trusted_tag_folders):
+            # The folder is a preference, never proof from length or a matching fingerprint.
+            self._track_state.name_tag = ("review", *name_tag_conflict)
+        elif name_tag_conflict is not None:
             library_act = self._library_fingerprint_act(inventory, name_tag_conflict)
             if library_act is not None:
                 self._track_state.name_tag_library = True
@@ -3487,7 +3498,7 @@ class DeepResearchService:
         summary = resolution.summary
         if engine_note and not resolution.proposals and proposals:
             summary = (
-                f"Deep Research created {len(proposals)} duration-checked candidate(s) for "
+                f"Deep Research created {plural(len(proposals), 'duration-checked candidate')} for "
                 f"review. {engine_note}"
             )
         elif engine_note:
@@ -4455,13 +4466,15 @@ class DeepResearchService:
             )
         elif proposals:
             summary = (
-                f"Deep Research created {len(proposals)} duration-checked candidate(s) for review."
+                f"Deep Research created {plural(len(proposals), 'duration-checked candidate')}"
+                " for review."
             )
         elif "failed_retryable" in failures:
             provider_unavailable = True
             summary = (
                 "Deep Research is incomplete because a provider is temporarily unavailable; "
-                f"retained {len(album_matches)} catalog result(s). Deferred provider jobs remain "
+                f"retained {plural(len(album_matches), 'catalog result')}"
+                ". Deferred provider jobs remain "
                 "queued for recovery; this is not an exhausted negative match."
             )
         else:
@@ -5066,7 +5079,8 @@ class DeepResearchService:
         accepted.extend(self._soloist_fingerprint_leads(inventory, disagreeing, hits, cancelled))
         if accepted:
             self._report_progress(
-                f"Opening {len(accepted)} recording(s) named by the file's audio fingerprint first"
+                f"Opening {plural(len(accepted), 'recording')}"
+                " named by the file's audio fingerprint first"
             )
         return frozenset(accepted)
 
@@ -5652,7 +5666,8 @@ class DeepResearchService:
             recordings.append((recording, cue, hit, preliminary))
             added.add(recording.recording_id)
         self._report_progress(
-            f"Opened {len(witnesses)} more recording(s) named by the file's audio fingerprint "
+            f"Opened {plural(len(witnesses), 'more recording')}"
+            " named by the file's audio fingerprint "
             "that carry the song on an album of the act"
         )
         return fingerprint_leads | added, tuple(recording for recording, _score in witnesses)
@@ -5729,7 +5744,7 @@ class DeepResearchService:
             added += 1
         if added:
             self._report_progress(
-                f"Opened {added} album recording(s) of the song that search had not reached"
+                f"Opened {plural(added, 'album recording')} of the song that search had not reached"
             )
         return added
 
@@ -6135,7 +6150,9 @@ class DeepResearchService:
             recordings.append((recording, cue, hit, _deep_score(inventory, cue, scored)))
             added += 1
         if added:
-            self._report_progress(f"Opened {added} recording(s) of the song by the singer's band")
+            self._report_progress(
+                f"Opened {plural(added, 'recording')} of the song by the singer's band"
+            )
         return added
 
     def _add_sibling_recording_leads(
@@ -6212,7 +6229,8 @@ class DeepResearchService:
             added += 1
         if added:
             self._report_progress(
-                f"Opened {added} other recording(s) of the song by the same act with the same "
+                f"Opened {plural(added, 'other recording')}"
+                " of the song by the same act with the same "
                 "length"
             )
         return added
@@ -6255,7 +6273,7 @@ class DeepResearchService:
                 recordings[index] = (dated, cue, hit, score)
         if corrections:
             self._report_progress(
-                f"Dated {len(corrections)} album(s) by their earliest official release; "
+                f"Dated {plural(len(corrections), 'album')} by their earliest official release; "
                 "MusicBrainz dated them by a promotional, bootleg or pseudo-release"
             )
         return corrections
@@ -6369,7 +6387,8 @@ class DeepResearchService:
             added += 1
         if added:
             self._report_progress(
-                f"Opened {added} other album recording(s) of a song released before its first "
+                f"Opened {plural(added, 'other album recording')}"
+                " of a song released before its first "
                 "album found"
             )
         return added
@@ -7548,7 +7567,8 @@ class DeepResearchService:
             return proposals, None
         self._report_progress(sentence)
         return tuple(changed), (
-            f"{held} proposal(s) repeat tags a tagger wrote ({', '.join(conflict.ids)}) that the "
+            f"{plural(held, 'proposal repeats', 'proposals repeat')}"
+            f" tags a tagger wrote ({', '.join(conflict.ids)}) that the "
             "file and folder names contradict: they wait for Review."
         )
 
@@ -18955,7 +18975,9 @@ def _with_shareable_facts(inventory: InventoryRecord) -> InventoryRecord:
     )
 
 
-def research_cues(inventory: InventoryRecord) -> tuple[TrackCue, ...]:
+def research_cues(
+    inventory: InventoryRecord, *, trusted_tag_folders: Sequence[str] = ()
+) -> tuple[TrackCue, ...]:
     """Derive conservative, ordered search cues from current tags and the filename.
 
     0.9.10: a file name alone is a cue only in the shape "Artist - Title"; a bare name
@@ -18975,6 +18997,10 @@ def research_cues(inventory: InventoryRecord) -> tuple[TrackCue, ...]:
         if assessment.state == "no_explicit_filename":
             # 0.9.2: "Pop - Hello" or "Hello - 1969" names no artist; the tags do.
             cues.clear()
+    # Use only the same shareable facts as ordinary research. Retain the name as
+    # evidence so the person can still compare conflicts in Review.
+    if inventory.title and inventory.artist and trusted_folder(inventory.path, trusted_tag_folders):
+        cues.insert(0, TrackCue(inventory.title.strip(), inventory.artist, "current tags"))
     if inventory.title and current_tags_agree:
         parsed_artist, parsed_title = _split_artist_title(inventory.title)
         if parsed_title:

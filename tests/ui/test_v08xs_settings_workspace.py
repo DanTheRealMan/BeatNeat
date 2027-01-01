@@ -317,8 +317,8 @@ def test_cover_facts_and_run_preferences_open_in_their_own_categories(
         assert not is_built(field), field
 
     assert isinstance(workspace.open_field(facts_at_scan), QComboBox)
-    assert workspace.current_group() == "library"
-    assert not is_built(facts_at_write)
+    assert workspace.current_group() == "covers"
+    assert is_built(facts_at_write)
     assert not is_built(run_retention)
     assert isinstance(workspace.open_field(research_lane), QCheckBox)
     assert workspace.current_group() == "identification"
@@ -1266,14 +1266,16 @@ def test_search_opens_an_advanced_setting_unfolded(window: MainWindow) -> None:
 def test_search_shows_the_sentence_from_the_setting_explanation(window: MainWindow) -> None:
     workspace = window.settings_workspace
     _open_settings(window)
-    workspace.search_box.setText("whose proposal is unproven")
+    workspace.search_box.setText("leave the song and its cover alone")
     item = next(
         workspace.search_results.item(row)
         for row in range(workspace.search_results.count())
         if workspace.search_results.item(row).text().endswith("→  Moderate evidence")
     )
     sentence = item.data(Qt.ItemDataRole.UserRole + 1)
-    assert isinstance(sentence, str) and sentence.startswith("A file whose album is already ")
+    assert isinstance(sentence, str) and sentence.startswith(
+        "Skip the song and say why: When only some fields are certain, "
+    )
     assert sentence in item.toolTip()
 
 

@@ -27,7 +27,7 @@ The 61 operations of this area, generated from the code like the rest of the [op
 | [`library.albums.completeness.audit`](#op-library-albums-completeness-audit) | read-only |  | — | Compare current Library albums with their chosen exact editions using cached MusicBrainz tracklists. |
 | [`library.albums.add_to_musicbrainz.prepare`](#op-library-albums-add_to_musicbrainz-prepare) | read-only |  | — | Prepare MusicBrainz's Add Release form for a Library album research found no MusicBrainz release for, filled in from its reviewed tags and measured track lengths. |
 | [`library.missing_albums.report`](#op-library-missing_albums-report) | read-only | yes | — | List the release groups MusicBrainz knows for an artist that the Library lacks, grouped by release type: `album`, `ep`, `single`, `live` and `compilation` (Live and Compilation decide only for an album), and `other` (an interview, an audiobook, a DJ-mix, a remix or a demo among them). |
-| [`library.albums.mixed_covers.plan`](#op-library-albums-mixed_covers-plan) | read-only |  | — | Plan Use the album's main cover for Mixed covers albums (their tracks embed different pictures), from the database alone: the album's main cover (the picture most of its tracks carry, or under `mixed_covers_main_cover` `album_folder` the one the tracks in the folder holding most of the album carry; pictures are grouped by SHA-256 or difference hashes within 8 bits; a stand-in never votes), its largest rendition the album's own files carry and the file it comes from, how many tracks carry it and from which folders; each odd track (a different picture, no picture or a picture that does not read; a smaller copy of the main cover is not odd) with its current picture's size and whether its cover is `reviewed`, `kept` (a reviewer kept the current cover), `waiting` (a reviewed cover still to be written) or `stand_in`, which are offered unchecked; and the albums left out with why: `compilation` (album artist Various Artists while `mixed_covers_compilations` is `leave`), `not_mixed`, `tie` (no clear main cover while `mixed_covers_ties` is `leave`), `stand_in_only`, `no_main_in_folder`, `small` (the main cover is under `albums_small_cover_min_pixels`: find a better cover instead), `nothing_to_write`, `choice_mismatch`. |
+| [`library.albums.mixed_covers.plan`](#op-library-albums-mixed_covers-plan) | read-only |  | — | Plan Use the album's main cover for Mixed covers albums (their tracks embed different pictures), from the database alone: the album's main cover (the picture most of its tracks carry, or under `mixed_covers_main_cover` `album_folder` the one the tracks in the folder holding most of the album carry; pictures are grouped by SHA-256 or difference hashes within 8 bits; a stand-in never votes), its largest rendition the album's own files carry and the file it comes from, how many tracks carry it and from which folders; each odd track (a different picture, no picture or a picture that does not read; a smaller copy of the main cover is not odd) with its current picture's size and whether its cover is `reviewed`, `kept` (a reviewer kept the current cover), `waiting` (a reviewed cover still to be written) or `stand_in`. |
 | [`library.albums.mixed_covers.preview`](#op-library-albums-mixed_covers-preview) | preview |  | — | Prepare Use the album's main cover for the named albums and bind what the write will use. |
 | [`library.albums.mixed_covers.execute`](#op-library-albums-mixed_covers-execute) | writes media and database | yes | `preview_id` | Write the album's main cover to the odd tracks of a confirmed `library.albums.mixed_covers.preview`, through the artwork transaction (`artwork.embed`'s: an artwork-only authorization and execution snapshot, a verified backup of each file, the staged and verified copy, the artwork journal, the projection). |
 | [`library.inventory.get`](#op-library-inventory-get) | read-only |  | — | Read one inventory record by its exact path. |
@@ -484,11 +484,18 @@ Various Artists is refused.
 
 <a id="op-library-albums-mixed_covers-plan"></a>
 <details>
-<summary><code>library.albums.mixed_covers.plan</code>: Plan Use the album's main cover for Mixed covers albums (their tracks embed different pictures), from the database alone: the album's main cover (the picture most of its tracks carry, or under <code>mixed_covers_main_cover</code> <code>album_folder</code> the one the tracks in the folder holding most of the album carry; pictures are grouped by SHA-256 or difference hashes within 8 bits; a stand-in never votes), its largest rendition the album's own files carry and the file it comes from, how many tracks carry it and from which folders; each odd track (a different picture, no picture or a picture that does not read; a smaller copy of the main cover is not odd) with its current picture's size and whether its cover is <code>reviewed</code>, <code>kept</code> (a reviewer kept the current cover), <code>waiting</code> (a reviewed cover still to be written) or <code>stand_in</code>, which are offered unchecked; and the albums left out with why: <code>compilation</code> (album artist Various Artists while <code>mixed_covers_compilations</code> is <code>leave</code>), <code>not_mixed</code>, <code>tie</code> (no clear main cover while <code>mixed_covers_ties</code> is <code>leave</code>), <code>stand_in_only</code>, <code>no_main_in_folder</code>, <code>small</code> (the main cover is under <code>albums_small_cover_min_pixels</code>: find a better cover instead), <code>nothing_to_write</code>, <code>choice_mismatch</code>.</summary>
+<summary><code>library.albums.mixed_covers.plan</code>: Plan Use the album's main cover for Mixed covers albums (their tracks embed different pictures), from the database alone: the album's main cover (the picture most of its tracks carry, or under <code>mixed_covers_main_cover</code> <code>album_folder</code> the one the tracks in the folder holding most of the album carry; pictures are grouped by SHA-256 or difference hashes within 8 bits; a stand-in never votes), its largest rendition the album's own files carry and the file it comes from, how many tracks carry it and from which folders; each odd track (a different picture, no picture or a picture that does not read; a smaller copy of the main cover is not odd) with its current picture's size and whether its cover is <code>reviewed</code>, <code>kept</code> (a reviewer kept the current cover), <code>waiting</code> (a reviewed cover still to be written) or <code>stand_in</code>.</summary>
 
-A tie (the most carried pictures carried by the same number of tracks) under `mixed_covers_ties`
-`ask` (the default) is `needs_choice`: never decided automatically, it lists its `candidates` (two
-or more; a stand-in is never one), each with its largest rendition, size, file, how many tracks
+Saved choices are protected. Stand-ins start unchecked. With manual or high-confidence selection,
+even a majority picture needs a choice.
+
+The plan lists the albums left out with why: `compilation` (album artist Various Artists while
+`mixed_covers_compilations` is `leave`), `not_mixed`, `tie` (no clear main cover while
+`mixed_covers_ties` is `leave`), `stand_in_only`, `no_main_in_folder`, `small` (the main cover is
+under `albums_small_cover_min_pixels`: find a better cover instead), `nothing_to_write`,
+`choice_mismatch`. A tie (the most carried pictures carried by the same number of tracks) under
+`mixed_covers_ties` `ask` (the default) is `needs_choice`: never decided automatically, it lists its
+`candidates` (a stand-in is never one), each with its largest rendition, size, file, how many tracks
 carry it, from which folders, the odd tracks it would be written to and its `choice` (the SHA-256
 that `library.albums.mixed_covers.preview` takes in `choices`).
 
@@ -557,9 +564,9 @@ track must be as previewed, else the album is refused and nothing of it is writt
   are previewed again with these picks).
 - **Result:** per album its outcome (`written`, `partly_written`, `refused`, `failed`) with its
   written and failed paths, `recovery_paths` (the failed ones that may have changed and could not be
-  put back) and `operation_ids`; `tracks_written`, `receipts`, `backup_retained` and `undo` (only
-  operations whose confirmed backups were kept); `plex_sync`. Activity shows the write as one row;
-  the written tracks' cover facts are read again afterwards (`cover_facts_at_write`).
+  put back) and `operation_ids`; `tracks_written`, `receipts`, `backup_retained` and `undo` (all
+  completed cover writes); `plex_sync`. Activity shows the write as one row; the written tracks'
+  cover facts are read again afterwards (`cover_facts_at_write`).
 - **Safety:** writes media and database; tags and file names are unchanged; uses the network only to
   synchronize Plex; refuses a used, expired or unknown `confirmation_id` and changed write settings.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
@@ -661,8 +668,8 @@ use managed recovery. The execute rebuilds the preview and refuses a stale `conf
 Each file has its readable copies (other current files with the same artist and title and a ready
 fingerprint, the closest length first), whether its file name agrees with its tags (`name_agrees`: a
 file named after another song than its tags never counts the tagged song's copy as its copy) and its
-`status` (`removable`, `no_readable_copy`, `name_tags_disagree`, or `backup_better` with
-`check_backups`).
+`status` (`removable`, `no_readable_copy`, `name_tags_disagree`, `only_changed_copy` when the Sound
+workshop changed the sound of every copy, or `backup_better` with `check_backups`).
 
 - **Arguments:** *`check_backups`*, *`kinds`*, *`limit`*, *`offset`*, *`paths`*. `paths` (1-256),
   `kinds`, `limit` (1-1,000, default 100), `offset`, `check_backups` (compare the copies in the
@@ -685,9 +692,10 @@ file named after another song than its tags never counts the tagged song's copy 
 <summary><code>library.unreadable.recycle.preview</code>: Preview the recoverable removal of 1-256 unreadable files that have a readable copy.</summary>
 
 Each file is `ready` or refused: `not_unreadable`, `file_missing`, `no_readable_copy`,
-`name_tags_disagree`, `copy_unavailable`, `copy_not_listed`, `backup_decodes_better` (replace its
-audio from the backup copy instead: `audio.replace_from_backup`), `backup_check_unavailable`, and
-under `duplicate_copies_carry_user_data` = `carry_or_refuse` `user_data_unreadable` or
+`name_tags_disagree`, `only_changed_copy` (choose one in `copies` if it may take the song's place),
+`copy_unavailable`, `copy_not_listed`, `backup_decodes_better` (replace its audio from the backup
+copy instead: `audio.replace_from_backup`), `backup_check_unavailable`, and under
+`duplicate_copies_carry_user_data` = `carry_or_refuse` `user_data_unreadable` or
 `user_data_target_not_in_plex`. The backup check runs for every file.
 
 - **Arguments:** `paths`, *`copies`*, *`playlist_removal_choice`*. `paths`, `copies` (a file's path
@@ -1391,10 +1399,13 @@ them `clear` is false.
 
 The latest Library manifest check's findings join the report. A finding whose managed-recovery copy
 can come back names its removal (`restore_operation_id`) for `library.recovery.restore.preview`.
+Pass paths to compare only those files at their current relative names.
+
+This skips the manifest, history and restore options. Page that result by report_id alone.
 
 - **Arguments:** *`classes`*, *`fresh`*, *`kinds`*, *`limit`*, *`manifest_check`*, *`mirror_roots`*,
-  *`offset`*, *`report_id`*. `mirror_roots` (lines `<library root>=<mirror folder>`; default the
-  settings), `report_id` (page a kept report), `classes`, `kinds` (`missing`, `changed`,
+  *`offset`*, *`paths`*, *`report_id`*. `mirror_roots` (lines `<library root>=<mirror folder>`;
+  default the settings), `report_id` (page a kept report), `classes`, `kinds` (`missing`, `changed`,
   `zero_length`, `unreadable`), `limit`, `offset`, `fresh` (start over instead of going on from a
   stopped comparison), `manifest_check` (run `library.manifest.check` first).
 - **Result:** `report_id`, `counts`, `by_class`, `removed_in_app`, `clear`, `rows`, `restorable`,

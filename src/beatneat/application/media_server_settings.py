@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
+from unicodedata import category
 
 from pydantic import (
     BaseModel,
@@ -46,7 +47,11 @@ def _safe_windows_component(part: str) -> bool:
 def absolute_media_server_path(value: str) -> PurePath | None:
     """Parse a safe absolute path without reading the filesystem."""
 
-    if not value.isprintable():
+    # Joiners and space separators are legal inside a name. Keep rejecting
+    # controls, direction overrides, surrogates and line separators.
+    if not value.isprintable() and any(
+        not c.isprintable() and c not in "\u200c\u200d" and category(c) != "Zs" for c in value
+    ):
         return None
     windows_form = value.replace("/", "\\")
     if windows_form.startswith(("\\\\?\\", "\\\\.\\")):

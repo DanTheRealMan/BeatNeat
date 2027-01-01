@@ -201,8 +201,10 @@ def test_the_flagged_card_holds_the_files_the_integrity_check_named(
 
 
 def test_continue_walks_the_list_the_check_began_with(
-    tmp_path: Path, opened: Callable[..., AutomationService]
+    tmp_path: Path, opened: Callable[..., AutomationService], monkeypatch: Any
 ) -> None:
+    # Stop comes with the report of the second file, however fast the files are read.
+    monkeypatch.setattr("beatneat.ui.repair_files_tool._REPORT_EVERY", 0)
     music = _music(tmp_path)
     paths = [_checksum(music / f"{name}.mp3") for name in "bcdefghijklmnopqrst"]
     service = opened()
@@ -220,6 +222,33 @@ def test_continue_walks_the_list_the_check_began_with(
     )
     assert [row.key for row in (*first.rows, *rest.rows)] == [str(path) for path in paths]
     assert not rest.cancelled and rest.next_offset is None
+
+
+def test_check_reads_inventory_in_batches_without_building_confirmations(
+    tmp_path: Path, opened: Callable[..., AutomationService], monkeypatch: Any
+) -> None:
+    music = _music(tmp_path)
+    paths = [_checksum(music / f"{number}.mp3") for number in range(9)]
+    paths.insert(4, music / "missing.mp3")
+    service = opened()
+    tool = _tool(service, *paths)
+    reads = []
+    lookup = service._library_records
+
+    def counted(paths, *, maximum):
+        reads.append(len(paths))
+        return lookup(paths, maximum=maximum)
+
+    monkeypatch.setattr(service, "_library_records", counted)
+    monkeypatch.setattr(engine.RepairFiles, "_confirm", lambda *_: pytest.fail("unexpected plan"))
+    outcome = tool.audit(
+        service, lambda *_: None, lambda: False, query={"scope": SELECTED, "duration_header": True}
+    )
+    assert reads == [len(paths)]
+    assert [row.key for row in outcome.rows] == list(map(str, paths))
+    assert outcome.unread == 1 and outcome.rows[4].unread
+    assert not outcome.rows[4].selectable
+    assert all(row.selectable for row in outcome.rows if not row.unread)
 
 
 def test_a_file_that_left_the_library_stops_no_other(

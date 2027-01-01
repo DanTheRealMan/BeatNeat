@@ -19,13 +19,23 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.config import HOME_SECTION_LABELS, UserSettings
+from beatneat.ui import messages_settings as captions
 from beatneat.ui import review_messages as words
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
+
+_SECTION_NAMES = {
+    "figures": words.HOME_FIGURES,
+    "quality": words.HOME_QUALITY,
+    "configuration": words.HOME_CONFIGURATION,
+    "decisions": words.HOME_DECISIONS,
+    "activity": words.HOME_RECENT,
+    "jobs": words.HOME_JOBS,
+}
 
 HOME_NUMBERS: Final = (
     (
         "review_pace_min_decisions",
-        "Minimum individual decisions",
+        captions.MIN_SINGLE,
         "reviewPaceMinimumDecisionsSpinBox",
         2,
         10000,
@@ -33,7 +43,7 @@ HOME_NUMBERS: Final = (
     ),
     (
         "review_pace_min_bulk_actions",
-        "Minimum bulk actions",
+        captions.MIN_BATCH,
         "reviewPaceMinimumBulkActionsSpinBox",
         1,
         10000,
@@ -41,7 +51,7 @@ HOME_NUMBERS: Final = (
     ),
     (
         "review_pace_break_seconds",
-        "Approval pace break",
+        captions.PACE_BREAK,
         "reviewPaceBreakSecondsSpinBox",
         1,
         3600,
@@ -49,16 +59,16 @@ HOME_NUMBERS: Final = (
     ),
     (
         "review_pace_window_days",
-        "Approval pace history",
+        captions.PACE_HISTORY,
         "reviewPaceWindowDaysSpinBox",
         1,
         365,
         " days",
     ),
-    ("home_system_refresh_seconds", "System refresh", "homeSystemRefreshSpinBox", 15, 300, " s"),
+    ("home_system_refresh_seconds", captions.SYSTEM, "homeSystemRefreshSpinBox", 15, 300, " s"),
     (
         "home_provider_refresh_minutes",
-        "Provider refresh",
+        captions.PROVIDER,
         "homeProviderRefreshSpinBox",
         1,
         60,
@@ -66,7 +76,7 @@ HOME_NUMBERS: Final = (
     ),
     (
         "home_recovery_warning_percent",
-        "Recovery folder warning",
+        captions.LAYOUT_HOME_RECOVERY,
         "homeRecoveryWarningSpinBox",
         1,
         100,
@@ -74,7 +84,7 @@ HOME_NUMBERS: Final = (
     ),
     (
         "home_backup_warning_days",
-        "Database backup reminder",
+        captions.LAYOUT_HOME_BACKUP,
         "homeBackupWarningSpinBox",
         1,
         365,
@@ -82,7 +92,7 @@ HOME_NUMBERS: Final = (
     ),
     (
         "home_acoustid_warning_days",
-        "AcoustID deadline reminder",
+        captions.LAYOUT_HOME_ACOUSTID,
         "homeAcoustidWarningSpinBox",
         1,
         365,
@@ -90,7 +100,7 @@ HOME_NUMBERS: Final = (
     ),
     (
         "home_interrupted_run_days",
-        "Interrupted runs on Home",
+        captions.INTERRUPTED,
         "homeInterruptedRunDaysSpinBox",
         1,
         365,
@@ -104,35 +114,37 @@ class HomeSettingsGroup:
     def __init__(self, settings: UserSettings) -> None:
         sections_row = QWidget()
         sections_row.setObjectName(HOME_SECTIONS_OBJECT)
-        sections_row.setAccessibleName("Home sections and their order")
+        sections_row.setAccessibleName(captions.SECTIONS_ORDER())
         layout = QVBoxLayout(sections_row)
         layout.setContentsMargins(0, 0, 0, 0)
         self._sections = QListWidget()
         self._sections.setObjectName("homeSectionsList")
-        self._sections.setAccessibleName("Home sections. Check a section to show it.")
+        self._sections.setAccessibleName(captions.SECTIONS_HINT())
         self._sections.setMaximumHeight(160)
         layout.addWidget(self._sections)
         buttons = QHBoxLayout()
-        for delta, label, name in (
-            (-1, "Move up", "homeSectionUpButton"),
-            (1, "Move down", "homeSectionDownButton"),
+        for delta, button_label, name in (
+            (-1, captions.MOVE_UP(), "homeSectionUpButton"),
+            (1, captions.MOVE_DOWN(), "homeSectionDownButton"),
         ):
-            button = QPushButton(label)
+            button = QPushButton(button_label)
             button.setObjectName(name)
             button.setProperty("kind", "quiet")
-            button.setAccessibleName(f"{label} the selected Home section")
+            button.setAccessibleName(
+                captions.UP_SECTION() if delta < 0 else captions.DOWN_SECTION()
+            )
             button.clicked.connect(lambda _checked=False, step=delta: self._move(step))
             buttons.addWidget(button)
         buttons.addStretch(1)
         layout.addLayout(buttons)
         self._version = QLineEdit()
         self._version.setObjectName("homeFpcalcMinimumVersionEdit")
-        self._version.setAccessibleName("Minimum fpcalc version shown on Home")
+        self._version.setAccessibleName(captions.VERSION_HINT())
         self._version.setMaxLength(11)
         self._version.setValidator(
             QRegularExpressionValidator(QRegularExpression(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}"))
         )
-        self._show_pace = WrappingCheckBox("Show approval pace")
+        self._show_pace = WrappingCheckBox(captions.PACE_CHECK())
         self._show_pace.setObjectName("homeShowApprovalPaceCheckBox")
         self._numbers: dict[str, QSpinBox] = {}
         self._controls: dict[str, QWidget] = {
@@ -142,9 +154,9 @@ class HomeSettingsGroup:
         for key, label, name, minimum, maximum, suffix in HOME_NUMBERS:
             control = QSpinBox()
             control.setObjectName(name)
-            control.setAccessibleName(label)
+            control.setAccessibleName(label())
             control.setRange(minimum, maximum)
-            control.setSuffix(suffix)
+            control.setSuffix(" " + captions.DAYS_SUFFIX() if suffix == " days" else suffix)
             self._numbers[key] = control
             self._controls[key] = control
         self._controls["home_fpcalc_minimum_version"] = self._version
@@ -159,16 +171,16 @@ class HomeSettingsGroup:
             self._sections.setCurrentRow(dest)
 
     def add_rows(self, form: QFormLayout) -> None:
-        form.addRow("Home sections", self._controls["home_sections"])
+        form.addRow(captions.SECTIONS(), self._controls["home_sections"])
         form.addRow(words.SETTINGS_FIELD_HOME_SHOW_APPROVAL_PACE(), self._show_pace)
         for key, label, _name, _low, _high, _suffix in HOME_NUMBERS:
-            form.addRow(label, self._numbers[key])
-        form.addRow("Minimum fpcalc version on Home", self._version)
+            form.addRow(label(), self._numbers[key])
+        form.addRow(captions.VERSION(), self._version)
 
     def set_values(self, settings: UserSettings) -> None:
         self._sections.clear()
         for key in dict.fromkeys((*settings.home_sections, *HOME_SECTION_LABELS)):
-            item = QListWidgetItem(HOME_SECTION_LABELS[key], self._sections)
+            item = QListWidgetItem(_SECTION_NAMES[key](), self._sections)
             item.setData(Qt.ItemDataRole.UserRole, key)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(

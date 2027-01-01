@@ -55,6 +55,7 @@ from dataclasses import dataclass, field, fields
 from statistics import median
 from typing import Any, Final, Literal
 
+from beatneat.domain.sound_note import WorkshopSound
 from beatneat.domain.source_damage import DURATION_HEADER_CODE, TRUNCATED_FRAME_CODE
 
 ANALYSIS_VERSION: Final = "audio-quality-v1"
@@ -152,6 +153,7 @@ STAGE_LABELS: Final[Mapping[str, str]] = {
     "bitrate.lossy": "a higher effective bit rate",
     "bitrate.lossless": "a lossless bit rate that is not unusually low",
     "origin.source": "the file the other copy was made from",
+    "origin.sound": "the original's sound, not one changed in the Sound workshop",
     "origin.original": "an original file, not one made from another file",
     "encoding.vbr": "VBR encoding",
     "encoding.encoder": "a known encoder and preset",
@@ -281,6 +283,8 @@ class HeaderFacts:
     md5_present: bool | None = None
     replaygain: bool = False
     crc_protected: bool | None = None
+    # 0.9.11: the note a copy from the Sound workshop carries in its tags (domain/sound_note).
+    sound_note: str | None = None
 
     def document(self) -> dict[str, Any]:
         return _clean({item.name: getattr(self, item.name) for item in fields(self)})
@@ -445,6 +449,10 @@ class LossyOrigin:
     # The files it was made from that are still there, as the inventory names them: between a
     # file and its own source the source wins.
     sources: tuple[str, ...] = ()
+    # 0.9.11: the new file is in a lossy format itself, so it holds no more than either one.
+    lossy_file: bool = False
+    # Only the file's own tags say so. That lowers its place and removes nothing by itself.
+    from_note: bool = False
 
     @property
     def phrase(self) -> str:
@@ -818,6 +826,10 @@ class CopyQuality:
     fingerprint_ber: float | None = None
     # The lossy file this lossless file was made from (``header`` is then the source's).
     origin: LossyOrigin | None = None
+    # The file's own header, where ``header`` is the source's and the file is lossy itself.
+    own_header: HeaderFacts | None = None
+    # What the Sound workshop did to it (0.9.11).
+    sound: WorkshopSound | None = None
     # The caller's own record of the copy (``domain/duplicate_copies.CopyFacts``), for the
     # tie-break stages after the quality factors.
     source: Any = field(default=None, compare=False)
@@ -830,6 +842,20 @@ class CopyQuality:
     @property
     def analysed(self) -> bool:
         return self.decoded is not None
+
+
+def counted_kbps(
+    copy: CopyQuality, settings: QualitySettings, transcode: Transcode | None
+) -> float | None:
+    """The bit rate a lossy copy counts as. Made from another lossy file, and lossy itself, it
+    holds no more than the smaller of the two."""
+
+    rate = equivalent_kbps(copy.header, settings, transcode)
+    if copy.own_header is None:
+        return rate
+    own = equivalent_kbps(copy.own_header, settings, None)
+    known = [value for value in (rate, own) if value is not None]
+    return min(known) if known else None
 
 
 def merged_header(
@@ -1088,6 +1114,8 @@ class GroupContext:
     # Whether a copy was made from a lossy file, and the ones whose own source competes too.
     made_from_lossy: bool = False
     with_own_source: frozenset[str] = frozenset()
+    # Whether the Sound workshop changed the sound of one of them.
+    changed_sound: bool = False
     # The highest frequency any lossless copy reaches (:func:`widest_cutoff`).
     widest_cutoff: float | None = None
 
@@ -1106,7 +1134,8 @@ def group_context(
         longest_duration=max(durations) if durations else None,
         repaired={} if settings is None else repair_reasons(copies, settings),
         made_from_lossy=any(copy.origin is not None for copy in copies),
-        with_own_source=with_own_source({copy.key: copy.origin for copy in copies}),
+        with_own_source=with_own_source({copy.key: made_of(copy) for copy in copies}),
+        changed_sound=any(copy.sound is not None and copy.sound.changed for copy in copies),
         widest_cutoff=widest_cutoff(copies),
     )
 
@@ -1146,13 +1175,24 @@ def ends_early(found: Transcode | None, widest: float | None) -> bool:
     )
 
 
-def with_own_source(origins: Mapping[str, LossyOrigin | None]) -> frozenset[str]:
+def made_of(copy: Any) -> tuple[str, ...]:
+    """The files a copy was made from, of a kind that never ranks above them: from a lossy file,
+    or with a changed sound. ``copy``: anything with ``origin`` and ``sound``."""
+
+    origin, sound = copy.origin, copy.sound
+    return (
+        *(() if origin is None else origin.sources),
+        *(sound.sources if sound is not None and sound.changed else ()),
+    )
+
+
+def with_own_source(sources: Mapping[str, Sequence[str]]) -> frozenset[str]:
     """The files of a group (path -> what it was made from) whose own source is in the group."""
 
     return frozenset(
         path
-        for path, origin in origins.items()
-        if origin is not None and any(source in origins for source in origin.sources)
+        for path, own in sources.items()
+        if any(source in sources and source != path for source in own)
     )
 
 
@@ -1186,7 +1226,7 @@ def repair_reasons(copies: Sequence[CopyQuality], settings: QualitySettings) -> 
         return transcode_assessment(copy.header, copy.decoded, sensitivity)
 
     def rate(copy: CopyQuality) -> float | None:
-        return equivalent_kbps(copy.header, settings, transcode(copy))
+        return counted_kbps(copy, settings, transcode(copy))
 
     found: dict[str, str] = {}
     for copy in copies:
@@ -1481,7 +1521,7 @@ def quality_stages(settings: QualitySettings, context: GroupContext) -> dict[str
     def lossy_rate(copy: CopyQuality) -> float | None:
         if copy.header.lossless:
             return 0.0
-        return equivalent_kbps(copy.header, settings, transcode(copy))
+        return counted_kbps(copy, settings, transcode(copy))
 
     def lossless_rate(copy: CopyQuality) -> int | None:
         header = copy.header
@@ -1764,6 +1804,20 @@ def own_source_stage(context: GroupContext) -> Stage:
     )
 
 
+def sound_stage() -> Stage:
+    """Right after that: a copy whose sound was changed never beats one with its own sound."""
+
+    return Stage(
+        "origin.sound",
+        lambda copy: 2 if copy.sound is None else copy.sound.rank,
+        describe=lambda copy: (
+            copy.sound.phrase
+            if copy.sound is not None and copy.sound.changed
+            else "the original's sound"
+        ),
+    )
+
+
 def original_stage() -> Stage:
     """At the same effective bit rate, the file that was not made from another one."""
 
@@ -1794,13 +1848,16 @@ def ordered_stages(
 ) -> list[Stage]:
     """The quality stages in the order of ``duplicate_copies_quality_factors``; 0.8.36 part DQ:
     under ``repair_better_copy`` the repair stage after them. With a copy that was made from a
-    lossy file, its own source first, and after the bit rate the original file."""
+    lossy file, its own source first, and after the bit rate the original file. With one whose
+    sound was changed (0.9.11), the ones with their own sound before every quality stage."""
 
     stages = quality_stages(settings, context)
     # Damage cannot be reordered or turned off with the optional quality factors.
     ordered = [stages["integrity"].pop(0), *format_stages]
     if context.with_own_source:
         ordered.append(own_source_stage(context))
+    if context.changed_sound:
+        ordered.append(sound_stage())
     for factor in settings.factors:
         ordered.extend(stages.get(factor, ()))
         if factor == "bitrate" and context.made_from_lossy:
@@ -1836,6 +1893,8 @@ def loss_sentence(loss: Loss, better: str = "the kept copy") -> str:
         return (
             f"the kept copy is as good and wasn't made from another file (this copy: {loss.detail})"
         )
+    if loss.stage == "origin.sound":
+        return f"the kept copy has its own sound (this copy: {loss.detail})"
     label = stage_label(loss.stage)
     kept = loss.best_detail if loss.best_detail and loss.best_detail != label else ""
     if loss.detail and loss.detail != loss.best_detail:

@@ -132,11 +132,21 @@ class _HeldAlbum:
     # 0.8.19: the picture picked for a tied album (its SHA-256), else None.
     choice: str | None = None
 
+    @property
+    def release_id(self) -> str:
+        return "album:" + hashlib.sha256(self.key.encode()).hexdigest()
+
+    @property
+    def selection_reason(self) -> str:
+        return "manual" if self.choice else "ranked"
+
     def binding(self) -> dict[str, Any]:
         bound: dict[str, Any] = {} if self.choice is None else {"choice": self.choice}
         return {
             **bound,
             "key": self.key,
+            "selection_reason": self.selection_reason,
+            "release_id": self.release_id,
             "sha256": self.sha256,
             "source": self.source,
             "source_size": self.source_size,
@@ -262,6 +272,9 @@ def _choices_argument(choices: object, keys: Sequence[str] | None = None) -> dic
 
 def _write_settings(settings: Any) -> dict[str, Any]:
     return {
+        "artwork_selection": settings.artwork_selection,
+        "artwork_replacement": settings.artwork_replacement,
+        "artwork_scope": settings.artwork_scope,
         "embed_artwork": bool(getattr(settings, "embed_artwork", False)),
         "backup_directory": str(getattr(settings, "backup_directory", "") or ""),
         "artwork_max_dimension": int(getattr(settings, "artwork_max_dimension", 0) or 0),
@@ -426,10 +439,13 @@ class MixedCoversOperations:
             if isinstance(checked, str):
                 skipped_now[checked] += 1
                 document_ = album.document()
+                from beatneat.ui.messages_pages import COVER_PINNED
+
                 document_.update(
                     status="skipped",
                     skipped=checked,
-                    why=PREVIEW_SKIPS[checked],
+                    why=COVER_PINNED() if checked == "pinned" else PREVIEW_SKIPS[checked],
+                    tracks_offered=0,
                     tracks_checked=0,
                     needs_choice=False,
                 )
@@ -449,7 +465,10 @@ class MixedCoversOperations:
                 if not track["current"]:
                     track["checked"] = False
                     track["why"] += " It changed on disk since it was scanned, so it is left out."
+            document_["selection_reason"] = held_album.selection_reason
+            document_["release_id"] = held_album.release_id
             document_["tracks_left_out"] = len(left_out)
+            document_["tracks_offered"] = len(held_album.tracks)
             document_["tracks_checked"] = sum(1 for track in held_album.tracks if track.checked)
             document_["main_cover"]["source_verified"] = True
             documents.append(document_)
@@ -521,11 +540,7 @@ class MixedCoversOperations:
                 f"After confirmation, writes the album's main cover into "
                 f"{len(checked_tracks):,} files. Each write is backed up and verified. "
                 "Tags and file names stay as they are. "
-                + (
-                    "Each cover write has its own Undo in Activity."
-                    if retained
-                    else "The old picture is not kept. These cover writes cannot be undone."
-                )
+                "Each cover write has its own Undo in Activity."
             ),
         }, bound
 
@@ -572,6 +587,8 @@ class MixedCoversOperations:
         left_out: set[int] = set()
         held_tracks: list[_HeldTrack] = []
         for track in album.odd:
+            if track.pinned:
+                continue
             current = _identity(track.path)
             if current != (track.size_bytes, track.modified_time_ns):
                 left_out.add(track.record_id)
@@ -586,7 +603,7 @@ class MixedCoversOperations:
                 )
             )
         if not held_tracks:
-            return "nothing_current"
+            return "nothing_current" if left_out else "pinned"
         return (
             _HeldAlbum(
                 key=album.key,
@@ -717,9 +734,7 @@ class MixedCoversOperations:
             "operation_ids": [str(receipt["operation_id"]) for receipt in receipts],
             "undo": {
                 "operation": "artwork.undo",
-                "operation_ids": [
-                    str(receipt["operation_id"]) for receipt in receipts if held.backup_retained
-                ],
+                "operation_ids": [str(receipt["operation_id"]) for receipt in receipts],
             },
             "backup_retained": held.backup_retained,
             "elapsed_seconds": round(time.monotonic() - started, 3),
@@ -745,6 +760,8 @@ class MixedCoversOperations:
 
         outcome: dict[str, Any] = {
             "key": album.key,
+            "release_id": album.release_id,
+            "selection_reason": album.selection_reason,
             "album": album.title,
             "album_artist": album.owner or None,
             "status": "written",
@@ -866,6 +883,8 @@ class MixedCoversOperations:
             provider_name=PROVIDER_NAME,
             candidate_id=str(image_id),
             context_id=context_id,
+            release_id=album.release_id,
+            selection_reason=album.selection_reason,
             expected_url=url,
             final_url=url,
             payload_sha256=hashlib.sha256(artwork.data).hexdigest(),
@@ -922,6 +941,9 @@ class MixedCoversOperations:
             source_identities=identities,
             keep_artist_list_version=keep_version,
             scope="exact",
+            artwork_selection=settings.artwork_selection,
+            artwork_replacement=settings.artwork_replacement,
+            artwork_scope=settings.artwork_scope,
             cover_only=True,
             strong_cover_evidence=True,
         )

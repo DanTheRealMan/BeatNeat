@@ -55,7 +55,7 @@ def open_folder_art_for(
         "folder_art",
         filters={"folder": None if folder is None else str(folder), "recursive": recursive},
         origin=(origin, lambda: window.navigation.setCurrentRow(Workspace.LIBRARY)),
-        audit_on_open=folder is not None and not recursive,
+        audit_on_open=origin == "Albums" and folder is not None and not recursive,
     )
 
 
@@ -218,8 +218,7 @@ def _open_in_review(wiring: ToolsWiring, paths: tuple[Path, ...]) -> None:
 def open_missing_albums(
     wiring: ToolsWiring, artist: str, origin: Workspace = Workspace.LIBRARY
 ) -> None:
-    """0.8.61: Missing albums for ``artist`` (a track's or an album's), run at once; Back
-    returns to ``origin``."""
+    """An artist from Library fills the search box. Only Check starts a search."""
 
     window = wiring._window
     window.navigation.setCurrentRow(Workspace.TOOLS)
@@ -229,7 +228,6 @@ def open_missing_albums(
         "missing_albums",
         filters={"artist": artist},
         origin=back,
-        audit_on_open=bool(artist.strip()),
     )
 
 

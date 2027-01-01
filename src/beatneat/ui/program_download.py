@@ -38,6 +38,7 @@ from beatneat.installer.progress import InstallControl
 from beatneat.platform_paths import AppPaths
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import set_action_blocker
+from beatneat.ui.closing import accepted
 from beatneat.ui.window_text import breakable_at_separators
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
@@ -250,7 +251,7 @@ def get_program(parent: QWidget, name: ProgramName, *, data_dir: Path | None = N
         return None
     dialog = ProgramDownloadDialog(parent, name, pin, data_dir)
     try:
-        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.path is not None:
+        if accepted(dialog) and dialog.path is not None:
             return str(dialog.path)
         return None
     finally:

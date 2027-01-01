@@ -115,6 +115,8 @@ def test_reviews_rail_has_the_outdated_entry_apart_from_damaged(qtbot: Any) -> N
     assert entry.count.text() == "2"
     assert rail.entries["issue:damaged"].count.text() == "1"
     rail.set_counts({"issue:outdated": 0}, {"issue:outdated": 0})
+    assert not entry.isHidden()  # 0.9.11: nothing moves while the person works
+    rail.open_again()
     assert entry.isHidden()
 
 

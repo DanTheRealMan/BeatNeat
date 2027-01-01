@@ -102,6 +102,9 @@ def _rank(phrase: str, terms: list[str], entry: ToolEntry, name: str, what: str)
         return 1
     if any(_has_all(terms, words) for words in names):
         return 2
+    # A phrase such as "audio format" beats the same words scattered through a description.
+    if len(terms) > 1 and (phrase in what.casefold() or phrase in entry.what.casefold()):
+        return 2
     if any(_has_all(terms, f"{one} {other}") for one, other in ((name, what), names)):
         return 3
     if _has_all(terms, f"{entry.name} {entry.what}"):

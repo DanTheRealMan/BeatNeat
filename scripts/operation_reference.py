@@ -39,6 +39,11 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from scripts.operation_schema import SCHEMA_FILE, schema_text
+else:
+    from operation_schema import SCHEMA_FILE, schema_text
+
 ROOT = Path(__file__).resolve().parents[1]
 AUTOMATION = ROOT / "src" / "beatneat" / "automation"
 SERVICE = AUTOMATION / "service.py"
@@ -427,6 +432,7 @@ AREAS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "audio",
             "library.convert_formats",
+            "library.sound",
             "library.leveling",
             "library.convert_lossless",
             "library.mp2_in_mp3",
@@ -887,10 +893,16 @@ def updated_document(document: str) -> str:
 
 
 def outputs(document: str | None = None) -> dict[Path, str]:
-    """Every file this script writes, with its current content: the index and each area page."""
+    """Every file this script writes, with its current content: the index, each area page and the
+    arguments' types."""
 
     text = AUTOMATION_DOC.read_text(encoding="utf-8") if document is None else document
-    return {AUTOMATION_DOC: updated_document(text), **current_pages()}
+    return {
+        AUTOMATION_DOC: updated_document(text),
+        **current_pages(),
+        # What each argument may be, for the check of every request (automation/argument_rules.py).
+        SCHEMA_FILE: schema_text({name: item.all for name, item in dispatch_arguments().items()}),
+    }
 
 
 def stale_pages(files: Mapping[Path, str]) -> list[Path]:
@@ -917,7 +929,7 @@ def main(argv: list[str] | None = None) -> int:
     files = outputs()
     for path, content in files.items():
         size = len(content.encode("utf-8"))
-        if path != AUTOMATION_DOC and size > PAGE_BUDGET:
+        if path.suffix == ".md" and path != AUTOMATION_DOC and size > PAGE_BUDGET:
             print(
                 f"warning: {path.relative_to(ROOT).as_posix()} is {size:,} bytes, over the "
                 f"{PAGE_BUDGET:,}-byte page budget: split its area in AREAS",

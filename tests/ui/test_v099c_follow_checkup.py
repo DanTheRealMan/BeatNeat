@@ -69,7 +69,9 @@ class _World:
         return made
 
     def submit(self, arguments: dict[str, Any]) -> str:
-        run = self.service.submit_operation_run(operations.OPERATION, arguments, transport="http")
+        run = self.service.operation_runs.submit(
+            operations.OPERATION, arguments, transport="desktop"
+        )
         return str(run["run_id"])
 
     def runs(self) -> int:

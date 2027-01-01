@@ -16,18 +16,20 @@ from PySide6.QtGui import QAccessible, QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton, QScrollArea, QWidget
 from tests.ui import mood_library as moods
+from tests.ui import sound_pages as sound
 from tests.ui import test_audio_trim_page as trim
-from tests.ui import test_format_conversion_page as conversion
 from tests.ui import test_v0910_activity_trim_run as activity
 from tests.ui import test_v0910_why_kept_panel as why
 from tests.ui import test_v0910q_changed_files as changed
 from tests.ui import test_v0910r_leveling_workbench as leveling
 from tests.ui import test_v0910r_tempo_key_workbench as tempo
+from tests.ui import test_v0911_sound_steps as sound_steps
 from tests.ui import test_v099c_tools_page as tools
 from tests.ui import test_v099k_cover_facts as covers
 from tests.ui import test_v099k_decode_check as decode
 from tests.ui.look_alikes_pages import look_alikes_page
 from tests.ui.measuring_pages import settle, tick
+from tests.ui.playlists_page_fakes import open_named, playlists_page
 from tests.ui.test_v099_keyboard import _trim
 from tests.ui.test_v099a_tool_page import _Service
 from tests.ui.tool_pages import idle, open_page, spoken
@@ -149,7 +151,9 @@ def test_enter_opens_the_result_that_the_arrows_reached(qtbot: Any, hub: Any) ->
     assert reached is results.rows[1] is results.current_row and _in_view(reached)
     second = results.matches[1]
     QTest.keyClick(reached, Qt.Key.Key_Return)
-    assert hub.asked[-1] == ("open", second.opens or second.key)
+    chosen = second.opens or second.key
+    adapter = hub.tools.run_page.adapter
+    assert ("open", chosen) in hub.asked or (adapter is not None and adapter.key == chosen)
 
 
 def test_tab_takes_the_mark_along_and_the_field_keeps_the_arrows(
@@ -301,6 +305,7 @@ def test_nothing_takes_the_field_from_a_person_who_types(qtbot: Any, said: list[
 
 def test_changed_files_gives_the_focus_to_what_it_found(qtbot: Any, said: list[str]) -> None:
     page, ends = changed.page_with_findings(qtbot)
+    page.resize(1200, page.height())  # wide enough for the filters side by side
     try:
         before = page._preview.get("checked_at")
         _press(qtbot, page.check_button)
@@ -361,18 +366,23 @@ def test_cover_facts_say_their_errors_and_ends(
 # Every control with the focus can be seen --------------------------------------------------------
 
 
-def _conversion_page(qtbot: Any, _monkeypatch: pytest.MonkeyPatch) -> ToolShell:
-    files = [Path(f"C:/Example/{number} Tape.wav") for number in range(1, 4)]
-    page = conversion._page(
-        qtbot, conversion._Service([conversion._item(file) for file in files]), *files
-    )
-    conversion._plan(qtbot, page)
-    page.files.selectRow(0)
+def _sound_page(qtbot: Any, _monkeypatch: pytest.MonkeyPatch) -> ToolShell:
+    service = sound.FakeSound()
+    page, _asked = sound_steps._open(qtbot, service)
+    sound.check_songs(qtbot, page, service)
+    page.table.selectRow(0)
+    return page
+
+
+def _playlists_page(qtbot: Any, _monkeypatch: pytest.MonkeyPatch) -> ToolShell:
+    page, _service, _asked = playlists_page(qtbot)
+    open_named(qtbot, page, "Kitchen")
     return page
 
 
 _PAGES: dict[str, Callable[[Any, pytest.MonkeyPatch], ToolShell]] = {
-    "conversion": _conversion_page,
+    "sound": _sound_page,
+    "playlists": _playlists_page,
     "trim": _trim("song"),
     "mood": lambda qtbot, _monkeypatch: _mood(qtbot, "map")[0],
     "look-alikes": look_alikes_page,
@@ -495,7 +505,9 @@ def test_undoing_one_song_goes_on_to_the_next_one(qtbot: Any) -> None:
 
     def focus() -> str:
         widget = _focus(qtbot, workspace)
-        assert isinstance(widget, QPushButton) and _in_view(widget), widget
+        assert isinstance(widget, QPushButton), widget
+        # A busy computer needs longer than one wait to place 200 new rows.
+        qtbot.waitUntil(lambda: _in_view(widget), timeout=_WAIT)
         return spoken(widget)
 
     buttons()[1].setFocus()

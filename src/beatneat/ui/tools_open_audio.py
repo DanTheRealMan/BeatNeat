@@ -8,7 +8,7 @@ by side: change the opener of your tool here, not in ``tools_wiring.py``.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -17,9 +17,11 @@ from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.repair_files_tool import FLAGGED, ONLY, SELECTED, RepairFilesTool
 
 if TYPE_CHECKING:
-    from beatneat.ui.audio_tool_page import AudioToolPage
+    from beatneat.domain.sound_chain import StepKind
     from beatneat.ui.measuring_page import MeasuringPage
     from beatneat.ui.mood_page import MoodPage
+    from beatneat.ui.sound_samples_panel import SoundSamplesPanel
+    from beatneat.ui.sound_workshop import SoundWorkshop, WorkshopPage
     from beatneat.ui.tempo_key_workbench import TempoKeyWorkbench
     from beatneat.ui.tool_model import ToolAdapter
     from beatneat.ui.tool_server_service import ToolService
@@ -57,10 +59,15 @@ def scoped_audio_tool(
             route.restart()
         return wiring._audio_repair_write_blocker(route.current)
 
-    options = {} if only is None else {"kinds": (str(only),)}
+    from beatneat.ui.tool_defaults import repair_checks
+
+    options = {
+        "kinds": repair_checks(wiring._window._user_settings) if only is None else (str(only),)
+    }
     adapter = RepairFilesTool(
         tuple(paths), count, service_factory=service, blocker=blocker, **options
     )
+    adapter.targeted = only is not None
     if count and (from_library or only is None):
         start.setdefault("scope", SELECTED)
     elif only is not None:
@@ -90,41 +97,14 @@ def open_loudness_dialog(wiring: ToolsWiring) -> None:
     dialog.activateWindow()
 
 
-def connect_tool_page(wiring: ToolsWiring, page: AudioToolPage) -> None:
-    """0.9.10: a page Tools builds itself and keeps gets what the other tool pages have: Help, and
-    the notice that follows whether this window writes."""
-
-    workspace = wiring._window.tools_workspace
-    if page not in workspace._tool_forms:
-        page.write_blocker = wiring._tool_page_write_blocker
-        page.help_requested.connect(workspace._callbacks.show_help)
-        workspace._tool_forms.append(page)
-    page.refresh_write_access()
-
-
 def open_format_conversion(
     wiring: ToolsWiring, origin: Workspace = Workspace.TOOLS, *, named: tuple[Path, ...] = ()
 ) -> None:
-    # 0.9.8 (owner ruling): it opens read-only too; its preview and writes ask.
-    window = wiring._window
-    paths, count = (named, len(named)) if named else wiring._selected_audio_scope()
-    window.navigation.setCurrentRow(Workspace.TOOLS)
-    window.lazy_pages.ensure(Workspace.TOOLS)
-    back = None
-    if origin != Workspace.TOOLS:
-        back = (
-            window.navigation.item(origin).text(),
-            lambda: window.navigation.setCurrentRow(origin),
-        )
-    window.tools_workspace.show_format_conversion(
-        paths, window._user_settings, origin=back, selection_count=count
-    )
-    workspace = window.tools_workspace
-    page, open_activity = workspace._conversion_page, workspace._callbacks.open_activity
-    if page is not None:
-        if open_activity is not None and page not in workspace._tool_forms:
-            page.activity_requested.connect(open_activity)
-        connect_tool_page(wiring, page)
+    """The Sound workshop, with saving in another format as its goal."""
+
+    from beatneat.domain.sound_chain import StepKind
+
+    open_sound_workshop(wiring, origin, step=StepKind.SAVE, named=named)
 
 
 def open_look_alikes(wiring: ToolsWiring) -> None:
@@ -177,6 +157,7 @@ def _wire_measuring_page(wiring: ToolsWiring, page: MeasuringPage) -> None:
     page.wrote.connect(lambda: workspace._wrote(page.key))
     page.activity_requested.connect(lambda: window._open_apply_history())
     page.addons_requested.connect(open_addon_setup)
+    page.settings_requested.connect(window.navigation_controller.setup_open_settings)
     window.register_tool_job(page.job)
 
 
@@ -187,95 +168,107 @@ def open_audio_leveling(
     method: str | None = None,
     named: tuple[Path, ...] = (),
 ) -> None:
-    """Open Audio leveling with the Library selection when it has one. It opens read-only too;
-    Measure and Apply ask to switch to writing. ``origin`` is where Back leads; the page takes
-    it from the workspace that is shown now."""
+    """The Sound workshop, with the same loudness as its goal."""
 
-    from beatneat.ui.leveling_workbench import LevelingWorkbench
+    from beatneat.domain.sound_chain import StepKind
+    from beatneat.ui.sound_workshop import SoundLeveling
 
-    paths, count = (named, len(named)) if named else wiring._selected_audio_scope()
+    open_sound_workshop(wiring, origin, step=StepKind.LOUDNESS, named=named)
+    # What runs is shown first, and a copy of the songs has its method on another page.
+    page = _sound_workshop(wiring).page
+    if method is not None and isinstance(page, SoundLeveling):
+        page.choose_method(method)
+
+
+def open_sound_workshop(
+    wiring: ToolsWiring,
+    origin: Workspace = Workspace.TOOLS,
+    *,
+    step: StepKind | None = None,
+    named: tuple[Path, ...] = (),
+) -> None:
+    """0.9.11: the Sound workshop with the Library selection when it has one, and with ``step``
+    chosen for one of the older names (Format conversion, Audio leveling, Trim). It opens
+    read-only too; Check and Apply ask to switch to writing. ``origin`` is where Back leads."""
+
     window = wiring._window
+    paths, count = (named, len(named)) if named else wiring._selected_audio_scope()
+    shop = _sound_workshop(wiring)
+    if origin != Workspace.TOOLS:
+        window.navigation.setCurrentRow(origin)
+    shop.open_selection(
+        paths,
+        window._user_settings,
+        selection_count=count,
+        step=step,
+        marked=origin == Workspace.TOOLS,
+        explicit=bool(named),
+    )
 
-    def show(page: LevelingWorkbench) -> None:
-        if origin != Workspace.TOOLS:
-            window.navigation.setCurrentRow(origin)
-        wiring.show_tool_form(page)
-        page.open_selection(paths, window._user_settings, selection_count=count)
-        if method is not None:
-            page.choose_method(method)
 
+def _sound_workshop(wiring: ToolsWiring) -> SoundWorkshop:
+    """The window's workshop. Its pages are built when their steps are first chosen."""
+
+    from beatneat.domain.sound_chain import SoundPage
+    from beatneat.ui.sound_steps import SoundSteps
+    from beatneat.ui.sound_workshop import SoundLeveling, SoundWorkshop
+
+    window = wiring._window
     window.lazy_pages.ensure(Workspace.TOOLS)
     workspace = window.tools_workspace
-    if not window._defer_startup_work or workspace._audio_leveling_page is not None:
-        show(measuring_page(wiring, LevelingWorkbench, "_audio_leveling_page"))
-        return
+    if workspace._sound_workshop is not None:
+        return workspace._sound_workshop
 
-    from PySide6.QtCore import QTimer
+    def show(page: WorkshopPage) -> None:
+        front = workspace.pages.currentWidget()
+        inside = window.navigation.currentRow() == Workspace.TOOLS
+        if inside and front is not None and front in shop.pages.values():
+            # From one page of the workshop to another: Back leads where it led before.
+            workspace.show_tool_form(page, workspace._job_origins.get(front))
+        else:
+            wiring.show_tool_form(page)
 
-    from beatneat.ui.messages_tools_shared import OPEN_LEVELING
+    def steps() -> SoundSteps:
+        page = measuring_page(wiring, SoundSteps, "_sound_steps_page")
+        if page.listening is None:
+            page.set_listening(_listening(wiring))
+        return page
 
-    back = workspace._opened_from
-    ticket = workspace._opening_leveling = object()
-    start = window.navigation.currentRow(), workspace.pages.currentWidget()
-    notice = OPEN_LEVELING()
-    window.status_label.setText(notice)
-    shown = window.status_label.text()  # cleared at the end, unless another message came
+    shop = workspace._sound_workshop = SoundWorkshop(
+        window,
+        {
+            SoundPage.STEPS: steps,
+            SoundPage.LEVELING: lambda: measuring_page(
+                wiring, SoundLeveling, "_sound_leveling_page"
+            ),
+            SoundPage.TRIM: workspace.trim_page,
+        },
+        show,
+        workspace._page_service_factory,
+        confirm=workspace._confirm,
+    )
+    return shop
 
-    def build() -> Iterator[LevelingWorkbench]:
-        page = LevelingWorkbench(
-            workspace._page_service_factory,
-            confirm=workspace._confirm,
-            session_factory=window._session_factory,
-            staged=True,
-        )
-        page.setParent(workspace.pages)
-        yield page
-        for _ in page.build_steps():
-            yield page
 
-    steps = build()
-    partial: LevelingWorkbench | None = None
+def _listening(wiring: ToolsWiring) -> SoundSamplesPanel:
+    """Before and after, played with the window's own player."""
 
-    def advance() -> None:
-        nonlocal partial
-        if workspace._closed:
-            return
-        active = workspace._opening_leveling is ticket
-        if not active or start != (window.navigation.currentRow(), workspace.pages.currentWidget()):
-            if partial is not None:
-                partial.deleteLater()
-        elif (built := next(steps, None)) is not None:
-            partial = built
-            QTimer.singleShot(5, workspace, advance)
-            return
-        elif partial is not None:
-            ready = partial
-            _wire_measuring_page(wiring, ready)
-            workspace._audio_leveling_page = ready
-            workspace._open_own_page(lambda: show(ready), back)
-        if active:
-            workspace._opening_leveling = None
-        if workspace._opening_leveling is None and window.status_label.text() == shown:
-            window.status_label.setText("")
+    from beatneat.automation.sound_listening import ListeningRoom
+    from beatneat.platform_paths import AppPaths
+    from beatneat.ui.sound_samples_panel import SoundSamplesPanel
 
-    QTimer.singleShot(5, workspace, advance)
+    window = wiring._window
+    cache = window._cache_dir or AppPaths.from_platform().cache_dir
+    room = ListeningRoom(window._session_factory, cache, lambda: window._user_settings)
+    return SoundSamplesPanel(window._desktop_playback(), room)
 
 
 def open_audio_trim(wiring: ToolsWiring, *, named: tuple[Path, ...] = ()) -> None:
-    """0.9.1: Trim song starts and ends. It offers the Library selection beside the whole
-    Library. 0.9.8 (owner ruling): it opens read-only too; a click that writes asks."""
+    """The Sound workshop, with cutting silence as its goal."""
 
-    window = wiring._window
-    paths, count = (named, len(named)) if named else wiring._selected_audio_scope()
-    back = wiring.tool_origin()
-    window.navigation.setCurrentRow(Workspace.TOOLS)
-    window.lazy_pages.ensure(Workspace.TOOLS)
-    window.tools_workspace.show_audio_trim(
-        paths, window._user_settings, selection_count=count, origin=back, explicit=bool(named)
-    )
-    page = window.tools_workspace._audio_trim_page
-    if page is not None:
-        connect_tool_page(wiring, page)
+    from beatneat.domain.sound_chain import StepKind
+
+    open_sound_workshop(wiring, step=StepKind.CUT, named=named)
 
 
 def open_tempo_key(
@@ -403,6 +396,7 @@ AUDIO_OPENERS: Final[dict[str, Callable[..., object]]] = {
     "changed_files": open_changed_files,
     "decode_verify": open_decode_verify,
     "loudness_tags": lambda wiring: wiring.open_loudness_dialog(),
+    "sound_workshop": open_sound_workshop,
     "audio_leveling": lambda wiring: wiring.open_audio_leveling(),
     "audio_leveling_tags": lambda wiring: wiring.open_audio_leveling(method="tags"),
     "audio_trim": lambda wiring: wiring.open_audio_trim(),

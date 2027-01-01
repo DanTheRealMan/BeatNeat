@@ -27,6 +27,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Final, Protocol
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
@@ -67,6 +68,7 @@ from beatneat.providers.credentials import (
     keyring_target,
     store_keyring_secret,
 )
+from beatneat.ui import messages_pages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import TaskRunner
@@ -135,7 +137,38 @@ class DiagnosticsPreferencesSettingsGroup(ScalarSettingsEditors):
             "switch",
             text="Enable redacted diagnostic logging",
         ),
+        ScalarSettingRow(
+            "diagnostics_file_kib",
+            words.LOG_SIZE.text,
+            "diagnosticsFileKiB",
+            words.LOG_SIZE.text,
+            "number",
+            minimum=256,
+            maximum=8192,
+            suffix=" KiB",
+            terms=("retention", "size", "log", "diagnostics", "rotate"),
+        ),
     )
+
+    def __init__(self, settings: UserSettings, *, path: Path | None = None) -> None:
+        super().__init__(settings)
+        size = self.controls["diagnostics_file_kib"]
+        size.setAccessibleName(words.LOG_SIZE())
+        size.setToolTip(words.LOG_LIMIT())
+        self.preview = QPushButton(words.LOG_PREVIEW())
+        self.preview.setObjectName("diagnosticsPreview")
+        self.preview.setAccessibleName(self.preview.text())
+        self.preview.setMinimumHeight(28)
+        self.preview.setToolTip(words.LOG_SAFE())
+        self.preview.setEnabled(path is not None)
+        if path is not None:
+            from beatneat.ui.tray_report import preview_summaries
+
+            self.preview.clicked.connect(lambda: preview_summaries(self.preview, path.parent))
+
+    def add_rows(self, form: QFormLayout) -> None:
+        super().add_rows(form)
+        form.addRow(self.preview)
 
 
 class UpdateCheckSettingsGroup:

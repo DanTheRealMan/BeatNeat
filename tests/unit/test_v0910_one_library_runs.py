@@ -54,6 +54,7 @@ from beatneat.automation.service import (
     PROVIDER_MATCHES_CURRENT_TAGS_REASON,
     AutomationService,
 )
+from beatneat.automation.sound_operations import SoundRequest, SoundWorkshop
 from beatneat.automation.tempo_key_batch import TempoKeyBatchOperations, TempoKeyScope
 from beatneat.config import AppPaths
 from beatneat.db import inventory_scope, left_out_files
@@ -64,11 +65,13 @@ from beatneat.db.models import (
     InventoryRecordModel,
     ProviderLookupJobModel,
 )
+from beatneat.db.new_song_repository import NewSongStore
 from beatneat.db.repositories import InventoryRepository, RootRepository
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.artist_names import artist_spelling_key
 from beatneat.domain.genre_policy import GenrePolicy
 from beatneat.domain.plex_playlist_recipe import PlaylistRecipeInput, PlaylistRule
+from beatneat.domain.sound_chain import SoundChain
 
 NOW: Final = datetime(2026, 11, 2, 12, tzinfo=UTC)
 MINE: Final = {"Music/A/1.mp3", "Music/A/2.mp3"}
@@ -183,6 +186,20 @@ def _converted(service: AutomationService) -> list[Path]:
     return found
 
 
+def _sounded(service: AutomationService) -> list[Path]:
+    """0.9.11: the Sound workshop counts by the names alone, and lists the same songs."""
+
+    request = SoundRequest(scope=ConversionScope(library=True), chain=SoundChain())
+    found = SoundWorkshop(service)._candidates(request, service._settings(), None, every=False)
+    assert (found.count, found.kinds) == (len(found.listed), {".mp3": len(found.listed)})
+    return [song.path for song in found.listed]
+
+
+def _new_for_a_recipe(service: AutomationService) -> list[Path]:
+    fresh = NewSongStore(service.session_factory).fresh(datetime(2000, 1, 1, tzinfo=UTC), 100)
+    return [song.path for songs in fresh for song in songs]
+
+
 def _leveled(service: AutomationService) -> list[str]:
     query = AudioLevelingOperations(service)._scope(
         LevelingScope(library=True), service._settings()
@@ -259,6 +276,10 @@ RUNS: Final[dict[str, tuple[Callable[[AutomationService], Iterable[object]], set
     "conversion": (_converted, MINE),
     "leveling": (_leveled, MINE),
     "tempo and key": (_measured(TempoKeyBatchOperations), MINE),
+    "the Sound workshop": (_sounded, MINE),
+    # The second song is still preparing its fingerprint. Recipes wait for finished tags.
+    # Both have a standing Apply, even if the second fingerprint is not ready.
+    "a recipe for new songs": (_new_for_a_recipe, MINE),
     "mood": (_measured(MoodBatchOperations), MINE),
     "plugin": (lambda s: PluginRunOperations(s)._scope_paths(PluginRunScope(library=True)), MINE),
     "fingerprints": (lambda s: MissingFingerprints(s).run(count_only=True)["sample"], SECOND),

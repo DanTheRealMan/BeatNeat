@@ -76,6 +76,7 @@ from beatneat.db.artwork_transaction_repository import (
 )
 from beatneat.db.repositories import normalize_path
 from beatneat.filesystem.path_identity import path_key as file_path_key
+from beatneat.media_reads import read_slot
 
 StagedCopyOutcome = Literal["absent", "removed", "kept"]
 
@@ -785,6 +786,7 @@ def _regular_file(path: Path) -> bool:
     )
 
 
+@read_slot()
 def _is_partial_copy(copy: Path, *, of: Path, size: int, strict: bool = True) -> bool:
     """Whether ``copy`` is a strict prefix of ``of``'s bytes: an interrupted copy (0.7.55).
 

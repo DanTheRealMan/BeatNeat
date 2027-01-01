@@ -79,7 +79,7 @@ def test_audit_preview_confirmation_album_and_undo(
             },
         )
         assert result["written_files"] == 2
-        assert result["backup_retained"] is True
+        assert result["backup_retained"] is False
         assert read_loudness_tags(first)[TRACK_GAIN] == ("-5.25 dB",)
         assert read_loudness_tags(second)[TRACK_GAIN] == ("+2.00 dB",)
         assert read_loudness_tags(first)[ALBUM_GAIN] == read_loudness_tags(second)[ALBUM_GAIN]

@@ -4,7 +4,7 @@ Nachdem Sie ein Duplikat wiederhergestellt haben, können Sie nach beiden gespei
 
 Unter **Aktivität** (`Ctrl+6`) steht jeder Vorgang in einer eigenen Zeile, der neueste zuerst. Die Einträge sind nach **Heute**, **Gestern** und anschließend nach Datum gruppiert. Alle Uhrzeiten sind Ortszeiten. Das Symbol in jeder Zeile zeigt die Art des Vorgangs an. Ein Stift auf bernsteinfarbenem Grund steht für eine Dateiänderung, ein Häkchen für eine Entscheidung unter „Prüfen“, ein Kreispfeil für einen Scan und zwei überlappende Quadrate für Duplikate. Für Plex sehen Sie den Plex-Pfeil, für ein Werkzeug einen Schraubenschlüssel und für einen angehaltenen Vorgang, der Ihre Aufmerksamkeit braucht, ein Dreieck. Daneben steht in einfachen Worten, was in welchem Umfang passiert ist („3 Lieder geändert“, „3 Vorschläge freigegeben“, „Scan abgeschlossen“, „Copper Rain · 2 Kopien entfernt“, „Interpretennamen vereinheitlicht: Neon Atlas“, „Plex synchronisiert“). Eine weitere Zeile zeigt, was betroffen war und was geprüft wurde („Aus ‚Prüfen‘ · Tags in 3 Dateien geschrieben, 2 in Albumordner verschoben · Dateien geprüft“, „Nur Entscheidungen, nichts geschrieben“).
 
-**Dateien geprüft** bezieht sich auf den abgeschlossenen Schreibvorgang. Mit der Standardeinstellung **Vollständige Dateisicherung · Empfohlen** bleibt die Sicherung für „Rückgängig machen“ erhalten. Bei **Nur Datenbankverlauf** behält „Anwenden“ unter „Prüfen“ die alten Tags für „Rückgängig“ und gibt die Sicherung danach frei. Manche Werkzeuge behalten nur den Eintrag.
+**Dateien geprüft** bezieht sich auf den abgeschlossenen Schreibvorgang. Mit der Standardeinstellung **Vollständige Dateisicherung · Empfohlen** bleibt die Sicherung für „Rückgängig machen“ erhalten. Bei **Nur Datenbankverlauf** speichert BeatNeat vor der Freigabe der Sicherung die alten Tags und Cover. Beim Rückgängigmachen vergleicht BeatNeat die wiederhergestellte Datei mit dem Original.
 
 Wird eine Anfrage aus „Prüfen“ auf dem Server noch vor Beginn des Schreibvorgangs
 gestoppt, steht unter „Aktivität“ hinter dem Vorgang **wurde nicht ausgeführt**.
@@ -66,6 +66,19 @@ prüfen Sie die neue Vorschau.
 der Zeile und wählen Sie neben dem Titel **Änderung dieses Titels rückgängig machen…**.
 Die übrigen Titel bleiben unverändert. Bei einem zweimal geschriebenen Titel kommt die
 spätere Änderung zuerst an die Reihe. Danach erhält die frühere eine eigene Schaltfläche.
+
+**Änderungen an einem Album rückgängig machen.** Öffnen Sie die Zeile und wählen Sie neben
+dem Album **Änderungen an diesem Album rückgängig machen…**. Bei einzelnen Änderungen aus
+der Prüfung müssen die Titel dieselbe gespeicherte Veröffentlichungs-ID haben. Zwei
+gleichnamige Ausgaben bleiben getrennt. Haben Sie eine Auswahl mit Sicherungskopien
+umbenannt, können Sie jedes vollständig umbenannte Album wählen. Es zählen nur Änderungen
+in diesem Eintrag. Prüfen Sie vor dem Bestätigen die Anzahl der Dateien und die Namen
+der Dateien, die unverändert bleiben. Ist keine Datei geeignet, gibt es nichts zu bestätigen.
+
+Welche Möglichkeiten ein Werkzeug bietet, hängt vom gespeicherten Verlauf ab. Ein einziger
+gespeicherter Vorgang bleibt zusammen. Bei mehreren Vorgängen in einer Zeile können Sie
+unter Umständen einen Teil oder den ganzen Durchlauf rückgängig machen. Eine spätere
+Änderung oder eine fehlende Sicherung kann das Rückgängigmachen verhindern.
 
 **Das Entfernen mehrerer Titel rückgängig machen.** Jeder Titel kommt zurück, dessen Kopie im
 Wiederherstellungsordner liegt.

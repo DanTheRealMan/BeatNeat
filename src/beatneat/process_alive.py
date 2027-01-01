@@ -32,6 +32,27 @@ _LIST_IS_LONGER = 0xC000_0004
 _ENDED_STATES = frozenset({"Z", "X"})
 
 
+def end_process_now(exit_code: int) -> None:
+    """End this process at once with ``exit_code``, without any teardown."""
+
+    if sys.platform == "win32":
+        # ``os._exit`` ends a Windows process through ExitProcess, which still runs the Qt
+        # libraries' own teardown beside the thread it stops (an access violation, 0xC0000005,
+        # when tried); TerminateProcess ends it at once, as ``_exit`` does elsewhere.
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = vars(ctypes)["WinDLL"]("kernel32", use_last_error=True)
+        current = kernel32.GetCurrentProcess
+        current.argtypes = []
+        current.restype = wintypes.HANDLE  # the pseudo-handle -1, pointer-sized
+        terminate = kernel32.TerminateProcess
+        terminate.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        terminate.restype = wintypes.BOOL
+        terminate(current(), exit_code)
+    os._exit(exit_code)
+
+
 def process_is_running(pid: int) -> bool:
     """Whether process ``pid`` on this computer is still running.
 

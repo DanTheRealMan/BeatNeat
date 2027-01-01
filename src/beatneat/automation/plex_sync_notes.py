@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, Any, Final
 from uuid import uuid4
@@ -71,6 +72,7 @@ class SyncNotes:
         batch: str = "",
         *,
         controls: Any | None = None,
+        apply_ids: Mapping[Path, str] | None = None,
     ) -> None:
         from beatneat.automation.plex_moved_albums import current_attempt
 
@@ -78,6 +80,8 @@ class SyncNotes:
         self._lock = Lock()
         self.sending = Lock()
         self._activity = activity
+        self.operation_id = batch
+        self.apply_ids = dict(apply_ids or {})
         self._batch = batch
         self._run = getattr(controls, "run_id", None) or batch
         self._listed_before: dict[str, PlexAlbumListing] = {}
@@ -94,6 +98,7 @@ class SyncNotes:
                 self._listed_before.setdefault(song.path, PlexAlbumListing(*song[1:]))
                 self._asked_before.add(song.path)
         self._confirmed: dict[str, ConfirmedTrack] = {}
+        self._parents: dict[str, dict[str, str]] = {}
         self._requests: dict[str, set[str]] = {}
         self._targets: dict[tuple[str, str], str] = {}
         self._listed: dict[str, str] = {}
@@ -116,6 +121,8 @@ class SyncNotes:
             expected = item.get("effective_expected", item.get("expected")) or {}
             new = item.get("status") == "not_in_plex"
             fields = set(expected) - {_COVER} if new else set(item.get("differences") or {})
+            if not new and fields.intersection({"album", "album_artist"}):
+                self.parents(item)
             key = str(item.get("rating_key") or "")
             album = _album(item)
             self._confirmed.setdefault(
@@ -128,6 +135,10 @@ class SyncNotes:
                     new,
                 ),
             )
+
+    def parents(self, item: Mapping[str, Any]) -> Mapping[str, str]:
+        """Freeze both Plex titles at comparison, or first discovery for an unlisted song."""
+        return self._parents.setdefault(_path(item), dict(item.get("plex_parents") or {}))
 
     def permitted(self, item: Mapping[str, Any], fields: set[str]) -> set[str]:
         plan = self._confirmed.get(_path(item))

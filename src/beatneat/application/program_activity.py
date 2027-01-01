@@ -17,8 +17,9 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from threading import Lock
 from typing import Any, Final, Literal
 from weakref import WeakKeyDictionary
@@ -29,7 +30,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from beatneat.application.companion_files import CompanionFileError
 from beatneat.application.playlist_recipe_files import PlaylistFilePlan
 from beatneat.db.models import PlaylistFileEventModel
-from beatneat.db.plex_nfo_repository import PlexNfoEventStore
+from beatneat.db.playlist_versions import KeptPlaylist, recent_kept_playlists
+from beatneat.db.plex_arrange_journal import kept_looks
+from beatneat.db.plex_nfo_repository import OTHER_VERSION, PlexNfoEventStore
 
 type ProgramSource = Literal[
     "kodi_clean",
@@ -37,20 +40,34 @@ type ProgramSource = Literal[
     "jriver_playlists",
     "plex_playlist",
     "m3u_playlist",
+    "plex_arranged",
     "playlist_file",
     "plex_repeats",
     "plex_removed_copies",
     "approval_restore",
 ]
 # ``open``: it stopped before its end. ``undo_open``: its Undo did. ``kept`` and ``gone``: a change
-# of a Plex playlist that was closed without Undo.
-type ProgramState = Literal["done", "open", "undone", "undo_open", "kept", "gone"]
+# of a Plex playlist that was closed without Undo. ``other``: a change of a playlist file that ended
+# because another program saved the file.
+type ProgramState = Literal[
+    "done",
+    "open",
+    "undone",
+    "undo_open",
+    "kept",
+    "gone",
+    "other",
+    "superseded",
+    "unreadable",
+    "uncertain",
+]
 
 # The Undo of each, by its source; a source that isn't here has none.
 PROGRAM_UNDO_OPERATIONS: Final[dict[str, str]] = {
     "jriver_playlists": "media_servers.jriver.playlists.repair.undo",
     "plex_playlist": "plex.playlists.recipes.undo",
     "m3u_playlist": "plex.playlists.m3u.undo",
+    "plex_arranged": "library.playlists.arrange.undo",
     "playlist_file": "plex.playlists.recipes.undo",
     "plex_repeats": "plex.playlists.repeats.undo",
     "plex_removed_copies": "plex.playlists.duplicate_removals.repair.undo",
@@ -64,6 +81,7 @@ _JOURNALS: Final = (
     "media_server_follow_up_events",
     "plex_playlist_recipe_events",
     "playlist_file_events",
+    "playlist_versions_kept",
     "plex_playlist_repeat_events",
     "plex_playlist_repair_events",
     "approval_restore_events",
@@ -96,18 +114,36 @@ class ProgramChange:
     count: int = 0
     # The length of a Plex playlist before the change; None: the change created it.
     before: int | None = None
+    # The change created this playlist file, so its Undo removes the file.
+    made_file: bool = False
     # What could not be changed, and what an Undo left as it is because it changed since.
     failed: int = 0
     left: int = 0
     items: tuple[tuple[str, int], ...] = ()
     # False: this Undo can't start now (a part of the change still runs, or a newer one is first).
     undoable: bool = True
+    # The playlists another program saved meanwhile, with BeatNeat's copies of the old versions.
+    kept: tuple[KeptPlaylist, ...] = ()
+    # A Plex playlist whose change ended while Plex could still change it: since when, the copies
+    # that must stay until then, and what BeatNeat found when it looked again.
+    late: Mapping[str, Any] | None = field(default=None, hash=False)
+    look: Mapping[str, Any] | None = field(default=None, hash=False)
 
     @property
     def undo_operation(self) -> str | None:
-        if not self.undoable or self.state in {"undone", "kept", "gone"}:
+        if not self.undoable or self.state in {"undone", "kept", "gone", "other"}:
             return None
         return PROGRAM_UNDO_OPERATIONS.get(self.source)
+
+    @property
+    def note(self) -> str:
+        """What Plex may still do to a playlist, or did, in the words of its History."""
+
+        if self.late is None:
+            return ""
+        from beatneat.automation.plex_arrange_state import late_words
+
+        return " ".join(late_words(self.late, self.look))
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +193,7 @@ def read_program_changes(factory: sessionmaker[Session], *, limit: int) -> list[
             *_repeats(session, limit),
             *_removed_copies(session, limit),
             *_approvals(session, limit),
+            *_playlists_left(session, limit),
         ]
     found.extend(_playlist_files(factory, limit))
     with _CACHE_LOCK:
@@ -192,6 +229,8 @@ class _FollowUp:
     applied: list[Mapping[str, Any]]
     # Its Undo ended while playlists were without a part of their songs: the ones still open.
     short: bool = False
+    unreadable: bool = False
+    clean_request: bool = False
 
 
 def _new_starts(session: Session, seen: int) -> tuple[_Start, ...]:
@@ -255,7 +294,12 @@ def _follow_ups(session: Session, starts: Sequence[_Start], limit: int) -> Itera
         if start.source == "jriver_playlists":
             repairs.setdefault(start.repair, []).append(entry)
             continue
-        change = (_clean if start.source == "kodi_clean" else _pictures)(entry)
+        try:
+            change = (_clean if start.source == "kodi_clean" else _pictures)(entry)
+        except (TypeError, ValueError, OverflowError):
+            change = ("unreadable", 0)
+        if entry.unreadable:
+            change = ("unreadable", 0)
         if change is not None:
             state, count = change
             yield ProgramChange(
@@ -268,6 +312,17 @@ def _follow_ups(session: Session, starts: Sequence[_Start], limit: int) -> Itera
                 count=count,
             )
     for repair, parts in repairs.items():
+        if any(part.unreadable for part in parts):
+            # A partial group cannot safely offer Undo.
+            yield ProgramChange(
+                "jriver_playlists",
+                repair,
+                "unreadable",
+                parts[-1].first_at,
+                parts[0].at,
+                undoable=False,
+            )
+            continue
         if (repaired := _repair(repair, parts)) is not None:
             yield repaired
 
@@ -281,28 +336,49 @@ def _follow_up_entries(session: Session, identifiers: Sequence[str]) -> dict[str
                 "json_extract(payload_document, '$.details.n') AS line, "
                 "json_extract(payload_document, '$.details.reason') AS reason, "
                 "CASE WHEN event_type IN ('PREVIEWED', 'ENTRY_APPLIED', 'ENTRY_FAILED') "
+                "OR (event_type = 'ENTRY_BACKUP' "
+                "AND json_extract(payload_document, '$.details.clean_request') = 1) "
                 "THEN payload_document END AS document FROM media_server_follow_up_events "
                 "WHERE follow_up_id IN :ids ORDER BY follow_up_id, event_index"
             ).bindparams(bindparam("ids", expanding=True)),
             {"ids": list(identifiers[start : start + 500])},
         )
         for row in rows:
-            at = _moment(row.at)
+            try:
+                at = _moment(row.at)
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                at = datetime.now(UTC)
+                found.setdefault(str(row.id), _FollowUp(at, at, "", {}, {}, [])).unreadable = True
+                continue
             entry = found.setdefault(str(row.id), _FollowUp(at, at, "", {}, {}, []))
+            if entry.unreadable:
+                continue
             entry.at, entry.state = at, str(row.type)
             entry.short = row.type == "UNDO_STARTED" and row.reason == "playlist_short"
             details = json.loads(row.document).get("details") or {} if row.document else {}
+            if not isinstance(details, dict):
+                entry.unreadable = True
+                continue
             if row.type == "PREVIEWED":
                 entry.lines, entry.applied = {}, []
+                lines = details.get("lines") or []
+                if not isinstance(lines, list) or any(
+                    not isinstance(line, dict) or not isinstance(line.get("changes") or [], list)
+                    for line in lines
+                ):
+                    entry.unreadable = True
+                    continue
                 # A Clean's lines are songs: they have no number, and its steps name none of them.
                 entry.named = {
                     line["n"]: (str(line.get("name") or ""), len(line.get("changes") or ()))
-                    for line in details.get("lines") or ()
+                    for line in lines
                     if isinstance(line.get("n"), int)
                 }
             elif str(row.type).startswith("ENTRY_") and isinstance(row.line, int):
                 entry.lines[row.line] = str(row.type)
-                if details:
+                if row.type == "ENTRY_BACKUP":
+                    entry.clean_request |= details.get("clean_request") is True
+                elif details:
                     entry.applied.append(details)
     return found
 
@@ -310,11 +386,15 @@ def _follow_up_entries(session: Session, identifiers: Sequence[str]) -> dict[str
 def _clean(entry: _FollowUp) -> tuple[ProgramState, int] | None:
     """Kodi was asked to clean its library, and (once it is done) how many songs that removed."""
 
-    if not any(details.get("n") == 0 for details in entry.applied):
+    acknowledged = any(details.get("n") == 0 for details in entry.applied)
+    if not acknowledged and not entry.clean_request:
         return None
     ended = next((details for details in entry.applied if details.get("n") == 1), None)
     if ended is None:
-        return "open", 0
+        if not acknowledged and entry.state != "COMPLETED":
+            return "uncertain", 0
+        # A later check closes a sent Clean without ever counting its removals.
+        return ("superseded" if entry.state == "COMPLETED" else "open"), 0
     return "done", int(ended.get("removed") or 0) + int(ended.get("beyond") or 0)
 
 
@@ -403,11 +483,35 @@ def _plex_playlists(session: Session, limit: int) -> Iterable[ProgramChange]:
         "json_array_length(start.payload_document, '$.details.after_order')) AS after, "
         "json_extract(start.payload_document, '$.details.tracks') AS tracks, "
         "json_extract(start.payload_document, '$.details.created') AS created, "
-        "json_extract(start.payload_document, '$.details.source') AS origin"
+        "json_extract(start.payload_document, '$.details.source') AS origin, "
+        "json_extract(start.payload_document, '$.details.songs_before') AS songs_before, "
+        "json_extract(start.payload_document, '$.details.copy_name') AS copy_name, "
+        "json_extract(head.payload_document, '$.details.late') AS late, recent.head AS events, "
+        "json_extract(head.payload_document, '$.details.closed') AS closed"
     )
+    looks = kept_looks(session)
     for row in _edits(session, "plex_playlist_recipe_events", limit, facts):
-        if row.state == "ABANDONED":
+        if (row.state == "ABANDONED" or row.closed) and row.late is None:
             continue  # closed before anything was written
+        if row.origin == "arrange":
+            state = _edit_state(row)
+            unfinished = state in {"open", "undo_open"}
+            look = looks.get(str(row.id))
+            yield ProgramChange(
+                "plex_arranged",
+                str(row.id),
+                # The Playlists page has the choices for one that stopped.
+                "open" if unfinished else state,
+                _moment(row.first_at),
+                _moment(row.at),
+                name=str(row.copy_name or row.title),
+                count=int(row.tracks),
+                before=None if row.copy_name else int(row.songs_before),
+                undoable=not unfinished,
+                late=None if row.late is None else json.loads(row.late),
+                look=look if look is not None and look["event"] == row.events else None,
+            )
+            continue
         if row.origin == "repair_backup":
             continue  # the order that a duplicate repair saved: nothing changed in Plex
         imported = row.origin == "m3u"
@@ -503,23 +607,54 @@ def _removed_copies(session: Session, limit: int) -> Iterable[ProgramChange]:
 def _playlist_files(factory: sessionmaker[Session], limit: int) -> Iterable[ProgramChange]:
     store = PlexNfoEventStore(factory, model=PlaylistFileEventModel, label="playlist file")
     for event in store.recent_receipts(limit=limit, include_interrupted=True):
-        if event.phase == "ABORTED":
+        other = event.details.get(OTHER_VERSION) is True
+        if event.phase == "ABORTED" and not other:
             continue
         try:
-            target = PlaylistFilePlan.deserialize(event.plan_document).target
+            plan = PlaylistFilePlan.deserialize(event.plan_document)
         except CompanionFileError:
             continue
-        at = datetime.fromtimestamp(event.occurred_at, UTC)
-        done = event.phase in {"COMMITTED", "UNDO_ABORTED"}
+        target, at = plan.target, datetime.fromtimestamp(event.occurred_at, UTC)
+        done = event.phase in {"COMMITTED", "UNDO_ABORTED"} and not other
+        old = event.details.get("old_version")
         yield ProgramChange(
             "playlist_file",
             event.operation_id,
-            "done" if done else "undone" if event.phase == "UNDONE" else "open",
+            "other"
+            if other
+            else "done"
+            if done
+            else "undone"
+            if event.phase == "UNDONE"
+            else "open",
             at,
             at,
             name=str(target),
             count=1,
+            made_file=plan.existing is None,
             undoable=done,
+            kept=(KeptPlaylist(target, Path(old) if isinstance(old, str) else None),)
+            if other
+            else (),
+        )
+
+
+def _playlists_left(session: Session, limit: int) -> Iterable[ProgramChange]:
+    """0.9.11: what a change of songs (a Rename, tags, a conversion) left as another program saved
+    it. The change has its own row when it was done; one that was put back has none."""
+
+    for change in recent_kept_playlists(session, limit):
+        yield ProgramChange(
+            "playlist_file",
+            change.operation_id,
+            "other",
+            change.at,
+            change.at,
+            name=str(change.playlists[0].path),
+            count=len(change.playlists),
+            items=tuple((str(kept.path), 1) for kept in change.playlists),
+            undoable=False,
+            kept=change.playlists,
         )
 
 

@@ -27,6 +27,8 @@ connects. Every objectName is the one the tour, Help and the tests use.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from itertools import pairwise
 from pathlib import Path
@@ -59,8 +61,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.db.saved_view_repository import SavedViewRepository
 from beatneat.db.ui_state_repository import (
     ReviewColumnsStateRepository,
+    ReviewRailStateRepository,
     ReviewSplitState,
     ReviewSplitStateRepository,
     ReviewWhyState,
@@ -72,6 +76,7 @@ from beatneat.providers.lastfm_top_tags import (
     LASTFM_TAGS_ATTRIBUTION_HOLD,
     lastfm_tags_attribution_ready,
 )
+from beatneat.ui import messages_pages as picker_words
 from beatneat.ui import messages_review as run_words
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import ask_at_click
@@ -83,6 +88,7 @@ from beatneat.ui.documentation_workspace import DocumentationLinkButton
 from beatneat.ui.intake_inbox import IntakeInboxView
 from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit
 from beatneat.ui.library_workspace import TrackDetailValue
+from beatneat.ui.local_choices import SearchCombo
 from beatneat.ui.review_bulk import ReviewBulkBar
 from beatneat.ui.review_cover_strip import ReviewCoverStrip
 from beatneat.ui.review_facets import valid_facets
@@ -106,7 +112,7 @@ from beatneat.ui.review_queue_model import (
     REVIEW_VISUAL_ORDER,
     ReviewQueueModel,
 )
-from beatneat.ui.review_rail import ReviewFilterChipRow
+from beatneat.ui.review_rail import ReviewFilterChipRow, ReviewFiltersRail
 from beatneat.ui.review_selection_reads import COVER_TILE_SIZE
 from beatneat.ui.review_why_panel import ReviewWhyPanel
 from beatneat.ui.review_workspace import (
@@ -119,6 +125,7 @@ from beatneat.ui.reviewer_decisions import (
     MAXIMUM_TRACKS as REVIEWER_DECISION_TRACKS,
 )
 from beatneat.ui.reviewer_decisions import ReviewerDecisionPanel, ReviewerDecisionsView
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.table_fit import add_fit_action, show_column
 from beatneat.ui.table_widgets import (
     CheckableHeaderView,
@@ -318,6 +325,55 @@ class ReviewPage(WindowController):
         except Exception:
             return
 
+    def _restore_review_rail(self, rail: ReviewFiltersRail) -> None:
+        """Open the list on the left as it was left: its folded groups, its entries and its
+        tick Show all filters."""
+
+        try:
+            with self._window._session_factory() as session:
+                self._review_rail_saved = ReviewRailStateRepository(session).load()
+        except Exception:  # an unreadable database opens every group
+            self._review_rail_saved = frozenset(), {}, False
+        self._review_rail_saver = ThreadPoolExecutor(1, thread_name_prefix="review-rail")
+        rail.set_letter_count(
+            self._window._user_settings.review_garbled_letters, None, failed=False
+        )
+        rail.restore_layout(*self._review_rail_saved)
+        self._keep_saved_filters()
+
+    @Slot()
+    def _keep_saved_filters(self) -> None:
+        """The list keeps the entries of the filters the person saved, also with nothing in
+        them."""
+
+        with suppress(Exception), self._window._session_factory() as session:
+            self.review_filters_rail.keep_saved(
+                key
+                for saved in SavedViewRepository(session).listing("review")
+                if isinstance(saved.view.layout, ReviewViewLayout)
+                for key in saved.view.layout.facets
+            )
+
+    def save_review_rail(self, closing: bool) -> None:
+        """Remember the folded groups, the entries and the tick (interface state, not a setting: a
+        read-only window keeps it unsaved). A fold is saved off the GUI thread in the desktop
+        application: a run that writes may hold the database for a while."""
+
+        state = self.review_filters_rail.layout_state()
+        if state == self._review_rail_saved:
+            return
+        self._review_rail_saved = state
+        factory = self._window._session_factory
+
+        def save() -> None:
+            with suppress(Exception), factory.begin() as session:
+                ReviewRailStateRepository(session).save(*state)
+
+        if closing or not getattr(self._window, "_defer_startup_work", False):
+            save()
+        else:
+            self._review_rail_saver.submit(save)
+
     def set_review_column_shown(self, column: int, shown: bool) -> None:
         """Show or hide one of the list's columns (the Columns menu) and remember it."""
 
@@ -402,6 +458,7 @@ class ReviewPage(WindowController):
             writable=services.writable,
         )
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.finished.connect(self._keep_saved_filters)
         dialog.open()
 
     def _apply_saved_review_filters(self, layout: ViewLayout) -> None:
@@ -511,6 +568,8 @@ class ReviewPage(WindowController):
         )
         page.filters_rail.list_requested.connect(self.show_review_list)
         page.filters_rail.save_button.clicked.connect(self.open_saved_review_filters)
+        self._restore_review_rail(page.filters_rail)
+        page.filters_rail.layout_kept.connect(self.save_review_rail)
         # 0.7.40: the queue has two sections: the proposals, and the damaged sources retained
         # for manual review (with or without a proposal).
         # 0.8.58: the queue's sections are no tabs: the proposals list, and behind it the other
@@ -634,7 +693,7 @@ class ReviewPage(WindowController):
         self.review_search_box: QLineEdit = QLineEdit()
         self.review_search_box.setObjectName("reviewSearchBox")
         self.review_search_box.setAccessibleName("Filter Review proposals by text")
-        self.review_search_box.setPlaceholderText("Search title, artist, album, file    /")
+        self.review_search_box.setPlaceholderText(picker_words.REVIEW_SEARCH_TRACKS())
         self.review_search_box.setToolTip(
             with_key(
                 "search",
@@ -642,7 +701,7 @@ class ReviewPage(WindowController):
                 "the file name, artist, title, album, provider, state and integrity",
             )
         )
-        self.review_search_box.setClearButtonEnabled(True)
+        enable_search_clear(self.review_search_box)
         # 0.8.34: the desktop application filters once typing pauses (review_filter_typed).
         self.review_search_box.textChanged.connect(
             self._window.review_queue_controller.review_filter_typed
@@ -708,6 +767,9 @@ class ReviewPage(WindowController):
         # (ui/review_queue_model.py); its column titles are the ones the standard model had.
         self.review_model: ReviewQueueModel = ReviewQueueModel(self.review_table)
         self.review_table.setModel(self.review_model)
+        from beatneat.ui.local_suggestions import review_picker
+
+        review_picker(self.review_search_box, self.review_model)
         # 0.8.36: neutral rows; the State column is a StateBadge and the
         # Confidence column carries the slim confidence bar. 5A: an empty queue says why.
         # 0.8.58: the bar is followed by its word (Confident, Needs review).
@@ -1180,15 +1242,17 @@ class ReviewPage(WindowController):
 
         menu = QMenu(self.review_table)
         menu.setObjectName("reviewColumnMenu")
+        from beatneat.ui.local_choices import ColumnSearch, column_choice
+
+        ColumnSearch(menu)
         header = self.review_header
         model = self.review_model
         for visual in range(header.count()):
             logical = header.logicalIndex(visual)
             title = str(model.headerData(logical, Qt.Orientation.Horizontal) or logical)
-            action = menu.addAction(title)
+            action = column_choice(menu, self.review_table, title, logical)
             action.setObjectName(f"reviewColumnAction{logical}")
-            action.setCheckable(True)
-            action.setChecked(not header.isSectionHidden(logical))
+
             action.setEnabled(logical != REVIEW_VISUAL_ORDER[0])
             action.toggled.connect(
                 lambda shown, section=logical: self.set_review_column_shown(section, shown)
@@ -1225,6 +1289,7 @@ class ReviewPage(WindowController):
         title_policy.setHeightForWidth(True)
         self.review_proposal_title.setSizePolicy(title_policy)
         proposal_header_layout.addWidget(self.review_proposal_title)
+        proposal_header_layout.let_shrink(self.review_proposal_title)
         self.review_proposal_artist = QLabel("")
         self.review_proposal_artist.setObjectName("reviewProposalArtist")
         self.review_proposal_artist.setTextFormat(Qt.TextFormat.PlainText)
@@ -1269,7 +1334,7 @@ class ReviewPage(WindowController):
         inspector.removeWidget(page.why_panel)
         inspector.addWidget(page.why_panel)
 
-        self.review_candidate_combo = QComboBox()
+        self.review_candidate_combo = SearchCombo()
         self.review_candidate_combo.setObjectName("reviewCandidateComboBox")
         self.review_candidate_combo.setAccessibleName(words.DETAIL_RELEASE())
         self.review_candidate_combo.setToolTip(words.DETAIL_CANDIDATE_TIP())
@@ -2167,10 +2232,10 @@ class ReviewPage(WindowController):
             self._window.review_queue_controller.apply_approved_from_bar
         )
         page.apply_bar.show_requested.connect(
-            lambda: self._window.review_queue_controller.set_review_state_filter("approved")
+            lambda: self._window.review_queue_controller.show_whole_state("approved")
         )
         page.filter_chips.filter_changed.connect(
-            self._window.review_queue_controller.set_review_state_filter
+            self._window.review_queue_controller.choose_review_state
         )
         page.always_show_evidence_changed.connect(
             self._window.review_selection_controller.save_review_evidence_preference

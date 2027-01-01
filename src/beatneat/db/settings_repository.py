@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 from collections.abc import Mapping
@@ -11,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
+from pydantic import ValidationError
 from sqlalchemy import Connection, Integer, String, cast, event, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session, SessionTransaction
@@ -18,6 +20,7 @@ from sqlalchemy.orm import Session, SessionTransaction
 from beatneat.application.startup_timings import MAX_SCREEN_SEQUENCE, save_screen_hint
 from beatneat.config import (
     HOME_SECTION_LABELS,
+    RETIRED_SETTINGS,
     HomeSection,
     RetiredSettingValue,
     UserSettings,
@@ -35,6 +38,8 @@ PLEX_VERIFICATION_KEY = "plex-verification-v1"
 # 0.8.62 hardening (T0976): Review in a browser's authorization revision (see
 # browser_review_sessions_end). It is not a setting: no profile, export or form carries it.
 BROWSER_REVIEW_AUTHORIZATION_KEY = "browser-review-authorization-v1"
+# 0.9.11: when "Recipe on new songs" was switched on (``db/new_song_repository``).
+SOUND_NEW_SONGS_SINCE_KEY = "sound-new-songs-since"
 _EXPLICIT_LEGACY_HOME_ORDER_KEY = "home-sections-explicit-legacy-order"
 # The former default order as it reads since 0.8.59, which leaves out the retired Waiting for
 # you strip ("queues", config.RETIRED_HOME_SECTIONS).
@@ -80,7 +85,7 @@ def plex_configuration_digest(configuration: tuple[str, str, str, str, str]) -> 
 
 
 # The settings ``_apply_process_settings`` gives this process's database layer.
-PROCESS_SETTINGS_FIELDS: Final = ("database_compression", "worker_processes")
+PROCESS_SETTINGS_FIELDS: Final = ("database_compression", "worker_processes", "nas_read_lanes")
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +155,22 @@ def _managed_folders(
     return settings.model_copy(update=changes) if changes else settings
 
 
+def _saved_settings(document: str | None) -> tuple[UserSettings, bool]:
+    """Tolerate only unknown top-level preferences in the local saved document."""
+    if document is None:
+        return UserSettings(), False
+    try:
+        return UserSettings.model_validate_json(document, context="saved_settings"), False
+    except ValidationError as error:
+        errors = error.errors(include_input=False)
+        if any(e["type"] != "extra_forbidden" or len(e["loc"]) != 1 for e in errors):
+            raise
+        known = json.loads(document)
+        for entry in errors:
+            del known[entry["loc"][0]]
+        return UserSettings.model_validate_json(json.dumps(known), context="saved_settings"), True
+
+
 class UserSettingsRepository:
     """Read and write the single versioned operational settings document."""
 
@@ -183,11 +204,7 @@ class UserSettingsRepository:
         """The settings of one saved ``document`` (None: nothing is saved), as ``read`` returns
         them. For a caller that has read the document itself (``application/lookup_consent``)."""
 
-        settings = (
-            UserSettings()
-            if document is None
-            else UserSettings.model_validate_json(document, context="saved_settings")
-        )
+        settings, _ = _saved_settings(document)
         # Earlier settings documents saved the full default order even without customization.
         if (
             tuple(settings.home_sections) == _LEGACY_HOME_SECTION_ORDER
@@ -273,7 +290,15 @@ class UserSettingsRepository:
         if model is None:
             model = AppSettingModel(key=USER_SETTINGS_KEY)
             self._session.add(model)
-        model.value = _managed_folders(settings, stored=stored).model_dump_json()
+        # Preserve newer choices in place, never expose them in profiles or live settings.
+        unknown = stored.keys() - UserSettings.model_fields.keys() - RETIRED_SETTINGS.keys()
+        managed = _managed_folders(settings, stored=stored)
+        if unknown:
+            values = managed.model_dump(mode="json")
+            values.update({key: stored[key] for key in unknown})
+            model.value = json.dumps(values, separators=(",", ":"))
+        else:
+            model.value = managed.model_dump_json()
         model.updated_at = datetime.now(UTC)
         saved = settings.model_dump(include=_BROWSER_AUTHORITY_FIELDS)
         after = _browser_review_authority(saved)
@@ -291,7 +316,31 @@ class UserSettingsRepository:
                     key=_EXPLICIT_LEGACY_HOME_ORDER_KEY, value="true", updated_at=model.updated_at
                 )
             )
+        if settings.sound_new_songs != "no" and stored.get("sound_new_songs", "no") == "no":
+            # 0.9.11: a sound recipe takes only the songs that come from now on.
+            since = self._session.get(AppSettingModel, SOUND_NEW_SONGS_SINCE_KEY)
+            if since is None:
+                since = AppSettingModel(key=SOUND_NEW_SONGS_SINCE_KEY)
+                self._session.add(since)
+            since.value, since.updated_at = model.updated_at.isoformat(), model.updated_at
         self._session.flush()
+        if (
+            settings.plex_sync_mode == "prepare" or stored.get("plex_sync_mode") == "prepare"
+        ) and any(
+            stored.get(key) != getattr(settings, key)
+            for key in (
+                "plex_sync_mode",
+                "plex_enabled",
+                "plex_server_url",
+                "plex_credential_ref",
+                "plex_library_key",
+                "plex_windows_root",
+                "plex_server_root",
+            )
+        ):
+            from beatneat.db.plex_preparation import start_preparing
+
+            start_preparing(self._session, settings)
         navidrome = settings.media_server_navidrome
         previous = stored.get("media_server_navidrome")
         if (
@@ -365,6 +414,7 @@ class CommittedScreenChoices:
     font_size: str
     stamp: str | None
     sequence: int | None
+    unknown_preferences: bool = dataclasses.field(default=False, compare=False)
 
     def is_current(self, folder: Path) -> bool:
         """Check the active database under the publication lock, without waiting for a writer.
@@ -399,11 +449,7 @@ def committed_screen_choices(session: Session) -> CommittedScreenChoices:
 def _screen_choices(
     document: str | None = None, updated_at: str | None = None, counter: str | None = None
 ) -> CommittedScreenChoices:
-    settings = (
-        UserSettings()
-        if document is None
-        else UserSettings.model_validate_json(document, context="saved_settings")
-    )
+    settings, unknown = _saved_settings(document)
     stamp = screen_hint_stamp(datetime.fromisoformat(updated_at)) if updated_at else None
     # Before the first numbered save, the database can still reconcile its legacy hint.
     sequence: int | None = 0
@@ -419,7 +465,12 @@ def _screen_choices(
             if 1 <= parsed <= MAX_SCREEN_SEQUENCE and str(parsed) == counter:
                 sequence = parsed
     return CommittedScreenChoices(
-        str(settings.startup_screen), str(settings.theme), str(settings.font_size), stamp, sequence
+        str(settings.startup_screen),
+        str(settings.theme),
+        str(settings.font_size),
+        stamp,
+        sequence,
+        unknown,
     )
 
 
@@ -610,7 +661,7 @@ def _apply_process_settings(settings: UserSettings) -> None:
     set_compression_enabled(settings.database_compression == "on")
     from beatneat.application.parallel_work import configure_worker_processes
 
-    configure_worker_processes(settings.worker_processes)
+    configure_worker_processes(settings)
 
 
 def apply_changed_process_settings(before: UserSettings, after: UserSettings) -> None:

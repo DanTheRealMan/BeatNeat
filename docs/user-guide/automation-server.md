@@ -82,8 +82,8 @@ Choose **Refresh** to read again, or **Follow new lines** to check every five se
 until you leave the tab. **Open folder** shows the original files. Keep those private.
 
 For help, choose **Make a report…** on the **Logs** tab. Read the full text before
-you save it. It lists the BeatNeat and system versions, available health checks,
-the backup reminder and disk space settings, and up to 500 recent summaries.
+you save it. It lists the BeatNeat and system versions, available health checks
+and up to 500 recent summaries. It leaves out setting values.
 The report includes summaries hidden by your filters. BeatNeat leaves out original
 log lines, names of music and folders, keys and accounts.
 
@@ -298,8 +298,8 @@ When a server (or another desktop window) writes, the window opens read-only:
   - A Cancel counts only once the server confirms it. Without the writer, when the server can't
     be reached, or while another Cancel is on its way, the job stays paused and the status line
     says so. A Cancel asked while a Pause is on its way still reaches the paused run.
-- **Format conversion** plans, converts and undoes on the same verified server. The page shows how
-  far it is, with Pause and Cancel.
+- **Sound workshop**, also for Format conversion, checks, writes and undoes on the same verified
+  server. The page shows how far it is, with Pause and Cancel.
 - **Repair truncated frames** in Library, its track menu or Tools shows the exact selected files
   that can be repaired and asks before sending the change to the same verified server. Use the
   repair's **Undo** in Activity to restore the original bytes.
@@ -312,7 +312,8 @@ When a server (or another desktop window) writes, the window opens read-only:
 - **Undo** in Activity is a job on the verified server, however long it takes. **Cancel** ends it
   between two songs or pictures. The Undo of one change can be cancelled only while it waits for its
   turn. If the server stops answering, look in Activity before you try again.
-- **Plex playlists** in Tools and the track menus uses the verified server for saved recipes,
+- **Playlists** in Tools reads, checks and changes playlists on the verified server.
+- **Build** on that page and **Plex playlists** in the track menus use it for saved recipes,
   the confirmed change and Undo. The preview beside the rules reads with this window. The track
   menus open with the selected tracks.
 - **Plex music sidecars** in Tools reads the folder with this window and sends the confirmed write
@@ -670,6 +671,15 @@ returns its tracks (each with `changes`: the tags its write replaced, `before` a
 verified steps of its journal. Both are read-only, on every interface:
 `POST /v1/history/activity` and `/v1/history/activity/detail`, the MCP tools `history_activity`
 and `history_activity_detail`, and `beatneat automation call history.activity`.
+
+Use `beatneat automation call history.activity.detail` with the entry key to see
+`undo_items` for individual changes, `undo_chunks` for remaining parts of a run,
+`undo_albums` for album previews and `undo_unavailable` for files without a separate
+Undo. Use the entry's own Undo for a whole batch. Pass an album's `operation_id`
+to its listed preview. For Review, show `ready_count`, the refused files and
+`left_out` before confirming `review.stopped_batch_undo.execute` with the same ID
+and the preview's `confirmation_id`. For Rename, check `restored_paths` before
+confirming `library.rename.undo` for that album.
 
 ## Recent changes for automation clients
 

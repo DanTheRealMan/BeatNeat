@@ -21,6 +21,70 @@ from beatneat.ui.write_confirmation import WriteConfirmationSpec
 SAYS = '"Coastlines" gets the year 1973: 3 of 4 songs say 1973.'
 
 
+@pytest.mark.parametrize(
+    ("count", "policy"), [(1, "ask"), (2, "ask"), (1, "number"), (2, "number")]
+)
+def test_review_asks_about_the_same_free_names_on_desktop_and_server(
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, count: int, policy: str
+) -> None:
+    settings = {
+        "naming_template": "{title}.mp3",
+        "tranche_filename_collisions": policy,
+        "apply_changes_immediately": True,
+    }
+    with named_library(tmp_path, **settings) as library:
+        paths = tuple(library.song(f"Song {i}.mp3", title="Sample") for i in range(count))
+        occupied = library.root / "Sample.mp3"
+        occupied.write_bytes(b"reserved")
+        approvals = [(path, library.approve(path, date=None)) for path in paths]
+        if count == 1:
+            preview = library.service.preview_review_apply(*approvals[0])
+        else:
+            preview = library.service.preview_bulk_review_apply(
+                [{"path": str(song), "candidate_id": candidate} for song, candidate in approvals]
+            )
+        manifests = tuple(
+            deserialize_mutation_manifest(json.dumps(row, sort_keys=True, separators=(",", ":")))
+            for row in preview["confirmation_manifests"]
+        )
+        server = server_review_apply._review_confirmation(
+            preview, manifests, {}, keeping_current_cover=False
+        )
+        assert ("Use the new names shown here?" in server.problems) == (policy == "ask")
+        assert {m.target_path.name for m in manifests} == {
+            f"Sample ({i + 2}).mp3" for i in range(count)
+        }
+    window = MainWindow(
+        create_session_factory(create_database(AppPaths.from_base(tmp_path / "app").database_path)),
+        user_settings=UserSettings(
+            backup_directory=str(tmp_path / "backups"), path_update_mode="standardized", **settings
+        ),
+    )
+    qtbot.addWidget(window)
+    shown: list[WriteConfirmationSpec] = []
+
+    def decline(_parent: Any, spec: WriteConfirmationSpec, **_options: Any) -> bool:
+        shown.append(spec)
+        return False
+
+    monkeypatch.setattr(review_apply_controller, "confirm_write", decline)
+    if count == 1:
+        window.review_apply_controller._prepare_review_file_apply(
+            *approvals[0], locks=(False,) * 4, artwork=(None, False)
+        )
+    else:
+        window.review_apply_controller.start_bulk_apply(paths, scope="selected")
+    qtbot.waitUntil(
+        lambda: window._file_preflight_thread is None and (bool(shown) or not paths[0].exists()),
+        timeout=30000,
+    )
+    assert len(shown) == 1
+    assert ("Use the new names shown here?" in shown[0].problems) == (policy == "ask")
+    assert all(m.target_path.name in shown[0].plain_text() for m in manifests)
+    assert occupied.read_bytes() == b"reserved" and all(path.is_file() for path in paths)
+    window.close()
+
+
 @pytest.mark.parametrize("count", (1, 3))
 def test_the_confirmation_says_which_year_the_new_folder_gets(
     qtbot: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, count: int

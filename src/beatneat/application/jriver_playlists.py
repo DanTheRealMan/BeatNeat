@@ -20,7 +20,6 @@ from collections.abc import Mapping, Sequence
 from typing import Final
 
 type Change = tuple[int, int, int | None]
-MAX_CHANGES_PER_PLAYLIST: Final = 1_000
 # The report's plain line wherever Smartlists are listed: their rules are never read.
 SMARTLIST_NOTE: Final = "Smartlist rules aren't read; check rules that name a folder yourself."
 
@@ -93,7 +92,6 @@ def is_prefix(current: Sequence[int], wanted: Sequence[int]) -> bool:
 
 
 __all__ = [
-    "MAX_CHANGES_PER_PLAYLIST",
     "SMARTLIST_NOTE",
     "Change",
     "PlaylistChanged",

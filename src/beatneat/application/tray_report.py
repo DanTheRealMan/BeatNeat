@@ -58,7 +58,7 @@ def _health(view: View | None) -> list[str]:
     state = _STATES.get(view.state, "unknown") if view is not None else "not checked"
     rows = [f"BeatNeat background server · {state}"]
     if view is None or (facts := view.health) is None:
-        return [*rows, "Health details and settings unavailable."]
+        return [*rows, "Health details unavailable."]
     if view.observation is not None:
         writer = {"server": "server", "window": "desktop", "another": "another program"}
         rows.append(
@@ -87,14 +87,7 @@ def _health(view: View | None) -> list[str]:
         rows.append(f"Plex last answered · {_time(facts.plex_answered)}")
     elif facts.plex_failed is not None:
         rows.append(f"Plex did not answer · {_time(facts.plex_failed)}")
-    return [
-        *rows,
-        "",
-        "Settings shown in Health",
-        f"Backup reminder after {_number(facts.backup_days, ' days')}",
-        f"Low space reminder · {_number(facts.warn_percent, ' %')}",
-        f"Minimum free space · {_number(facts.minimum_percent, ' %')}",
-    ]
+    return rows
 
 
 def make_report(view: View | None, logs: LogTail) -> str:

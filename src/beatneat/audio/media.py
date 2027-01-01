@@ -42,6 +42,7 @@ from beatneat.audio.id3_reader import (
     read_embedded_front_cover,
     read_id3_compilation_flag,
 )
+from beatneat.media_reads import read_slot
 
 __all__ = [
     "CONTENT_LABELS",
@@ -482,6 +483,7 @@ def read_media_compilation_flag(path: str | PathLike[str]) -> bool | None:
         return None
 
 
+@read_slot()
 def media_audio_payload_digest(path: Path) -> bytes:
     """A digest of the audio a file carries with every tag excluded (0.7.41).
 

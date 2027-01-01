@@ -278,8 +278,8 @@ Submit as a run for Pause, Continue and Cancel.
 Each place goes to the retained copy `duplicate_copies_playlist_target` chooses, at the same
 position (`replace`), or goes when the playlist already holds that copy (`remove_stale`); a kept
 copy without a JRiver entry (`target_not_in_jriver`) or without a current retained copy
-(`no_retained_copy`) is reported, and so is each place of a playlist that needs more changes than
-one repair takes (`too_many_changes`). Smartlists are listed and never read or edited.
+(`no_retained_copy`) is reported. The preview includes every affected place. Smartlists are listed
+and never read or edited.
 
 - **Arguments:** *`all_removals`*, *`playlist_ids`*. optional `playlist_ids`, optional
   `all_removals` (check every past removal again; default false).

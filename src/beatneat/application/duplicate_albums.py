@@ -326,10 +326,12 @@ def apply_album_rules(
     touched: list[GroupItem] = []
     groups: list[albums.CopyGroup] = []
     for item in copies:
-        units = [index.unit_of(member.row.path) for member in item.members]
+        # 0.9.11: a person's own copy that is left alone decides nothing about an album.
+        members = [member for member in item.members if member.own_copy_of is None]
+        units = [index.unit_of(member.row.path) for member in members]
         for member in item.members:
             member.album_judged = True
-        if not any(unit is not None for unit in units):
+        if len(members) < 2 or not any(unit is not None for unit in units):
             continue
         touched.append(item)
         groups.append(
@@ -343,7 +345,7 @@ def apply_album_rules(
                         unit_id=None if unit is None else unit.unit_id,
                         lossless=member.lossless,
                     )
-                    for member, unit in zip(item.members, units, strict=True)
+                    for member, unit in zip(members, units, strict=True)
                 ),
             )
         )
@@ -408,6 +410,8 @@ def _reset(item: GroupItem) -> None:
     """Undo an earlier album decision before deciding again: the per-track ranks stay."""
 
     for member in item.members:
+        if member.own_copy_of is not None:
+            continue
         if member.per_track is not None:
             member.ranked = member.per_track
         member.album_decision = None

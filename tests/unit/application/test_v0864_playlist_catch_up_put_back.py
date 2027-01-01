@@ -147,7 +147,8 @@ class _Takeover:
                 assert not self.lease.renew()
 
     def close(self) -> None:
-        self.lease.stop()
+        # The test goes on through this engine, as another program (0.9.11).
+        self.lease.stop(for_good=False)
         self.successor.release()
         self.successor_engine.dispose()
 

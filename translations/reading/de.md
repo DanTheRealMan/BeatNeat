@@ -8,10 +8,10 @@ Diese Liste hat 2 Teile. So finden Sie eine Satznummer:
 
 | Teil | Seiten | Nummern |
 | ---: | --- | --- |
-| [Teil 1](de.md) | Start, Prüfen, Bibliothek, Duplikate, Aktivität | 1–186, 398–944, 1567–1575, 1579–1600, 1623–1626, 1682–1689, 1704, 1800–1813, 1853–2040, 2110–2118, 2122–2139, 2143–2233, 2239–2248, 3120, 3212–3213, 3264–3265, 3286, 3289–3292, 3385–3515, 3519–3528, 3532–3536 |
-| [Teil 2](de-2.md) | Werkzeuge, Einstellungen, Einrichtung, Menüs, Dialoge und Hilfe | 190–397, 948–1566, 1576–1578, 1601–1622, 1627–1681, 1690–1702, 1705–1708, 1850–1852, 2100–2102, 2120–2121, 2140–2142, 2234–2238, 2249–3118, 3123–3210, 3240–3263, 3280–3285, 3287–3288, 3293–3384, 3516–3518, 3529–3531, 3537–3548 |
+| [Teil 1](de.md) | Start, Prüfen, Bibliothek, Duplikate, Aktivität | 1–186, 400–944, 1567–1575, 1579–1600, 1623–1626, 1682–1689, 1704, 1800–1813, 1853–2040, 2110–2118, 2122–2139, 2143–2233, 2239–2248, 3120, 3212–3213, 3264–3265, 3286, 3289–3292, 3385–3515, 3519–3528, 3532–3536 |
+| [Teil 2](de-2.md) | Werkzeuge, Einstellungen, Einrichtung, Menüs, Dialoge und Hilfe | 190–397, 948–1566, 1576–1578, 1601–1622, 1627–1681, 1690–1702, 1705–1708, 1850–1852, 2100–2102, 2120–2121, 2140–2141, 2234–2238, 2249–3118, 3123–3210, 3240–3263, 3280–3285, 3287–3288, 3293–3384, 3516–3517, 3529–3531, 3537–3548 |
 
-## 1. Warnungen und Bestätigungen (1023)
+## 1. Warnungen und Bestätigungen (1021)
 
 ### Zuerst prüfen · mögliche Datenverluste (247)
 
@@ -197,7 +197,7 @@ Diese Liste hat 2 Teile. So finden Sie eine Satznummer:
 | 3120 | The copy the rule keeps wins only by its higher bit depth or sample rate, and nothing measured shows that the extra detail is real. Choose Analyse the audio, or choose the copy to keep. | Die nach der Regel zu behaltende Kopie liegt nur wegen ihrer höheren Bittiefe oder Abtastrate vorn, und keine Messung zeigt, dass die zusätzlichen Details echt sind. Wählen Sie „Audio analysieren“ oder bestimmen Sie, welche Kopie behalten wird. |
 | 3212 | The rule would keep a lossy copy and remove a lossless one. Nothing is removed until you choose the copy to keep. | Nach der Regel würde eine verlustbehaftete Kopie behalten und eine verlustfreie entfernt. Nichts wird entfernt, bis Sie die zu behaltende Kopie auswählen. |
 | 3213 | Nothing shows for certain which copy is better: the one the rule keeps may come from a file of lower quality, such as an MP3, or the recording itself has no higher frequencies. Nothing is removed until you choose the copy to keep. | Es ist nicht sicher erkennbar, welche Kopie besser ist: Die nach der Regel zu behaltende Kopie stammt möglicherweise aus einer Datei mit geringerer Qualität, etwa einer MP3-Datei, oder die Aufnahme selbst enthält keine höheren Frequenzen. Nichts wird entfernt, bis Sie die zu behaltende Kopie auswählen. |
-| 3289 | The copy that would stay has more damage. Choose which copy to keep before removing any. | Die Kopie, die bleiben würde, ist stärker beschädigt. Wählen Sie, welche Kopie bleibt, bevor Sie eine entfernen. |
+| 3289 | The copy that would stay has more damage. Choose which copy to keep before removing any. | Die Kopie, die bleiben würde, hat mehr Schäden. Wählen Sie vor dem Entfernen aus, welche Kopie bleiben soll. |
 | 3290 | The sound of one or more copies has not been measured. Choose Analyse the audio before removing any copies. | Der Ton einer oder mehrerer Kopien wurde noch nicht gemessen. Wählen Sie „Audio analysieren“, bevor Sie Kopien entfernen. |
 | 3291 | BeatNeat repairs a small fault in this file when it removes the others. The sound stays the same. | BeatNeat behebt einen kleinen Fehler in dieser Datei, wenn es die anderen entfernt. Der Ton bleibt gleich. |
 | 3292 | You cleared “Remove this copy”, so it stays. | Sie haben „Diese Kopie entfernen“ abgewählt, deshalb bleibt sie. |
@@ -287,14 +287,12 @@ Diese Liste hat 2 Teile. So finden Sie eine Satznummer:
 | 3526 | Check every file before you confirm. This closes the recovery entry and records your decision in Activity. BeatNeat will leave every file where it is. | Prüfen Sie jede Datei, bevor Sie bestätigen. Damit schließen Sie den Wiederherstellungseintrag, und Ihre Entscheidung wird unter „Aktivität“ festgehalten. BeatNeat lässt jede Datei, wo sie ist. |
 | 3527 | Decision recorded in Activity. No files changed. | Ihre Entscheidung ist unter „Aktivität“ festgehalten. Keine Datei wurde geändert. |
 
-### Weitere Warnungen und Bestätigungen (776)
+### Weitere Warnungen und Bestätigungen (774)
 
 #### Start
 
 | Nr. | Englisch | Deutscher Entwurf |
 | ---: | --- | --- |
-| 398 | 1 · {n} file changed. Undo in Activity needs the saved backup.<br>2 · {n} files changed. Undo in Activity needs the saved backups. | 1 · {n} Datei geändert. Zum Rückgängigmachen unter „Aktivität“ brauchen Sie die Sicherung.<br>2 · {n} Dateien geändert. Zum Rückgängigmachen unter „Aktivität“ brauchen Sie die Sicherungen. |
-| 399 | 1 · {n} approval. Apply uses your confirmation setting.<br>2 · {n} approvals. Apply uses your confirmation setting. | 1 · {n} Freigabe. Beim Anwenden gilt Ihre Einstellung zur Bestätigung.<br>2 · {n} Freigaben. Beim Anwenden gilt Ihre Einstellung zur Bestätigung. |
 | 400 | The last verified backup ({amount}) finished {age}. Home asks for one every {interval}. | Die letzte geprüfte Sicherung ({amount}) wurde {age} abgeschlossen. Die Startseite erinnert alle {interval} daran. |
 | 401 | Database backup is overdue | Datenbanksicherung überfällig |
 | 402 | A confirmation follows. | Es folgt eine Bestätigung. |
@@ -696,7 +694,7 @@ Diese Liste hat 2 Teile. So finden Sie eine Satznummer:
 | 643 | Open Repair MP4 containers in Tools for the selected files: an M4A whose container size still counts a video track a downloader removed gets the right size. Every audio sample, tag and cover stays; preview first, Undo in Activity. | MP4-Reparatur unter Werkzeuge öffnen. Bei M4A-Dateien, deren Containergröße eine entfernte Videospur mitzählt, die Größe korrigieren. Ton, Tags und Cover bleiben erhalten. Zuerst Vorschau, Rückgängig unter Aktivität. |
 | 644 | Find artists spelled more than one way, choose each one's canonical spelling, and preview and confirm writing it to the tags, renaming the files and syncing Plex. | Namensvarianten finden und eine einheitliche Schreibweise wählen. Vor dem Bestätigen Tag-Änderungen, Umbenennungen und Plex-Synchronisierung vorab prüfen. |
 | 645 | A later scan found a change that BeatNeat didn't make. | Ein späterer Scan hat eine Änderung gefunden, die nicht von BeatNeat stammt. |
-| 646 | The selection overlaps the active Process to approval batch. Select disjoint tracks to run both jobs in parallel. | Einige Titel werden bereits bis zur Freigabe verarbeitet. Für parallele Aufträge wählen Sie andere Titel aus. |
+| 646 | Some songs are already being checked for approval. Choose other songs to run both jobs at once. | Einige Titel werden bereits zur Freigabe geprüft. Wähle andere Titel, um beide Aufträge gleichzeitig auszuführen. |
 | 647 | Select up to 500 scanned tracks. | Wählen Sie bis zu 500 gescannte Titel aus. |
 | 648 | Find Plex artists that list the same album more than once, review each group's cause and proposal, and preview and confirm merging the duplicates into one album in Plex. | Interpreten mit mehrfach gelistetem Album in Plex finden. Ursache und Vorschlag je Gruppe prüfen, die Zusammenführung vorab ansehen und bestätigen. |
 | 649 | Find Plex artist items whose title is another spelling of their artist, that hold another act's tracks or several acts, and preview and confirm the repair in Plex. Undo puts titles and matches back. | Abweichende Schreibweisen, falsch zugeordnete Titel und vermischte Interpreten finden. Die Korrektur in Plex vorab prüfen und bestätigen. Rückgängig stellt Namen und Zuordnungen wieder her. |
@@ -1090,19 +1088,19 @@ Diese Liste hat 2 Teile. So finden Sie eine Satznummer:
 | 3264 | 1 · Kodi forgot {n} picture<br>2 · Kodi forgot {n} pictures | 1 · Kodi hat {n} Bild vergessen<br>2 · Kodi hat {n} Bilder vergessen |
 | 3265 | 1 · Gave back {n} approval<br>2 · Gave back {n} approvals | 1 · {n} Freigabe wiederhergestellt<br>2 · {n} Freigaben wiederhergestellt |
 
-## 2. Übrige Texte nach Seite (12368)
+## 2. Übrige Texte nach Seite (13803)
 
 | Seite | Anzahl |
 | --- | ---: |
-| [Start](../de.po) | 683 |
-| [Prüfen](../de.po) | 1201 |
-| [Bibliothek](../de.po) | 1075 |
-| [Duplikate](../de.po) | 929 |
-| [Aktivität](../de.po) | 717 |
-| [Werkzeuge](../de.po) | 5680 |
+| [Start](../de.po) | 666 |
+| [Prüfen](../de.po) | 1216 |
+| [Bibliothek](../de.po) | 1140 |
+| [Duplikate](../de.po) | 934 |
+| [Aktivität](../de.po) | 734 |
+| [Werkzeuge](../de.po) | 6291 |
 | [Analysen](../de.po) | 1245 |
-| [Einstellungen](../de.po) | 233 |
+| [Einstellungen](../de.po) | 900 |
 | [Einrichtung](../de.po) | 319 |
-| [Vollautomatik](../de.po) | 106 |
+| [Vollautomatik](../de.po) | 132 |
 | [Eingang](../de.po) | 2 |
-| [Menüs, Dialoge und Hilfe](../de.po) | 178 |
+| [Menüs, Dialoge und Hilfe](../de.po) | 224 |

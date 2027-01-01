@@ -103,6 +103,7 @@ from beatneat.ui.table_widgets import (
 )
 from beatneat.ui.theme import SPACE, table_row_height
 from beatneat.ui.widget_paint import widget_painter
+from beatneat.ui.wrapping_row import WrappingRowLayout
 
 
 @dataclass(frozen=True, slots=True)
@@ -1677,16 +1678,21 @@ class DuplicatesWorkspace(QWidget):
         selected_layout.setContentsMargins(0, 0, 0, 0)
         selected_layout.setSpacing(SPACE[2])
         self.step_bar = QWidget(compared)
-        step_layout = QHBoxLayout(self.step_bar)
-        step_layout.setContentsMargins(0, 0, 0, 0)
+        steps = WrappingRowLayout(self.step_bar)
+        steps.setContentsMargins(0, 0, 0, 0)
+        position = QHBoxLayout()
+        steps.addLayout(position)
+        steps.addStretch()
+        step_layout = WrappingRowLayout()
+        steps.addLayout(step_layout)
         self.step_back = QPushButton(msg.DUP_PAGE_BACK(), self.step_bar)
         self.step_back.setObjectName("duplicateStepBack")
         self.step_back.setToolTip(msg.DUP_PAGE_BACK_TIP())
         self.step_back.clicked.connect(lambda: self.step_action_requested.emit("back"))
-        step_layout.addWidget(self.step_back)
+        position.addWidget(self.step_back)
         self.step_status = QLabel(self.step_bar)
         self.step_status.setObjectName("duplicateStepPosition")
-        step_layout.addWidget(self.step_status, 1)
+        position.addWidget(self.step_status)
         # 0.8.59: the keys follow Review's (ui/duplicate_step_keys.py): A approves the
         # suggestion, S skips, J and P move, U undoes.
         self.step_keep = QPushButton(msg.DUP_PAGE_KEEP(), self.step_bar)

@@ -354,8 +354,10 @@ def test_scale_large_numeric_ids_are_never_cut_and_a_half_write_can_be_undone(ca
     case.client.rows = {str(100_000_000_000 + i): f"/music/Track {i}.mp3" for i in range(10_001)}
     lines = [f"Track {i}.mp3" for i in range(10_001)]
     case.source.write_text("\n".join(lines), encoding="utf8")
-    blocked = case.ops.preview(path=str(case.source))
-    assert not blocked["confirmation_id"] and "10,001" in blocked["reason"]
+    large = case.ops.preview(path=str(case.source))
+    assert large["confirmation_id"] and large["tracks"] == 10_001
+    tail = case.ops.preview(preview_id=large["preview_id"], offset=10_000)
+    assert tail["entries"][0]["line"] == 10_001
     case.source.write_text("\n".join(lines[:-1]), encoding="utf8")
     for interrupted in [True, False]:
         case.client.stop_after = 5000 if interrupted else None

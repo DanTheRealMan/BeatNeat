@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.db.review_repository import ReviewDecisionTarget
 from beatneat.domain.cleared_fields import CLEARABLE_FIELDS
+from beatneat.ui.local_suggestions import tag_pickers
 from beatneat.ui.review_removals import removed
 
 _POSITION = re.compile(r"([1-9][0-9]{0,3})(?:\s*(?:of|/)\s*([1-9][0-9]{0,3}))?")
@@ -64,6 +65,7 @@ class ReviewInlineValues(QObject):
             layout.addWidget(entry, cell[0], cell[1])
             self._entries[name] = entry
 
+        tag_pickers(self._entries)
         self.note_row = QWidget()
         note_layout = QHBoxLayout(self.note_row)
         note_layout.setContentsMargins(0, 0, 0, 0)

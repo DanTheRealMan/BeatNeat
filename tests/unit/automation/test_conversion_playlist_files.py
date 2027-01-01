@@ -150,7 +150,7 @@ def test_conversion_leaves_only_the_playlist_that_could_not_be_read(
 
 
 @pytest.mark.parametrize("undo", [False, True], ids=["conversion", "undo"])
-@pytest.mark.parametrize("step", ["_publish_without_replace", "_settle_conversion_playlists"])
+@pytest.mark.parametrize("step", ["_publish_without_replace", "settle_or_keep"])
 def test_a_later_start_settles_the_song_and_its_playlist_together(
     conversion_library, monkeypatch: pytest.MonkeyPatch, step: str, undo: bool
 ) -> None:
@@ -184,7 +184,7 @@ def test_a_later_start_settles_the_song_and_its_playlist_together(
         assert transactions.recover_pending() == 1
         settled = transactions.journal.entry(result["id"])
         assert settled is not None
-        converted = not undo and step == "_settle_conversion_playlists"
+        converted = not undo and step == "settle_or_keep"
         assert settled.state == ("COMMITTED" if converted else "UNDONE" if undo else "FAILED")
         assert source.exists() is not converted
         assert source.with_suffix(".flac").exists() is converted

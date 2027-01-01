@@ -13,32 +13,32 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 |---|---|---|---|---|---|
 | `default_library_location` | [Library and scanning → Folders and scanning → Default location](#setting-default-library-location) | None | Empty · A folder path | Set the starting folder for desktop file and folder pickers. | machine-local |
 | `default_recursive` | [Library and scanning → Folders and scanning → Default recursion](#setting-default-recursive) | On | On · Off | Start with Include subfolders checked when adding library folders. | yes |
+| `trusted_tag_folders` | [Library and scanning → Folders and scanning → Trust tags by folder](#setting-trusted-tag-folders) | Empty | Folder path · Empty | Prefer the tags and cover in each file during research and Sync to Plex. | machine-local |
 | `intake_folders` | [Library and scanning → Folders and scanning → Intake folders](#setting-intake-folders) | Empty | Absolute paths · Empty | Choose the folders the server checks for audio to prepare for Review. | machine-local |
 | `intake_check_schedule` | [Library and scanning → Folders and scanning → Intake check schedule](#setting-intake-check-schedule) | Daily | `daily` · `hourly` · `at_start` · `off` | Choose how often the running server checks intake folders. | yes |
 | `library_track_details_open` | [Library and scanning → Folders and scanning → Track details pane](#setting-library-track-details-open) | On | On · Off | Start the Library with the Track details pane open. | machine-local |
 | `cache_ttl_days` | [Library and scanning → Disk space and cache → Cache retention](#setting-cache-ttl-days) | 30 days | 1, 7 or 14 days · 30 days · Recommended · 60, 90 or 180 days, or 1 year · Unlimited (no automatic expiry) · Another number of days | Choose how long to reuse saved answers from online providers. | yes |
 | `scan_hidden_folders` | [Library and scanning → Folders and scanning → Advanced → Scan hidden folders](#setting-scan-hidden-folders) | Off | On · Off | Include folders with a leading dot in recursive scans and coverage checks. | yes |
+| `library_container_folders` | [Library and scanning → Folders and scanning → Advanced → Library container folders](#setting-library-container-folders) | Music, My Music, Unsorted, Downloads, Backups | Music, My Music, Unsorted, Downloads, Backups (default) · One folder name per line · Empty | Folder names that hold part of a library and never name an artist or an album. | yes |
 | `intake_check_time` | [Library and scanning → Folders and scanning → Advanced → Intake check time](#setting-intake-check-time) | 03:00 | 00:00-05:59 · 06:00-23:59 | Set the local time for daily intake or the minute of each hour for hourly intake. | yes |
 | `intake_full_auto` | [Library and scanning → Folders and scanning → Advanced → Full Auto for intake files](#setting-intake-full-auto) | Off | On · Off | Allow intake files in a separately previewed and confirmed Full Auto run. | yes |
 | `scan_batch_size` | [Library and scanning → Folders and scanning → Advanced → Database batch size](#setting-scan-batch-size) | 500 | 1-99 · 100-10,000 | Choose how many files a scan records per database batch. | yes |
 | `library_rescan_after_rule_change` | [Library and scanning → Folders and scanning → Advanced → Rescan after a rule change](#setting-library-rescan-after-rule-change) | Propose | `propose` · `automatic` | Suggest a rescan or start one when idle after changes to what scans find. | yes |
 | `library_coverage_check_days` | [Library and scanning → Folders and scanning → Advanced → Coverage check](#setting-library-coverage-check-days) | Off | 0 · 1-365 days | Suggest a coverage check when a library root goes this long without a full scan. | yes |
 | `library_statistics_retention` | [Library and scanning → Folders and scanning → Advanced → Statistics history](#setting-library-statistics-retention) | Standard | `standard` · `compact` · `keep_all` | Choose how much past detail to keep in the Library statistics charts. | yes |
-| `cover_facts_at_scan` | [Library and scanning → Folders and scanning → Advanced → Cover facts during scans](#setting-cover-facts-at-scan) | Record during scans | `record` · `off` | Record cover details during scans so Albums can flag small or mixed covers. | yes |
-| `cover_facts_read_workers` | [Library and scanning → Folders and scanning → Advanced → Cover facts: files read at once](#setting-cover-facts-read-workers) | 2 | 1 file · 2 files (default) · 3-4 files | Choose how many files Read cover facts checks at once. | yes |
 | `worker_processes` | [Library and scanning → Folders and scanning → Advanced → Worker processes](#setting-worker-processes) | Automatic | Automatic (0, default) · 1 process · 2-32 processes | Choose how many processes share work such as classifying tracks or reading tags. | machine-local |
 | `nas_read_lanes` | [Library and scanning → Folders and scanning → Advanced → Network share: files read at once](#setting-nas-read-lanes) | 8 | 1 file · 8 files (default) · 9-32 files | Limit how many files workers read from a share at once during scans and classification. | machine-local |
 | `library_recent_changes_days` | [Library and scanning → Folders and scanning → Advanced → Recently changed window](#setting-library-recent-changes-days) | 30 days | 1 to 14 days · 15 to 60 days · 61 to 365 days | Choose how far back Recently changed looks for file changes. | yes |
 | `library_recent_changes_include_outside` | [Library and scanning → Folders and scanning → Advanced → Changes made outside BeatNeat](#setting-library-recent-changes-include-outside) | Off | On · Off | Include changes found by comparing later scans with earlier file snapshots. | yes |
 | `library_track_cover_thumbnails` | [Library and scanning → Folders and scanning → Advanced → Track cover thumbnails](#setting-library-track-cover-thumbnails) | On | On · Off | Show the Cover column when Library opens. | machine-local |
-| `analytics_chart_click` | [Library and scanning → Folders and scanning → Advanced → Clicking a chart](#setting-analytics-chart-click) | Opens its tracks in Library | `open` · `select` | Choose whether a click on a chart opens that mark's tracks or selects it. | yes |
-| `genres_over_time_year` | [Library and scanning → Folders and scanning → Advanced → Genre charts' year](#setting-genres-over-time-year) | Original release year | `original` · `release` · `added` | Choose which year the genre charts start with. | yes |
-| `genres_over_time_counting` | [Library and scanning → Folders and scanning → Advanced → Tracks with several genres](#setting-genres-over-time-counting) | A share of each genre | `split` · `full` | Choose how a track with several genres counts in the genre charts. | yes |
-| `genres_over_time_other` | [Library and scanning → Folders and scanning → Advanced → Genres outside the families](#setting-genres-over-time-other) | Only when the track has no other genre | `when_alone` · `always` | Choose when a genre outside the families counts as Other. | yes |
-| `genres_over_time_artist_names` | [Library and scanning → Folders and scanning → Advanced → Artist names in genre charts](#setting-genres-over-time-artist-names) | Spellings that differ only slightly together | `variants` · `exact` | Choose how an artist's tracks are found when you pick a band. | yes |
-| `genres_over_time_plays` | [Library and scanning → Folders and scanning → Advanced → Plays from several programs](#setting-genres-over-time-plays) | Add them up | `sum` · `highest` · `per_source` | Choose how plays from Plex, JRiver and Kodi combine in the genre charts. | yes |
-| `genres_over_time_plays_account` | [Library and scanning → Folders and scanning → Advanced → Whose Plex plays](#setting-genres-over-time-plays-account) | Everyone in your Plex Home | Empty (default) · An account's name | Choose whose Plex plays the genre charts count at first. | machine-local |
-| `plex_plays_read_all_again` | [Library and scanning → Folders and scanning → Advanced → Read all Plex plays again](#setting-plex-plays-read-all-again) | Every month | `manual` · `weekly` · `monthly` | Choose how often Plex's whole play history is read again, so deleted plays stop counting. | yes |
+| `analytics_chart_click` | [Library and scanning → Analytics → Advanced → Clicking a chart](#setting-analytics-chart-click) | Opens its tracks in Library | `open` · `select` | Choose whether a click on a chart opens that mark's tracks or selects it. | yes |
+| `genres_over_time_year` | [Library and scanning → Analytics → Advanced → Genre charts' year](#setting-genres-over-time-year) | Original release year | `original` · `release` · `added` | Choose which year the genre charts start with. | yes |
+| `genres_over_time_counting` | [Library and scanning → Analytics → Advanced → Tracks with several genres](#setting-genres-over-time-counting) | A share of each genre | `split` · `full` | Choose how a track with several genres counts in the genre charts. | yes |
+| `genres_over_time_other` | [Library and scanning → Analytics → Advanced → Genres outside the families](#setting-genres-over-time-other) | Only when the track has no other genre | `when_alone` · `always` | Choose when a genre outside the families counts as Other. | yes |
+| `genres_over_time_artist_names` | [Library and scanning → Analytics → Advanced → Artist names in genre charts](#setting-genres-over-time-artist-names) | Spellings that differ only slightly together | `variants` · `exact` | Choose how an artist's tracks are found when you pick a band. | yes |
+| `genres_over_time_plays` | [Library and scanning → Analytics → Advanced → Plays from several programs](#setting-genres-over-time-plays) | Add them up | `sum` · `highest` · `per_source` | Choose how plays from Plex, JRiver and Kodi combine in the genre charts. | yes |
+| `genres_over_time_plays_account` | [Library and scanning → Analytics → Advanced → Whose Plex plays](#setting-genres-over-time-plays-account) | Everyone in your Plex Home | Empty (default) · An account's name | Choose whose Plex plays the genre charts count at first. | machine-local |
+| `plex_plays_read_all_again` | [Library and scanning → Analytics → Advanced → Read all Plex plays again](#setting-plex-plays-read-all-again) | Every month | `manual` · `weekly` · `monthly` | Choose how often Plex's whole play history is read again, so deleted plays stop counting. | yes |
 | `cache_space_warning_percent` | [Library and scanning → Disk space and cache → Advanced → Cache volume: warn below](#setting-cache-space-warning-percent) | 15 % | 1-14 % · 15 % (default) · 16-50 % | Show a warning when free space on the cache drive falls below this percentage. | machine-local |
 | `cache_space_danger_percent` | [Library and scanning → Disk space and cache → Advanced → Cache volume: danger below](#setting-cache-space-danger-percent) | 5 % | 1-4 % · 5 % (default) · 6-50 % | Show the stronger cache warning when the drive falls below this much free space. | machine-local |
 
@@ -91,6 +91,31 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 **What never changes.** Scanning is read-only whatever the value: it inventories files and never changes, moves or deletes one. Roots added earlier keep their own recursion mode.
 
 *Settings → Library and scanning → Folders and scanning → Default recursion · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-trusted-tag-folders"></a>
+<details>
+<summary><b>Trust tags by folder</b> · <code>trusted_tag_folders</code> · default: Empty</summary>
+
+**What it decides.** You decide which folders need a song-by-song check before changes.
+
+**Choices and their effect**
+
+- **Folder path**: List up to 64 folders. Each rule includes subfolders. The closest rule wins.
+- **Empty**: Leave the list empty to keep your usual settings everywhere.
+
+**Default.** Leave the list empty to keep your usual settings everywhere.
+
+**Example.** To use normal research inside a trusted folder, put ! before the full path of that subfolder.
+
+**Works with other settings.** Your choice for a song comes first. Adding a folder for new music does not make it trusted.
+
+**When to change it.** Choose folders where you have checked the tags and covers yourself.
+
+**What never changes.** Full Auto leaves changes for Review. A blank never clears a value in Plex. These folders stay on this computer.
+
+*Settings → Library and scanning → Folders and scanning → Trust tags by folder · machine-local: settings profiles do not export it.*
 
 </details>
 
@@ -221,6 +246,32 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 **What never changes.** Discovery still skips hidden files and interrupted staging copies.
 
 *Settings → Library and scanning → Folders and scanning → Advanced → Scan hidden folders · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-library-container-folders"></a>
+<details>
+<summary><b>Library container folders</b> · <code>library_container_folders</code> · default: Music, My Music, Unsorted, Downloads, Backups</summary>
+
+**What it decides.** With Inbox listed, the misidentified-album check no longer reads Inbox as the artist of X:\\Audio\\Inbox\\Glasshouse, so an album tagged Juniper Vale is not reported for a folder artist its tags do not name. The misidentified-album check takes the folder above an album folder as the album's artist; a container folder ends that search, so an album sitting directly in one is not compared with a folder artist. Deep Research's live-show evidence takes a show's act from its folders the same way.
+
+**Choices and their effect**
+
+- **Music, My Music, Unsorted, Downloads, Backups (default)**: Five generic names for the folders many libraries keep above their artists.
+- **One folder name per line**: Never a path, 1-120 characters each, each named once, at most 32; compared ignoring case, accents and punctuation.
+- **Empty**: No listed container: only a personal collection folder such as 'Alex's Music' (one person's copy of a library), which always counts, ends the search.
+
+**Default.** Music, My Music, Unsorted, Downloads, Backups: generic names many libraries use for the folders above their artists. Add your own bucket folders, such as the folder your downloads or device backups land in.
+
+**Example.** A library keeps loose albums in X:\\Audio\\Inbox\\Glasshouse. With Inbox not listed, the check reads Inbox as the album's artist, and an album tagged Juniper Vale is reported as a folder artist the tags do not name. With Inbox added, the album is compared with nothing above it, and only its placeholder tags, if any, make it misidentified.
+
+**Works with other settings.** Read by Plex poster audit: misidentified albums (Plex poster audit: misidentified albums, under its folder rule only) and by the live-show evidence of Deep Research (Live Music Archive). An album folder named 'Artist - Album' still names its artist inside a container folder.
+
+**When to change it.** Add a folder when the poster audit names it as an artist, for example a Downloads, Inbox or device-backup folder that holds albums directly.
+
+**What never changes.** Read-only: it only decides which folders are compared with tags. Nothing is retagged, moved or uploaded, and research still proposes and a reviewer approves.
+
+*Settings → Library and scanning → Folders and scanning → Advanced → Library container folders · exported and imported with settings profiles.*
 
 </details>
 
@@ -375,57 +426,6 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 </details>
 
-<a id="setting-cover-facts-at-scan"></a>
-<details>
-<summary><b>Cover facts during scans</b> · <code>cover_facts_at_scan</code> · default: Record during scans</summary>
-
-**What it decides.** Whether a scan records the cover facts of each file it inspects (a new file, or one whose size or modification time changed), from the tag the inspection loads anyway: an MP3's front cover (its size from the image header, its SHA-256, and one decode for its difference hash), or "no picture" for a file without one. Other formats' pictures are left for the Read cover facts job.
-
-**Choices and their effect**
-
-- **Record during scans · Recommended** (`record`): Each inspected MP3's cover facts are stored with the scan, so the Albums view knows a new file's cover without another read of the file.
-- **Leave for the Read cover facts job** (`off`): Scans record no cover facts; new and changed files wait for the next Read cover facts job.
-
-**Default.** Record: the file is already read, so only the picture's decode is added (about 3 ms for a 600-pixel cover, 7 ms for 1,000 pixels and 70 ms for 3,000 pixels), and the separate read of that file over the share is saved.
-
-**Example.** An album of 12 new MP3s is scanned: with Record the Albums view shows at once whether their covers are small or mixed; with Off it says covers were read for 0 of 12 tracks until the Read cover facts job runs.
-
-**Works with other settings.** Cover facts: files read at once sets how the separate job reads the files a scan did not record (FLAC, M4A and other formats, and files scanned with this off).
-
-**When to change it.** Choose Off when scans must be as fast as possible, for example a first scan of a very large library whose covers are 3,000 pixels.
-
-**What never changes.** A scan stays read-only for media either way: the picture is decoded in memory, never written, and an unreadable picture never stops a scan.
-
-*Settings → Library and scanning → Folders and scanning → Advanced → Cover facts during scans · exported and imported with settings profiles.*
-
-</details>
-
-<a id="setting-cover-facts-read-workers"></a>
-<details>
-<summary><b>Cover facts: files read at once</b> · <code>cover_facts_read_workers</code> · default: 2</summary>
-
-**What it decides.** At the default 2, one picture decodes while the next tag is fetched over the share, so a 148,000-file library is read in roughly an hour, once, and later only new and changed files. The job reads each Library file's tag picture (never the audio) to learn its size, type, SHA-256 and difference hash, so the Albums view can show Small cover and Mixed covers. A call's `workers` overrides it.
-
-**Choices and their effect**
-
-- **1 file**: One read at a time: the gentlest on a network share, the slowest.
-- **2 files (default)**: Two reads overlap: while one file's picture is decoded the next one is fetched.
-- **3-4 files**: More overlap on a fast share or a local disk; the share serves more requests at once while the job runs.
-
-**Default.** 2: the job reads every file of the Library once (about 148,000 on a large library), so it stays gentle on the network share Plex also reads, while overlapping the share's answer with the picture's decode.
-
-**Example.** A 1,000-pixel cover takes about 10 ms to decode and its tag about as long to fetch over the share; with two reads at once a library of 148,000 files is read in roughly an hour, once. After that only new and changed files are read.
-
-**Works with other settings.** Each file is read in a worker process (at most Worker processes, Worker processes), so the window and the background server keep answering while the pictures are decoded; 1 reads in the program's own process. While a media write runs in the same process the job waits between files, whatever the value. With Cover facts during scans on, a scan records the facts of the files it inspects, so a later read has fewer files to read.
-
-**When to change it.** Lower it to 1 when Plex or other programs share the network drive while the job runs; raise it on a fast local disk.
-
-**What never changes.** The job only reads: no file, tag or picture is ever changed, nothing is written next to a file, and a file that changes while it is read is not recorded.
-
-*Settings → Library and scanning → Folders and scanning → Advanced → Cover facts: files read at once · exported and imported with settings profiles.*
-
-</details>
-
 <a id="setting-worker-processes"></a>
 <details>
 <summary><b>Worker processes</b> · <code>worker_processes</code> · default: Automatic</summary>
@@ -468,7 +468,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 **Example.** A first scan of 30,000 new files reads eight files' tags at once while the program records the files in order; a rescan reads eight files' sizes and dates at once.
 
-**Works with other settings.** Worker processes is the upper bound. Plex reads the same share: lower it while Plex scans or streams if the share slows down.
+**Works with other settings.** Scans, playlist searches, duplicate analysis, Full decode and conversions on a share draw from the same allowance in this program. Compare workloads shows Quiet, Balanced and Fast alongside your own limits before you save.
 
 **When to change it.** Lower it when the share is busy or slow (Wi-Fi, a USB disk behind a router); raise it for a 10-gigabit link or a local disk.
 
@@ -575,7 +575,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 **What never changes.** Presentation only. Analytics never changes files.
 
-*Settings → Library and scanning → Folders and scanning → Advanced → Clicking a chart · exported and imported with settings profiles.*
+*Settings → Library and scanning → Analytics → Advanced → Clicking a chart · exported and imported with settings profiles.*
 
 </details>
 
@@ -601,7 +601,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 **What never changes.** Presentation only. The charts never change files.
 
-*Settings → Library and scanning → Folders and scanning → Advanced → Genre charts' year · exported and imported with settings profiles.*
+*Settings → Library and scanning → Analytics → Advanced → Genre charts' year · exported and imported with settings profiles.*
 
 </details>
 
@@ -626,7 +626,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 **What never changes.** Presentation only. The charts never change files.
 
-*Settings → Library and scanning → Folders and scanning → Advanced → Tracks with several genres · exported and imported with settings profiles.*
+*Settings → Library and scanning → Analytics → Advanced → Tracks with several genres · exported and imported with settings profiles.*
 
 </details>
 
@@ -651,7 +651,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 **What never changes.** Presentation only. The charts never change files.
 
-*Settings → Library and scanning → Folders and scanning → Advanced → Genres outside the families · exported and imported with settings profiles.*
+*Settings → Library and scanning → Analytics → Advanced → Genres outside the families · exported and imported with settings profiles.*
 
 </details>
 
@@ -676,7 +676,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 **What never changes.** Presentation only. The charts never change files.
 
-*Settings → Library and scanning → Folders and scanning → Advanced → Artist names in genre charts · exported and imported with settings profiles.*
+*Settings → Library and scanning → Analytics → Advanced → Artist names in genre charts · exported and imported with settings profiles.*
 
 </details>
 
@@ -702,7 +702,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 **What never changes.** Presentation only. The charts never change files or the programs.
 
-*Settings → Library and scanning → Folders and scanning → Advanced → Plays from several programs · exported and imported with settings profiles.*
+*Settings → Library and scanning → Analytics → Advanced → Plays from several programs · exported and imported with settings profiles.*
 
 </details>
 
@@ -727,7 +727,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 **What never changes.** Presentation only. The charts never change files or Plex.
 
-*Settings → Library and scanning → Folders and scanning → Advanced → Whose Plex plays · machine-local: settings profiles do not export it.*
+*Settings → Library and scanning → Analytics → Advanced → Whose Plex plays · machine-local: settings profiles do not export it.*
 
 </details>
 
@@ -753,7 +753,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 **What never changes.** Plex is only read. It changes BeatNeat's copy of Plex's plays, never your files or Plex.
 
-*Settings → Library and scanning → Folders and scanning → Advanced → Read all Plex plays again · exported and imported with settings profiles.*
+*Settings → Library and scanning → Analytics → Advanced → Read all Plex plays again · exported and imported with settings profiles.*
 
 </details>
 

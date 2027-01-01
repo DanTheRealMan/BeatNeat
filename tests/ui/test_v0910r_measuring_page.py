@@ -648,6 +648,30 @@ def test_a_list_that_starts_ticked_keeps_what_the_person_unticked(qtbot: Any) ->
     assert len(page.chosen) == 4 and _name(4) not in {row.key for row in page.chosen}
 
 
+def test_more_readings_do_not_rebuild_the_sort_values_already_loaded(monkeypatch):
+    from beatneat.ui.measuring_parts import MeasureModel
+
+    calls = []
+    order = MeasureRow.order
+
+    def counted(row, column):
+        calls.append(row.key)
+        return order(row, column)
+
+    monkeypatch.setattr(MeasureRow, "order", counted)
+    model = MeasureModel([MeasureColumn("mood", "Mood")])
+    model.replace([MeasureRow("z", "", ("Calm",)), MeasureRow("a", "", ("",))])
+    model.sort(1)
+    calls.clear()
+    model.extend([MeasureRow("b", "", ("calm",)), MeasureRow("c", "", ("Soft",))])
+    assert [row.key for row in model.rows] == ["b", "z", "c", "a"]
+    model.sort(1, Qt.SortOrder.DescendingOrder)
+    assert [row.key for row in model.rows] == ["c", "b", "z", "a"]
+    assert calls == ["b", "c"]
+    model.replace([MeasureRow("b", "", ("Soft",)), MeasureRow("c", "", ("Calm",))])
+    assert [row.key for row in model.rows] == ["b", "c"]
+
+
 def test_a_column_sorts_by_its_numbers_and_empty_values_stay_last(qtbot: Any) -> None:
     service = _Songs(30)
     page, _asked = _measured(qtbot, service)
@@ -815,7 +839,9 @@ def test_a_tool_receives_the_whole_large_library_selection(
     workspace = window.tools_workspace
     workspace.rows[key].open_button.click()
     page = workspace.pages.currentWidget()
-    assert isinstance(page, MeasuringPage) and page.key == key
+    # 0.9.11: Audio leveling is a page of the Sound workshop.
+    shown = {"audio_leveling": "sound_leveling"}.get(key, key)
+    assert isinstance(page, MeasuringPage) and page.key == shown
     assert page.tracks.note.text() == "300,000 tracks selected in Library."
     assert page.tracks.selected == songs
     assert page.tracks.scope()["paths"][-1] == "Last.mp3"

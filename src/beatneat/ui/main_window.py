@@ -54,9 +54,7 @@ from beatneat.application.album_spelling import (
 from beatneat.application.artwork_mutation import (
     ArtworkMutationError,
     ArtworkMutationReceipt,
-)
-from beatneat.application.artwork_mutation import (
-    receipt_from_committed_event as artwork_receipt_from_committed_event,
+    undoable_artwork_receipt,
 )
 from beatneat.application.artwork_service import (
     ArtworkDiscovery,
@@ -101,6 +99,7 @@ from beatneat.application.recovery_attention import (
     RecoveryAttentionReport,
     RecoveryAttentionService,
 )
+from beatneat.application.sound_samples import remove_old_samples_later
 from beatneat.application.sqlite_updates import (
     STATE_FILE_NAME as SQLITE_UPDATE_STATE_FILE_NAME,
 )
@@ -152,6 +151,7 @@ from beatneat.db.settings_repository import (
 from beatneat.db.ui_state_repository import (
     SettingsColumnsState,
     SettingsColumnsStateRepository,
+    SettingsPinsRepository,
     valid_settings_columns_share,
 )
 from beatneat.db.workflow_activity_repository import (
@@ -169,12 +169,12 @@ from beatneat.domain.scope import ScanRoot
 from beatneat.environment_names import take_desktop_reminder
 from beatneat.logging import diagnostic_event
 from beatneat.providers.acoustid_keys import application_key_configured
+from beatneat.ui import desktop_end, messages_review, thread_lifetime
 from beatneat.ui import review_messages as words
-from beatneat.ui import thread_lifetime
 from beatneat.ui.accuracy_controller import AccuracyController
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.action_icons import decorate_action_buttons
-from beatneat.ui.activity_jobs import closing_notice
+from beatneat.ui.activity_jobs import closing_notice, job_name
 from beatneat.ui.activity_strip import StripStatusLabel
 from beatneat.ui.activity_wiring import ActivityController  # 0.8.9: Activity
 from beatneat.ui.activity_workspace import ActivityCallbacks, ActivityWorkspace
@@ -356,10 +356,11 @@ def _load_restart_safe_undo(session_factory: SessionFactory) -> _RestartSafeUndo
 
     artwork_receipt: ArtworkMutationReceipt | None = None
     artwork_error: str | None = None
-    event = ArtworkTransactionEventStore(session_factory).latest_undoable_apply()
+    artwork_store = ArtworkTransactionEventStore(session_factory)
+    event = artwork_store.latest_undoable_apply()
     if event is not None:
         try:
-            artwork_receipt = artwork_receipt_from_committed_event(event)
+            artwork_receipt = undoable_artwork_receipt(artwork_store, event)
         except ArtworkMutationError as exc:
             artwork_error = safe_status_error(str(exc))
     file_receipt: MetadataMutationReceipt | None = None
@@ -734,7 +735,7 @@ class MainWindow(QMainWindow):
 
     _changed_files_page: ChangedFilesPage | None = None
 
-    def open_changed_files(self) -> None:
+    def open_changed_files(self, *, named: tuple[Path, ...] = ()) -> None:
         from beatneat.ui.changed_files_page import ChangedFilesPage
 
         page = self._changed_files_page
@@ -747,10 +748,18 @@ class MainWindow(QMainWindow):
                 ),
             )
             page.add_folder.clicked.connect(self._add_folder_from_tool)
-            page.backups_requested.connect(lambda: self.tools_wiring.open_tool("backup_compare"))
+
+            def compare() -> None:
+                if selected := page.selected_paths():
+                    self.tools_wiring.open_for_files("backup_compare", selected)
+                else:
+                    self.tools_wiring.open_tool("backup_compare")
+
+            page.backups_requested.connect(compare)
             self.register_tool_job(page.job.job)
             self.register_tool_job(page.undo_job.job)
             self._changed_files_page = page
+        page.open_selection(named)
         self.tools_wiring.show_tool_form(page)
 
     def _add_folder_from_tool(self) -> None:
@@ -1014,6 +1023,7 @@ class MainWindow(QMainWindow):
         # _adopt_parentless_objects).
         self.inventory_model = InventoryTableModel(
             session_factory,
+            trusted_tag_folders=self._user_settings.trusted_tag_folders,
             duration_display=self._user_settings.duration_display,
             inventory_filter=InventoryFilter(
                 scope_roots=initial_scope_roots,
@@ -1093,7 +1103,7 @@ class MainWindow(QMainWindow):
             tuple[ReviewDecisionTarget, ...] | None
         ) = None
         self._queued_file_apply_after_artwork_generation: int | None = None
-        self._queued_file_apply_after_artwork_discovery: tuple[Path, str] | None = None
+        self._queued_file_apply_after_artwork_discovery: Callable[[], None] | None = None
         self._queued_bulk_apply_after_artwork_discovery = False
         self._pending_bundled_artwork: BundledArtworkApply | None = None
         self._pending_bundled_artwork_source: Path | None = None
@@ -1241,6 +1251,8 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(5_500, self, self.follow_paused_integrity_recheck)
             # 0.8.63: and approvals a failed Apply marked as used (the database only).
             QTimer.singleShot(6_000, self, self.check_rolled_back_approvals)
+            # 0.9.11: samples of the Sound workshop that a crash left behind go.
+            QTimer.singleShot(6_500, self, lambda: remove_old_samples_later(cache_dir))
         window_part(self, "the background services")
         # 0.7.72 (part A): scheduled update checks. Only a window given the shared state file
         # (the desktop application; tests pass their own) schedules checks; every window
@@ -1711,17 +1723,27 @@ class MainWindow(QMainWindow):
         # 0.9.7: the background playlist tag read's look stops too, for the same reason.
         self.__dict__["_playlist_tag_catch_up_stopped"] = True
         playlist_tags = self.__dict__.get("_playlist_tag_catch_up_monitor")
+        # 0.9.11: the look for new songs of the Sound workshop too.
+        self.__dict__["_sound_new_songs_stopped"] = True
+        new_songs = self.__dict__.get("_sound_new_songs_monitor")
         choice = self._user_settings.server_job_on_window_close
         managers = self.local_run_managers().managers()
+        # 0.9.11: writing is given back only once no change of this window runs any more.
+        writer = self.writer_lease_controller._database_writer
+        deadline = desktop_end.begin_waiting(self)
 
         def pause() -> CloseReport:
             if overnight is not None:
                 overnight.stop(timeout=2.0)
             if playlist_tags is not None:
                 playlist_tags.stop(timeout=2.0)
-            return apply_close_policy(choice, managers)
+            if new_songs is not None:
+                new_songs.stop(timeout=2.0)
+            return apply_close_policy(choice, managers, writer=writer, deadline=deadline)
 
-        report = wait_for_pause(self, pause)
+        report = wait_for_pause(
+            self, pause, lambda: desktop_end.waiting_words(self, managers, writer)
+        )
         self.__dict__["_close_policy_report"] = report
         return report
 
@@ -1896,6 +1918,25 @@ class MainWindow(QMainWindow):
             )
             is not None
         )
+
+    def _review_blocking_job(self) -> str | None:
+        """Review checks the affected tracks separately. Cover discovery reads no files."""
+        return self._blocking_job_key(
+            ignore_identification=True,
+            ignore_library_processing=True,
+            ignore_automatic_plex=True,
+            ignore_cover_discovery=True,
+        )
+
+    def _retry_after_job(self, key: str) -> str:
+        """Name the actual conflict with the same translated caption as Activity."""
+        if key == "duplicate_write":
+            name = words.ACTIVITY_JOB_AUTO_DEDUPLICATE()
+        elif key == "file_recovery":
+            name = messages_review.FILE_RECOVERY()
+        else:
+            name = job_name(self.jobs_for(key)[0].label)
+        return messages_review.RETRY_AFTER_JOB(job=name)
 
     def _blocking_job_key(
         self,
@@ -2817,10 +2858,11 @@ class MainWindow(QMainWindow):
         self.activity_controller.open_latest()
 
     def _restore_restart_safe_artwork_undo(self) -> None:
-        event = ArtworkTransactionEventStore(self._session_factory).latest_undoable_apply()
+        artwork_store = ArtworkTransactionEventStore(self._session_factory)
+        event = artwork_store.latest_undoable_apply()
         try:
             self._last_artwork_receipt = (
-                None if event is None else artwork_receipt_from_committed_event(event)
+                None if event is None else undoable_artwork_receipt(artwork_store, event)
             )
         except ArtworkMutationError as exc:
             self._last_artwork_receipt = None
@@ -3164,11 +3206,17 @@ class MainWindow(QMainWindow):
             parent=self.workspace_stack,
         )
         workspace.drill_requested.connect(self.library_page.open_analytics_drill)
+        workspace.settings_requested.connect(self._open_chart_settings)
         workspace.audio_origin_requested.connect(lambda: self._show_audio_origin_audit(workspace))
         # 0.8.61: the "Clicking a chart" setting (a plain click opens a mark, or selects it).
         workspace.set_plain_click_selects(self._user_settings.analytics_chart_click == "select")
         self.analytics_workspace = workspace
         return workspace
+
+    def _open_chart_settings(self) -> None:
+        self.navigation.setCurrentRow(Workspace.SETTINGS)
+        if self.navigation.currentRow() == Workspace.SETTINGS:
+            self.settings_workspace.open_shortcut("analytics_chart_click")
 
     def _show_audio_origin_audit(self, workspace: AnalyticsWorkspace) -> None:
         from beatneat.ui.lossy_origin_dialog import AudioOriginDialog
@@ -3230,6 +3278,8 @@ class MainWindow(QMainWindow):
             SettingsCallbacks(
                 show_documentation=self.navigation_controller.show_documentation,
                 save_settings=self.settings_form.save_settings,
+                try_rules=self.settings_form.try_rules,
+                explain_songs=self.settings_form.explain_songs,
                 # 0.8.4 (part D): explanations open in Help (the panel is built after Settings).
                 show_setting_details=lambda button: self.guidance.show_setting_details(button),
                 # 0.8.11: the save bar, the profile card and the
@@ -3240,6 +3290,8 @@ class MainWindow(QMainWindow):
                 show_advanced_changed=self.settings_form.save_show_advanced,
                 open_named_profiles=self.named_profiles.open,
                 read_named_baseline=self.named_profiles.load_baseline,
+                save_pins=self._save_settings_pins,
+                refresh_comparison=lambda: self.settings_change_tracker.refresh(),
                 # 0.8.61: Help on a row without an info button (as F1 opens it).
                 show_setting_help=lambda references, control: self.guidance.show_setting_help(
                     references, control
@@ -3257,6 +3309,7 @@ class MainWindow(QMainWindow):
             ),
             # 0.8.37 (part UX): the desktop places the groups' pages after start-up.
             defer_group_pages=bool(self._defer_startup_work),
+            database=database_path_of(self._session_factory),
         )
         self.settings_workspace = workspace
         # 0.8.35 (part QA): the desktop adds a group's Advanced info buttons a form per turn.
@@ -3270,6 +3323,7 @@ class MainWindow(QMainWindow):
         # widest description).
         workspace.set_description_share(self._load_settings_columns().description_share)
         workspace.description_share_changed.connect(self._save_settings_columns)
+        workspace.pinned_fields = self._load_settings_pins()
         # 0.8.11: the save bar's unsaved changes and the profile marks
         # follow every edit (debounced); closing the window stops it (closeEvent).
         self.settings_change_tracker = SettingsChangeTracker(
@@ -3279,8 +3333,28 @@ class MainWindow(QMainWindow):
             named_baseline=lambda: self.named_profiles.chosen,
             named_change=self.named_profiles.draft_change,
         )
+        self.settings_change_tracker.draft_changed.connect(
+            self.settings_controls.write_safety_panel.show_draft
+        )
         self.settings_change_tracker.schedule()
         return workspace
+
+    def _load_settings_pins(self) -> tuple[str, ...]:
+        try:
+            with self._session_factory() as session:
+                return SettingsPinsRepository(session, self.settings_workspace.pinnable).load()
+        except Exception:
+            return ()
+
+    def _save_settings_pins(self, fields: tuple[str, ...]) -> bool:
+        if self._safe_mode or self.database_writer_state != "ready":
+            return False
+        try:
+            with self._session_factory.begin() as session:
+                SettingsPinsRepository(session, self.settings_workspace.pinnable).save(fields)
+        except Exception:
+            return False
+        return True
 
     def _load_settings_columns(self) -> SettingsColumnsState:
         try:

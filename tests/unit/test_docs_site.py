@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from unittest import TestCase
 
@@ -203,6 +204,23 @@ Exact   spaces
             assert body.count("Next:") == 1
             assert not compare(page, source, body, {page})
             assert compare(page, source, body.replace("b.md", "c.md"), {page})
+
+    def test_the_page_and_its_manifest_only_name_icons_that_the_build_copies(self) -> None:
+        from scripts.docs_site import ASSETS, BRAND_ICONS, THEME, WEB_ICONS
+
+        template = (THEME / "main.html").read_text("utf8")
+        named = set(re.findall(r"guide/([\w-]+\.(?:svg|png|webmanifest))", template))
+        assert named == {
+            *BRAND_ICONS,
+            "favicon-32.png",
+            "apple-touch-icon.png",
+            "site.webmanifest",
+        }
+        assert "manifest-src 'self'" in template
+        manifest = json.loads((THEME / "site.webmanifest").read_text("utf8"))
+        assert named | {icon["src"] for icon in manifest["icons"]} == {*BRAND_ICONS, *WEB_ICONS}
+        assert all((THEME / name).is_file() for name in WEB_ICONS)
+        assert all((ASSETS / name).is_file() for name in BRAND_ICONS)
 
     def test_header_search_label_is_a_single_unit(self) -> None:
         from scripts.docs_site import THEME

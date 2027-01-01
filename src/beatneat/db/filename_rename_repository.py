@@ -25,7 +25,11 @@ from beatneat.db.models import (
     FilenameRenameEventModel,
     PendingFileRecoveryModel,
 )
-from beatneat.db.recovery_resolution_fields import MARKED_RESOLVED, SUPERSEDED
+from beatneat.db.recovery_resolution_fields import (
+    MARKED_RESOLVED,
+    PLAYLIST_SAVED_ELSEWHERE,
+    SUPERSEDED,
+)
 from beatneat.domain.playlist_files import PlaylistEntryChange
 
 if TYPE_CHECKING:
@@ -51,6 +55,8 @@ FOLLOWS_APPLY: Final = "follows_apply"
 REPORT: Final = -2
 # From here down: what was decided about a Rename that stopped for good (0181).
 FIRST_DECISION: Final = -4
+# These need no person any more.
+_CLOSED: Final = frozenset({SUPERSEDED, PLAYLIST_SAVED_ELSEWHERE})
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,7 +373,8 @@ class FilenameRenameEventStore:
     def stopped(self, *, limit: int) -> tuple[StoppedRename, ...]:
         """The Renames that need a person, and those a person marked as resolved, newest first.
 
-        A Rename that a later finished change made obsolete is left out. No path is read.
+        A Rename that a later finished change made obsolete is left out, and so is one that was
+        closed because another program had saved its playlist. No path is read.
         """
         event, report = FilenameRenameEventModel, FilenameRecoveryEventModel
         decision, rows = aliased(FilenameRecoveryEventModel), aliased(FilenameRecoveryEventModel)
@@ -400,7 +407,7 @@ class FilenameRenameEventStore:
             )
             .where(
                 event.event_type == "RECOVERY_REQUIRED",
-                func.coalesce(resolution, "") != SUPERSEDED,
+                func.coalesce(resolution, "").not_in(_CLOSED),
             )
             .order_by(event.sequence.desc())
             .limit(limit)
@@ -427,7 +434,7 @@ class FilenameRenameEventStore:
         resolution = None
         if newest <= FIRST_DECISION and newest % 2 == 0:
             resolution = evidence[newest][0].get("resolution")
-        if resolution == SUPERSEDED:
+        if resolution in _CLOSED:
             return None
         return StoppedRename(
             rows[-1],

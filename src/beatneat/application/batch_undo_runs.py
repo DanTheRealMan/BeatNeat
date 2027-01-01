@@ -97,14 +97,14 @@ def writes_here(session_factory: object) -> bool:
     """Whether this process writes the database behind ``session_factory``: it holds that
     database's writer lease, or it runs without one (a script, a test)."""
 
-    from beatneat.db.writer_lease import started_lease
+    from beatneat.db.writer_lease import started_lease, writing_has_ended
 
     keywords = getattr(session_factory, "kw", None)
     engine = keywords.get("bind") if isinstance(keywords, dict) else None
     if engine is None:
         return True
     lease = started_lease(engine)
-    return lease is None or bool(lease.held)
+    return not writing_has_ended(engine) if lease is None else bool(lease.held)
 
 
 def counts_as_running(payload: object, session_factory: object) -> bool:

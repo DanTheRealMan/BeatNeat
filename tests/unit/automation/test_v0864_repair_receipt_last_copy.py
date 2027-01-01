@@ -87,7 +87,8 @@ def test_local_audit_read_error_keeps_the_receipt_and_backup_owed(
         assert owed.backup_path is not None and owed.backup_path.read_bytes() == original
         assert receipts.recover_pending_frame_trims(service.session_factory).resolved == 1
         (finished,) = _receipts(service, source)
-        assert not finished.projection_pending and finished.backup_path is None
+        assert not finished.projection_pending
+        assert finished.backup_path is not None and finished.backup_path.read_bytes() == original
 
 
 def test_backup_read_denial_keeps_moved_aside_cleanup_owed(
@@ -127,10 +128,10 @@ def test_backup_read_denial_keeps_moved_aside_cleanup_owed(
         (pending,) = _receipts(service, source)
         assert (recovery.unresolved, pending.projection_pending) == (1, True)
         assert receipts.recover_pending_frame_trims(service.session_factory).unresolved == 1
-        # The file is back: the next start judges it, and both copies go.
+        # The file is back: the next start judges it and keeps the verified backup.
         (tmp_path / "renamed synthetic track.mp3").rename(source)
         assert receipts.recover_pending_frame_trims(service.session_factory).resolved == 1
-        assert _private(source) == [] and not backup.exists()
+        assert _private(source) == [] and backup.read_bytes() == original
 
 
 def test_mtime_change_during_projection_keeps_original_copy_on_restart(
@@ -170,9 +171,9 @@ def test_mtime_change_during_projection_keeps_original_copy_on_restart(
         assert receipts.recover_pending_frame_trims(service.session_factory).resolved == 1
         (finished,) = _receipts(service, source)
         # The existing row is a different snapshot here, so the file is judged in memory (the
-        # seventh review), both copies go after that judged audit, and the row is left to the
-        # scan. Undo rebuilds the original from the trimmed bytes.
-        assert not finished.projection_pending and finished.backup_path is None
+        # seventh review). The row is left to the scan. The backup still supports Undo.
+        assert not finished.projection_pending
+        assert finished.backup_path is not None and finished.backup_path.read_bytes() == original
         assert _private(source) == []
         with service.session_factory() as session:
             assert InventoryRepository(session).get_by_path(source) == record
@@ -239,7 +240,15 @@ def test_the_repaired_file_is_held_while_the_backup_is_released(
 
     with closing(service):
         _truncate_seeded(service, seeded)
+        # Exercise the release path explicitly. New repairs keep the verified copy for Undo.
+        import beatneat.automation.service as operations
+
         with monkeypatch.context() as patch:
+            patch.setattr(
+                operations,
+                "backup_rule",
+                lambda _: receipts.BackupRule(keep=False, root=seeded.backup_directory),
+            )
             patch.setattr(receipts, "release_committed_backup", change_then_release)
             item = _execute(service, source)
         assert refused == ["PermissionError"] * 3

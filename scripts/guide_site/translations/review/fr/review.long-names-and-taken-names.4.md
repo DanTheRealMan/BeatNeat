@@ -22,4 +22,13 @@
 
 L’option **Paramètres > Tags et noms > File and folder names (Noms de fichiers et de dossiers) > Update playlist files when BeatNeat moves or removes files (Mettre à jour les listes de lecture quand BeatNeat déplace ou retire des fichiers)** est activée par défaut. Elle concerne les fichiers locaux. Le transfert des listes de lecture Plex a ses propres réglages.
 
-**Un nom normalisé déjà pris.** Si un autre fichier porte déjà le nom prévu par les réglages de nommage pour une piste lors de l’écriture, la piste conserve son nom actuel. Il s’agit souvent d’une copie identique à l’octet près écrite auparavant. Le résultat indique de quel fichier il s’agit et précise s’il est identique à l’octet près, s’il contient le même audio avec des tags différents ou si l’audio diffère. Aucun des deux fichiers n’est supprimé, déplacé ni renommé. BeatNeat ne crée pas non plus de nom numéroté. Décidez du sort du doublon dans **Doublons**. « Appliquer » dans Vérification, « Application par lot » et « Mode automatique » signalent ce cas de la même manière. Pour une tâche par tranche, c’est le réglage **Taken file names (Noms de fichiers déjà pris)** (`tranche_filename_collisions`) qui détermine la marche à suivre. Voir [Planifier une tranche puis l’exécuter](full-auto.md#plan-a-tranche-then-run-it).
+**Noms de fichiers déjà pris.** Ouvrez **Paramètres > Tags et noms > Noms du fichier et du dossier > Avancé** ou suivez le lien sous **Écritures**. Votre choix reste enregistré. Par défaut, les changements automatiques de tags peuvent numéroter des titres différents. Vérification et Renommer gardent le nom actuel. **Signaler pour vérification** conserve les signalements et le choix pour les titres répétés.
+
+| Choix commun | Si le nom est déjà pris |
+| --- | --- |
+| Ignorer le changement de nom | garde le chemin. Les tags approuvés peuvent changer. Si le chemin est trop long, le fichier est écarté. |
+| Numéroter le nouveau nom | propose le premier numéro libre de 2 à 99, même pour une copie. |
+| Comparer les doublons et numéroter les titres différents | numérote seulement les enregistrements différents. Les copies et les cas incertains gardent leur nom. |
+| Demander avant de numéroter | affiche le nouveau chemin avant confirmation. Annuler laisse tout en place. Le mode automatique vous laisse examiner ce changement dans Vérification ou Renommer. |
+
+Si `Song.mp3` et `Song (2).mp3` existent, l’aperçu peut proposer `Song (3).mp3`. Vérifiez aussi le dossier. Si le nom est pris entre-temps, relancez l’aperçu. L’autre fichier et le tag du titre restent intacts. Pour annuler le changement, l’ancien chemin doit être libre. La conversion de format a ses propres contrôles.

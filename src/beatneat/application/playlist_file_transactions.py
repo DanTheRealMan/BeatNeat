@@ -52,7 +52,9 @@ from beatneat.domain.playlist_files import (
     PlaylistEntryChange,
     PlaylistFormatError,
     replace_playlist_lines,
+    require_changed_playlist,
 )
+from beatneat.writing_authority import changes_files
 
 _FILE_ERRORS = (CompanionFileError, FilenameRenameError, MetadataMutationError, OSError, ValueError)
 PLAYLIST_SWAP_EVIDENCE = "playlist_swaps"
@@ -426,6 +428,15 @@ def _nobody_else(
     return ()
 
 
+def playlist_changes(manifest: MutationManifest) -> dict[Path, Path | None]:
+    """The songs whose lines this change writes: its own, and those of its group that it carries."""
+
+    return {
+        manifest.source.path: manifest.target_path,
+        **{move.source.path: move.target_path for move in manifest.playlist_departures},
+    }
+
+
 def prepare_review_playlist_swaps(
     manifest: MutationManifest,
     operation_id: str,
@@ -436,13 +447,9 @@ def prepare_review_playlist_swaps(
     recovery = manifest.backup_path.parent
     if undo:
         recovery = platform_paths.managed_path(recovery)
-    changes: dict[Path, Path | None] = {
-        manifest.source.path: manifest.target_path,
-        **{move.source.path: move.target_path for move in manifest.playlist_departures},
-    }
     return prepare_playlist_swaps(
         manifest.playlist_edits,
-        changes,
+        playlist_changes(manifest),
         recovery,
         operation_id,
         undo=undo,
@@ -806,7 +813,10 @@ def prepare_playlist_swap(
 
     0.8.64 (review fix): an Undo's ``before`` is the exact object it approved: the playlist must
     still be that object (never another file with the same bytes). ``on_staged`` is told each
-    stage's exact file as soon as it is made (a stage it can't record is removed again)."""
+    stage's exact file as soon as it is made (a stage it can't record is removed again).
+
+    0.9.11: every change of a playlist's lines passes here before the playlist is replaced. The
+    new bytes, read as BeatNeat reads any playlist, must name every song that was meant."""
     staged_path = playlist_stage(edit, operation_id, "next")
     rollback_path = playlist_stage(edit, operation_id, "prior")
     original = _content(edit.original)
@@ -822,6 +832,9 @@ def prepare_playlist_swap(
         before, previous_bytes = require_written_playlist(edit, exact=before)
     else:
         before = edit.original
+        require_changed_playlist(
+            edit.path, prior_backup, data, edit.entries, encoding=edit.encoding
+        )
         _assert_no_reparse_components(backup)
         backup.parent.mkdir(parents=True, exist_ok=True)
         if not path_present(backup):
@@ -866,6 +879,26 @@ def undo_shared_playlist(
     current, data = _read_written(edit, MAX_PLAYLIST_BYTES)
     if _content(current) == (edit.updated_size, edit.updated_sha256):
         return None
+    restored = _shared_restore(edit, data, partial(require_playlist_backup, edit, backup), others)
+    if edit.encoding is not None:
+        # The letters of a run's first change. Read on its own, the playlist may have others.
+        back = [PlaylistEntryChange(e.line, e.after or "", e.before) for e in edit.entries]
+        try:
+            require_changed_playlist(edit.path, data, restored, back, encoding=edit.encoding)
+        except PlaylistFormatError as exc:
+            raise PlaylistChanged(edit) from exc
+    return current, data, restored
+
+
+def _shared_restore(
+    edit: PlaylistEdit,
+    data: bytes,
+    backup: Callable[[], bytes],
+    others: Callable[[], Collection[PlaylistEntryChange]],
+) -> bytes:
+    """``data`` with this change's lines put back, once it is proven that nothing but this change
+    and the ``others`` made it (see :func:`undo_shared_playlist`)."""
+
     if edit.shared_base is None:
         raise PlaylistChanged(edit)
     own = {entry.line for entry in edit.entries}
@@ -876,7 +909,7 @@ def undo_shared_playlist(
             raise PlaylistChanged(edit)
         allowed.update((entry.before, entry.after or ""))
     lines = {line: (allowed, before) for line, (allowed, before) in texts.items()}
-    backup_data = require_playlist_backup(edit, backup)
+    backup_data = backup()
     try:
         restored = _own_lines_back(edit, data)
         for version in (restored, backup_data):
@@ -885,7 +918,22 @@ def undo_shared_playlist(
                 raise PlaylistChanged(edit)
     except PlaylistFormatError as exc:
         raise PlaylistChanged(edit) from exc
-    return current, data, restored
+    return restored
+
+
+def _is_shared_state(
+    edit: PlaylistEdit,
+    data: bytes,
+    backup: Callable[[], bytes],
+    others: Callable[[], Collection[PlaylistEntryChange]],
+) -> bool:
+    """Whether only this change and ``others`` made ``data`` out of the playlist they share."""
+
+    try:
+        _shared_restore(edit, data, backup, others)
+    except CompanionFileError:
+        return False
+    return True
 
 
 def _read_written(edit: PlaylistEdit, maximum_bytes: int) -> tuple[NfoFileSnapshot, bytes]:
@@ -927,7 +975,7 @@ def undo_own_lines(
     and proposed bytes. Equal bytes mean leave the entire playlist alone.
     """
 
-    from beatneat.db.newer_playlist_changes import NewerPlaylistChange
+    from beatneat.db.newer_playlist_changes import NewerPlaylistChange, newer_order
 
     current, data = _read_written(edit, MAX_PLAYLIST_BYTES)
     if _content(current) == (edit.updated_size, edit.updated_sha256):
@@ -936,6 +984,14 @@ def undo_own_lines(
         if not _recorded_version(edit, _content(current)[1], others):
             return current, data, data
         return current, data, recorded_replacement(edit, data, saved, song)
+
+    # Following a moved line is safe in an external edit, but would invalidate
+    # the exact bytes needed to undo a later reorder by the Playlists page.
+    def require_no_order(sessions: SessionFactory, since: datetime) -> None:
+        if newer_order(sessions, edit.path, since, _content(current)[1]):
+            raise NewerPlaylistChange(edit)
+
+    others(keep=require_no_order)
     restored = _songs_lines_back(edit, data, song, saved, others)
     if restored is not None:
         return current, data, restored
@@ -1152,7 +1208,12 @@ def unrecorded_playlist_stages(
     is its own when it has the name made of the operation's id and holds the bytes this change
     writes there: the playlist as it was or as it becomes, both made again from the verified
     backup. A copy cut off while it was written holds the start of them. Anything else raises.
-    Read-only; without such a copy nothing is read."""
+    Read-only; without such a copy nothing is read.
+
+    0.9.11: ``others`` as in :func:`undo_shared_playlist`. When another program has saved a playlist
+    that an Undo shares with other changes, a whole copy proves the version the Undo read. Without
+    one, nothing proves the copy that was cut off. It stays, and the Undo, which changed nothing,
+    can still end."""
 
     present = [
         (marker, stage)
@@ -1177,6 +1238,13 @@ def unrecorded_playlist_stages(
                 if (own := _songs_lines_back(edit, now, songs, original, others)) is not None:
                     also = {"next": own, "prior": now}
                 if edit.shared:
+                    if not _is_shared_state(edit, now, lambda: original, others):
+                        before_save = _staged_version(edit, dict(present), original, others)
+                        if before_save is None:
+                            if also is expected:
+                                return ()
+                        else:
+                            now = before_save
                     expected = {"next": _own_lines_back(edit, now), "prior": now}
     stages = []
     for marker, stage in present:
@@ -1187,21 +1255,26 @@ def unrecorded_playlist_stages(
     return tuple(stages)
 
 
-def discard_undo_copies(edit: PlaylistEdit, operation_id: str) -> None:
-    """0.9.10: remove what an Undo prepared, before it could record that, for a playlist that
-    something else changed since: exactly the playlist before and after its change."""
+def _staged_version(
+    edit: PlaylistEdit,
+    present: dict[str, Path],
+    original: bytes,
+    others: Callable[[], Collection[PlaylistEntryChange]],
+) -> bytes | None:
+    """The shared playlist as an Undo read it, from a whole copy that Undo made of it: "prior" is
+    that version, and "next" has the Undo's own lines back at their old text."""
 
-    for marker, expected in (
-        ("next", _content(edit.original)),
-        ("prior", (edit.updated_size, edit.updated_sha256)),
-    ):
-        stage = playlist_stage(edit, operation_id, marker)
-        if not path_present(stage):
-            continue
-        snapshot, _data = read_sidecar_file(stage, maximum_bytes=MAX_PLAYLIST_BYTES)
-        if _content(snapshot) != expected:
-            raise CompanionFileError(f'Check the prepared playlist copy at "{stage}".')
-        _discard_exact_stage(snapshot, operation_id)
+    for marker, stage in reversed(present.items()):
+        data = read_sidecar_file(stage, maximum_bytes=MAX_PLAYLIST_BYTES)[1]
+        if marker == "next":
+            lines = {entry.line: ((entry.before,), entry.after or "") for entry in edit.entries}
+            try:
+                data = replace_playlist_lines(edit.path, data, lines, encoding=edit.encoding)
+            except PlaylistFormatError:
+                continue
+        if _is_shared_state(edit, data, lambda: original, others):
+            return data
+    return None
 
 
 def _begins(whole: bytes, copy: bytes) -> bool:
@@ -1271,6 +1344,7 @@ def require_prepared_playlist_swap(swap: PlaylistSwap) -> None:
         raise CompanionFileError("A library playlist changed before publication.")
 
 
+@changes_files
 def publish_playlist_swap(swap: PlaylistSwap, operation_id: str) -> None:
     """Retire exactly the reviewed object, then publish without replacing either pathname."""
     _require_stage(swap.staged)
@@ -1318,6 +1392,7 @@ def playlist_changed_elsewhere(swap: PlaylistSwap) -> bool:
     return _current(path) not in ours
 
 
+@changes_files
 def align_playlist_swap(swap: PlaylistSwap, operation_id: str, *, commit: bool) -> None:
     """Settle a prepared journal to the requested side without touching unowned bytes."""
     path = swap.edit.path
@@ -1377,6 +1452,7 @@ def stage_playlist_restore(
     return staged
 
 
+@changes_files
 def publish_playlist_stage(staged: NfoFileSnapshot, path: Path) -> None:
     """0.8.64 (review fix): publish an exact stage at an empty playlist pathname (never over a
     file that is there), then verify the published object."""

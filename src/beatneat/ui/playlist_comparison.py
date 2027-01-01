@@ -47,7 +47,7 @@ KINDS: Final = {
     "added": (words.RECIPE_PREVIEW_ADDED, "add", "ok"),
     "removed": (words.RECIPE_PREVIEW_REMOVED, "remove", "danger"),
     "moved": (words.RECIPE_PREVIEW_MOVED, "sync", "accent2"),
-    "kept": (words.RECIPE_PREVIEW_KEPT, "check", "muted"),
+    "kept": (words.LISTS_RELATIVE, "check", "muted"),
 }
 _COLUMNS: Final = (
     words.PLEX_PLAYLISTS_COLUMN_NOW,

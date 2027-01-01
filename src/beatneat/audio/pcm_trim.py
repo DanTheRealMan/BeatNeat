@@ -19,6 +19,7 @@ from typing import BinaryIO, Final, Literal
 from beatneat.audio import aiff_media, wav_media
 from beatneat.audio.decoded_audio import SampleFormat
 from beatneat.audio.id3_writer import CodecMismatchError
+from beatneat.media_reads import read_slot
 
 type Container = Literal["wav", "aiff"]
 _COPY_BYTES: Final = 1024 * 1024
@@ -212,6 +213,7 @@ def write_trimmed(
         os.fsync(writer.fileno())
 
 
+@read_slot()
 def _copy(reader: BinaryIO, writer: BinaryIO, start: int, length: int) -> None:
     reader.seek(start)
     while length:

@@ -12,7 +12,7 @@ callbacks are ignored by generation.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Final
+from typing import Final, cast
 
 from PySide6.QtCore import QElapsedTimer, QObject, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtWidgets import QLabel
@@ -34,7 +34,7 @@ class _ServiceTask(QObject):
     """Run one service call on a worker thread; only signals leave it."""
 
     finished = Signal(int, object)
-    failed = Signal(int, str)
+    failed = Signal(int, str, str)
     progress = Signal(int, int, int, str)
 
     def __init__(self, generation: int, work: Work) -> None:
@@ -50,7 +50,11 @@ class _ServiceTask(QObject):
                 lambda done, total, text: self.progress.emit(self._generation, done, total, text)
             )
         except Exception as exc:  # reported to the owner; the GUI thread decides what to show
-            self.failed.emit(self._generation, str(exc) or type(exc).__name__)
+            self.failed.emit(
+                self._generation,
+                str(exc) or type(exc).__name__,
+                getattr(exc, "worker_failure_code", ""),
+            )
         else:
             self.finished.emit(self._generation, result)
 
@@ -81,6 +85,7 @@ class TaskRunner(QObject):
         self._owner = parent
         self._asked = asked
         self._alert_failure = alert_failure
+        self.failure_code = ""
         self._generation = 0
         self._thread: QThread | None = None
         self._task: _ServiceTask | None = None
@@ -222,10 +227,10 @@ class TaskRunner(QObject):
         if generation == self._generation:
             self._outcome = ("ok", result)
 
-    @Slot(int, str)
-    def _on_failed(self, generation: int, message: str) -> None:
+    @Slot(int, str, str)
+    def _on_failed(self, generation: int, message: str, code: str) -> None:
         if generation == self._generation:
-            self._outcome = ("error", message)
+            self._outcome = ("error", (code, message))
 
     @Slot(object)
     def _on_thread_finished(self, finished: object) -> None:
@@ -257,7 +262,12 @@ class TaskRunner(QObject):
         if kind == "ok":
             self.succeeded.emit(phase, value)
         else:
-            self.failed.emit(phase, str(value))
+            code, message = cast(tuple[str, str], value)
+            self.failure_code = code
+            try:
+                self.failed.emit(phase, message)
+            finally:
+                self.failure_code = ""
 
 
 __all__ = ["CLOSE_WAIT_MS", "Progress", "TaskRunner", "Work"]

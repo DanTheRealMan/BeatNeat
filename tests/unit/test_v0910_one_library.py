@@ -238,7 +238,7 @@ PLANS: Final[dict[str, dict[str, Any]]] = {
     "library.fingerprint.missing": {"count_only": True},
     "library.audio_quality.missing": {"count_only": True, "scope": "library"},
     "library.genres.read": {"count_only": True},
-    "library.lossy_origin.audit": {"count_only": True},
+    "library.lossy_origin.audit": {},
     "library.decode_verify.audit": {"count_only": True},
     "library.cover_facts.read": {"count_only": True},
     "library.integrity_recheck.run": {"count_only": True, "which": "all"},

@@ -67,13 +67,13 @@ class AudioLevelingStore:
         limit: int | None = None,
     ) -> Iterator[tuple[str, str]]:
         """Stream a page or bounded batches of exact keys. Never fetch all blocks at once."""
+        # Both projections are fixed. Paths are bound as JSON, including in filtered batches.
         column = (
             "json_replace(measurement_document, '$.loudness.blocks', json('[]'))"
             if summary
             else "measurement_document"
         )
         query = (
-            # The projection above is one of two literals, never user-supplied SQL.
             "SELECT source_path, "  # nosec B608
             + column
             + " FROM audio_leveling_measurements WHERE run_id = :run "
@@ -88,8 +88,8 @@ class AudioLevelingStore:
                     yield str(path), str(document)
                 return
             statement = text(
-                query
-                + "AND source_path IN (SELECT value FROM json_each(:keys)) ORDER BY source_path"  # nosec B608
+                query + "AND source_path IN (SELECT value FROM json_each(:keys)) "  # nosec B608
+                "ORDER BY source_path"
             )
             for start in range(0, len(sources), 256):
                 rows = session.execute(
@@ -155,7 +155,7 @@ class AudioLevelingStore:
             if sources is None:
                 rows = session.execute(text(query), {"run": run_id})
                 return {str(path): (int(size), int(modified)) for path, size, modified in rows}
-            # Fixed query and suffix; paths are bound as the JSON parameter, not SQL.
+            # The added clause is constant. The caller supplies only bound paths.
             statement = text(
                 query + " AND m.source_path IN (SELECT value FROM json_each(:keys))"  # nosec B608
             )

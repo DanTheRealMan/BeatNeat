@@ -30,7 +30,13 @@ _room: ContextVar[Allowance | None] = ContextVar("run_room", default=None)
 
 def offer(root: Path, check: RecoveryCapacityAssessment) -> Allowance | None:
     """Only a configured ceiling can be raised. No room is claimed by the preview."""
-    if check.allowed or check.planned_bytes > check.disk_free_bytes:
+    from beatneat.application.recovery_capacity import FixedLimitRefusal
+
+    if (
+        isinstance(check, FixedLimitRefusal)
+        or check.allowed
+        or check.planned_bytes > check.disk_free_bytes
+    ):
         return None
     return Allowance(
         root=str(root.absolute()),

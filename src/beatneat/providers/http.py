@@ -751,6 +751,7 @@ class ProviderCircuitBreaker:
         self._short_circuited_count = 0
         self._retryable_failure_count = 0
         self._success_count = 0
+        self._last_success: float | None = None
         self._open_count = 0
         # A restored cooldown represents at least one opening in the current outage. Keeping a
         # separate streak lets repeated failed half-open probes shed a provider's long tail while
@@ -818,12 +819,21 @@ class ProviderCircuitBreaker:
         if self._persistence is not None:
             self._persistence.record_open(seconds)
 
+    def answered_recently(self, seconds: float) -> bool:
+        """Process-local evidence of connectivity, never restored from a previous run."""
+        with self._lock:
+            return (
+                self._last_success is not None
+                and 0 <= self._clock.monotonic() - self._last_success <= seconds
+            )
+
     def record_success(self) -> None:
         """Close the circuit after any successful provider response."""
 
         close_persistent_cooldown = False
         with self._lock:
             self._success_count += 1
+            self._last_success = self._clock.monotonic()
             # A request that was under way when the service named a wait does not end the wait.
             close_persistent_cooldown = (
                 self._open_until is not None or self._consecutive_failures > 0

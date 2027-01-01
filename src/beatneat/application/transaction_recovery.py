@@ -71,6 +71,7 @@ from beatneat.db.engine import SessionFactory
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.identification_repository import IdentificationWorkRepository
 from beatneat.db.lossless_conversion_repository import LosslessConversionEventStore
+from beatneat.db.plex_arrange_journal import PlexArrangeJournal
 from beatneat.db.repositories import ScanJobRepository
 
 
@@ -316,6 +317,7 @@ def _recover_media_transactions(
         artist_folder_images = ArtistFolderImageTransactions(session_factory).recover_pending()
     with checks.media_part("interrupted playlist file changes"):
         PlaylistFileTransactions(session_factory).recover_pending()
+        PlexArrangeJournal(session_factory).close_unwritten()
     with checks.media_part("interrupted Kodi playlist changes"):
         kodi_playlist_recovery.recover(session_factory)
     settlements = 0

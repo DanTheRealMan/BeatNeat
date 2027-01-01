@@ -159,6 +159,8 @@ _HOME_SETTINGS_FIELDS: Final = {
     "sqlite_update": "sqlite_auto_update",
     "manifest": "library_manifest_check_schedule",
     "intake_settings": "intake_check_schedule",
+    "player_history": "media_server_history_copy",
+    "player_retry": "jriver_update_mode",
     # 0.8.59: the schedules Running and next lists.
     "deep_checkup": "library_checkup_deep_schedule",
     "accuracy_report": "accuracy_report_schedule",
@@ -217,6 +219,7 @@ class _HomeActivityRead:
     filename_undo: str | None
     removals_asked: tuple[str, ...]
     restorable: dict[str, str]
+    playlist_recovery: list[dict[str, Any]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1142,7 +1145,11 @@ class ShellWiring(QObject):
             asked, restorable = read_restorable_removals(factory, changes)
         except Exception:  # Undo still knows the removals from this session.
             asked, restorable = (), {}
-        return _HomeActivityRead(changes, entries, filename_undo, asked, restorable)
+        from beatneat.automation.plex_arrange_state import change_of
+        from beatneat.db.plex_arrange_journal import PlexArrangeJournal
+
+        pending = [change_of(head).document() for head in PlexArrangeJournal(factory).open_heads()]
+        return _HomeActivityRead(changes, entries, filename_undo, asked, restorable, pending)
 
     @staticmethod
     def _read_home_trends(factory: SessionFactory, days: int) -> _HomeTrendsRead:
@@ -1279,6 +1286,10 @@ class ShellWiring(QObject):
 
     def _apply_home_section(self, phase: str, result: object) -> None:
         if isinstance(result, _HomeActivityRead):
+            if result.playlist_recovery is not None:
+                from beatneat.ui.tools_open_plex import show_playlist_recovery
+
+                show_playlist_recovery(self._window, result.playlist_recovery)
             self._filename_undo = result.filename_undo
             delete = getattr(self._window, "library_delete_controller", None)
             if delete is not None:
@@ -1393,7 +1404,7 @@ class ShellWiring(QObject):
         rail = getattr(self._window, "navigation_rail", None)
         if rail is not None:
             self.home.set_duplicate_counts(
-                groups=rail.count(Workspace.DUPLICATES), past_removals=self._past_removals
+                groups=rail.duplicate_groups, past_removals=self._past_removals
             )
 
     def running_jobs(self) -> tuple[RunningJob, ...]:
@@ -1723,25 +1734,19 @@ class ShellWiring(QObject):
 
     def _next_step(self, action: str) -> None:
         window = self._window
-        if action == "progress":
-            self.home.reveal_progress()
-            return
         if action == "setup_lookup":
             dialog = window.guidance.show_first_run()
             if dialog is not None:
                 dialog.show_identification()
             return
-        if action in {"open_review", "open_applied"}:
+        if action == "open_review":
             self.open_workspace(Workspace.REVIEW)
             queue = window.review_queue_controller
             queue.clear_review_filters()
-            if action == "open_applied":
-                window.library_page.handle_pipeline_stage(6)
-            else:
-                approved = self.home.approvals_next
-                queue.set_review_state_filter("approved" if approved else "decide")
-                if approved:
-                    window.review_workspace.reveal_apply_destination()
+            approved = self.home.approvals_next
+            queue.set_review_state_filter("approved" if approved else "decide")
+            if approved:
+                window.review_workspace.reveal_apply_destination()
             return
         if action == "process":
             window.library_processing_controller.process_home_scope()

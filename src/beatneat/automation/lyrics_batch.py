@@ -25,6 +25,7 @@ from beatneat.application.file_projection import FileProjectionService
 from beatneat.application.lookup_consent import pause_reason
 from beatneat.application.metadata_mutation import MetadataMutationError
 from beatneat.application.path_readiness import settings_backup_root
+from beatneat.application.review_tag_history import finish_tag_writes
 from beatneat.automation.lyrics_operations import (
     LyricsOperations,
     LyricsPreparation,
@@ -32,6 +33,7 @@ from beatneat.automation.lyrics_operations import (
 )
 from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
+from beatneat.db.folded_text import folded_text, text_key
 from beatneat.db.inventory_scope import normalize_path, scope_expressions
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.operation_run_repository import OperationRunRepository, retry_when_busy
@@ -213,7 +215,9 @@ class LyricsBatchOperations:
         capacity = self._capacity(writes, reserve=False)  # 0.8.64: a preview reserves nothing
         now = datetime.now(UTC)
         expires = now + _PREVIEW_LIFETIME
-        confirmation_id = _confirmation(run_id, batch, expires, settings.lyrics_write_lrc, writes)
+        confirmation_id = _confirmation(
+            run_id, batch, expires, settings.lyrics_write_lrc, writes, settings.backup_strategy
+        )
         self.lyrics.cache.upsert(
             provider=_PREVIEWS,
             key=confirmation_id,
@@ -255,14 +259,24 @@ class LyricsBatchOperations:
         ):
             raise ValueError(_STALE)
         settings, _, writes = self._review(run_id, batch)
-        if _confirmation(run_id, batch, preview.expires_at, settings.lyrics_write_lrc, writes) != (
-            confirmation_id
+        if (
+            _confirmation(
+                run_id,
+                batch,
+                preview.expires_at,
+                settings.lyrics_write_lrc,
+                writes,
+                settings.backup_strategy,
+            )
+            != confirmation_id
         ):
             raise ValueError(_STALE)
         self._capacity(writes)
         if len(writes) == 1:
             self.lyrics.bind_writes(writes, batch_id=writes[0].manifest.decision_id)
-            result = self.lyrics.write_single(writes[0])
+            result = self.lyrics.write_single(
+                writes[0], history=settings.backup_strategy == "database_history"
+            )
             sidecar = result["sidecar"]
             return {
                 **result,
@@ -298,6 +312,12 @@ class LyricsBatchOperations:
             ),
             lyrics_companions=creations,
         )
+        if not creations:
+            finish_tag_writes(
+                self.sessions,
+                receipt.member_receipts,
+                history=settings.backup_strategy == "database_history",
+            )
         return {
             "status": "written",
             "operation_id": receipt.operation_id,
@@ -463,9 +483,9 @@ def _scope_query(
     )
     if scope.album is not None and scope.album_artist is not None:
         query = query.where(
-            func.lower(model.album) == scope.album.lower(),
-            func.lower(func.coalesce(func.nullif(model.album_artist, ""), model.artist))
-            == scope.album_artist.lower(),
+            text_key(model.album) == folded_text(scope.album),
+            text_key(func.coalesce(func.nullif(model.album_artist, ""), model.artist))
+            == folded_text(scope.album_artist),
         )
     return query
 
@@ -478,7 +498,12 @@ def _lookup_id(arguments: dict[str, Any]) -> str:
 
 
 def _confirmation(
-    run_id: str, batch: int, expires: datetime, write_lrc: bool, writes: list[LyricsWrite]
+    run_id: str,
+    batch: int,
+    expires: datetime,
+    write_lrc: bool,
+    writes: list[LyricsWrite],
+    strategy: str,
 ) -> str:
     identities = [
         (
@@ -490,5 +515,5 @@ def _confirmation(
         for write in writes
     ]
     return hashlib.sha256(
-        json.dumps([run_id, batch, expires.isoformat(), write_lrc, identities]).encode()
+        json.dumps([run_id, batch, expires.isoformat(), write_lrc, identities, strategy]).encode()
     ).hexdigest()

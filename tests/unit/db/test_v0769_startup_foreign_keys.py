@@ -204,6 +204,29 @@ def test_playlist_migration_leaves_enforcement_on_after_adding_empty_tables(
         engine.dispose()
 
 
+@pytest.mark.migration_round_trip
+def test_adding_empty_plex_lock_history_needs_no_library_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "inventory.sqlite3"
+    create_database(path).dispose()
+    _downgrade(path, to="0205_long_playlist_files")
+    statements = _trace(monkeypatch)
+
+    engine = create_database(path)
+    try:
+        assert _revision(path) == HEAD_REVISION
+        assert not any("foreign_key_check" in sql.casefold() for sql in statements)
+        with engine.begin() as connection:
+            assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
+            with pytest.raises(IntegrityError, match="Invalid Plex field check"):
+                connection.exec_driver_sql(
+                    "INSERT INTO plex_field_lock_checks VALUES (1, 'read', 'title', 1, 1)"
+                )
+    finally:
+        engine.dispose()
+
+
 def test_a_violation_still_refuses_the_database(tmp_path: Path) -> None:
     path = tmp_path / "inventory.sqlite3"
     create_database(path).dispose()

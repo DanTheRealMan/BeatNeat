@@ -42,7 +42,9 @@ from beatneat.ui.plex_details import (
     ALBUM_OUTCOME_LABELS,
     LookAgain,
     album_group_details_text,
+    artist_library,
     artist_names,
+    artist_scope,
     forget_plex_lists,
     plan_as_shown,
     unchanged,
@@ -301,6 +303,43 @@ class _Read:
     undecided: int = 0
 
 
+def _artist_keys(
+    service: Any, values: Mapping[str, Any], cancelled: Callable[[], bool]
+) -> dict[str, str]:
+    """Resolve all tokens together when even one was picked. Never widen a missing ID."""
+    chosen = artist_scope(service, values)
+    if not chosen:
+        return {}
+    current, source = service._artist_names().plex_artists(cancelled)
+    if cancelled():
+        raise AuditInterrupted
+    if source.get("status") != "read" or artist_library(service._settings()) != chosen[0].library:
+        raise ValueError(words.PICK_AGAIN())
+    names = {item.rating_key: item.title for item in current}
+    by_name: dict[str, list[str]] = {}
+    for key, name in names.items():
+        by_name.setdefault(artist_identity_key(name), []).append(key)
+    selected = {choice.position: choice.key for choice in chosen}
+    wanted: dict[str, str] = {}
+    for i, part in enumerate(str(values["artists"]).split(";")):
+        text = part.strip()
+        if not text:
+            continue
+        if i in selected:
+            key = selected[i]
+            if names.get(key) != text:
+                raise ValueError(words.PICK_AGAIN())
+        else:
+            matches = by_name.get(artist_identity_key(text), [])
+            if len(matches) != 1:
+                raise ValueError(words.PICK_AGAIN())
+            key = matches[0]
+        wanted[key] = names[key]
+    if not wanted or len(wanted) > MAX_ARTISTS:
+        raise ValueError(words.PICK_AGAIN())
+    return wanted
+
+
 class AlbumDuplicatesTool:
     """The same album listed more than once under one Plex artist, merged into one."""
 
@@ -433,7 +472,9 @@ class AlbumDuplicatesTool:
 
         try:
             with long_lived_build():
-                if offset and not self._goes_on(service, known, offset, named, report):
+                wanted = _artist_keys(service, values, is_cancelled)
+                exact = {"artist_rating_keys": list(wanted)} if wanted else {}
+                if offset and (wanted or not self._goes_on(service, known, offset, named, report)):
                     offset, rows = 0, []
                 following: int | None = offset
                 while following is not None:
@@ -442,6 +483,7 @@ class AlbumDuplicatesTool:
                     result = mapping(
                         service.audit_plex_album_duplicates(
                             artists=named,
+                            **exact,
                             limit=ALBUM_PAGE,
                             offset=following,
                             refresh=refresh,
@@ -449,7 +491,13 @@ class AlbumDuplicatesTool:
                         )
                     )
                     refresh = False
-                    rows.extend(self._group_row(item) for item in entries(result.get("items")))
+                    for item in entries(result.get("items")):
+                        if wanted:
+                            artist = mapping(item.get("artist"))
+                            key = str(artist.get("rating_key"))
+                            if key not in wanted or wanted[key] != artist.get("title"):
+                                raise ValueError(words.PICK_AGAIN())
+                        rows.append(self._group_row(item))
                     read.albums = _count(result.get("albums_total"))
                     read.total = _count(result.get("total"))
                     if named is None:
@@ -463,7 +511,11 @@ class AlbumDuplicatesTool:
                         progress(done, read.total, words.ALBUM_DUPLICATES_COMPARING())
                 if with_splits:
                     rows.extend(self._split_rows(service, read, progress, is_cancelled))
-                if named is not None:
+                if wanted:
+                    # Name-based counts include namesakes. Keep only the groups from
+                    # the ID-filtered listing, without claiming a per-artist count.
+                    read.names = len(wanted)
+                elif named is not None:
                     rows = self._answers(service, rows, named, is_cancelled)
                     read.names = len(named)
         except AuditInterrupted:

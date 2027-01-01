@@ -1037,9 +1037,8 @@ def _due_night(schedule: str, last: PlexReadAllAgain | None, zone: tzinfo | None
     if last is not None and last.paused:
         return None
     due_on = read_all_again_due_on(schedule, None if last is None else last.replaced, zone)
-    if due_on is None or not read_all_again_cannot_finish(last):
+    if due_on is None or last is None or not read_all_again_cannot_finish(last):
         return due_on
-    assert last is not None  # nosec B101 - read_all_again_cannot_finish checked it
     retry = read_all_again_due_on(schedule, last.finished, zone)
     return due_on if retry is None else max(due_on, retry)
 
@@ -1428,10 +1427,11 @@ class PlexPlaysKeeper:
             }
         if summary is None:
             return document
-        assert isinstance(read, PlexPlaysRead)  # nosec B101 - the store's own type
-        stamp = read.read_at
         accounts = summary["accounts"]
-        assert isinstance(accounts, list)  # nosec B101 - the store's own type
+        if not isinstance(read, PlexPlaysRead) or not isinstance(accounts, list):
+            document.update({"cache_unreadable": True, "due": None})
+            return document
+        stamp = read.read_at
         document.update(
             {
                 "read_at": read.published_at,

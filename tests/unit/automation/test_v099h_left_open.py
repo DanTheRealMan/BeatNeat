@@ -19,7 +19,6 @@ from tests.unit.automation.test_jriver_playlist_repair import Repair, _songs
 from beatneat.application import kodi_playlist_repair
 from beatneat.application.kodi_playlists import KodiPlaylistForm, KodiPlaylistSource
 from beatneat.application.media_server_settings import NetworkPathMapping
-from beatneat.automation import jriver_playlist_operations
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.providers import media_server_jriver
@@ -157,17 +156,16 @@ def test_a_removed_copy_outside_the_jriver_folders_is_counted(
 
 @pytest.mark.allow_loopback
 @pytest.mark.usefixtures("jriver_verified_fake_build")
-def test_places_of_a_playlist_with_too_many_changes_are_not_offered(
-    repair: Repair, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_places_of_a_long_playlist_are_offered_together(repair: Repair) -> None:
     """The button counts the places that the repair takes, never those it leaves alone."""
 
     old, _kept, other = _songs(repair)
-    repair.world.fake.add_playlist("Long", [old, other, old])
+    repair.world.fake.add_playlist("Long", [old, other] * 1_001)
     repair.world.fake.add_playlist("Short", [other, old])
-    monkeypatch.setattr(jriver_playlist_operations, "MAX_CHANGES_PER_PLAYLIST", 1)
     preview = repair.engine.preview()
-    assert preview["too_many_changes"] == ["Long"]
-    assert [item["playlist_name"] for item in preview["items"]] == ["Short"]
-    assert preview["counts"]["replace"] == 1 and preview["counts"]["too_many_changes"] == 2
-    assert {item["playlist_name"] for item in preview["not_changed"]} == {"Long"}
+    assert preview["too_many_changes"] == []
+    assert len(preview["items"]) == 1_002
+    assert {item["playlist_name"] for item in preview["items"]} == {"Short", "Long"}
+    assert preview["counts"]["replace"] == 2
+    assert preview["counts"]["remove_stale"] == 1_000
+    assert not preview["not_changed"]

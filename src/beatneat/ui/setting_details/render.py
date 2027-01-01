@@ -11,6 +11,7 @@ from __future__ import annotations
 import html
 import re
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Protocol
 
 from beatneat.application.settings_profile import (
@@ -20,6 +21,8 @@ from beatneat.application.settings_profile import (
 )
 from beatneat.ui.review_messages import LOCAL_LYRICS_DECIDES
 from beatneat.ui.setting_details.model import SettingDetails, SettingOption
+from beatneat.ui.setting_details.safety import external_edit_details
+from beatneat.ui.setting_details.v0797a import taken_name_details
 from beatneat.ui.settings_layout import setting_location
 
 # The headings of the explanation, in reading order.
@@ -167,9 +170,34 @@ def _sections(details: SettingDetails, field: str = "") -> Iterable[tuple[str, s
     yield SAFETY_HEADING, details.safety
 
 
+def _display_details(reference: SettingLike, details: SettingDetails) -> SettingDetails:
+    if reference.field == "tranche_filename_collisions":
+        return taken_name_details(translated=True)
+    if reference.field == "external_edit_response":
+        return external_edit_details(translated=True)
+    if reference.field == "tools_write_pilot_first":
+        from beatneat.ui.setting_details.appearance import batch_details
+
+        return batch_details(display=True)
+    if reference.field == "diagnostics_file_kib":
+        from beatneat.ui.setting_details.appearance import log_size_options
+
+        return replace(details, options=log_size_options(display=True))
+    if reference.field == "full_auto_reviewed_metadata":
+        from beatneat.ui.setting_details.library_general import reviewed_metadata_details
+
+        return reviewed_metadata_details(display=True)
+    if reference.field in {"full_auto_recovery_response", "secondary_recovery_directory"}:
+        from beatneat.ui.setting_details.safety import recovery_details
+
+        return recovery_details(reference.field, display=True)
+    return details
+
+
 def details_html(reference: SettingLike, details: SettingDetails, *, footer: bool = True) -> str:
     """The explanation as Qt rich text (paragraphs with bold run-in headings, a list)."""
 
+    details = _display_details(reference, details)
     blocks: list[str] = []
     for heading, text in _sections(details, reference.field):
         if heading == DEFAULT_HEADING:
@@ -191,6 +219,7 @@ def details_html(reference: SettingLike, details: SettingDetails, *, footer: boo
 def details_plain(reference: SettingLike, details: SettingDetails) -> str:
     """The explanation as one plain text (the Settings search, accessible descriptions)."""
 
+    details = _display_details(reference, details)
     lines = [f"{topic(reference, details)}."]
     for heading, text in _sections(details, reference.field):
         if heading == DEFAULT_HEADING:

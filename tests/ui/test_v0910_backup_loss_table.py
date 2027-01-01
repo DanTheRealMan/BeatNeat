@@ -148,7 +148,7 @@ class Library:
             "library.convert_formats.execute", {"confirmation_id": plan["confirmation_id"]}
         )
         done = self.service.get_operation_run(run["run_id"], wait_seconds=60)
-        assert done["result"]["items"][0]["state"] == "COMMITTED", done
+        assert done["result"]["items"][0]["state"] == "COMMITTED", done["result"]["items"][0]
         (made,) = [path for path in song.parent.iterdir() if path.stem == song.stem]
         return made
 

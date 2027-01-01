@@ -66,7 +66,7 @@ from beatneat.ui.genre_relations.models import (
     SankeyData,
     decade_name,
 )
-from beatneat.ui.genre_relations.network_view import GenreNetworkView
+from beatneat.ui.genre_relations.network_view import GenreNetworkView, node_key
 from beatneat.ui.genre_relations.sankey_layout import OTHER_FAMILIES
 from beatneat.ui.genre_relations.sankey_view import GenreSankeyView
 from beatneat.ui.genre_relations.style import (
@@ -77,6 +77,8 @@ from beatneat.ui.genre_relations.style import (
 )
 from beatneat.ui.genre_relations.tree_view import TaxonomyTreeView
 from beatneat.ui.genre_relations.wheel_view import GenreWheelView, spoke_name
+from beatneat.ui.local_choices import Choice, Suggestions, folded, listed_row, rank
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.segment_width import keep_room_for_checked_words
 from beatneat.ui.table_widgets import PersistentTableBehavior, remember_table_layout
 from beatneat.ui.thread_lifetime import DestructionGuard
@@ -799,12 +801,13 @@ class NetworkPanel(RelationPanel):
         self.find_edit = QLineEdit()
         self.find_edit.setObjectName("genreNetworkFind")
         self.find_edit.setPlaceholderText(words.GRELATIONS_FIND())
-        self.find_edit.setClearButtonEnabled(True)
+        enable_search_clear(self.find_edit)
         self.find_edit.setAccessibleName(words.GRELATIONS_FIND_NAME())
         self.find_edit.setToolTip(words.GRELATIONS_FIND_NAME())
         self.find_edit.setMaximumWidth(320 if viewing_draft() else 220)
         self.find_edit.textChanged.connect(self._find)
         self.find_edit.returnPressed.connect(self._find_select)
+        self.ranked = Suggestions(self.find_edit, self._ranked, self._choose_match, existing=True)
         self.toolbar.addWidget(self.find_edit)
         self.matches_label = QLabel("")
         self.matches_label.setObjectName("chartCardNote")
@@ -817,10 +820,37 @@ class NetworkPanel(RelationPanel):
         self.toolbar.addWidget(self.fit_button)
 
     def set_data(self, graph: GenreGraph | None) -> None:
+        self.ranked.dismiss()
         self.network.set_data(graph)
+        self._find(self.find_edit.text())
+
+    def _choose_match(self, option: Choice) -> None:
+        self.network.select_key(option.value)
+
+    def _ranked(self, _query: str) -> list[Choice]:
+        plan = self.network.network_plan()
+        if plan is None:
+            return []
+        # The view's search also pans and sets hover. Leave it alone while typing.
+        typed = _query.strip()
+        needle = folded(typed)
+        if not needle:
+            return []
+        nodes = sorted(
+            (node for node in plan.nodes if needle in folded(node.label)),
+            key=lambda node: (rank(typed, (node.label,)), -node.tracks, node.label, node.key),
+        )
+        return [
+            Choice(
+                f"{node.label} ({display_number(node.tracks)})",
+                node_key(node.key),
+                names=(node.label,),
+            )
+            for node in nodes
+        ]
 
     def _find(self, text: str) -> None:
-        matches = self.network.search(text)
+        matches = self._ranked(text) if self.find_edit.isModified() else self.network.search(text)
         if not text.strip():
             self.matches_label.setText("")
         elif matches:
@@ -829,9 +859,11 @@ class NetworkPanel(RelationPanel):
             self.matches_label.setText(words.GRELATIONS_NONE())
 
     def _find_select(self) -> None:
-        matches = self.network.matches()
-        if matches:
-            self.network.select_key(matches[0])
+        text = self.find_edit.text()
+        matches = self._ranked(text)
+        row = listed_row(text.strip(), [(match.names, match.value) for match in matches])
+        if row >= 0:
+            self._choose_match(matches[row])
 
     def legend_entries(self) -> list[tuple[str, int]]:
         plan = self.network.network_plan()

@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QSize, Qt
+from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QRect, QSize, Qt
 from PySide6.QtGui import QPainter, QPalette
 from PySide6.QtWidgets import (
     QApplication,
+    QListWidget,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -41,7 +42,7 @@ def matching_sentence(query: str, sources: tuple[str, ...]) -> str:
 
 
 class SettingsSearchResultDelegate(QStyledItemDelegate):
-    """A result's line (``LINE_ROLE``: its group, section and sub-group, then the setting) and
+    """A result's line (``LINE_ROLE``: its setting, then its location) and
     the matching sentence under it."""
 
     def _draw_line(
@@ -79,14 +80,28 @@ class SettingsSearchResultDelegate(QStyledItemDelegate):
         detail = option.rect.adjusted(10, line_height + 15, -10, -2)
         painter.setFont(option.font)
         painter.setPen(option.palette.color(QPalette.ColorRole.Text))
-        text = option.fontMetrics.elidedText(snippet, Qt.TextElideMode.ElideRight, detail.width())
-        painter.drawText(detail, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+        if isinstance(option.widget, QListWidget) and option.widget.currentRow() == index.row():
+            painter.drawText(detail, int(Qt.TextFlag.TextWordWrap), snippet)
+        else:
+            text = option.fontMetrics.elidedText(
+                snippet, Qt.TextElideMode.ElideRight, detail.width()
+            )
+            painter.drawText(
+                detail, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text
+            )
         painter.restore()
 
     def sizeHint(
         self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
     ) -> QSize:
         hint = super().sizeHint(option, index)
-        if index.data(SNIPPET_ROLE):
-            hint.setHeight(max(hint.height(), 2 * option.fontMetrics.height() + 22))
+        snippet = index.data(SNIPPET_ROLE)
+        if snippet:
+            lines = option.fontMetrics.height()
+            if isinstance(option.widget, QListWidget) and option.widget.currentRow() == index.row():
+                rect = QRect(0, 0, max(100, option.widget.viewport().width() - 24), 10000)
+                lines = option.fontMetrics.boundingRect(
+                    rect, int(Qt.TextFlag.TextWordWrap), snippet
+                ).height()
+            hint.setHeight(max(hint.height(), option.fontMetrics.height() + lines + 22))
         return hint

@@ -35,6 +35,7 @@ from beatneat.application.backup_comparison import CLASS_LABELS, MATCHED_AT_LEAS
 from beatneat.application.gui_yield import pause_for_gui
 from beatneat.application.restored_file import shown_notices
 from beatneat.messages import Catalog, Message, display_date, using_catalog
+from beatneat.ui import messages_pages as pages
 from beatneat.ui import messages_tools_audio as audio_words
 from beatneat.ui import review_messages as words
 from beatneat.ui.audio_problems import audio_problem
@@ -58,6 +59,7 @@ from beatneat.ui.playlist_file_confirmation import (
     playlist_removal_dialog_fields,
     playlist_removal_rows,
 )
+from beatneat.ui.selection_tools import FileSelection
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_left_open import UNREACHABLE, UNREADABLE, LeftOpen
 from beatneat.ui.tool_model import Why
@@ -143,6 +145,8 @@ _NOTES: Final = {
 } | {
     message.text: message
     for message in (
+        words.BACKUPS_COPY_ONLY,
+        words.BACKUPS_COPY_DIFFERS,
         words.TOOL_META_NOTE_POORER,
         words.TOOL_META_NOTE_LOST,
         words.TOOL_META_NOTE_NONE,
@@ -529,7 +533,7 @@ def _compare_again(
     )
 
 
-class BackupCompareTool:
+class BackupCompareTool(FileSelection):
     """The comparison's part of the shared tool page (see the module)."""
 
     key = "backup_compare"
@@ -649,6 +653,8 @@ class BackupCompareTool:
     def coverage(self, service: Any, query: Mapping[str, Any]) -> str:
         from beatneat.automation.integrity_operations import IntegrityOperations
 
+        if self.named_files(query):
+            return audio_words.BACKUPS_SELECTED()
         if not hasattr(service, "_settings"):
             return ""
         pairs, _ = IntegrityOperations(service).mirror_pairs()
@@ -656,7 +662,9 @@ class BackupCompareTool:
             return audio_words.SOUND_PAIR()
         return audio_words.SOUND_BACKUPS(folders=", ".join(pair.mirror_root for pair in pairs))
 
-    def scope_text(self, _query: Mapping[str, Any]) -> str:
+    def scope_text(self, query: Mapping[str, Any]) -> str:
+        if paths := self.named_files(query):
+            return pages.LIBRARY_SCOPE_NAMED(count=len(paths))
         return words.BACKUPS_SCOPE()
 
     def audit(
@@ -670,19 +678,23 @@ class BackupCompareTool:
     ) -> AuditOutcome:
         values = dict(query or {})
         self.undo_left = UndoLeft()
+        paths = self.named_files(values)
 
         def report(done: int, total: int, text: str) -> None:
             progress(done, total, text)
 
         result = _mapping(
             service.backup_compare_audit(
+                paths=paths or None,
                 fresh=offset == 0,
-                manifest_check=bool(values.get("manifest_check")) and offset == 0,
+                manifest_check=not paths and bool(values.get("manifest_check")) and offset == 0,
                 limit=_PAGE,
                 is_cancelled=is_cancelled,
                 progress=report,
             )
         )
+        if paths and not result.get("stopped") and result.get("selected_count") != len(paths):
+            raise ValueError(words.BACKUPS_CLEAR_PART())
         documents = _entries(result.get("rows"))
         report_id = result.get("report_id")
         total = int(result.get("rows_total") or 0)
@@ -693,6 +705,8 @@ class BackupCompareTool:
                 IntegrityOperations(service).report_rows(str(report_id), len(documents), MAX_ROWS)
             )
         away = self._away(result)
+        if paths:
+            documents = [{**item, "restore_operation_id": None} for item in documents]
         rows = tuple(self._rows((*away, *documents)))
         self._findings = {row.key: row.payload for row in rows}
         self._now = dict(self._findings)
@@ -734,6 +748,10 @@ class BackupCompareTool:
         headline = (
             f"{_plural(found, 'file')} missing, changed or empty, {restorable:,} restorable"
             if found
+            else words.BACKUPS_CLEAR_PART.text
+            if stopped or by_class[UNREAD] or not facts.all_compared
+            else audio_words.BACKUPS_SELECTED_CLEAR.text
+            if paths
             else "Nothing is missing from the Library"
         )
         with using_catalog(Catalog("en")):
@@ -822,18 +840,20 @@ class BackupCompareTool:
                 int(mirror["files"]),
             )
             for mirror in read
-            if isinstance(mirror.get("matched"), int)
+            if not result.get("selected_count")
+            and isinstance(mirror.get("matched"), int)
             and int(mirror["matched"]) * MATCHED_AT_LEAST < int(mirror.get("files") or 0)
         )
         status = getattr(service, "check_library_manifest", None)
         manifest: dict[str, Any] = {}
-        if callable(status) and not stopped:
+        if callable(status) and not stopped and not result.get("selected_count"):
             known = _mapping(status(status_only=True))
             manifest = manifest_facts(
                 _mapping(known.get("schedule")), _mapping(known.get("latest"))
             )
         return BackupFacts(
             complete=not stopped,
+            selected=bool(result.get("selected_count")),
             listed=int(result.get("listed") or 0),
             copies=sum(bool(int(mirror.get("files") or 0)) for mirror in read),
             library_roots=tuple(str(mirror.get("library_root") or "") for mirror in mirrors),
@@ -875,6 +895,10 @@ class BackupCompareTool:
             return (words.BACKUPS_FOUND_MIXED if self._mixed else words.BACKUPS_FOUND)(n=found)
         if self.facts is None or not self.facts.all_compared:
             return words.BACKUPS_CLEAR_PART()
+        if self.facts.selected:
+            if self._held[UNREAD]:
+                return words.BACKUPS_CLEAR_PART()
+            return audio_words.BACKUPS_SELECTED_CLEAR()
         return words.BACKUPS_CLEAR_ELSE() if self._held[REMOVED] else words.BACKUPS_CLEAR()
 
     def open_text(self, found: int, _checked: int, left: str) -> str:
@@ -972,6 +996,8 @@ class BackupCompareTool:
                 lines.append(f"{CLASS_LABELS[key]}: {int(counts[key]):,}")
         for key, value in _mapping(result.get("by_class")).items():
             lines.append(f"{CLASS_LABELS.get(str(key), str(key))}: {int(value or 0):,}")
+        if result.get("selected_count"):
+            return tuple(lines)
         check = _mapping(result.get("manifest_check"))
         if check:
             lines.append(
@@ -1130,6 +1156,10 @@ class BackupCompareTool:
         problems = stays[:_REASONS]
         if (more := len(out) - _REASONS) > 0:
             problems.append(words.BACKUPS_STAY_OUT_MORE(n=more))
+        from beatneat.ui.messages_tools_audio import RESTORE_PATHS
+
+        changes = _changes(plan)
+        paths = tuple(dict.fromkeys(row.tooltip for row in changes if row.tooltip))
         kept_tags = any(item.get("gives_back_tags") for item in restorable)
         spec = WriteConfirmationSpec(
             title=words.TOOL_META_RESTORE_TITLE(n=count),
@@ -1137,7 +1167,7 @@ class BackupCompareTool:
                 words.TOOL_META_RESTORE_SUMMARY(n=count)
                 + (" " + words.TOOL_META_RESTORE_MORE(n=companions) if companions else "")
             ),
-            rows=_changes(plan),
+            rows=changes,
             steps=(
                 words.TOOL_META_RESTORE_CHECK(),
                 words.TOOL_META_RESTORE_MOVE(),
@@ -1145,8 +1175,8 @@ class BackupCompareTool:
                 words.TOOL_META_RESTORE_SCAN(),
             ),
             problems=tuple(problems),
-            extra_details="\n".join(stays) if more > 0 else "",
-            extra_details_name=words.BACKUPS_STAY_OUT_LIST(),
+            extra_details="\n".join((*paths, *stays)),
+            extra_details_name=RESTORE_PATHS(),
             unchanged=(
                 words.ACTIVITY_TRIM_OTHERS(),
                 *(() if kept_tags else (words.TOOL_ADAPTER_TAGS(),)),
@@ -1160,6 +1190,7 @@ class BackupCompareTool:
             spec,
             count,
             words.TOOL_META_RESTORE_PREVIEW(n=count),
+            lines=paths,
             context={
                 "confirmation_id": str(plan["confirmation_id"]),
                 "operation_ids": ids,

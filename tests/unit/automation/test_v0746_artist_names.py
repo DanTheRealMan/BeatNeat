@@ -159,6 +159,9 @@ class FakeArtistPlex:
         album = self.albums[track["album"]]
         return {
             "ratingKey": key,
+            "type": "track",
+            "librarySectionID": "1",
+            "Field": [{"name": "originalTitle", "locked": 1}] if track.get("locked") else [],
             "parentRatingKey": track["album"],
             "grandparentRatingKey": album["artist"],
             "title": PurePosixPath(track["file"]).stem,
@@ -230,6 +233,7 @@ class FakeArtistPlex:
             track = self.tracks[query["id"][0]]
             if "originalTitle.value" in query:
                 track["artist"] = query["originalTitle.value"][0]
+                track["locked"] = query["originalTitle.locked"] == ["1"]
             return b""
         assert method == "GET", (method, path)
         if path == "/library/sections/1/all" and query.get("type") == ["10"]:
@@ -282,7 +286,8 @@ class FakeArtistPlex:
         if path.startswith("/library/metadata/"):
             found = [key for key in parts[3].split(",") if key in self.artists]
             albums = [self._album_item(key) for key in parts[3].split(",") if key in self.albums]
-            return self._container([self.artists[key] for key in found] + albums)
+            tracks = [self._track_item(k) for k in parts[3].split(",") if k in self.tracks]
+            return self._container([self.artists[key] for key in found] + albums + tracks)
         raise AssertionError(path)
 
     def writes(self) -> list[tuple[str, str]]:
@@ -564,6 +569,32 @@ def _recorded_moves(service: AutomationService, record: list[MoveRecorder]) -> I
         yield
     finally:
         service._artist_unify_move_scope = original  # type: ignore[method-assign]
+
+
+def test_artist_unify_previews_number_and_refuses_a_later_collision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, _, _ = _library(tmp_path)
+    try:
+        settings = service._settings().model_copy(update={"tranche_filename_collisions": "number"})
+        monkeypatch.setattr(service, "_settings", lambda: settings)
+        identities = ["k:acdc"]
+        first = service.preview_artist_name_unify(identity_ids=identities)
+        item = next(row for row in first["files"] if row["path_change"] == "rename")
+        taken = Path(item["target_path"])
+        taken.write_bytes(b"occupied")
+        preview = service.preview_artist_name_unify(identity_ids=identities)
+        numbered = taken.with_stem(taken.stem + " (2)")
+        assert any(row["target_path"] == str(numbered) for row in preview["files"])
+        numbered.write_bytes(b"new")
+        with pytest.raises(ValueError):
+            service.execute_artist_name_unify(
+                confirmation_id=preview["confirmation_id"], identity_ids=identities
+            )
+        assert taken.read_bytes() == b"occupied" and numbered.read_bytes() == b"new"
+        assert Path(item["path"]).exists()
+    finally:
+        service.close()
 
 
 def test_unify_writes_only_artist_fields_renames_and_reports_every_move(tmp_path: Path) -> None:
@@ -1005,15 +1036,15 @@ def test_plex_artist_shells_merge_and_credits_are_written_exactly(tmp_path: Path
         merges = ArtistNameEventStore(service.session_factory).list_recent(
             kinds=["plex_artist_merge"]
         )
-        # After Undo, Plex's credit of the restored file goes back to the file's own spelling
-        # (track 1 is the file's item under its original path).
+        # Another Plex item now at the restored path has no lock receipt. Leave it alone.
         plex.tracks["1"]["artist"] = BTO
         undone = service.undo_artist_name_unify(result["operation_id"])
     finally:
         service.close()
 
-    assert undone["plex_sync"]["exact_credits"]["updates"] == [
-        {"rating_key": "1", "from": BTO, "to": "Bachman Turner Overdrive"}
+    assert plex.tracks["1"]["artist"] == BTO
+    assert undone["plex_sync"]["restored"] == [
+        {"item": "8", "kind": "track", "field": "originalTitle"}
     ]
     merge = result["plex_artist_merges"][0]
     assert merge["outcome"] == "verified"
@@ -1040,7 +1071,8 @@ def test_plex_artist_shells_merge_and_credits_are_written_exactly(tmp_path: Path
     ]
     assert len(plex.edits) == 2
     assert plex.edits[0]["originalTitle.value"] == [BTO]
-    assert plex.edits[1]["originalTitle.value"] == ["Bachman Turner Overdrive"]
+    assert plex.edits[1]["originalTitle.value"] == ["Bachman-Turner Overdrive"]
+    assert plex.edits[1]["originalTitle.locked"] == ["0"]
     assert "artist.title.value" not in plex.edits[0]
     assert plex.tracks["7"]["artist"] == "Bachman-Turner Overdrive"
     del library

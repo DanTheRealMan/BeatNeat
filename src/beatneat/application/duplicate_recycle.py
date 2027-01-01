@@ -61,6 +61,10 @@ class DuplicateRecycleError(RuntimeError):
     """A requested duplicate removal could not be proven safe or recoverable."""
 
 
+class RemovalSourceChanged(DuplicateRecycleError):
+    """A selected song was refused before removal or journal intent."""
+
+
 class ReplacedMeanwhileError(DuplicateRecycleError):
     """Another program's file has the name now. It stays. The text says where the old one is."""
 
@@ -326,6 +330,7 @@ class RecoverableFileRemovalService:
         recovery_directory: Path | None = None,
         reason: str = "Moved to recoverable storage by explicit Library deletion.",
         expected_destination: RemovalDestination | None = None,
+        expected_source: PathIdentity | None = None,
         journal: RemovalJournal | None = None,
     ) -> RecoverableFileRemovalReceipt:
         from beatneat.application.filename_playlist_recovery import guard_rename_paths
@@ -351,8 +356,19 @@ class RecoverableFileRemovalService:
             raise DuplicateRecycleError("The selected file is no longer available.") from exc
         if stat.S_ISLNK(identity.st_mode) or not stat.S_ISREG(identity.st_mode):
             raise DuplicateRecycleError("Only a current regular file can be removed.")
-        if identity.st_size != member.size_bytes or identity.st_mtime_ns != member.modified_time_ns:
-            raise DuplicateRecycleError(
+        if (
+            identity.st_size != member.size_bytes
+            or identity.st_mtime_ns != member.modified_time_ns
+            or (
+                expected_source is not None
+                and (
+                    expected_source.path != path
+                    or expected_source.size_bytes != identity.st_size
+                    or expected_source.modified_time_ns != identity.st_mtime_ns
+                )
+            )
+        ):
+            raise RemovalSourceChanged(
                 "The selected file changed after inventory; rescan before removing it."
             )
         if (refusal := wavpack_path_change_refusal(path)) is not None:
@@ -388,12 +404,17 @@ class RecoverableFileRemovalService:
                 expected_mtime_ns=member.modified_time_ns,
                 approved_stat=identity,
                 recovery_namespace="library-delete-recovery",
+                expected_sha256=expected_source.sha256_hex if expected_source else None,
                 bind_intent=_bind_intent(journal, receipt, recovery_directory, identity),
                 operation_id=journal.operation_id if journal is not None else None,
             )
             receipt = replace(receipt, recovery_path=recovery_path, recovery_sha256=recovery_sha256)
         else:
-            _recycle(path, identity, journal)
+            if expected_source is not None and capture_file_identity(path) != expected_source:
+                raise RemovalSourceChanged(
+                    "The file's bytes differ from the confirmed ones, so it was left where it is."
+                )
+            _recycle(path, identity, journal, expected=expected_source)
 
         with self._session_factory() as session:
             InventoryRepository(session).mark_source_unavailable(path=path, reason=reason)
@@ -401,12 +422,19 @@ class RecoverableFileRemovalService:
         return receipt
 
 
-def _recycle(path: Path, identity: os.stat_result, journal: RemovalJournal | None) -> None:
+def _recycle(
+    path: Path,
+    identity: os.stat_result,
+    journal: RemovalJournal | None,
+    *,
+    expected: PathIdentity | None = None,
+) -> None:
     try:
         exact_files.recycle(
             path,
             send2trash,
             approved=identity,
+            expected=expected,
             start=journal.start if journal is not None else None,
         )
     except exact_files.Changed as exc:
@@ -930,7 +958,7 @@ def _copy_to_managed_recovery(
             copied = (expected_size, digest)
             exact_files.retire_after_restore(source, copied, recovery_path, copied)
             recovery_path.parent.rmdir()
-        raise DuplicateRecycleError(
+        raise RemovalSourceChanged(
             "The file's bytes differ from the confirmed ones, so it was left where it is."
         )
     return recovery_path, digest

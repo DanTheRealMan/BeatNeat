@@ -19,6 +19,26 @@ def _prose(text: str) -> tuple[bool, list[str], list[str]]:
     return bool(text.strip()), sorted(_FIELD.findall(text)), URL.findall(text)
 
 
+# Only text inside flowchart boxes, decisions and edge labels may vary. Keep every
+# delimiter, line break, identifier and arrow, including the direction of dashed arrows.
+_LABEL = re.compile(r'(?<=[\[{|])("[^"\n]*"|[^\[\]{}|"\n]+)(?=[\]}|])')
+
+
+def _diagram_structure(source: str) -> object:
+    if not source.startswith(("flowchart LR\n", "flowchart TD\n")):
+        return source
+    parts: list[object] = []
+    end = 0
+    for match in _LABEL.finditer(source):
+        text = match[0].strip('"')
+        if re.search(r"[\[\]{}|\\]|<(?!br/>)|-->|-\.->|%%", text):
+            raise ValueError("Unexpected markup in diagram label")
+        parts.append(source[end : match.start()])
+        parts.append((match[0].startswith('"'), [_prose(line) for line in text.split("<br/>")]))
+        end = match.end()
+    return [*parts, source[end:]]
+
+
 class _Section(Resources):
     """Use the site's resource checks and keep the order and attributes of every element."""
 
@@ -26,6 +46,7 @@ class _Section(Resources):
         super().__init__()
         self.events: list[object] = []
         self.stack: list[tuple[str, list[str]]] = []
+        self.mermaid = False
         self.feed(source_html(markdown))
         self.close()
         if self.stack:
@@ -33,6 +54,8 @@ class _Section(Resources):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         super().handle_starttag(tag, attrs)
+        if tag == "code":
+            self.mermaid = attrs == [("class", "language-mermaid")]
         fields: list[tuple[str, object]] = []
         for key, value in attrs:
             if tag == "img" and key == "alt":
@@ -60,7 +83,11 @@ class _Section(Resources):
         _, parts = self.stack.pop()
         # Prose may move around inline labels, but not disappear from a warning or a step.
         text = "".join(parts)
-        self.events.append(("/" + tag, text if tag in {"code", "pre", "kbd"} else _prose(text)))
+        if tag == "code" and self.mermaid:
+            self.events.append(("/code", _diagram_structure(text)))
+            self.mermaid = False
+        else:
+            self.events.append(("/" + tag, text if tag in {"code", "pre", "kbd"} else _prose(text)))
 
     def handle_comment(self, data: str) -> None:
         # Generated diagram names are used when the renderer substitutes a local SVG.

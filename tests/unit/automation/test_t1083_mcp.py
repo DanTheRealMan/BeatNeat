@@ -49,7 +49,10 @@ def test_bridge_only_advertises_current_name_and_preserves_read_only_dispatch() 
     assert "mp3_cleaner_readiness" not in names
     response = handle_message(client, {"id": 1, "method": "initialize"})
     assert response["result"]["serverInfo"]["name"] == "beatneat-playback-bridge"
-    run_tool(client, "beatneat_readiness", {"method": "POST"})
+    with pytest.raises(ValueError, match="method"):
+        run_tool(client, "beatneat_readiness", {"method": "POST"})
+    client.call.assert_not_called()
+    run_tool(client, "beatneat_readiness", {})
     with pytest.raises(ValueError, match="Unknown tool"):
         run_tool(client, "mp3_cleaner_readiness", {})
     client.call.assert_called_once_with("GET", "/v1/status/busy")

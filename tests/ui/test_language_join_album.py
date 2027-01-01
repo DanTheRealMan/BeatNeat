@@ -199,6 +199,7 @@ def test_rename_keeps_the_notes_when_no_confirmation_is_needed(
     ask: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     controller = Mock(_asked_again=False, _moves_folder_rest="own")
+    controller._window._user_settings.write_confirmation_policy = "current"
     controller._window._user_settings.apply_changes_immediately = not ask
     controller._window.track_menu_controller.change_blocker.return_value = "Blocked safely"
     monkeypatch.setattr(rename, "preview_moves", lambda *_: {})

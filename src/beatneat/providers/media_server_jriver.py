@@ -143,7 +143,6 @@ _DELETE_MODES: Final = frozenset({"mode", "deletemode"})
 # Playlist/AddFiles takes the keys in order, comma separated; a long playlist goes in chunks so
 # each request stays well inside the 2,048-character URL limit (a comma is sent as "%2C").
 _ADD_FILES_BUDGET: Final = 1_200
-_MAX_PLAYLIST_KEYS: Final = 200_000
 
 
 def _key_chunks(keys: Sequence[int]) -> list[str]:
@@ -799,7 +798,7 @@ def serialized_keys(body: bytes) -> tuple[int, ...]:
         keys = numbers[2:]
     else:
         raise JRiverError("JRiver returned a playlist BeatNeat cannot read.")
-    if count != len(keys) or count > _MAX_PLAYLIST_KEYS or any(key < 0 for key in keys):
+    if count != len(keys) or any(key < 0 for key in keys):
         raise JRiverError("JRiver returned a playlist BeatNeat cannot read.")
     return tuple(keys)
 
@@ -1469,9 +1468,7 @@ class JRiverClient:
                 "Playlist edits wait until this JRiver build is verified on a real install. "
                 "Nothing was changed."
             )
-        if len(keys) > _MAX_PLAYLIST_KEYS or any(
-            isinstance(key, bool) or not isinstance(key, int) or key < 0 for key in keys
-        ):
+        if any(isinstance(key, bool) or not isinstance(key, int) or key < 0 for key in keys):
             raise ValueError("A JRiver playlist is rebuilt from valid entry keys only.")
         target = [("Playlist", str(playlist_id)), ("PlaylistType", "ID")]
         if clear:

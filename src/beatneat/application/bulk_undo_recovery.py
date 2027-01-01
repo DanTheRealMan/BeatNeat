@@ -28,6 +28,7 @@ from beatneat.application.interrupted_stage import (
     recorded_disposal,
     set_aside_interrupted_stage,
 )
+from beatneat.application.kept_playlists import settle_or_keep
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
     MetadataMutationExecutor,
@@ -45,17 +46,18 @@ from beatneat.application.mutation_plan import (
 from beatneat.application.playlist_file_transactions import (
     clear_shared_undo_stages,
     confirm_undo_playlists,
-    discard_undo_copies,
+    discard_unrecorded_stages,
     leave_changed_playlists,
     manifest_songs,
     playlist_backup,
+    playlist_changes,
     playlist_stage,
     playlist_stage_is_intact,
     require_own_lines_stage,
     require_playlist_backup,
     require_shared_undo_stage,
-    settle_review_playlist_swaps,
     undo_leaves_playlist,
+    unrecorded_playlist_stages,
 )
 from beatneat.application.playlist_file_updates import require_playlist_roots
 from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
@@ -221,7 +223,9 @@ def _finish_move(
         not _present(swap.edit.path)
         and not (playlist_stage_is_intact(swap.staged) and playlist_stage_is_intact(swap.rollback))
         for swap in swaps
-    ) or not settle_review_playlist_swaps(swaps, event.operation_id, commit=True):
+    ) or not settle_or_keep(
+        files.session_factory, swaps, event.operation_id, backups=backup.parent, commit=True
+    ):
         raise MetadataMutationError("Check the album's playlists.")
     if any(move.copy and _present(move.target_path) for move in manifest.companions):
         move_apply_companions(manifest, reverse=True, operation_id=event.operation_id, completed=[])
@@ -329,7 +333,17 @@ def _clear_intent_playlists(
         others = partial(files.shared_playlist_lines, member.operation_id, edit)
         songs = manifest_songs(member.manifest)
         if undo_leaves_playlist(edit, saved, others, songs) is not None:
-            discard_undo_copies(edit, head.operation_id)  # 0.9.10: the playlist itself stays
+            # 0.9.10: the playlist itself stays. Only the copies that this Undo made of it go.
+            copies = unrecorded_playlist_stages(
+                edit,
+                head.operation_id,
+                saved,
+                playlist_changes(member.manifest),
+                undo=True,
+                others=others,
+            )
+            if not discard_unrecorded_stages(copies, head.operation_id):
+                raise MetadataMutationError("Check the prepared copies of the album's playlists.")
             continue
         if clear_shared_undo_stages(edit, head.operation_id, saved, others, songs):
             continue

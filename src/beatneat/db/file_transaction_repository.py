@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from itertools import batched
@@ -587,7 +588,9 @@ class FileTransactionEventStore:
             )
         return tuple(_event(model) for model in models)
 
-    def list_incomplete(self, *, limit: int = 100) -> tuple[FileTransactionEvent, ...]:
+    def list_incomplete(
+        self, *, limit: int = 100, after_sequence: int = 0
+    ) -> tuple[FileTransactionEvent, ...]:
         """Return the latest nonterminal event for each bounded interrupted operation."""
 
         if limit < 1 or limit > 1000:
@@ -602,6 +605,7 @@ class FileTransactionEventStore:
                     select(FileTransactionEventModel)
                     .where(
                         FileTransactionEventModel.sequence.in_(latest_sequences),
+                        FileTransactionEventModel.sequence > after_sequence,
                         FileTransactionEventModel.event_type.not_in(_TERMINAL_EVENTS),
                     )
                     .order_by(FileTransactionEventModel.sequence.asc())
@@ -609,6 +613,49 @@ class FileTransactionEventStore:
                 )
             )
         return tuple(_event(model) for model in models)
+
+    def stopped_undos(self) -> Iterator[FileTransactionEvent]:
+        """Include old failures closed since the song returned. Never scan successful Undos."""
+        model = FileTransactionEventModel
+        stopped = select(model.operation_id).where(
+            model.transaction_kind == "file_undo",
+            model.event_type.in_(
+                ("ABORTED", "ROLLED_BACK", "RECOVERED_NOT_PROMOTED", "RECOVERY_REQUIRED")
+            ),
+        )
+        heads = (
+            select(func.max(model.sequence))
+            .where(model.operation_id.in_(stopped))
+            .group_by(model.operation_id)
+        )
+        query = (
+            select(model)
+            .where(
+                model.sequence.in_(heads),
+                model.event_type.in_(
+                    (
+                        "ABORTED",
+                        "ROLLED_BACK",
+                        "RECOVERED_NOT_PROMOTED",
+                        "FILESYSTEM_COMMITTED",
+                        "PROJECTION_INTENT",
+                        "PROJECTION_UPDATED",
+                        "COMMITTED",
+                        "RECOVERED_COMMITTED",
+                    )
+                ),
+            )
+            .order_by(model.sequence.desc())
+            .limit(128)
+        )
+        page = query
+        while True:
+            with self._session_factory() as session:
+                events = tuple(_event(row) for row in session.scalars(page))
+            yield from events
+            if len(events) < 128:
+                return
+            page = query.where(model.sequence < events[-1].sequence)
 
     def aborted_apply_ids(self, *, limit: int = 1000) -> tuple[str, ...]:
         """The operations of the most recent ``ABORTED`` Applies, newest first (0.8.65).

@@ -56,6 +56,7 @@ from beatneat.application.artwork_mutation import (
     ArtworkMutationExecutor,
     ArtworkMutationReceipt,
     ArtworkProvenance,
+    ChangedArtworkSource,
 )
 from beatneat.application.artwork_projection import (
     ArtworkProjectionResult,
@@ -72,6 +73,7 @@ from beatneat.application.cover_companions import (
     verify_cover_companions,
 )
 from beatneat.application.cover_originals import require_folder_originals
+from beatneat.application.external_edits import changed_file
 from beatneat.application.metadata_mutation import capture_source_identity
 from beatneat.application.mutation_plan import (
     SourceIdentity,
@@ -84,6 +86,7 @@ from beatneat.application.provider_runtime import (
 )
 from beatneat.application.recovery_reservation import ApplyReservation
 from beatneat.application.restored_file import shown_notices
+from beatneat.application.review_tag_history import remember
 from beatneat.application.reviewed_cover_store import (
     ReviewedCoverStore,
     reviewed_cover_store_for,
@@ -122,7 +125,7 @@ from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.identification import CandidateRecord
 from beatneat.domain.pipeline import ReviewState
 from beatneat.providers.artwork import ArtworkImageBytes
-from beatneat.ui import plex_undo, thread_lifetime
+from beatneat.ui import plex_undo, thread_lifetime, write_questions
 from beatneat.ui.background_workers import (
     ArtworkMutationResult,
     ArtworkMutationWorker,
@@ -131,6 +134,7 @@ from beatneat.ui.background_workers import (
 from beatneat.ui.desktop_writer import lease_refusal
 from beatneat.ui.home_workspace import plural
 from beatneat.ui.image_decode import decode_image, encode_image
+from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 from beatneat.ui.notices import show_notice
 from beatneat.ui.review_items import require_reviewer_artwork_file_unchanged
 from beatneat.ui.review_records import (
@@ -142,7 +146,7 @@ from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.shell_banners import BannerSpec
 from beatneat.ui.window_jobs import NOTE_ONE_WRITE, JobController, JobControls, WindowJob
 from beatneat.ui.window_text import safe_status_error
-from beatneat.ui.write_confirmation import confirm_write
+from beatneat.ui.write_confirmation import confirm_write, spec_from_legacy
 from beatneat.ui.write_dialog import WriteDialogSpec
 
 if TYPE_CHECKING:
@@ -1023,6 +1027,17 @@ class ArtworkApplyController(JobController):
         """Return an immutable, candidate-bound, accessible exact-album cohort."""
 
         source = source.expanduser().resolve(strict=False)
+        if self._window._user_settings.artwork_scope == "selected":
+            from beatneat.ui.messages_pages import COVER_ONLY
+
+            return AlbumArtworkCohort(
+                album or candidate.album or "",
+                artist or candidate.artist or "",
+                (source,),
+                candidate_id=candidate.id,
+                shareable=False,
+                scope_reason=COVER_ONLY(),
+            )
         cohort = AlbumArtworkCohortService(self._window._session_factory).resolve_candidate(
             source,
             candidate,
@@ -1051,7 +1066,8 @@ class ArtworkApplyController(JobController):
         resolved_source = source.expanduser().resolve(strict=False)
         normalized_paths = bind_artwork_cohort_primary(source, cohort.paths)
         if (
-            not cohort.shareable
+            self._window._user_settings.artwork_scope == "selected"
+            or not cohort.shareable
             or cohort.candidate_id is None
             or not cohort.paths
             or not artwork_paths_equivalent(cohort.paths[0], resolved_source)
@@ -1072,7 +1088,7 @@ class ArtworkApplyController(JobController):
             "Apply this approved cover to all matching current or proposed album tracks? "
             "Choose No to update only the selected track."
         )
-        box.setDetailedText("\n".join(str(path) for path in siblings[:100]))
+        box.setDetailedText("\n".join(str(path) for path in siblings))
         box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         box.setDefaultButton(QMessageBox.StandardButton.Yes)
         return (
@@ -1083,6 +1099,8 @@ class ArtworkApplyController(JobController):
     def begin_artwork_embed(self) -> None:
         """Validate cheap prerequisites, then inspect the source outside the GUI thread."""
 
+        if self._window._close_committed:
+            return
         page = self._window.review_page
         if self._window._safe_mode:
             message = "Artwork writes are disabled in Safe Mode"
@@ -1094,11 +1112,11 @@ class ArtworkApplyController(JobController):
                 message=message,
             )
             return
-        if self._window._has_active_job(
+        if blocker := self._window._blocking_job_key(
             ignore_identification=True,
             ignore_library_processing=True,
         ):
-            message = "Artwork embedding is waiting for the active task"
+            message = self._window._retry_after_job(blocker)
             page.cover_art_metadata_status.setText(message)
             self._window._record_workflow_activity(
                 operation_kind="artwork_embed",
@@ -1214,6 +1232,7 @@ class ArtworkApplyController(JobController):
                 artist=review_candidate.artist,
             )
             cohort_sources = cohort.paths
+            identities = tuple(capture_source_identity(path) for path in cohort_sources)
             inspections = tuple(inspect_media(path) for path in cohort_sources)
             release = None
             if (
@@ -1275,14 +1294,13 @@ class ArtworkApplyController(JobController):
                 cohort=cohort,
                 cohort_sources=cohort_sources,
                 cohort_inspections=inspections,
-                source_identities=(
-                    tuple(capture_source_identity(path) for path in cohort_sources)
-                    if companions
-                    else ()
-                ),
+                source_identities=identities,
                 retained_cover=retained,
                 companion_images=companions,
                 keep_artist_list_version=keeps_id3v24(settings),
+                artwork_scope=settings.artwork_scope,
+                artwork_selection=settings.artwork_selection,
+                artwork_replacement=settings.artwork_replacement,
             )
 
         self._start_artwork_preflight(prepare)
@@ -1365,7 +1383,10 @@ class ArtworkApplyController(JobController):
             self._window._artwork_workflow_operation_id = None
             return
         if (
-            result.generation != self._window.review_selection.artwork_generation
+            result.artwork_scope != self._window._user_settings.artwork_scope
+            or result.artwork_selection != self._window._user_settings.artwork_selection
+            or result.artwork_replacement != self._window._user_settings.artwork_replacement
+            or result.generation != self._window.review_selection.artwork_generation
             or result.source != self._window.review_selection.review_path
             or result.candidate_id != self._window.review_selection.candidate_id
             or result.payload != self._window.review_selection.artwork_payload
@@ -1453,12 +1474,6 @@ class ArtworkApplyController(JobController):
             )
             self._window._artwork_workflow_operation_id = None
             return
-        if not self._window.backup_controls.confirm_low_disk_warning(result.recovery_capacity):
-            page.cover_art_metadata_status.setText(
-                "Artwork change cancelled after disk-space warning"
-            )
-            self._window._artwork_workflow_operation_id = None
-            return
         failed_inspection = next(
             (
                 (path, inspection)
@@ -1518,6 +1533,8 @@ class ArtworkApplyController(JobController):
             )
 
     def _present_artwork_apply_confirmation(self, preflight: ArtworkApplyPreflight) -> None:
+        if self._window._close_committed:
+            return
         page = self._window.review_page
         # The question runs a nested event loop. Use one decision for its words, the
         # write and its result even if the settings change while that question is open.
@@ -1525,9 +1542,11 @@ class ArtworkApplyController(JobController):
             bool(preflight.companion_images)
             or self._window._user_settings.backup_strategy == "full_file"
         )
+        capacity = preflight.recovery_capacity
         confirmation_required = (
-            bool(preflight.companion_images)
-            or self._window._user_settings.confirm_artwork_replacement
+            capacity.low_disk_warning
+            or bool(preflight.companion_images)
+            or write_questions.ask_about_cover(self._window._user_settings)
         )
         if confirmation_required and not self._confirm_artwork_embedding(
             preflight.source,
@@ -1537,6 +1556,7 @@ class ArtworkApplyController(JobController):
             cohort_sources=preflight.cohort_sources,
             companions=preflight.companion_images,
             retain_backup=retain_artwork_backup,
+            problems=(capacity.message,) if capacity.low_disk_warning else (),
         ):
             page.cover_art_metadata_status.setText("Artwork change cancelled - source unchanged")
             self._window._record_workflow_activity(
@@ -1673,6 +1693,7 @@ class ArtworkApplyController(JobController):
         cohort_sources: tuple[Path, ...] | None = None,
         companions: tuple[CoverCompanion, ...] = (),
         retain_backup: bool | None = None,
+        problems: tuple[str, ...] = (),
     ) -> bool:
         """Require explicit approval, including a truthful existing-artwork replacement warning."""
 
@@ -1695,47 +1716,45 @@ class ArtworkApplyController(JobController):
             if artwork_count
             else "embed artwork where matching tracks currently have none"
         )
-        return confirm_write(
-            self._window,
-            WriteDialogSpec(
-                title="Confirm artwork metadata write",
-                operation=(
-                    f"Embed approved cover artwork in {plural(len(sources), 'exact-album track')}; "
-                    f"this will {action}."
-                ),
-                scope=(
-                    str(source)
-                    if len(sources) == 1
-                    else f"{source}\n+ {plural(len(sources) - 1, 'exact-album sibling track')}"
-                ),
-                changes=(
-                    f"APIC artwork: {plural(artwork_count, 'existing frame')} across "
-                    f"{plural(len(sources), 'file')} → 1 approved image per file",
-                    *(
-                        f"Create {item.target} ({item.image.width} x {item.image.height} pixels)"
-                        for item in companions
-                    ),
-                ),
-                unchanged=("Text tags", "Audio frames", "File path and filename"),
-                sequence=(
-                    "Revalidate each exact source identity.",
-                    "Create and verify an exact backup for every file.",
-                    "Stage the approved image and remove existing APIC frames.",
-                    "Verify the staged MP3 and atomically promote it.",
-                    (
-                        "Retain the verified backup and record the transaction in Activity."
-                        if retain_backup
-                        else "Record database history, then release the temporary backup."
-                    ),
-                ),
-                reversibility=(
-                    "Undo restores the exact verified pre-write backup."
-                    if retain_backup
-                    else "The old picture is not kept. This cover write cannot be undone."
-                ),
-                confirm_label="Embed Artwork",
+        spec = WriteDialogSpec(
+            title="Confirm artwork metadata write",
+            operation=(
+                f"Embed approved cover artwork in {plural(len(sources), 'exact-album track')}; "
+                f"this will {action}."
             ),
+            scope=(
+                str(source)
+                if len(sources) == 1
+                else f"{source}\n+ {plural(len(sources) - 1, 'exact-album sibling track')}"
+            ),
+            changes=(
+                f"APIC artwork: {plural(artwork_count, 'existing frame')} across "
+                f"{plural(len(sources), 'file')} → 1 approved image per file",
+                *(
+                    f"Create {item.target} ({item.image.width} x {item.image.height} pixels)"
+                    for item in companions
+                ),
+            ),
+            unchanged=("Text tags", "Audio frames", "File path and filename"),
+            sequence=(
+                "Revalidate each exact source identity.",
+                "Create and verify an exact backup for every file.",
+                "Stage the approved image and remove existing APIC frames.",
+                "Verify the staged MP3 and atomically promote it.",
+                (
+                    "Retain the verified backup and record the transaction in Activity."
+                    if retain_backup
+                    else "Record database history, then release the temporary backup."
+                ),
+            ),
+            reversibility=(
+                "Undo restores the exact verified pre-write backup."
+                if retain_backup
+                else RUN_HISTORY_UNDO()
+            ),
+            confirm_label="Embed Artwork",
         )
+        return confirm_write(self._window, replace(spec_from_legacy(spec), problems=problems))
 
     @Slot()
     def undo_last_artwork_change(self) -> None:
@@ -1827,6 +1846,10 @@ class ArtworkApplyController(JobController):
         retain_backup: bool = False,
         bundled: bool = False,
     ) -> bool:
+        if self._window._close_committed:
+            if reservation is not None:
+                reservation.give_back()
+            return False
         if self._artwork_mutation_busy(protected_paths, bundled=bundled):
             if reservation is not None:
                 reservation.give_back()  # 0.8.64: the write could not start
@@ -1853,6 +1876,7 @@ class ArtworkApplyController(JobController):
         )
         self.mutation_job.worker.moveToThread(self.mutation_job.thread)
         self.mutation_job.worker.progress.connect(self._on_artwork_mutation_progress)
+        self.mutation_job.worker.external_edits.connect(self._show_external_edits)
         self.mutation_job.worker.finished.connect(self._on_artwork_mutation_finished)
         self.mutation_job.worker.failed.connect(self._on_artwork_mutation_failed)
         self.mutation_job.worker.finished.connect(self.mutation_job.thread.quit)
@@ -1872,6 +1896,13 @@ class ArtworkApplyController(JobController):
         self._window.artwork_lookup_controller.update_artwork_write_actions()
         thread_lifetime.start_worker(self.mutation_job.thread, self.mutation_job.worker)
         return True
+
+    @Slot(object)
+    def _show_external_edits(self, edits: list[Any]) -> None:
+        from beatneat.ui.external_edits import show_external_edits
+
+        if self.sender() is self.mutation_job.worker and not self.mutation_job.preview_abandoned:
+            show_external_edits(self._window, edits)
 
     def _execute_authorized_artwork_cohort(
         self,
@@ -1937,6 +1968,7 @@ class ArtworkApplyController(JobController):
             source_identities=source_identities,
         )
         expected = {item.path: item for item in source_identities}
+        changed: list[SourceIdentity] = []
         total = len(ordered)
         progress_lock = threading.Lock()
         completed_count = 0
@@ -1984,6 +2016,7 @@ class ArtworkApplyController(JobController):
                     if (
                         not retain_backup
                         and cohort_source not in parents
+                        and remember(self._window._session_factory, receipt)
                         and (notice := release_after_write(receipt, backup_directory))
                     ):
                         kept[receipt.operation_id] = notice
@@ -2001,6 +2034,8 @@ class ArtworkApplyController(JobController):
             except Exception as exc:
                 detail = str(exc) or type(exc).__name__
                 with progress_lock:
+                    if isinstance(exc, ChangedArtworkSource) and cohort_source in expected:
+                        changed.append(expected[cohort_source])
                     completed_count += 1
                     completed = completed_count
                 report("file_failed", cohort_source, completed=completed, detail=detail)
@@ -2009,6 +2044,8 @@ class ArtworkApplyController(JobController):
         primary_path, primary_receipt, primary_pending, primary_error = commit_one(primary)
         if primary_receipt is None:
             finish_cover_companions(factory, published)
+            for identity in changed:
+                changed_file(settings, factory, identity)
             raise ArtworkMutationError(primary_error or "Primary artwork transaction failed.")
 
         results: list[tuple[Path, ArtworkMutationReceipt | None, bool, str | None]] = [
@@ -2029,6 +2066,8 @@ class ArtworkApplyController(JobController):
             path for path, receipt, pending, _error in results if receipt is not None and pending
         )
         image_results = finish_cover_companions(factory, published)
+        for identity in changed:
+            changed_file(settings, factory, identity)
         failures = tuple(
             f"{path.name}: {error}"
             for path, _receipt, _pending, error in results
@@ -2323,11 +2362,7 @@ class ArtworkApplyController(JobController):
             else 0
         )
         backup_note = (
-            "Verified backups kept."
-            if retained_count == len(receipts)
-            else f"Undo is available for {retained_count} of {len(receipts)} covers in Activity."
-            if retained_count
-            else "Only database history was kept. These cover writes cannot be undone."
+            "Verified backups kept." if retained_count == len(receipts) else RUN_HISTORY_UNDO()
         )
         refresh_path = (
             receipt.source_path
@@ -2342,9 +2377,7 @@ class ArtworkApplyController(JobController):
             primary_projection_pending = isinstance(result, ArtworkMutationResult) and (
                 result.projection_pending or receipt.source_path in result.projection_pending_paths
             )
-            self._window._last_artwork_receipt = (
-                receipt if not primary_projection_pending and retained else None
-            )
+            self._window._last_artwork_receipt = receipt if not primary_projection_pending else None
             self._window.plex_sync_controller.queue_automatic_plex_sync(
                 tuple(cohort_receipt.source_path for cohort_receipt in receipts)
             )
@@ -2449,7 +2482,9 @@ class ArtworkApplyController(JobController):
                 "The Library refreshes after the next start."
                 if projection_pending
                 else f"{receipt.source_path.name} · verified backup kept"
-                if len(receipts) == 1 and self._window._last_artwork_receipt is not None
+                if retained
+                and len(receipts) == 1
+                and self._window._last_artwork_receipt is not None
                 else backup_note,
                 view=self._window.shell.view_history("artwork"),
                 # Undo reverses one cover; an album's covers are undone from History.

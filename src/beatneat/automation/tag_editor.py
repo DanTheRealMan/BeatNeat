@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from beatneat.application import move_warnings
+from beatneat.application.backup_policy import tag_backup_note
 from beatneat.application.bulk_metadata_mutation import (
     BulkMetadataMutationExecutor,
     BulkMutationAuthorization,
@@ -48,6 +49,7 @@ from beatneat.application.mutation_plan import (
 )
 from beatneat.application.path_readiness import settings_backup_root, settings_max_path
 from beatneat.application.recovery_limit import format_bytes, recovery_volume_label
+from beatneat.application.review_tag_history import finish_tag_writes
 from beatneat.application.write_readiness import (
     apply_write_refusal,
     manifest_path_refusal,
@@ -217,6 +219,7 @@ class _SavedPreview(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     origin: PreviewSource
+    history: bool | None = None
     nonce: str = Field(pattern=r"^[a-f0-9]{32}$")
     selection_count: int = Field(strict=True, ge=1, le=MAX_TAG_BATCH)
     tracks: tuple[_SavedTrack, ...] = Field(min_length=1, max_length=MAX_TAG_BATCH)
@@ -530,6 +533,7 @@ class TagEditorOperations:
             )
         )
         saved = _SavedPreview(
+            history=settings.backup_strategy == "database_history",
             letters=tuple(letters[w.inventory_id] for w in writes) if letters is not None else None,
             lyric_file=lyric_file,
             accepted_unread_moves=tuple(sorted(map(str, unread))) if navidrome_write_now else None,
@@ -576,7 +580,9 @@ class TagEditorOperations:
                 backup_bytes=total,
                 backup_drive=drive,
                 backup_size=size,
-                backup_note=f"Undo is possible. Originals are kept (about {size} on {drive}).",
+                backup_note=tag_backup_note(
+                    total, manifest.backup_path.parent.parent, retained=not saved.history
+                ),
             )
         with self.sessions.begin() as session:
             ProviderCacheRepository(session).upsert(
@@ -685,6 +691,10 @@ class TagEditorOperations:
         progress: Callable[[int, int, str], None] | None = None,
     ) -> dict[str, Any]:
         settings = self._settings(saved.origin, saved.selection_count)
+        if saved.history is not None and saved.history != (
+            settings.backup_strategy == "database_history"
+        ):
+            raise ValueError(_STALE)
         _require_name_overwrite(saved.names_overwrite, settings)
         proofs: tuple[tuple[_Write, LetterRepair], ...] = ()
         if saved.letters is not None:
@@ -725,6 +735,7 @@ class TagEditorOperations:
             FileProjectionService(session_factory=self.sessions).project(receipt.operation_id)
             if progress:
                 progress(1, 1, "Garbled letters repaired")
+            finish_tag_writes(self.sessions, [receipt], history=bool(saved.history))
             return _result(receipt.operation_id, [receipt.backup_path], "review.undo")
         plan = BulkMutationPlan.build(
             [
@@ -749,6 +760,7 @@ class TagEditorOperations:
                 source_removal_manifest_ids=(),
             ),
         )
+        finish_tag_writes(self.sessions, bulk_receipt.member_receipts, history=bool(saved.history))
         return _result(
             bulk_receipt.operation_id,
             [row.backup_path for row in bulk_receipt.member_receipts],

@@ -45,12 +45,14 @@ import json
 import os
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 from uuid import uuid4
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from beatneat.application.dropped_plex_history import PLAYLIST_NOT_MOVED_MESSAGE
 from beatneat.application.home_overview import plural
@@ -64,6 +66,7 @@ from beatneat.application.plex_integration import (
     plex_path_match_key,
 )
 from beatneat.application.plex_playlist_writer import Items, RecordedEntries, append_verified
+from beatneat.automation.plex_playlist_hold import playlist_hold
 from beatneat.automation.serialization import jsonable
 from beatneat.config import UserSettings
 from beatneat.db.plex_playlist_carry_repository import (
@@ -74,7 +77,11 @@ from beatneat.db.plex_playlist_carry_repository import (
 )
 from beatneat.db.plex_repair_journal import restore_receipts
 from beatneat.db.repositories import normalize_path
-from beatneat.db.writer_lease import WriterLease, WriterLeaseUnavailableError
+from beatneat.db.writer_lease import (
+    WriterLease,
+    WriterLeaseUnavailableError,
+    writing_has_ended,
+)
 from beatneat.domain.plex_playlist_carry import (
     CarryPlan,
     PlaylistEntry,
@@ -142,6 +149,8 @@ def playlist_writer(service: AutomationService, operation: str, kind: str) -> It
                 raise WriterLeaseUnavailableError("This BeatNeat process cannot write now.")
             yield existing
             return
+        if writing_has_ended(service.engine):
+            raise WriterLeaseUnavailableError("This BeatNeat process cannot write now.")
         lease = WriterLease(service.engine, kind=kind, acquire_in_background=False)
         try:
             if not lease.start():
@@ -150,7 +159,7 @@ def playlist_writer(service: AutomationService, operation: str, kind: str) -> It
                 )
             yield lease
         finally:
-            lease.stop()
+            lease.stop(for_good=False)
 
 
 class _UnconfirmedAdd(PlexIntegrationError):
@@ -645,7 +654,18 @@ class PlexPlaylistOperations:
         with _APPLY_LOCK:
             if can_carry_history is not None and not can_carry_history():
                 return {"status": "deferred"}
+            self._look_again()
             return self._apply_verified(verification)
+
+    def _look_again(self) -> None:
+        """0.9.11: Plex has just answered, so BeatNeat can say what became of the playlists whose
+        change ended while Plex could still change them. It never fails the synchronization."""
+
+        from beatneat.automation.plex_playlist_arrange import PlexPlaylistWriter
+
+        writer = PlexPlaylistWriter(self._service.session_factory, self._service._configured_plex)
+        with suppress(SQLAlchemyError):  # then the next synchronization looks
+            writer.look_again()
 
     def _apply_verified(self, verification: Mapping[str, Any]) -> dict[str, Any] | None:
         items = verification.get("items")
@@ -812,6 +832,17 @@ class PlexPlaylistOperations:
                 continue
             by_playlist.setdefault(carry.playlist_key, []).append(carry)
         for playlist_key, members in by_playlist.items():
+            held = playlist_hold(
+                self._service.session_factory, client, [playlist_key], waits_only=True
+            )
+            if held is not None:
+                # It stays open, so a later synchronization does it.
+                counts["waiting_for_plex"] += len(members)
+                items += [
+                    {**_item(carry, "waiting_for_plex", None), "message": held.reason}
+                    for carry in members
+                ]
+                continue
             unsettled = pending.get(playlist_key, set())
             members.sort(
                 key=lambda c: (

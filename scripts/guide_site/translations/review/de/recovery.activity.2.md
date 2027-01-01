@@ -88,6 +88,11 @@ Ist auch die behaltene Kopie vermerkt, können Sie nach ihrem Pfad suchen. **Jet
 
 **Später rückgängig gemacht** kennzeichnet eine wieder zurückgenommene Änderung. Auch bei einem Abbruch von **Mit Plex synchronisieren** können Änderungen schon gesendet worden sein. Prüfen Sie die letzte Antwort, bevor Sie erneut senden.
 
+Bei **Mit Plex synchronisieren** stellt **Rückgängig** die geprüften Werte wieder her und
+entfernt nur Sperren, die BeatNeat gesetzt hat. BeatNeat nennt Felder, die es nicht prüfen
+kann oder die später geändert wurden. Fehlen Angaben zu den Sperren, bleibt die
+Synchronisierung bestehen. Cover und zusammengeführte Einträge bleiben unverändert.
+
 Unter **Alle Protokolleinträge** finden Sie ältere Aufzeichnungen. Öffnen Sie eine Zeile
 über „Start“ oder die Aktivitätsleiste, sehen Sie wieder alle Einträge. Gehört die Zeile
 zu den letzten Aktivitäten, öffnet sich die Seite mit dieser Zeile.

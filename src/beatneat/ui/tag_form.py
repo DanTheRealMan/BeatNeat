@@ -24,6 +24,7 @@ from beatneat.domain.tag_editor import (
     validate_tag_date,
 )
 from beatneat.ui import messages_pages as msg
+from beatneat.ui.local_suggestions import tag_pickers
 from beatneat.ui.service_task import Progress
 
 type Common = dict[str, TagValue | None]
@@ -169,6 +170,7 @@ class TagForm(QWidget):
         grid.addWidget(note, row + 2, 1, 1, 5)
         QWidget.setTabOrder(self.inputs["track_total"], self.number)
         QWidget.setTabOrder(self.number, self.inputs["disc_number"])
+        tag_pickers(self.inputs)
         self.load({})
 
     def load(self, values: Common) -> None:

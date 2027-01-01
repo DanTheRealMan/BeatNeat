@@ -193,9 +193,17 @@ def test_the_quick_check_up_says_ok_only_of_what_was_checked(
                 or item["found"]
                 or (badge is not None and badge.text == f"{item['never']} never checked")
             )
-    # Some tool of each group never ran.
+    # The regrouped directory can contain a whole section covered by the quick check.
+    from beatneat.application.library_checkup import covering_tools
+
     groups = _groups(rows)
-    assert "applied" not in groups.values(), groups
+    for group in TOOL_GROUPS:
+        if groups.get(group.key) == "applied":
+            offered = {tool.key for tool in group.tools}
+            covered = covering_tools(
+                offered, {key for key in offered if key in rows and rows[key].checked}
+            )
+            assert covered and all(key in said and rows[key].clear for key in covered), group.key
     view = _Page(qtbot)
     view.page.show_results(states, plex_enabled=True, overview=read_checkup_run_overview(factory))
     assert not view.page.all_good and not view.seen("toolsCheckupAllGood")

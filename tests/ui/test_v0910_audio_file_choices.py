@@ -37,6 +37,9 @@ def test_repair_keeps_the_distinguishing_folder_even_when_only_one_is_chosen(
         }
 
     service.preview_repair_files.side_effect = plan
+    monkeypatch.setattr(
+        tool, "_looks", lambda _service, chosen, *_: map(repair.seen, plan(chosen)["items"])
+    )
     query = {"scope": repair.SELECTED, "final_frames": True}
     result = tool.audit(service, lambda *_: None, lambda: False, query=query)
     row, other = result.rows

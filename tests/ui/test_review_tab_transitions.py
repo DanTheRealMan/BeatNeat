@@ -71,6 +71,6 @@ def test_default_columns_show_warning_and_undo_without_losing_score_order() -> N
     assert "MusicBrainz" in marked.data(Qt.ItemDataRole.AccessibleTextRole)
     assert not model.index(0, CONFIDENCE_COLUMN).data(Qt.ItemDataRole.ToolTipRole)
     score = normal[CELL_TEXTS][CONFIDENCE_COLUMN]
-    assert undone[CELL_TEXTS][CONFIDENCE_COLUMN] == score + " · Undone"
+    assert undone[CELL_TEXTS][CONFIDENCE_COLUMN] == f"Original match {score} · Undone"
     assert undone[CELL_KEYS][CONFIDENCE_COLUMN] == normal[CELL_KEYS][CONFIDENCE_COLUMN]
     assert warning[CELL_KEYS][CONFIDENCE_COLUMN] == normal[CELL_KEYS][CONFIDENCE_COLUMN]

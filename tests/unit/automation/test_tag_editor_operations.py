@@ -64,6 +64,23 @@ def test_opt_in_limit_and_exact_field_policy(library) -> None:
     assert all("field policy" in row["reason"] for row in preview["refusals"])
 
 
+@pytest.mark.parametrize("count", [1, 2])
+def test_history_editor_restores_files_and_releases_the_saved_tags(library, count):
+    from beatneat.application.review_tag_history import history_bytes
+
+    service, tracks = library
+    service.update_settings({"tag_editor_enabled": True, "backup_strategy": "database_history"})
+    editor = TagEditorOperations(service)
+    before = {Path(track.path): Path(track.path).read_bytes() for track in tracks[:count]}
+    plan = editor.preview_tracks(tracks[:count], source="editor")
+    result = editor.execute(plan["confirmation_id"], source="editor")
+    assert history_bytes(service.session_factory) > 0
+    assert not any(Path(path).exists() for path in result["backup_paths"])
+    service.invoke(result["undo_operation"], {"operation_id": result["operation_id"]})
+    assert all(path.read_bytes() == data for path, data in before.items())
+    assert history_bytes(service.session_factory) == 0
+
+
 def test_exact_preview_is_one_use_and_applies_and_undoes_together(library) -> None:
     service, tracks = library
     service.update_settings({"tag_editor_enabled": True})

@@ -87,7 +87,8 @@ def test_unreachable_audit_keeps_the_projection_and_backup_owed(
         assert owed.backup_path is not None and owed.backup_path.read_bytes() == original
         assert receipts.recover_pending_frame_trims(service.session_factory).resolved == 1
         (finished,) = _receipts(service, source)
-        assert not finished.projection_pending and finished.backup_path is None
+        assert not finished.projection_pending
+        assert finished.backup_path is not None and finished.backup_path.read_bytes() == original
 
 
 def test_temporary_backup_unlink_refusal_is_retried(
@@ -101,6 +102,12 @@ def test_temporary_backup_unlink_refusal_is_retried(
 
     with closing(service):
         original = _truncate_seeded(service, seeded)
+        # Simulate the temporary-copy rule on both sides of the restart.
+        import beatneat.automation.service as operations
+
+        rule = receipts.BackupRule(keep=False, root=seeded.backup_directory)
+        monkeypatch.setattr(operations, "backup_rule", lambda _: rule)
+        monkeypatch.setattr(receipts, "backup_rule", lambda _: rule)
         with monkeypatch.context() as patch:
             patch.setattr(receipts, "release_committed_backup", busy)
             item = _execute(service, source)
@@ -132,11 +139,11 @@ def test_replaced_library_snapshot_keeps_the_verified_backup(
                 {"path": str(source)},
             )
         # The row knows another snapshot: the file is judged in memory (the seventh review), and
-        # the backup goes only after that judged audit; the moved-aside original goes too.
+        # only the moved-aside original goes after that judged audit.
         assert receipts.recover_pending_frame_trims(service.session_factory).unresolved == 0
         (finished,) = _receipts(service, source)
         assert finished.state == "done" and not finished.projection_pending
-        assert finished.backup_path is None and original
+        assert finished.backup_path is not None and finished.backup_path.read_bytes() == original
         assert _private(source) == []
 
 

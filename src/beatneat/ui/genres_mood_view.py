@@ -54,6 +54,7 @@ from beatneat.ui.genres_mood_map import (
 from beatneat.ui.genres_rows import RowFacts, RowList
 from beatneat.ui.genres_time_charts import Pick
 from beatneat.ui.genres_time_style import tokens_of
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.widget_paint import widget_painter
 
 # The card's width beside the map, the least room the map keeps beside it, and the families the
@@ -147,7 +148,7 @@ class MoodTempoView(QWidget):
         self.style_box.setPlaceholderText(msg.GMOOD_MARK())
         self.style_box.setAccessibleName(msg.GMOOD_MARK_NAME())
         self.style_box.setToolTip(msg.GMOOD_MARK_HINT())
-        self.style_box.setClearButtonEnabled(True)
+        enable_search_clear(self.style_box)
         self.style_box.setFixedWidth(190)
         completer = QCompleter([], self.style_box)
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)

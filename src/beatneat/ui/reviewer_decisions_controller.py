@@ -278,15 +278,7 @@ class ReviewerDecisionsController(WindowController):
     def _show_path_in_library(self, path: Path) -> None:
         """Open Library with ``path`` found by its file name and selected."""
 
-        self._window.library_page.inventory_search_box.blockSignals(True)
-        self._window.library_page.inventory_pipeline_filter.blockSignals(True)
-        self._window.library_page.inventory_search_box.setText(path.name)
-        index = self._window.library_page.inventory_pipeline_filter.findData("all")
-        if index >= 0:
-            self._window.library_page.inventory_pipeline_filter.setCurrentIndex(index)
-        self._window.library_page.inventory_search_box.blockSignals(False)
-        self._window.library_page.inventory_pipeline_filter.blockSignals(False)
-        self._window.library_page.apply_inventory_filters()
+        self._window.library_page.show_library_state("all", text=path.name)
         wanted = path.absolute()
 
         def select_wanted() -> None:

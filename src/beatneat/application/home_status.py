@@ -208,6 +208,16 @@ def _server_document(
     return document
 
 
+def read_schedule(settings: UserSettings, database: Path) -> tuple[ScheduledCheck, ...]:
+    """Read Home's next starts without loading run cards or counting tracks."""
+
+    now = datetime.now(UTC)
+    holder = live_holder_record(database, now=now)
+    recorded = _small_document(database.parent / _SERVER_STATE_FILE)
+    server = _server_document(settings, holder, recorded)
+    return _scheduled(settings, database.parent, now, timestamp(server.get("started_at")))
+
+
 def _scheduled(
     settings: UserSettings,
     data_dir: Path,
@@ -285,6 +295,7 @@ def _scheduled(
         _deep_checkup(settings, data_dir, local),
         _accuracy_report(settings, data_dir, local, starting),
         _overnight_measure(settings, local, session_factory),
+        *_player_checks(settings, data_dir, local, starting),
     ]
     return tuple(
         sorted(
@@ -299,6 +310,38 @@ def _scheduled(
 
 
 _CADENCES: Final = {"daily": "Daily", "weekly": "Weekly", "hourly": "Hourly"}
+
+
+def _player_checks(
+    settings: UserSettings, data_dir: Path, local: datetime, starting: datetime | None
+) -> list[tuple[str, datetime | None, str, str, str, str]]:
+    from beatneat.automation import jriver_operations as players
+
+    checks = []
+    for title, key, clock, filename in (
+        (
+            "JRiver and Kodi history copies",
+            "player_history",
+            players.history_copy_schedule,
+            players.HISTORY_STATE_FILE,
+        ),
+        (
+            "JRiver and Kodi retries",
+            "player_retry",
+            players.retry_schedule,
+            players.RETRY_STATE_FILE,
+        ),
+    ):
+        schedule = clock(settings)
+        if schedule.schedule == "off":
+            continue
+        store = manifest_schedule.ManifestCheckStateStore(data_dir / filename)
+        decision = manifest_schedule.decide(
+            schedule, store.last_handled(), local, started_at=starting
+        )
+        at = decision.scheduled_for if decision.due else decision.next_at
+        checks.append((title, at, key, _CADENCES[schedule.schedule], "", "server"))
+    return checks
 
 
 def _deep_checkup(

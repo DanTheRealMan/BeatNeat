@@ -376,6 +376,7 @@ def read_targets(
                     chunk,
                     processes=processes,
                     window=processes,
+                    shared_reads=True,
                     chunk_size=1,
                     minimum_items=2,
                     pause=pause_for_gui,

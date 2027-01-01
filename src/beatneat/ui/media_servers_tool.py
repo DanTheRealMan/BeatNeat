@@ -41,6 +41,7 @@ from beatneat.ui.tool_model import (
     Why,
 )
 from beatneat.ui.tool_status_line import ago
+from beatneat.ui.tool_suggestions import Suggestion, folded
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
 
 _RECEIPT_ID = re.compile(r"[0-9a-f]{32}")
@@ -294,7 +295,9 @@ class MediaServersTool(ServerTask):
         return super().open_text(found, checked, left)
 
     @staticmethod
-    def _recent_receipts(service: Any) -> tuple[dict[str, str], int]:
+    def _recent_receipts(
+        service: Any, *, choices: list[Suggestion] | None = None
+    ) -> tuple[dict[str, str], int]:
         """The newest writes of the past seven days with their names, and how many of that time
         there are beyond the limit (at least)."""
 
@@ -319,6 +322,45 @@ class MediaServersTool(ServerTask):
                         tracks = entry.get("tracks") or []
                         if len(tracks) == len(entry["operation_ids"]):
                             label += " · " + str(tracks[index - 1].get("title") or "")
+                    if (
+                        choices is not None
+                        and operation_id not in receipts
+                        and entry.get("outcome") == "done"
+                    ):
+                        songs = entry.get("tracks") or []
+                        if len(entry["operation_ids"]) > 1:
+                            songs = (
+                                [songs[index - 1]]
+                                if len(songs) == len(entry["operation_ids"])
+                                else []
+                            )
+                        details = " ".join(
+                            str(track.get(field) or "")
+                            for track in songs
+                            for field in ("title", "detail", "path")
+                        )
+                        title = " · ".join((operation_id, when, label))
+                        if songs and len(songs) == 1:
+                            title += " · " + str(
+                                songs[0].get("title") or songs[0].get("path") or ""
+                            )
+                        choices.append(
+                            Suggestion(
+                                operation_id,
+                                operation_id,
+                                title,
+                                folded(
+                                    " ".join(
+                                        (
+                                            title,
+                                            str(entry["at"]),
+                                            str(entry.get("detail") or ""),
+                                            details,
+                                        )
+                                    )
+                                ),
+                            )
+                        )
                     receipts.setdefault(operation_id, f"{label} · {when}")
                 else:
                     more.add(operation_id)
@@ -329,6 +371,12 @@ class MediaServersTool(ServerTask):
             and datetime.fromisoformat(entries[-1]["at"]) >= since
         )
         return receipts, max(len(more), int(cut))
+
+    @staticmethod
+    def receipt_choices(service: Any) -> tuple[Suggestion, ...]:
+        choices: list[Suggestion] = []
+        MediaServersTool._recent_receipts(service, choices=choices)
+        return tuple(choices)
 
     def why(self, row: ToolRow) -> Why:
         item = mapping(row.payload)

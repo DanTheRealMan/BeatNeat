@@ -212,7 +212,7 @@ class SongIndex:
     ) -> tuple[set[str], list[PastWrite], int]:
         """Find recent operations and a page of older families. The table holds folded Unicode."""
         terms = list(dict.fromkeys(query.casefold().split()))
-        # Only fixed predicates compose the SQL below; every search term is bound with ?.
+        # Only the number of placeholders varies. Each query binds every search term.
         where = " AND ".join("instr(words, ?) > 0" for _ in terms) or "0"
         if duplicates:
             where += " AND kind='duplicate_remove'"

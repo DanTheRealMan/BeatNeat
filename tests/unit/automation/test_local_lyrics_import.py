@@ -79,7 +79,7 @@ def test_import_retains_exact_original_and_undo_leaves_the_companion(local_song,
         with pytest.raises(ValueError):
             editor.execute(token, source=other)
     receipt = editor.execute(token, source="local_lyrics")
-    assert Path(preview["items"][0]["backup_path"]).read_bytes() == original
+    assert not Path(preview["items"][0]["backup_path"]).exists()
     assert local_lyric_tags(song).select(None).words.text == text
     assert path.read_bytes() == lyrics
     with pytest.raises(ValueError):

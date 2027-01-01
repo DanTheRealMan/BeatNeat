@@ -42,10 +42,12 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.media_server_settings import TrustedCertificate
 from beatneat.ui import review_messages as msg
+from beatneat.ui.closing import accepted, window_closing
 from beatneat.ui.exact_values import entered_names, show_names
 from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import remember_table_layout
+from beatneat.ui.tool_server_service import submit_run
 
 _UPDATE_MODES = (("On request", "on_request"), ("With each Apply", "with_apply"))
 _MOVED_FILES = (
@@ -694,7 +696,7 @@ class JRiverControls(QObject):
         if service is None:
             return
         try:
-            run = service.submit_operation_run(operation, arguments, transport="desktop")
+            run = submit_run(service, operation, arguments)
         except (RuntimeError, ValueError) as error:
             _show(self.status, str(error) or "The job could not start.")
             return
@@ -714,6 +716,8 @@ class JRiverControls(QObject):
             dialog = _TestDialog(self._row, document)
             try:
                 dialog.exec()
+                if window_closing(dialog):
+                    return
                 if dialog.trust_requested:
                     self._trust(document)
                 if dialog.mapping_requested:
@@ -729,7 +733,7 @@ class JRiverControls(QObject):
                 return
             preview = _LinesDialog(self._row, document)
             try:
-                if preview.exec() == QDialog.DialogCode.Accepted:
+                if accepted(preview):
                     self._submit(
                         "media_servers.waiting.send",
                         {"confirmation_id": document.get("confirmation_id")},

@@ -2,6 +2,142 @@
 
 from beatneat.messages import Message
 
+REVIEWED_METADATA = Message(
+    "full_auto.reviewed_metadata",
+    "Previously reviewed tags",
+    "Full Auto settings and results for review.",
+)
+REVIEW_PROTECT = Message(
+    "full_auto.review_protect",
+    "Protect",
+    "Full Auto settings and results for review.",
+)
+REVIEW_SUGGEST = Message(
+    "full_auto.review_suggest",
+    "Suggest only",
+    "Full Auto settings and results for review.",
+)
+REVIEW_AUTOMATIC = Message(
+    "full_auto.review_automatic",
+    "Allow automatic updates",
+    "Full Auto settings and results for review.",
+)
+REVIEW_SUMMARY = Message(
+    "full_auto.review_summary",
+    "Choose what Full Auto does when new research differs from tags you approved and wrote.",
+    "Full Auto settings and results for review.",
+)
+REVIEW_DECIDES = Message(
+    "full_auto.review_decides",
+    "You can keep the saved tags, compare suggestions in Review or let Full Auto update "
+    "unlocked tags.",
+    "What the previously reviewed tags setting decides.",
+)
+REVIEW_WHEN = Message(
+    "full_auto.review_when",
+    "Choose Suggest only if you want to see new information before deciding.",
+    "When to change the previously reviewed tags setting.",
+)
+REVIEW_DEFAULT = Message(
+    "full_auto.review_default",
+    "By default, Full Auto keeps the tags you approved.",
+    "Full Auto settings and results for review.",
+)
+REVIEW_SUGGESTION = Message(
+    "full_auto.review_suggestion",
+    "See the suggested changes in Review. Your approved tags stay as they are.",
+    "Full Auto settings and results for review.",
+)
+REVIEW_UPDATES = Message(
+    "full_auto.review_updates",
+    "Full Auto can update unlocked tags only after the usual checks.",
+    "Full Auto settings and results for review.",
+)
+REVIEW_LOCKS = Message(
+    "full_auto.review_locks",
+    "If you kept a field or chose a value yourself, the whole song waits for Review.",
+    "Full Auto settings and results for review.",
+)
+REVIEW_UNDONE = Message(
+    "full_auto.review_undone",
+    "You undid this change. Check the song in Review before writing it again.",
+    "Full Auto settings and results for review.",
+)
+REVIEW_EXAMPLE = Message(
+    "full_auto.review_example",
+    "For example, choose Suggest only to compare a new release year with the year you approved.",
+    "Full Auto settings and results for review.",
+)
+
+SKIP_COVER = Message(
+    "full_auto.skip_cover",
+    "The chosen cover stayed unchanged because Full Auto could verify only some fields.",
+    "A reviewed picture on a skipped song.",
+)
+
+SKIP_SONG = Message(
+    "full_auto.skip_song",
+    "Skip the song and say why",
+    "Choice for moderate evidence.",
+)
+SKIP_DETAIL = Message(
+    "full_auto.skip_detail",
+    "When only some fields are certain, leave the song and its cover alone and list the reason "
+    "in the results.",
+    "Skip option in Settings and Help.",
+)
+MODERATE_OPTIONS = Message(
+    "full_auto.moderate_options",
+    "Write verified fields, wait for Review or skip a partially verified song.",
+    "Help for moderate evidence.",
+)
+MODERATE_SAFE = Message(
+    "full_auto.moderate_safe",
+    "Full Auto keeps uncertain fields and respects your approvals in Review.",
+    "Protection when only some fields can be verified.",
+)
+HOLD_DETAIL = Message(
+    "full_auto.hold_detail",
+    "Leave uncertain releases for Review. Full Auto can still correct a verified title or artist "
+    "on the current album.",
+    "Existing hold option in Settings and Help.",
+)
+
+SKIP_REASON = Message(
+    "full_auto.skip_reason",
+    "Full Auto skipped this song because it could verify only some fields.",
+    "Reason shown beside a skipped song.",
+)
+
+SPACE_PAUSE = Message(
+    "full_auto.space_pause",
+    "Full Auto paused. The recovery folder needs {count} more copies ({needed} bytes). The "
+    "drive has {free} bytes free. Make room, then choose Continue to check again.",
+    "Full Auto recovery space check.",
+    fields={"count": "text", "needed": "text", "free": "text"},
+)
+
+SECOND_UNAVAILABLE = Message(
+    "full_auto.second_unavailable",
+    "Check the second folder and its free space. It must be separate from your library and "
+    "recovery folder.",
+    "Full Auto recovery space check.",
+)
+
+SECOND_DESTINATION = Message(
+    "full_auto.second_destination",
+    "Full Auto will keep the recovery copies for this run in the second folder, {folder}. Keep "
+    "this folder available for Undo.",
+    "Full Auto recovery space check.",
+    fields={"folder": "text"},
+)
+
+CLEANUP_HINT = Message(
+    "full_auto.cleanup_hint",
+    "Preview cleanup with Free recovery space. No copies are removed automatically.",
+    "Full Auto recovery space check.",
+)
+
 PREVIOUS = Message("full_auto.previous", "Previous songs", "Previous part of the run.")
 NEXT = Message("full_auto.next", "Next songs", "Next part of the run.")
 ROOM = Message(
@@ -64,9 +200,9 @@ SPLIT_PAUSED = Message(
     "Paused album moves.",
     fields={"albums": "text"},
 )
-UNDO = Message("full_auto.undo", "Undo", "Full Auto on the desktop.")
+AUTO_UNDO = Message("full_auto.undo", "Undo", "Full Auto on the desktop.")
 UNDO_RUN = Message("full_auto.undo_run", "Undo Full Auto", "Full Auto on the desktop.")
-UNDO_INFO = Message(
+AUTO_UNDO_INFO = Message(
     "full_auto.undo_info",
     "Undo restores songs from verified copies or saved tag history, newest changes first.",
     "Full Auto on the desktop.",
@@ -151,6 +287,12 @@ WAIT_FOR_YOU = Message("full_auto.wait_for_you", "Waits for you", "Full Auto on 
 NO_CHANGE = Message("full_auto.no_change", "Already up to date", "Full Auto on the desktop.")
 CHECKED = Message("full_auto.checked", "Checked", "Full Auto on the desktop.")
 NOT_STARTED = Message("full_auto.not_started", "Not checked", "Full Auto on the desktop.")
+CONTINUE_CHANGED = Message(
+    "full_auto.continue_changed",
+    "{name} changed or could not be read. Preview this song again.",
+    "Continue a paused Full Auto batch.",
+    fields={"name": "text"},
+)
 REASON = Message(
     "full_auto.reason", "This song needs a closer look in Review.", "Full Auto on the desktop."
 )
@@ -181,7 +323,7 @@ UNFINISHED = Message(
 )
 COVER = Message("full_auto.cover", "Only the cover was written.", "Full Auto on the desktop.")
 SAVED = Message("full_auto.saved", "Saved and verified", "Full Auto on the desktop.")
-SETUP = Message("full_auto.setup", "Set up Full Auto?", "Full Auto on the desktop.")
+AUTO_SETUP = Message("full_auto.setup", "Set up Full Auto?", "Full Auto on the desktop.")
 SETUP_NOTE = Message(
     "full_auto.setup_note",
     "Set up {needs} now? Your backup choice stays the same.",
@@ -198,7 +340,7 @@ REQUIRED = Message(
     "Full Auto on the desktop.",
     fields={"needs": "text"},
 )
-READY = Message("full_auto.ready", "Ready", "Full Auto setup is complete.")
+AUTO_READY = Message("full_auto.ready", "Ready", "Full Auto setup is complete.")
 FOLDER_EDIT = Message(
     "full_auto.folder_edit",
     "Names kept together because an edit to {file} affects the album folder.",
@@ -281,7 +423,7 @@ RESUME = Message(
     "Paused. Check a song or undo its changes before continuing.",
     "Full Auto on the desktop.",
 )
-WHY = Message("full_auto.why", "What happened", "Full Auto on the desktop.")
+AUTO_WHY = Message("full_auto.why", "What happened", "Full Auto on the desktop.")
 SONG = Message("full_auto.song", "Song", "Full Auto on the desktop.")
 SORT = Message("full_auto.sort", "Result", "Full Auto on the desktop.")
 

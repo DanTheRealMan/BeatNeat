@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import IO, BinaryIO, Protocol
 
 from beatneat.filesystem.executables import find_executable
+from beatneat.media_reads import read_slot
 
 _PIPE_CHUNK_BYTES = 1024 * 1024
 _MAX_STDERR_BYTES = 64_000
@@ -164,6 +165,7 @@ class LosslessCodec(Protocol):
     ) -> PcmDigest: ...
 
 
+@read_slot()
 def run_streaming(
     command: Sequence[str],
     *,

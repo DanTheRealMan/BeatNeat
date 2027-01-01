@@ -27,6 +27,8 @@ from typing import Any
 from beatneat.application.settings_presets import PROFILE_FIELDS, preset, preset_value
 from beatneat.application.settings_profile import _MACHINE_LOCAL_FIELDS
 from beatneat.config import UserSettings
+from beatneat.ui import messages_activity, messages_write_safety
+from beatneat.ui import messages_settings_overviews as overview_words
 from beatneat.ui import review_messages as words
 from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD, SettingReference
 from beatneat.ui.setting_details.model import SettingDetails, SettingOption
@@ -222,7 +224,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         (
             "Full file backup (the default) keeps the originals for Undo.",
             "Revoke withdraws approvals not applied yet.",
-            "Click a row to see its tracks and what each write replaced.",
+            messages_activity.UNDO_HELP.text,
         ),
         "Every change, newest first, with Undo when available.",
     ),
@@ -370,9 +372,21 @@ TOPIC_CARDS: dict[str, TopicCard] = {
     "settings": _card(
         words.HELP_SETTINGS_OVERVIEW.text,
         (
-            "F1 explains the setting you are on; the round i button opens more.",
-            "Nothing is saved until you press Save.",
-            "The profile card counts the settings changed from your starting profile.",
+            words.TRY_HELP.text + " " + overview_words.SAVE_PROFILE.text,
+            overview_words.OVERVIEW_HELP.text,
+            messages_write_safety.WRITES_HELP.text
+            + " "
+            + messages_write_safety.RESPONSE.text
+            + " · "
+            + messages_write_safety.SPACE_HELP.text
+            + " "
+            + messages_write_safety.QUESTIONS.text
+            + " · "
+            + messages_write_safety.QUESTIONS_HELP.text
+            + " "
+            + messages_write_safety.FILE_RULE.text
+            + " "
+            + messages_write_safety.FILE_SAFETY.text,
         ),
         words.HELP_SETTINGS_SHORT.text,
     ),
@@ -493,7 +507,23 @@ def topic_card(topic_id: str, intro: str, *, display: bool = False) -> TopicCard
     if display and topic_id == "settings":
         return TopicCard(
             words.HELP_SETTINGS_OVERVIEW(),
-            TOPIC_CARDS[topic_id].points,
+            (
+                words.TRY_HELP() + " " + overview_words.SAVE_PROFILE(),
+                overview_words.OVERVIEW_HELP(),
+                messages_write_safety.WRITES_HELP()
+                + " "
+                + messages_write_safety.RESPONSE()
+                + " · "
+                + messages_write_safety.SPACE_HELP()
+                + " "
+                + messages_write_safety.QUESTIONS()
+                + " · "
+                + messages_write_safety.QUESTIONS_HELP()
+                + " "
+                + messages_write_safety.FILE_RULE()
+                + " "
+                + messages_write_safety.FILE_SAFETY(),
+            ),
             words.HELP_SETTINGS_SHORT(),
         )
     if display and topic_id == "review":
@@ -503,6 +533,12 @@ def topic_card(topic_id: str, intro: str, *, display: bool = False) -> TopicCard
             words.HELP_BLURB(),
         )
     card = TOPIC_CARDS.get(topic_id)
+    if display and topic_id == "activity" and card is not None:
+        return TopicCard(
+            card.answer,
+            (card.points[0], card.points[1], messages_activity.UNDO_HELP()),
+            card.blurb,
+        )
     if card is not None:
         return card
     first, *rest = sentences(intro) or [intro]

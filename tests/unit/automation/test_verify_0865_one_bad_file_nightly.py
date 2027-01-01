@@ -106,10 +106,21 @@ def test_the_server_offers_continue_and_start_over_to_a_read_only_window(
         seen = client.get(f"{url}/{run['run_id']}", headers=headers).json()
         assert seen["status"] == "failed" and seen["controls"]["continue"], seen
         assert "reachable" in seen["error"]["message"]
-        fresh = client.post(
+        # A fresh Measure submits only the chosen scope. Settings and missing-file
+        # counts belong to the paused run and may not be supplied by a client.
+        forged = client.post(
             f"{url}/submit",
             headers=headers,
             json={"operation": run["operation"], "arguments": seen["arguments"]},
+        )
+        assert forged.status_code == 422
+        fresh = client.post(
+            f"{url}/submit",
+            headers=headers,
+            json={
+                "operation": run["operation"],
+                "arguments": {"scope": seen["arguments"]["scope"]},
+            },
         )
         assert fresh.status_code < 300, fresh.text
         over = client.get(f"{url}/{fresh.json()['run_id']}?wait_seconds=10", headers=headers).json()

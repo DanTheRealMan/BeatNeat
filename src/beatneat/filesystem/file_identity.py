@@ -37,6 +37,8 @@ from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, cast
 
+from beatneat.media_reads import read_slot
+
 # Local Windows volumes whose file IDs survive a rename. ReFS, FAT and exFAT are not trusted.
 LOCAL_WINDOWS_FILE_SYSTEMS: Final = frozenset({"NTFS"})
 # What an SMB server may report for a share that is never trusted with a move.
@@ -188,6 +190,7 @@ def open_shared_read(path: Path) -> int:
     return os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
 
 
+@read_slot()
 def descriptor_digest(fd: int, path: Path, *, source: str = "") -> tuple[ObjectFacts, str]:
     """The SHA-256 of an open regular file and its facts after the read. It must keep its number,
     size and modification time meanwhile (:class:`ContentChanged`); the change time may move (an

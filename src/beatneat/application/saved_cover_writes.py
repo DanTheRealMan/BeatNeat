@@ -79,6 +79,7 @@ from beatneat.db.reviewer_decision_repository import (
     ReviewerDecision,
     ReviewerDecisionRepository,
 )
+from beatneat.media_reads import read_slot
 from beatneat.providers.artwork import ArtworkImageBytes
 
 _LOGGER = logging.getLogger(__name__)
@@ -203,6 +204,7 @@ def catch_up_saved_covers(session: Session) -> list[SavedCover]:
     ]
 
 
+@read_slot()
 def require_as_applied(saved: SavedCover) -> SourceIdentity:
     """Refuse a saved cover whose file is gone, or is no longer the file its Apply left (its
     size or time differs from the Library's record, which the Apply's write set). It fails

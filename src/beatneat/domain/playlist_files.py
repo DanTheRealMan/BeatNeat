@@ -8,6 +8,7 @@ cannot read may name a changed file. Everything else, every other byte included,
 
 from __future__ import annotations
 
+import hashlib
 import locale
 import os
 import re
@@ -21,14 +22,27 @@ from unicodedata import category
 from urllib.parse import unquote, urlsplit
 
 PLAYLIST_SUFFIXES = frozenset({".m3u", ".m3u8"})
+IMPORT_SUFFIXES = frozenset({".pls", ".xspf"})
+OTHER_PLAYLISTS = frozenset({".wpl", ".asx", ".zpl", ".b4s", ".m3uplus"})
+MAX_PLAYLIST_PATH = 4096
+M3U_ENCODING = "cp1252"
+M3U_DECLARATION = "#EXTENC:WINDOWS-1252"
 _RECORD = re.compile(r"([^\r\n]*)(\r\n|\r|\n|$)")
 _ENDING = re.compile(r"\r\n|\r|\n")
 _SCHEME = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:")
 _TRACK_DIRECTIVES = ("#EXTINF:", "#EXTVLCOPT:", "#EXTGRP:")
+# Lines that belong to the next song. No other line with "#" does, also when it begins with "#EXT".
+_SONG_LINES = (*_TRACK_DIRECTIVES, "#EXTBYT:", "#EXTBIN:", "#EXT-KX-OFFSET:", "#KODIPROP:")
+# These describe the next song, or the whole playlist when they only stand before its first song.
+_ALBUM_LINES = ("#EXTALB:", "#EXTART:", "#EXTGENRE:", "#EXTIMG:")
 
 
 class PlaylistFormatError(ValueError):
     """A playlist cannot be read or edited safely for the reviewed path change."""
+
+
+class NoSongLinesError(PlaylistFormatError):
+    """A playlist that could be read and holds no songs."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -509,6 +523,74 @@ def _encoded(bom: bytes, encoding: str, text: str) -> bytes:
     return bom + updated
 
 
+def playlist_entry_lines(playlist: Path, data: bytes) -> tuple[tuple[int, str], ...]:
+    """0.9.11: each entry's line number and exact text, counted as :func:`local_playlist_entries`
+    counts them. The text may hold a password: compare it, never show or keep it."""
+
+    _bom, _encoding, records = _records(playlist, data)
+    return tuple(
+        (number, line) for number, (line, _ending) in enumerate(records, 1) if names_a_song(line)
+    )
+
+
+def _own_lines(records: Sequence[tuple[str, str]]) -> Callable[[str], bool]:
+    """Which lines of this playlist belong to the song that follows them."""
+
+    def begins(line: str, words: tuple[str, ...]) -> bool:
+        return line.lstrip().upper().startswith(words)
+
+    first = next(
+        (
+            n
+            for n, (line, _) in enumerate(records)
+            if names_a_song(line) or begins(line, _SONG_LINES)
+        ),
+        len(records),
+    )
+    albums = any(begins(line, _ALBUM_LINES) for line, _ending in records[first:])
+    own = (*_SONG_LINES, *_ALBUM_LINES) if albums else _SONG_LINES
+    return lambda line: begins(line, own)
+
+
+def reorder_playlist(playlist: Path, data: bytes, order: Sequence[int]) -> bytes:
+    """0.9.11: ``data`` with its entries in ``order`` (their line numbers).
+
+    What stands between two songs moves with the second one. What stands before the first song's
+    own lines stays at the top, and what follows the last song stays at the end. An entry that
+    ``order`` leaves out goes with its own lines, such as ``#EXTINF``; any other line before it
+    stays. No line changes, and the encoding, the byte-order mark and the line endings stay."""
+
+    bom, encoding, records = _records(playlist, data)
+    if any(line.lstrip().upper().startswith("#EXT-X-") for line, _ending in records):
+        raise PlaylistFormatError("HLS playlist entries need manual review.")
+    describes = _own_lines(records)
+    head: list[tuple[str, str]] = []
+    songs: dict[int, list[tuple[str, str]]] = {}
+    waiting: list[tuple[str, str]] = []
+    stays = set(order)
+    for number, record in enumerate(records, 1):
+        waiting.append(record)
+        if not names_a_song(record[0]):
+            continue
+        if not songs:
+            own = (place for place, row in enumerate(waiting) if describes(row[0]))
+            first = next(own, len(waiting) - 1)
+            head, waiting = waiting[:first], waiting[first:]
+        songs[number] = waiting
+        waiting = [] if number in stays else [row for row in waiting[:-1] if not describes(row[0])]
+    if len(stays) != len(order) or not stays <= songs.keys():
+        raise PlaylistFormatError("The new order does not match the playlist's entries.")
+    rows = [*head, *(row for number in order for row in songs[number]), *waiting]
+    # Only the file's last line can have no line ending. When it moves up, it takes the ending of
+    # the line that is last now.
+    for place, (line, ending) in enumerate(rows[:-1]):
+        if not ending:
+            rows[place], rows[-1] = (line, rows[-1][1]), (rows[-1][0], "")
+    updated = _encoded(bom, encoding, "".join(line + ending for line, ending in rows))
+    require_playlist_songs(playlist, updated, [songs[number][-1][0] for number in order])
+    return updated
+
+
 def relocate_playlist(playlist: Path, data: bytes, target: Path, *, folder: Path) -> bytes:
     """0.9.2: ``data`` as it reads once ``playlist`` is ``target``, with what is left of ``folder``.
 
@@ -554,12 +636,58 @@ def relocate_playlist(playlist: Path, data: bytes, target: Path, *, folder: Path
     return bom + updated
 
 
+_VLC_TIME = re.compile(
+    r"#EXTVLCOPT:\s*(start-time|stop-time)\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*", re.I | re.ASCII
+)
+
+
+@dataclass(frozen=True, slots=True)
+class PlaylistPlayback:
+    """Only the display label and numeric times can travel to a new file.
+
+    Other options may contain private data or instruct a player to open another
+    resource. Compare their fingerprint without exposing or copying their values.
+    """
+
+    title: str | None = None
+    duration: str | None = None
+    times: tuple[tuple[str, str], ...] = ()
+    signature: str = ""
+    other_options: bool = False
+
+    def range_fields(self) -> dict[str, str]:
+        return {key.replace("-", "_"): value for key, value in self.times}
+
+
+NO_PLAYBACK = PlaylistPlayback()
+
+
+def _playback(lines: list[str]) -> PlaylistPlayback:
+    title = duration = None
+    options: list[str] = []
+    times: list[tuple[str, str]] = []
+    for line in lines:
+        if line.upper().startswith("#EXTINF:"):
+            length, comma, label = line[8:].partition(",")
+            if comma and not contains_playlist_control(label):
+                title = label.strip() or None
+            if re.fullmatch(r"-1|[0-9]{1,10}(?:\.[0-9]+)?", length.strip()):
+                duration = length.strip()
+        elif line.upper().startswith(("#EXTVLCOPT:", "#KODIPROP:", "#EXT-KX-OFFSET:")):
+            options.append(line)
+            if match := _VLC_TIME.fullmatch(line):
+                times.append((match[1].lower(), match[2]))
+    signature = hashlib.sha256("\n".join(options).encode()).hexdigest() if options else ""
+    return PlaylistPlayback(title, duration, tuple(times), signature, len(options) != len(times))
+
+
 @dataclass(frozen=True, slots=True)
 class LocalPlaylistEntry:
     line: int
     text: str
     path: Path | None
     relative: bool
+    playback: PlaylistPlayback = NO_PLAYBACK
 
 
 def contains_playlist_control(value: str) -> bool:
@@ -581,10 +709,95 @@ def _unsupported_line(line: str) -> str:
     return value or "…"
 
 
+def imported_lines(playlist: Path, data: bytes) -> dict[int, str]:
+    """Convert only complete local lists. Ignore player options and never open an address."""
+    from xml.etree import ElementTree as xml  # nosec B405
+
+    try:
+        text = data.decode("utf-8-sig")
+        if "\x00" in text:
+            raise ValueError
+        numbered: dict[int, str] = {}
+        if playlist.suffix.lower() == ".pls":
+            lines = [line.strip() for line in text.splitlines() if line.strip()]
+            if not lines or lines[0].casefold() != "[playlist]":
+                raise ValueError
+            count = None
+            for line in lines[1:]:
+                if line.startswith((";", "#")):
+                    continue
+                key, sep, value = line.partition("=")
+                if not sep:
+                    raise ValueError
+                key = key.strip().lower()
+                if key == "numberofentries":
+                    if count is not None:
+                        raise ValueError
+                    count = int(value)
+                elif key.startswith("file"):
+                    number = int(key[4:])
+                    if number in numbered:
+                        raise ValueError
+                    numbered[number] = value
+            if count is not None and count != len(numbered):
+                raise ValueError
+        else:
+            # Decode first, reject DTDs, entity declarations and inherited base URLs.
+            if "<!" in text:
+                raise ValueError
+            root = xml.fromstring(text)  # nosec B314
+            ns = "{http://xspf.org/ns/0/}"
+            if root.tag != ns + "playlist" or any(
+                "{http://www.w3.org/XML/1998/namespace}base" in node.attrib for node in root.iter()
+            ):
+                raise ValueError
+            (tracks,) = root.findall(ns + "trackList")
+            for number, track in enumerate(tracks, 1):
+                if track.tag != ns + "track":
+                    raise ValueError
+                (location,) = track.findall(ns + "location")
+                raw = location.text or ""
+                parsed = urlsplit(raw)
+                if (
+                    parsed.query
+                    or parsed.fragment
+                    or parsed.netloc.lower() not in {"", "localhost"}
+                ):
+                    raise ValueError
+                if parsed.scheme == "file":
+                    path = _file_uri_local_path(playlist.parent, raw)
+                    if path is None:
+                        raise ValueError
+                    numbered[number] = str(path)
+                elif not parsed.scheme and not parsed.netloc:
+                    numbered[number] = unquote(raw, errors="strict")
+                else:
+                    raise ValueError
+        ordered = {i: numbered[i] for i in range(1, len(numbered) + 1)}
+        if not ordered:
+            raise ValueError
+        for line in ordered.values():
+            if (
+                not line
+                or line != line.strip()
+                or line.startswith(("#", "\\", "//"))
+                or len(line) > MAX_PLAYLIST_PATH
+                or contains_playlist_control(line)
+                or ":" in line.removeprefix(PureWindowsPath(line).drive)
+                or _local_path(playlist.parent, line) is None
+            ):
+                raise ValueError
+        return ordered
+    except (xml.ParseError, KeyError, ValueError, OverflowError) as exc:
+        raise PlaylistFormatError("This playlist needs one local file for each song.") from exc
+
+
 def local_playlist_entries(
-    playlist: Path, data: bytes
+    playlist: Path, data: bytes, *, pause: Callable[[], None] | None = None, playback: bool = False
 ) -> tuple[str, tuple[LocalPlaylistEntry, ...]]:
-    """Read song lines as for a local rewrite. Do not open links or keep credentials."""
+    """Read song lines as for a local rewrite. Do not open links or keep credentials.
+
+    ``pause`` (0.9.11): called before each song, for a busy window; it changes nothing found."""
     decoded = _decode(playlist, data)
     if decoded is None:
         if playlist.suffix.casefold() == ".m3u8":
@@ -594,22 +807,27 @@ def local_playlist_entries(
     if "\x00" in content:
         raise PlaylistFormatError("The playlist contains null bytes.")
     entries: list[LocalPlaylistEntry] = []
-    count = 0
+    directives: list[str] = []
     for number, match in enumerate(_RECORD.finditer(content), 1):
         line = match[1]
         clean = line.lstrip()
         if clean.upper().startswith("#EXT-X-"):
             raise PlaylistFormatError("HLS streams cannot become a local music playlist.")
+        if playback and clean.upper().startswith(_SONG_LINES):
+            directives.append(clean)
         if not clean or clean.startswith("#"):
             continue
-        count += 1
-        if count > 20_000:
-            continue
+        details = _playback(directives) if directives else NO_PLAYBACK
+        directives.clear()
+        if pause is not None:
+            pause()
         path = None
-        if len(line) <= 4096 and not contains_playlist_control(line):
+        if len(line) <= MAX_PLAYLIST_PATH and not contains_playlist_control(line):
             path = _local_path(playlist.parent, line)
         if path is None or ":" in line.removeprefix(PureWindowsPath(line).drive):
-            entries.append(LocalPlaylistEntry(number, _unsupported_line(line), None, False))
+            entries.append(
+                LocalPlaylistEntry(number, _unsupported_line(line), None, False, details)
+            )
         else:
             entries.append(
                 LocalPlaylistEntry(
@@ -617,14 +835,11 @@ def local_playlist_entries(
                     line,
                     Path(os.path.normpath(path)),
                     not Path(line.replace("\\", os.sep)).is_absolute(),
+                    details,
                 )
             )
-    if count > 20_000:
-        raise PlaylistFormatError(
-            f"This file has {count:,} entries. A preview can check up to 20,000 entries."
-        )
     if not entries:
-        raise PlaylistFormatError("This playlist has no song lines.")
+        raise NoSongLinesError("This playlist has no song lines.")
     return encoding, tuple(entries)
 
 
@@ -748,6 +963,10 @@ def _decode(
         choices = ((BOM_UTF16_LE, "utf-16-le"),)
     elif data.startswith(BOM_UTF16_BE):
         choices = ((BOM_UTF16_BE, "utf-16-be"),)
+    elif playlist.suffix.casefold() == ".m3u" and data.startswith(
+        (f"#EXTM3U\r\n{M3U_DECLARATION}\r\n".encode(), f"#EXTM3U\n{M3U_DECLARATION}\n".encode())
+    ):
+        choices = ((b"", M3U_ENCODING),)
     elif data.isascii():
         choices = ((b"", locale.getencoding() if os.name == "nt" else "ascii"),)
     else:

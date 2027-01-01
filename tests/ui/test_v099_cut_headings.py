@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QTreeView,
 )
 
-from beatneat.ui import changed_files_results, format_conversion_files, measuring_parts
+from beatneat.ui import changed_files_results, measuring_parts
 from beatneat.ui.charts import prepare_table
 from beatneat.ui.table_fit import TableFit, explain_cut_titles, fit_table
 from beatneat.ui.table_widgets import remember_table_layout
@@ -166,7 +166,6 @@ def test_every_table_explains_its_cut_headings() -> None:
     assert missing == []
     built = {p.name for p in SOURCE.glob("*.py") if BUILT.search(p.read_text(encoding="utf-8"))}
     assert built >= {
-        Path(module.__file__ or "").name
-        for module in (changed_files_results, format_conversion_files, measuring_parts)
+        Path(module.__file__ or "").name for module in (changed_files_results, measuring_parts)
     }
     assert built >= NOT_HERE

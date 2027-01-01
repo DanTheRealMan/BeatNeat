@@ -58,6 +58,7 @@ class PlaylistRule(BaseModel):
     decade: int | None = Field(default=None, ge=1000, le=9990, multiple_of=10)
     bpm_min: float | None = Field(default=None, gt=0, le=999)
     bpm_max: float | None = Field(default=None, gt=0, le=999)
+    bpm_variants: bool = Field(default=False, strict=True)
     musical_key: PlaylistText | None = None
     mood: PlaylistText | None = None
     energy: EnergyChoice | None = None
@@ -77,6 +78,8 @@ class PlaylistRule(BaseModel):
     def _serialize_rule(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         # Preview and Undo compare the exact saved JSON, including existing nullable fields.
         document: dict[str, Any] = handler(self)
+        if not self.bpm_variants:
+            document.pop("bpm_variants", None)
         if self.energy_range is None:
             document.pop("energy_range", None)
         if self.valence_range is None:

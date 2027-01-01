@@ -175,8 +175,8 @@ def media_fields_set_for_operation(
     (``application/media_fields_set``). Only paths the receipt still reports as changed count.
     A path it reports without a record is **unknown**: a media server reports that change and
     never reads the file again or puts anything back. Metadata and bulk writes record what
-    they set, renames and managed restores that they set none; artwork, conversions, repairs
-    and leveling don't yet."""
+    they set, renames and managed restores that they set none, and so does the update of a
+    copy from the Sound workshop; artwork, conversions, repairs and leveling don't yet."""
 
     token = _FIELDS.set({})
     try:
@@ -948,7 +948,7 @@ def _verified_format_changes(
         or not _byte_proof(original, "size", "sha256")
         or not _byte_proof(staged, "size", "sha256")
         or staged != committed
-        or outcome != committed
+        or not _is_that_file(outcome, committed)
         or type(retires) is not bool
     ):
         return ()
@@ -973,6 +973,14 @@ def _verified_format_changes(
 
     undo = entry.state == "UNDONE"
     changes = list(_movement(source, target, retires, undo))
+    # 0.9.11: a copy that took over a correction of its original says which fields that were.
+    follows, collected = entry.started.get("copy_tags"), _FIELDS.get()
+    if follows is not None and source == target and collected is not None:
+        fields = fields_from_document(
+            follows.get(FIELDS_SET_KEY) if isinstance(follows, dict) else None
+        )
+        if fields is not None:
+            collected[target] = fields
     companions = outcome.get("companions", [])
     if not isinstance(companions, list):
         return ()
@@ -984,6 +992,18 @@ def _verified_format_changes(
             return ()
         changes.append((path, "deleted" if undo else "created"))
     return _distinct(changes)
+
+
+def _is_that_file(outcome: dict[str, object], committed: dict[str, object]) -> bool:
+    """Whether the last step names the file that was put in place. 0.9.11: the Undo of a copy that
+    took over a correction since names the file as BeatNeat left it then."""
+
+    if not isinstance(outcome.get("followed"), str):
+        return outcome == committed
+    own = {"size", "sha256", "modified_time_ns", "device", "inode", "followed"}
+    return _byte_proof(outcome, "size", "sha256") and all(
+        outcome.get(key) == committed.get(key) for key in (outcome.keys() | committed.keys()) - own
+    )
 
 
 def _leveling_owners(

@@ -40,6 +40,7 @@ from beatneat.audio.sort_names import (
 )
 from beatneat.domain.genre_values import stored_genre_values, value_form
 from beatneat.domain.lyrics import MP4_LYRICS_KEY
+from beatneat.media_reads import read_slot
 
 _TEXT_KEYS = {
     "title": "\N{COPYRIGHT SIGN}nam",
@@ -70,7 +71,8 @@ def stage_mp4_metadata_copy(source: Path, destination: Path, values: ManagedID3V
             ".m4a",
             tag_preservation.metadata_scope(values, inspect_mp4(source).metadata),
         )
-        shutil.copy2(source, destination)
+        with read_slot():
+            shutil.copy2(source, destination)
         audio = _load_writable_mp4(destination)
         if audio.tags is None:
             audio.add_tags()
@@ -281,6 +283,7 @@ def require_mp4_writable(path: Path) -> None:
         raise ID3WriteError("The MP4 metadata could not be read.") from exc
 
 
+@read_slot()
 def mp4_media_payload_digest(path: Path) -> bytes:
     """Hash every top-level ISO-BMFF ``mdat`` payload, excluding mutable metadata boxes."""
 

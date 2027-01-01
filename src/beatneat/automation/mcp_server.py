@@ -41,15 +41,13 @@ from beatneat.domain.mood_measurements import EnergyChoice, ValenceChoice
 from beatneat.domain.mood_review import MoodGroup
 from beatneat.domain.plex_playlist_recipe import PlaylistRecipeInput
 from beatneat.domain.rename_batch_requests import (
-    RenameBatchExecuteRequest,
     RenameBatchID,
-    RenameBatchItemsRequest,
     RenameBatchKind,
     RenameBatchLimit,
     RenameBatchOffset,
-    RenameBatchPreviewRequest,
 )
 from beatneat.domain.representative_cover import RepresentativeKind
+from beatneat.domain.sound_requests import SoundRecipeInput
 from beatneat.domain.tag_editor import TagAction
 from beatneat.domain.tag_names import DEFAULT_FILE_PATTERN
 from beatneat.domain.tempo_key_choice import ExistingValue, MeasuredTag
@@ -67,6 +65,7 @@ from beatneat.installation_guard import (
 
 from .activity import ActivityRegistry
 from .approval_batch import ApprovalBatchPreview, ApprovalBatchRecord, ApprovalBatchTrack
+from .argument_requests import check_tool_arguments, say_what_tools_know
 from .audio_leveling_operations import LevelingRequest
 from .format_conversion_operations import FormatConversionRequest
 from .lanes import LaneUnavailableError
@@ -77,6 +76,7 @@ from .playback_server import add_playback_tools
 from .plugin_runs import PLUGIN_RESULTS, PLUGIN_RUN, PluginRunScope
 from .release_fill import PREVIEW as RELEASE_FILL_PREVIEW
 from .service import AutomationService, _provider_recovery_arguments
+from .sound_operations import SoundRequest
 from .standing_decision_contract import (
     StandingBatchKind,
     StandingBatchPreview,
@@ -193,11 +193,6 @@ def _typed_tool_refusals(server: MCPServer) -> None:
 
     manager: Any = server._tool_manager
     original = manager.call_tool
-    rename_fields = {
-        "library.rename.batch.preview": RenameBatchPreviewRequest.model_fields.keys(),
-        "library.rename.batch.items": RenameBatchItemsRequest.model_fields.keys(),
-        "library.rename.batch.execute": RenameBatchExecuteRequest.model_fields.keys(),
-    }
 
     async def typed(name: str, arguments: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
         from beatneat.automation.genre_history_catalog import (
@@ -221,24 +216,6 @@ def _typed_tool_refusals(server: MCPServer) -> None:
         operation = (
             arguments.get("operation") if name == "operation_call" else name.replace("_", ".")
         )
-        if isinstance(operation, str) and operation in rename_fields:
-            # The SDK drops extra tool arguments. Silently dropping paths here could
-            # turn a request about selected songs into a Rename of the entire library.
-            allowed = (
-                {"operation", "arguments"} if name == "operation_call" else rename_fields[operation]
-            )
-            if arguments.keys() - allowed:
-                raise ToolError(
-                    "Unexpected argument. Use library_rename_preview for selected songs."
-                )
-        if name in {
-            "history_recovery_attention_keep_album_move_preview",
-            "history_recovery_attention_keep_album_move",
-        }:
-            # The SDK drops unknown fields. Never silently discard a condition on this decision.
-            fields = manager.get_tool(name).parameters["properties"]
-            if arguments.keys() - fields.keys():
-                raise ToolError("Unexpected argument for album move recovery.")
         if isinstance(operation, str) and operation in ACOUSTID_LINK_OPERATIONS:
             values = arguments.get("arguments") if name == "operation_call" else arguments
             try:
@@ -348,6 +325,7 @@ def create_mcp_server(
 
     _track_tool_calls(server, service)
     _typed_tool_refusals(server)
+    check_tool_arguments(server)
     _limit_connected_apps(server, service)
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
@@ -2126,6 +2104,8 @@ def create_mcp_server(
     def settings_update(changes: dict[str, Any]) -> dict[str, Any]:
         """Update validated credential-free operational settings.
 
+        plex_sync_mode accepts manual, prepare (compare and wait for approval) or automatic.
+
         The AudD pilot choice, quote and limit require confirmation in desktop Settings.
         Only a person in desktop Settings can turn Last.fm covers on. Clients can turn them off.
 
@@ -2139,7 +2119,8 @@ def create_mcp_server(
         """The starting profiles settings start from, the chosen one and what differs from it.
 
         Each profile's values, and every saved setting whose value differs from the chosen
-        profile's. Read-only; choose a profile with settings_update.
+        profile's. Each write_safety list previews only protective changes. Send the desired
+        setting and profile_value pairs to settings_update to keep them. Read-only.
         """
         return service.settings_presets_report()
 
@@ -2170,6 +2151,13 @@ def create_mcp_server(
     def settings_profile_named_load(name: str, confirmation_id: str) -> dict[str, Any]:
         """Apply the exact preview of a named profile."""
         return service.load_named_settings_profile(name, confirmation_id=confirmation_id)
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def settings_try_rules(
+        record_ids: list[int], changes: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Compare saved and draft rules for 1 to 24 Library tracks using saved evidence."""
+        return service.try_rules(record_ids, changes)
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def settings_conflicts(changes: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -2324,7 +2312,8 @@ def create_mcp_server(
     # 0.9.7: the automatic Plex follow-up, why each file still needs you, and Keep Plex's artist.
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def plex_followup_get(limit: int = 500) -> dict[str, Any]:
-        """What the automatic Plex follow-up still waits for, each file that needs you with
+        """In prepare mode list paths awaiting review in Sync to Plex. In automatic mode
+        report what still waits, each file that needs you with
         the reason and the steps that can work, and the Plex artists kept."""
 
         return service.plex_followup(limit=limit)
@@ -2711,6 +2700,15 @@ def create_mcp_server(
             read_only_hint=False, destructive_hint=False, idempotent_hint=False
         )
     )
+    def plex_sync_undo(operation_id: str) -> dict[str, Any]:
+        """Restore unchanged Plex fields and locks from one sync in Activity."""
+        return service.invoke("plex.sync.undo", {"operation_id": operation_id})
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=False
+        )
+    )
     def plex_artists_repair_undo(operation_id: str) -> dict[str, Any]:
         """Undo one artist repair (operation_id) or a batch (batch_id): titles, locks, matches."""
 
@@ -3019,6 +3017,14 @@ def create_mcp_server(
 
     add_playlist_check_tools(server, service, _present)
 
+    # 0.9.11: the Playlists page.
+    from .playlist_arrange_http import add_playlist_arrange_tools
+
+    add_playlist_arrange_tools(server, service, _present)
+    from .playlist_export_operations import add_playlist_export_tools
+
+    add_playlist_export_tools(server, service, _present)
+
     # 0.8.6: the Analytics figures.
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def analytics_metrics(
@@ -3135,6 +3141,7 @@ def create_mcp_server(
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def library_backup_compare_audit(
+        paths: list[str] | None = None,
         mirror_roots: list[str] | None = None,
         report_id: str | None = None,
         classes: list[str] | None = None,
@@ -3153,6 +3160,7 @@ def create_mcp_server(
         return service.invoke(
             "library.backup_compare.audit",
             _present(
+                paths=paths,
                 mirror_roots=mirror_roots,
                 report_id=report_id,
                 classes=classes,
@@ -3595,6 +3603,7 @@ def create_mcp_server(
         synchronize_plex: bool = True,
         keep: dict[str, str] | None = None,
         allow_other_albums: bool = False,
+        remove_own_copies: list[str] | None = None,
         playlist_removal_choice: PlaylistRemovalChoice | None = None,
     ) -> dict[str, Any]:
         """Plan removing the other copies of 1-256 groups of the named files; returns the
@@ -3603,9 +3612,10 @@ def create_mcp_server(
         (carry_held_compilation; carries_held_compilation_count). keep maps a group_id the preview
         lists to the copy kept instead of a ranked one: it replaces the kept copy of its own
         format class only, so the other class's kept copy stays kept (kept_by "you"; a
-        whole-album group is refused keep_choice_whole_album). Confirmed scope includes exact
-        companion lyrics and images for recovery, and local playlist edits. If the preview
-        requires a playlist choice, repeat it with use_recovery or leave_playlists."""
+        whole-album group is refused keep_choice_whole_album). remove_own_copies names the copies
+        made in the Sound workshop (own_copy_of) that go too; the others stay. Confirmed scope
+        includes exact companion lyrics and images for recovery, and local playlist edits. If the
+        preview requires a playlist choice, repeat it with use_recovery or leave_playlists."""
 
         return service.preview_duplicate_copies_removal(
             paths=[Path(path) for path in paths],
@@ -3613,6 +3623,7 @@ def create_mcp_server(
             synchronize_plex=synchronize_plex,
             keep=None if not keep else {key: Path(value) for key, value in keep.items()},
             allow_other_albums=allow_other_albums,
+            remove_own_copies=[Path(path) for path in remove_own_copies or ()],
             playlist_removal_choice=playlist_removal_choice,
         )
 
@@ -3624,6 +3635,7 @@ def create_mcp_server(
         synchronize_plex: bool = True,
         keep: dict[str, str] | None = None,
         allow_other_albums: bool = False,
+        remove_own_copies: list[str] | None = None,
         playlist_removal_choice: PlaylistRemovalChoice | None = None,
         playlist_exception_confirmation_id: str | None = None,
     ) -> dict[str, Any]:
@@ -3640,6 +3652,7 @@ def create_mcp_server(
             synchronize_plex=synchronize_plex,
             keep=None if not keep else {key: Path(value) for key, value in keep.items()},
             allow_other_albums=allow_other_albums,
+            remove_own_copies=[Path(path) for path in remove_own_copies or ()],
             playlist_removal_choice=playlist_removal_choice,
         )
 
@@ -6234,6 +6247,7 @@ def create_mcp_server(
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def library_changed_files_preview(
+        paths: list[str] | None = None,
         folder: str | None = None,
         speed: Literal["gentle", "normal", "fast"] = "gentle",
         hours: float | None = None,
@@ -6243,11 +6257,12 @@ def create_mcp_server(
         or everything for use_count and use_present. Only ordinary saves are eligible."""
         return service.invoke(
             "library.changed_files.preview",
-            _present(folder=folder, speed=speed, hours=hours, use_filter=use_filter),
+            _present(paths=paths, folder=folder, speed=speed, hours=hours, use_filter=use_filter),
         )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False))
     def library_changed_files_run(
+        paths: list[str] | None = None,
         folder: str | None = None,
         speed: Literal["gentle", "normal", "fast"] = "gentle",
         hours: float | None = None,
@@ -6264,6 +6279,7 @@ def create_mcp_server(
         return service.invoke(
             "library.changed_files.run",
             _present(
+                paths=paths,
                 folder=folder,
                 speed=speed,
                 hours=hours,
@@ -6276,6 +6292,7 @@ def create_mcp_server(
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def library_changed_files_results(
+        paths: list[str] | None = None,
         folder: str | None = None,
         limit: int = 100,
         after: str | None = None,
@@ -6285,7 +6302,7 @@ def create_mcp_server(
         saved_since, unchanged, could_not_read, everything or one result code."""
         return service.invoke(
             "library.changed_files.results",
-            _present(folder=folder, limit=limit, after=after, outcome=outcome),
+            _present(paths=paths, folder=folder, limit=limit, after=after, outcome=outcome),
         )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
@@ -7799,6 +7816,122 @@ def create_mcp_server(
         )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True))
+    def library_sound_plan(request: SoundRequest) -> dict[str, Any]:
+        """Count the songs for a chain of sound steps and estimate its time and room.
+
+        ``out_of_reach_count`` songs are in no other number: the last scan could not reach them."""
+        return service.invoke("library.sound.plan", {"request": request.document()})
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=False
+        )
+    )
+    def library_sound_check(
+        request: SoundRequest, readings_from: str | None = None
+    ) -> dict[str, Any]:
+        """Start a run that reads the songs and plans the steps for each one. Nothing is written.
+
+        ``readings_from`` names an earlier check whose readings are used again."""
+        return service.invoke(
+            "library.sound.check",
+            {"request": request.document(), "readings_from": readings_from},
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True))
+    def library_sound_rows(
+        check_run_id: str,
+        offset: int = 0,
+        limit: int = 100,
+        status: Literal["ready", "copy", "unneeded", "held", "refused"] | None = None,
+        after: int = 0,
+    ) -> dict[str, Any]:
+        """List the songs of a sound check, also while it runs. Pass ``next_after`` of one page
+        as ``after`` for the next: that skips no song when some were written in between."""
+        return service.invoke(
+            "library.sound.rows",
+            {
+                "check_run_id": check_run_id,
+                "offset": offset,
+                "after": after,
+                "limit": limit,
+                "status": status,
+            },
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=False
+        )
+    )
+    def library_sound_preview(
+        check_run_id: str, chosen: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        """Keep the chosen songs of a sound check for one confirmed write.
+
+        ``chosen`` maps the wanted paths to the ``change`` listed for each; without it every song
+        that is ready or copied is taken."""
+        return service.invoke(
+            "library.sound.preview", {"check_run_id": check_run_id, "chosen": chosen}
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def library_sound_execute(
+        confirmation_id: str, playlist_exception_confirmation_id: str | None = None
+    ) -> dict[str, Any]:
+        """Start an operation run that writes the confirmed songs."""
+        return service.invoke(
+            "library.sound.execute",
+            {
+                "confirmation_id": confirmation_id,
+                "playlist_exception_confirmation_id": playlist_exception_confirmation_id,
+            },
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def library_sound_undo(
+        run_id: str | None = None, operation_ids: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Put a whole sound write back by its ``run_id``, or single songs of its result."""
+        return service.invoke(
+            "library.sound.undo", {"run_id": run_id, "operation_ids": operation_ids or []}
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def library_sound_copies_update(originals: list[str] | None = None) -> dict[str, Any]:
+        """Start an operation run that gives copies the tags their originals have now."""
+        return service.invoke("library.sound.copies.update", {"originals": originals})
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True))
+    def library_sound_recipes() -> dict[str, Any]:
+        """List the saved recipes of the Sound workshop."""
+        return service.invoke("library.sound.recipes", {})
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False))
+    def library_sound_recipes_save(recipe: SoundRecipeInput) -> dict[str, Any]:
+        """Save a recipe, or change the one with its ``id``."""
+        return service.invoke(
+            "library.sound.recipes.save", {"recipe": recipe.model_dump(mode="json")}
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True))
+    def library_sound_recipes_delete(recipe_id: str) -> dict[str, Any]:
+        """Delete a saved recipe. Files that were made with it stay as they are."""
+        return service.invoke("library.sound.recipes.delete", {"recipe_id": recipe_id})
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True))
     def library_convert_formats_plan(request: FormatConversionRequest) -> dict[str, Any]:
         """Count the selected scope before previewing a conversion."""
         return service.invoke(
@@ -8652,4 +8785,5 @@ def create_mcp_server(
             f"the user repeats the exact confirmation identifier.\n{joined}"
         )
 
+    say_what_tools_know(server)
     return server

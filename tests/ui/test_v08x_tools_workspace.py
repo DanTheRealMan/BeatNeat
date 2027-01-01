@@ -32,8 +32,8 @@ from beatneat.application.tool_states import AUDITED_TOOLS, audit_state, read_to
 from beatneat.db.engine import SessionFactory, create_database, create_session_factory
 from beatneat.db.sync_tracks import ListedTracks
 from beatneat.db.ui_state_repository import ToolAuditRecord, ToolAuditRepository
+from beatneat.domain.sound_chain import StepKind
 from beatneat.ui.design_system import STATE_BY_KEY
-from beatneat.ui.format_conversion_page import FormatConversionPage
 from beatneat.ui.job_choices import answer_with
 from beatneat.ui.leveling_workbench import LevelingWorkbench
 from beatneat.ui.main_window import MainWindow
@@ -41,6 +41,7 @@ from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.plex_sidecars_page import PlexSidecarsPage
 from beatneat.ui.repair_files_tool import KINDS
 from beatneat.ui.research_page import ResearchPage
+from beatneat.ui.sound_steps import SoundSteps
 from beatneat.ui.tool_catalog import (
     ADAPTERS,
     TOOL_GROUPS,
@@ -418,14 +419,16 @@ def test_the_list_maps_every_tool_into_groups_with_badges(
         tools = window.tools_workspace
         assert window.workspace_stack.currentWidget() is tools
         assert [group.name for group in TOOL_GROUPS] == [
-            "Plex",
-            "Other media servers",
+            "Covers and art",
             "Tags and names",
-            "Audio files",
+            "Research and Review",
+            "File health and recovery",
+            "Duplicates and audio",
+            "Plex and media servers",
         ]
         assert set(tools.rows) == set(TOOLS_BY_KEY)
         # The list shows without a switch: its first group is open, the button opens the rest.
-        assert tools.groups["plex"].open and not tools.groups["servers"].open
+        assert tools.groups["covers"].open and not tools.groups["plex"].open
         tools.list_page.fold_button.click()
         tools.list_page.fold_button.click()
         assert all(group.open for group in tools.groups.values())
@@ -472,9 +475,10 @@ def test_format_conversion_and_integrity_open_their_tool_pages(
         window.navigation.setCurrentRow(int(Workspace.TOOLS))
         assert window.tools_workspace.rows["lossless"].touches == ("files",)
         window.tools_workspace.rows["lossless"].open_button.click()
+        # 0.9.11: the Sound workshop does it, with its goal chosen.
         conversion = window.tools_workspace.pages.currentWidget()
-        assert isinstance(conversion, FormatConversionPage)
-        assert "wav" in conversion.recipe.recipes.buttons
+        assert isinstance(conversion, SoundSteps)
+        assert conversion.chain.kinds == (StepKind.SAVE,)
         conversion.header.back_button.click()
         assert window.tools_workspace.pages.currentIndex() == 0
         button = window.tools_workspace.rows["integrity"].open_button
@@ -556,14 +560,22 @@ def test_audio_leveling_opens_from_tools_and_loudness_tags_remain_available(
 
         leveling = tools.rows["audio_leveling"]
         for key in ("audio_leveling", "tempo_key"):
-            assert tools.rows[key].badge.text().endswith("Never run")
+            assert tools.rows[key].badge.text() == "Never run"
         leveling.open_button.click()
         page = tools.pages.currentWidget()
         assert isinstance(page, LevelingWorkbench)
+        # Tools ignores the one row Library marks by default. An explicit shortcut
+        # for that same song must still be limited to the requested file.
+        assert page.tracks.scope() == {"library": True}
+        assert page.method_buttons["reencode"].isChecked()
+        page.header.back_button.click()
+        window.tools_wiring.open_for_files("audio_leveling", selected)
+        assert tools.pages.currentWidget() is page
         assert page.tracks.value == "paths"
+        assert page.tracks.scope() == {"paths": [str(selected[0])]}
         assert page.method_buttons["reencode"].isChecked()
         page.wrote.emit()
-        assert reported == ["audio_leveling"]
+        assert reported == ["sound_leveling"]
         page.header.back_button.click()
         assert tools.pages.currentIndex() == 0
 
@@ -581,7 +593,7 @@ def test_audio_leveling_opens_from_tools_and_loudness_tags_remain_available(
         assert page.method_buttons["tags"].isChecked()
         page.header.back_button.click()
         tools.open_tool("loudness_tags")
-        assert reported == ["audio_leveling", "loudness_tags"]
+        assert reported == ["sound_leveling", "loudness_tags"]
         assert window.navigation.currentRow() == Workspace.LIBRARY
         assert "loudness_tags" in window._SELECTION_TOOLS
     finally:

@@ -11,8 +11,12 @@ file, the inventory or a library-wide Plex preference. A Plex failure never touc
 - Preview binds the exact selected inventory paths, current size and nanosecond mtime, library key,
   path mapping, comparison results, targeted directories, direct field changes and refresh policy.
   Execute rebuilds that preview and accepts only the matching digest.
-- It uses Plex's supported item-scoped management API to update and lock only changed Title, Artist,
-  Album and Date fields. Blank media values preserve Plex by default; the opt-in clear policy is
+- Plex locks changed Title, track Artist and Date fields. Album moves use paired album and
+  artist names without nested locks. The field journal saves the server and library, item
+  identity, exact values, locks and confirmed edit before the request. A fresh read records
+  what Plex kept. Undo requires that same state and no later request. A failed or interrupted
+  read leaves the change unverified. A missing copy gives no permission to change Plex.
+- Blank media values preserve Plex by default. The opt-in clear policy is
   restricted to Album and Date, while empty Title/Artist and artwork deletion cannot be automated.
 - Artwork content is compared through bounded perceptual hashes, and a changed embedded cover is
   uploaded only after the payload is verified or reduced below Plex's 10 MB limit.
@@ -182,7 +186,8 @@ the other folders' containers left in place.
 ## Artist items in Plex
 
 `plex.artists.audit` only reads: Plex (GET: the artist catalog, the track catalog with only rating
-keys and file paths, one page at a time), inventory, identification-candidate and artist-name
+keys and file paths, one page at a time; for a name or a few items only their tracks and folders, at
+most eight requests at a time), inventory, identification-candidate and artist-name
 authority rows and the local alias graph. No media file is read or written by any `plex.artists`
 operation; a report is a new file under `<data>/reports/`.
 

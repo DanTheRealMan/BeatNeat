@@ -43,6 +43,7 @@ from beatneat.ui.tool_model import (
     ToolRow,
     Why,
 )
+from beatneat.ui.tool_server_service import submit_run
 from beatneat.ui.write_confirmation import ChangeRow, CoverPicture, WriteConfirmationSpec
 
 if TYPE_CHECKING:
@@ -607,9 +608,7 @@ class KodiAlbumCoverTool(KodiTask):
         if key != "scan" or not preview.spec or not preview.context:
             raise ValueError(words.SERVERS_CHECK_AGAIN())
         progress(0, preview.count, words.KODI_SCAN_WAIT(n=preview.count))
-        run = service.submit_operation_run(
-            _SCAN, {"confirmation_id": preview.context}, transport="desktop"
-        )
+        run = submit_run(service, _SCAN, {"confirmation_id": preview.context})
         if not isinstance(run, Mapping) or not run.get("run_id"):
             return ApplyOutcome(words.KODI_SCAN_NOT_STARTED(), None)
         return job_outcome(str(run["run_id"]), words.KODI_SCAN_STARTED())

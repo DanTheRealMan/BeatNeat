@@ -30,7 +30,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from operator import invert
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from types import MappingProxyType
 from typing import Any, Final, Literal, NamedTuple
 
@@ -44,8 +44,10 @@ from beatneat.application.plex_album_joins import (
     release_of,
     untitled_in_plex,
 )
+from beatneat.application.plex_sync_reply import sync_reply
 from beatneat.db.sync_tracks import ListedTracks
 from beatneat.messages import Message
+from beatneat.ui import messages_folder_trust as trust
 from beatneat.ui import review_messages as msg
 from beatneat.ui.tool_left_open import files_left_out
 
@@ -152,6 +154,7 @@ _UNREAD: Final[Mapping[tuple[str, str], tuple[Message, Message, Message]]] = {
 }
 # {``chosen_by`` of ``album_cover``: why a file's own cover is not its album's}
 _ALBUM_COVERS: Final = {
+    "trusted_folder": trust.FOLDER_TRUST_EMBEDDED,
     "cover_file": msg.PLEX_SYNC_WHY_COVER_FILE,
     "plex": msg.PLEX_SYNC_WHY_COVER_PLEX,
     "first_file": msg.PLEX_SYNC_WHY_COVER_FIRST,
@@ -198,6 +201,10 @@ class SyncTrack:
     is_file: bool = True
     # Kept even in a slim part. A "new" row has no individual field values to compare.
     source_digest: str = ""
+    # Display evidence for skipped fields. Never use this as a new send comparison.
+    prior_values: Mapping[str, tuple[object, object]] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,6 +321,7 @@ class SyncReview:
     # ``songs``): those that Plex matches, and those that nobody compared yet.
     songs: ListedTracks = field(default_factory=ListedTracks, compare=False, repr=False)
     matching: Sequence[int] = ()
+    trusted_matches: frozenset[int] = frozenset()
     waiting: Sequence[int] = ()
     # A comparison made in parts: where the next part's tracks begin, one place for each part.
     # The tracks of an album are all in one part.
@@ -340,12 +348,15 @@ class SyncReview:
             return self.rows[place]
         song = self.songs[~place]
         matches = self.compared > 0 and _holds(self.matching, ~place)
+        where = _beside(song.artist, song.album)
+        if ~place in self.trusted_matches:
+            where = _trusted_where(where)
         return SyncRow(
             "song",
             MATCHES if matches else UNREAD,
             (),
             song.title or _name(song.path),
-            _beside(song.artist, song.album),
+            where,
             "",
             left_out=(msg.PLEX_SYNC_MATCHING if matches else msg.PLEX_SYNC_NOT_COMPARED)(),
             why=(msg.PLEX_SYNC_WHY_MATCHES if matches else msg.PLEX_SYNC_COMPARE_FIRST)(),
@@ -384,13 +395,21 @@ class SyncReview:
 
         spoken = {self.tracks[track].path for row in self.rows for track in row.tracks}
         matching = [at for at, path in enumerate(songs.path) if path not in spoken]
-        return replace(self, songs=songs, matching=matching, waiting=())
+        trusted = {t.path for t in self.tracks if t.item.get("trusted_tag_folder")}
+        return replace(
+            self,
+            songs=songs,
+            matching=matching,
+            waiting=(),
+            trusted_matches=frozenset(at for at in matching if songs.path[at] in trusted),
+        )
 
     def plus(self, part: SyncReview, places: range) -> SyncReview:
         """This comparison with the next ``part`` of it, which compared the songs at ``places``.
         Of a track that Plex matches nothing is kept but its place: that is what makes room for
         a library of any size."""
 
+        trusted = {t.path for t in part.tracks if t.item.get("trusted_tag_folder")}
         part = part._slim()
         spoken = {track.path for track in part.tracks}
         moved, first = part._moved(len(self.tracks)), len(self.rows)
@@ -423,6 +442,9 @@ class SyncReview:
             merges=part.merges,
             blanks=part.blanks,
             matching=[*self.matching, *(at for at in places if self.songs.path[at] not in spoken)],
+            trusted_matches=self.trusted_matches.union(
+                at for at in places if self.songs.path[at] in trusted
+            ),
             waiting=range(places.stop, len(self.songs)),
             cuts=(*self.cuts, len(self.tracks) + len(moved.tracks)),
         )
@@ -437,7 +459,16 @@ class SyncReview:
         kept = sorted(named)
         at = {track: place for place, track in enumerate(kept)}
         tracks = tuple(
-            replace(track, item={key: track.item[key] for key in _ITEM if key in track.item})
+            replace(
+                track,
+                item={key: track.item[key] for key in _ITEM if key in track.item},
+                prior_values=track.prior_values
+                or {
+                    key: pair
+                    for key, pair in _pairs(track.item.get("differences"))
+                    if key in _FIELDS
+                },
+            )
             for track in (self.tracks[one] for one in kept)
         )
         return replace(self._moved_to(at.__getitem__), tracks=tracks)
@@ -847,6 +878,11 @@ def _shown(value: object) -> str:
     return _text(value) or msg.TOOL_PAGE_EMPTY_VALUE()
 
 
+def plex_field_value(key: str, value: object) -> str:
+    """Use the same wording for a verified change as in the original comparison."""
+    return _cover(value, _PLEX_COVERS) if key == "artwork" else _shown(value)
+
+
 def _place(field_name: object) -> int:
     """Where a field stands in a track's rows: the known ones first."""
 
@@ -855,6 +891,10 @@ def _place(field_name: object) -> int:
 
 def _name(path: str) -> str:
     return PureWindowsPath(path).name or path
+
+
+def _trusted_where(where: str) -> str:
+    return f"{where} · {trust.FOLDER_TRUST_LIBRARY()}" if where else trust.FOLDER_TRUST_LIBRARY()
 
 
 def _beside(artist: str, album: str) -> str:
@@ -906,6 +946,8 @@ class _Rows:
         if (known := self.at.get(path)) is not None:
             return known
         title, where = _words(item or {"source_path": path})
+        if item and item.get("trusted_tag_folder"):
+            where = _trusted_where(where)
         expected = item.get("expected") if item else None
         digest = (
             plan_digest((self.sources.get(path), expected))
@@ -956,7 +998,10 @@ class _Rows:
                         )
                     )
                     continue
-                self.rows.append(self._field(index, str(key), values[0], values[1], item))
+                row = self._field(index, str(key), values[0], values[1], item)
+                if item.get("trusted_tag_folder"):
+                    row = replace(row, why=f"{trust.FOLDER_TRUST_SYNC()} {row.why}")
+                self.rows.append(row)
         kept = item.get("preserved_plex_fields")
         if _gaps(item).get("tags") in {"unreadable", "not_scanned"}:
             kept = None  # nobody knows yet whether the file's tags are blank
@@ -986,7 +1031,14 @@ class _Rows:
         cover = key == "artwork"
         in_file = _text(file_value)
         blank = not in_file or (cover and in_file == "missing")
-        clears = blank and self.blanks == "clear_plex" and key in {"album", "date"}
+        policy = item.get("empty_field_policy", self.blanks)
+        clears = blank and policy == "clear_plex" and key in {"album", "date"}
+        if key in {"album", "album_artist"} and item.get("trusted_album_held"):
+            return replace(
+                self._kept(index, key, plex_value, trust.FOLDER_TRUST_PAIR()),
+                file_value=_shown(file_value),
+                why=trust.FOLDER_TRUST_PAIR(),
+            )
         if (isinstance(suggested, dict) and key in suggested) or (blank and not clears):
             return self._kept(index, key, plex_value, msg.PLEX_SYNC_KEPT_BLANK())
         track = self.tracks[index]
@@ -999,7 +1051,7 @@ class _Rows:
             track.where,
             self._label(key),
             shown,
-            _cover(plex_value, _PLEX_COVERS) if cover else _shown(plex_value),
+            plex_field_value(key, plex_value),
             self._cover_after if cover else shown,
             album=_text((item.get("expected") or {}).get("album")) if cover else "",
             left_out=self._left_out,
@@ -1027,7 +1079,7 @@ class _Rows:
             track.where,
             self._label(key),
             msg.PLEX_SYNC_COVER_NONE() if cover else msg.TOOL_PAGE_EMPTY_VALUE(),
-            _cover(plex_value, _PLEX_COVERS) if cover else _shown(plex_value),
+            plex_field_value(key, plex_value),
             left_out=reason,
             why=msg.PLEX_SYNC_WHY_KEPT(),
         )
@@ -1037,6 +1089,19 @@ class _Rows:
 
         track = self.tracks[index]
         why = _ALBUM_COVERS.get(_text(said.get("chosen_by")))
+        if said.get("chosen_by") == "trusted_conflict":
+            return SyncRow(
+                "cover",
+                KEPT,
+                (index,),
+                track.title,
+                track.where,
+                self._label("artwork"),
+                msg.PLEX_SYNC_OTHER_COVER(),
+                msg.PLEX_SYNC_ALBUM_COVER(),
+                left_out=msg.PLEX_SYNC_ONE_COVER(),
+                why=trust.FOLDER_TRUST_CONFLICT(),
+            )
         most = {"n": said.get("files_with_the_cover") or 0, "total": said.get("files") or 0}
         return SyncRow(
             "cover",
@@ -1619,7 +1684,9 @@ def kept_in_plex(result: Mapping[str, Any]) -> frozenset[str]:
     return frozenset(
         _text(item.get("source_path"))
         for item in _mappings(items)
-        if item.get("preserved_plex_fields") or item.get("left_in_plex")
+        if item.get("preserved_plex_fields")
+        or item.get("left_in_plex")
+        or item.get("folder_review_fields")
     )
 
 
@@ -1672,7 +1739,8 @@ def read_back(result: Mapping[str, Any], before: SyncReview | None = None) -> Re
         for row in _mappings(result.get("sync_rows"))
         if row.get("state") != "verified"
     )
-    silent = not_read_back(result) - needing
+    pending = sync_reply([Path(path) for path in checked], result).pending
+    silent = (not_read_back(result) | {path for path in right if Path(path) in pending}) - needing
     apart = before.apart if before is not None else ()
     waiting = {before.tracks[track].path for track in apart} if before is not None else set()
     kept = kept_in_plex(result) - needing - silent
@@ -1848,6 +1916,8 @@ def needs_review(
         label = why = msg.PLEX_SYNC_UPDATED()
         if path in kept:  # its changes arrived, and the page says how many keep a value
             label, why = msg.PLEX_SYNC_KEPT(), msg.PLEX_SYNC_KEEPS(n=1)
+        elif path in back.unread:
+            label, why = msg.PLEX_SYNC_NEEDS(), msg.PLEX_SYNC_UNCONFIRMED()
         elif path not in verified:
             label, why = msg.PLEX_SYNC_NEEDS(), msg.PLEX_SYNC_WHY_NEEDS()
         rows.append(

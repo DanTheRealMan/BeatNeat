@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QAbstractButton, QApplication, QLineEdit, QPushBut
 
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui.action_icons import action_icon
-from beatneat.ui.home_workspace import next_step_for, next_step_icon
+from beatneat.ui.home_workspace import first_step_for, next_step_icon
 from beatneat.ui.library_workspace import PipelineCounts
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
@@ -124,22 +124,23 @@ def test_the_help_collapse_and_search_icons_are_the_drawn_ones(window: MainWindo
     assert not _is_fallback(window.top_bar.writer_chip.icon())
 
 
+@pytest.mark.parametrize("lookup_ready", [True, False])
 @pytest.mark.parametrize(
     "counts",
     [
-        # No folder; folders but no scan; then each pipeline stage; then all written.
+        # No folder; folders but no scan; then the two stages before the first lookup.
         PipelineCounts(0, 0, 0, 0, 0, 0),
         PipelineCounts(0, 0, 0, 0, 0, 1),
         PipelineCounts(5, 5, 0, 0, 0, 1),
         PipelineCounts(5, 0, 5, 0, 0, 1),
-        PipelineCounts(5, 0, 0, 5, 0, 1),
-        PipelineCounts(5, 0, 0, 0, 5, 1),
-        PipelineCounts(5, 0, 0, 0, 0, 1, applied=5),
     ],
 )
-def test_every_next_step_button_has_a_drawn_icon(qtbot: Any, counts: PipelineCounts) -> None:
+def test_every_first_step_button_has_a_drawn_icon(
+    qtbot: Any, counts: PipelineCounts, lookup_ready: bool
+) -> None:
     del qtbot  # pixmaps need the application
-    step = next_step_for(counts)
+    step = first_step_for(counts, lookup_ready=lookup_ready)
+    assert step is not None
     assert not _is_fallback(action_icon(next_step_icon(step))), step
 
 
@@ -147,13 +148,18 @@ def test_running_and_next_stays_below_recent_activity(qtbot: Any, window: MainWi
     window.navigation.setCurrentRow(Workspace.HOME)
     QApplication.processEvents()
     home = window.home_workspace
+    # A new library's first step leads Home (test_home_first_steps.py); this one is in use.
+    qtbot.waitUntil(lambda: home.first_step is not None)
+    home.set_pipeline_counts(PipelineCounts(5, 0, 0, 0, 0, 1, identified=5))
     changes = home.findChild(QWidget, "homeRecentChanges")
     jobs = home.findChild(QWidget, "homeRunningJobs")
     assert changes is not None and jobs is not None
     qtbot.waitUntil(lambda: changes.isVisible() and jobs.isVisible())
-    assert (
-        changes.mapTo(home, changes.rect().topLeft()).y()
-        < jobs.mapTo(home, jobs.rect().topLeft()).y()
+    qtbot.waitUntil(
+        lambda: (
+            changes.mapTo(home, changes.rect().topLeft()).y()
+            < jobs.mapTo(home, jobs.rect().topLeft()).y()
+        )
     )
 
 

@@ -89,7 +89,11 @@ SETTINGS_GROUPS: Final[tuple[SettingsGroup, ...]] = (
         "library",
         "Library and scanning",
         "Your music folders, scanning, disk space and cache.",
-        _sections(("scanning", "Folders and scanning"), ("space", "Disk space and cache")),
+        _sections(
+            ("scanning", "Folders and scanning"),
+            ("analytics", "Analytics"),
+            ("space", "Disk space and cache"),
+        ),
         "settings-library",
     ),
     SettingsGroup(
@@ -132,6 +136,7 @@ SETTINGS_GROUPS: Final[tuple[SettingsGroup, ...]] = (
         "What can change in tags, file and folder names, credits and genres.",
         _sections(
             ("policies", "Field write policies"),
+            ("tag_editor", "Tag editor"),
             ("files", "File and folder names"),
             ("artists", "Artist names"),
             ("featured", "Featured artists and album artists"),
@@ -148,6 +153,7 @@ SETTINGS_GROUPS: Final[tuple[SettingsGroup, ...]] = (
         "Where covers come from and when they can be written into a file.",
         _sections(
             ("embedding", "Writing covers"),
+            ("cover_checks", "Cover checks"),
             ("sources", "Cover sources"),
             ("discogs", "Discogs singles"),
             ("editions", "Cover editions"),
@@ -171,9 +177,12 @@ SETTINGS_GROUPS: Final[tuple[SettingsGroup, ...]] = (
     SettingsGroup(
         "audio",
         "Audio and formats",
-        "Conversion, playback loudness, song starts and ends, and damaged or unsupported files.",
+        "Conversion, the Sound workshop, playback loudness, song starts and ends, and damaged or "
+        "unsupported files.",
         _sections(
             ("formats", "Formats and conversion"),
+            ("analysis", "Analysis"),
+            ("sound", "Sound workshop"),
             ("loudness", "Playback loudness"),
             ("trim", "Song starts and ends"),
             ("damaged", "Damaged and unsupported files"),
@@ -187,6 +196,7 @@ SETTINGS_GROUPS: Final[tuple[SettingsGroup, ...]] = (
         _sections(
             ("connection", "Connection"),
             ("sync", "Sync"),
+            ("playlist_defaults", "Playlist defaults"),
             ("media_servers", "Other media servers"),
             ("check", "Plex check"),
             ("regroup", "Albums and scans"),
@@ -237,6 +247,7 @@ SETTINGS_GROUPS: Final[tuple[SettingsGroup, ...]] = (
             ("backups", "Backups and Undo"),
             ("limits", "Recovery space"),
             ("writes", "Writes"),
+            ("compare_music", "Compare music backups"),
             ("restores", "Restores"),
             ("database", "Database size"),
         ),
@@ -272,7 +283,9 @@ GROUPS_BY_KEY: Final[Mapping[str, SettingsGroup]] = {group.key: group for group 
 _SECTION_CATEGORY: Final[Mapping[tuple[str, str], str]] = {
     ("library", "full_auto"): "automation",
     ("library", "batches"): "automation",
+    ("library", "analysis"): "audio",
     ("library", "formats"): "audio",
+    ("library", "sound"): "audio",
     ("library", "loudness"): "audio",
     ("library", "trim"): "audio",
     ("library", "damaged"): "audio",
@@ -302,7 +315,12 @@ WORKSPACE_FIELDS: Final[frozenset[str]] = frozenset(
 )
 
 # Accepted from older settings and profiles, with no active control.
-LEGACY_FIELDS: Final = frozenset({"mood_analysis_enabled"})
+# Settings without a form row that are documented all the same, and why they have none.
+_WITHOUT_ROW: Final[Mapping[str, str]] = {
+    "mood_analysis_enabled": "compatibility",
+    "sound_enhanced_may_replace": "not in Settings yet",
+}
+LEGACY_FIELDS: Final = frozenset(_WITHOUT_ROW)
 
 # One line per setting: key, section, E (essential) or A (advanced). See the module docstring.
 SETTINGS_SPLIT: Final = """
@@ -311,6 +329,8 @@ SETTINGS_SPLIT: Final = """
 default_library_location                         scanning      E
 default_recursive                                scanning      E
 scan_hidden_folders                              scanning      A
+library_container_folders                        scanning      A
+trusted_tag_folders                              scanning      E
 intake_folders                                   scanning      E
 intake_check_schedule                            scanning      E
 intake_check_time                                scanning      A
@@ -319,24 +339,24 @@ scan_batch_size                                  scanning      A
 library_rescan_after_rule_change                 scanning      A
 library_coverage_check_days                      scanning      A
 library_statistics_retention                     scanning      A
-cover_facts_at_scan                              scanning      A
-cover_facts_read_workers                         scanning      A
+@workloadPreview                                 scanning      E
 worker_processes                                 scanning      A
 nas_read_lanes                                   scanning      A
 library_track_details_open                       scanning      E
 library_recent_changes_days                      scanning      A
 library_recent_changes_include_outside           scanning      A
 library_track_cover_thumbnails                   scanning      A
-analytics_chart_click                            scanning      A
-genres_over_time_year                               scanning      A
-genres_over_time_counting                           scanning      A
-genres_over_time_other                              scanning      A
-genres_over_time_artist_names                       scanning      A
-genres_over_time_plays                              scanning      A
-genres_over_time_plays_account                      scanning      A
-plex_plays_read_all_again                           scanning      A
+analytics_chart_click                            analytics     A
+genres_over_time_year                            analytics     A
+genres_over_time_counting                        analytics     A
+genres_over_time_other                           analytics     A
+genres_over_time_artist_names                    analytics     A
+genres_over_time_plays                           analytics     A
+genres_over_time_plays_account                   analytics     A
+plex_plays_read_all_again                        analytics     A
 full_auto_processing_enabled                     full_auto     E
 confirm_full_auto_processing                     full_auto     E
+full_auto_reviewed_metadata                      full_auto     E
 full_auto_moderate_evidence                      full_auto     E
 kept_release_follow_up                           full_auto     E
 full_auto_album_move_undo                        full_auto     E
@@ -353,14 +373,14 @@ reviewer_decisions_close_research                full_auto     A
 lossless_conversion_enabled                      formats       E
 lossless_conversion_replace_originals            formats       E
 ffmpeg_executable                                formats       E
-mood_review_low_confidence                       formats       E
-mood_playlist_include_low_confidence             formats       E
-mood_model_directory                            formats       E
-overnight_measure                                formats       E
-overnight_measure_start                          formats       E
-overnight_measure_end                            formats       E
-overnight_measure_tempo_key                      formats       E
-overnight_measure_mood                           formats       E
+mood_review_low_confidence                       analysis      E
+mood_playlist_include_low_confidence             analysis      E
+mood_model_directory                             analysis      E
+overnight_measure                                analysis      E
+overnight_measure_start                          analysis      E
+overnight_measure_end                            analysis      E
+overnight_measure_tempo_key                      analysis      E
+overnight_measure_mood                           analysis      E
 flac_compression_level                           formats       A
 conversion_workers                               formats       A
 conversion_location                              formats       A
@@ -393,6 +413,10 @@ loudness_tags_true_peak                          loudness      A
 audio_leveling_allow_lossy_reencode              loudness      A
 audio_leveling_physical_both                     loudness      A
 audio_leveling_aac_gain                          loudness      A
+sound_lossy_source_bits                          sound         E
+sound_new_songs                                  sound         A
+sound_new_songs_recipe                           sound         A
+sound_new_songs_folder                           sound         A
 audio_trim_silence_seconds                       trim          E
 audio_trim_keep_seconds                          trim          E
 audio_trim_silence_level_db                      trim          A
@@ -405,12 +429,16 @@ library_manifest_check_day                       damaged       A
 library_manifest_check_time                      damaged       A
 library_manifest_check_missed                    damaged       A
 library_manifest_check_depth                     damaged       A
-backup_compare_mirror_roots                      damaged       A
-backup_compare_depth                             damaged       A
+tool_check_final_frames                          damaged       E
+tool_check_duration_header                       damaged       E
+tool_check_flac_rebuild                          damaged       E
+tool_check_mp4_container                         damaged       E
+tool_trim_seconds                                trim          E
 duplicate_copies_compare_after_scan              duplicates    E
 duplicate_copies_remember_exclusions            duplicates    E
 @duplicateExclusionsOpen                       duplicates    E
 duplicate_copies_video_tracks                    duplicates    E
+duplicate_copies_sound_workshop                  duplicates    E
 duplicate_copies_collect_steps                   duplicates    E
 duplicate_copies_pattern_pilot_groups            duplicates    E
 duplicate_copies_compact_threshold               duplicates    E
@@ -473,6 +501,8 @@ duplicate_user_data_restore_plan                 user_data     A
 duplicate_user_data_live_lookup                  user_data     A
 duplicate_user_data_read_workers                 user_data     A
 duplicates_receipt_user_data                     user_data     A
+tools_write_pilot_first                          batches       E
+@batchPreview                                    batches       E
 duplicates_batch_max_groups                      batches       A
 duplicates_batch_max_files                       batches       A
 duplicates_batch_oversized                       batches       A
@@ -483,6 +513,7 @@ batch_refusal_memory_days                        batches       A
 duplicates_transient_refusals                    batches       A
 duplicates_report_stale_percent                  batches       A
 batch_failure_policy                             batches       A
+batch_failure_limit                              batches       A
 operation_run_retention_days                     batches       A
 operation_runs_resume_after_restart              batches       A
 source_outage_wait_seconds                       batches       A
@@ -498,6 +529,7 @@ tranche_plex_rechecks                            batches       A
 tranche_source_checks                            batches       A
 tranche_damaged_source_report                    batches       A
 [identification]
+tool_deep_after research E
 review_album_mode                                review        E
 review_album_agreement                          review        A
 review_evidence_drawer                           review        A
@@ -528,6 +560,7 @@ musicbrainz_enabled                              sources       E
 wikidata_release_corroboration_enabled           sources       E
 discogs_search_enabled                           sources       E
 discogs_credential_ref                           sources       E
+deezer_enabled                                   sources       E
 @providers:Documentation                         sources       E
 cache_ttl_days                                   research      E
 @cacheSpaceStatusLabel                           research      E
@@ -593,7 +626,6 @@ stereo_rerecording_signal                        identity      A
 stereo_era_first_year                            identity      A
 provider_requests_per_second                     rates         A
 musicbrainz_requests_per_second                  rates         A
-deezer_enabled                                   rates         E
 deezer_requests_per_second                       rates         A
 itunes_requests_per_second                       rates         A
 acoustid_requests_per_second                     rates         A
@@ -633,6 +665,8 @@ assistant_claude_model                           assistant     A
 assistant_model                                  assistant     A
 assistant_endpoint_url                           assistant     A
 @aiAppsPanel                                     ai_apps       E
+@paidServiceBudgets                              ai_evidence   E
+ai_evidence_monthly_ceiling_usd                  ai_evidence   E
 ai_research_report_provider                      ai_evidence   E
 ai_research_report_sends                         ai_evidence   E
 ai_research_report_monthly_budget_usd            ai_evidence   E
@@ -840,6 +874,9 @@ spelling_splits_authority                        artists       A
 research_punctuation                             artists       A
 album_artist_convergence_scope                   artists       A
 album_artist_convergence_spelling                artists       A
+tag_editor_enabled                               tag_editor    E
+tag_editor_batch_size                            tag_editor    A
+tag_editor_custom_fields                         tag_editor    A
 featured_artist_policy                           featured      E
 featured_artist_join_style                       featured      E
 album_artist_featured_credit                     featured      E
@@ -886,8 +923,12 @@ genre_repair_scope                               genres        A
 genre_restore_mirror_roots                       genres        A
 genre_loss_restore                               genres        A
 [covers]
+tool_folder_depth embedding E
 embed_artwork                                    embedding     E
 confirm_artwork_replacement                      embedding     E
+artwork_scope                                    embedding     E
+artwork_selection                                embedding     E
+artwork_replacement                              embedding     A
 artwork_max_dimension                            embedding     E
 artwork_preserve_capped_originals                 embedding     E
 cover_write_skip_identical                        embedding     E
@@ -952,13 +993,16 @@ full_auto_representative_covers                  representative A
 representative_cover_tie_in                      representative A
 representative_cover_keyword_overrides           representative A
 representative_cover_same_name_acts              representative A
+cover_facts_at_scan                              cover_checks  A
+cover_facts_at_write                             cover_checks  A
+cover_facts_read_workers                         cover_checks  A
 albums_small_cover_min_pixels                    albums_view   E
 albums_live_show_detection                       albums_view   A
-cover_facts_at_write                             albums_view   A
 mixed_covers_main_cover                          albums_view   A
 mixed_covers_compilations                        albums_view   A
 mixed_covers_ties                                albums_view   A
 [plex]
+tool_playlist_order playlist_defaults E
 plex_enabled                                     connection    E
 plex_sync_mode                                   sync          E
 plex_server_url                                  connection    E
@@ -968,6 +1012,7 @@ plex_library_key                                 connection    E
 plex_windows_root                                connection    E
 plex_server_root                                 connection    E
 @integrations:Documentation                      connection    E
+tool_sync_compare                                sync          E
 plex_refresh_metadata                            sync          E
 plex_empty_field_policy                          sync          E
 @plexMetadataPolicyStatus                        sync          E
@@ -1057,7 +1102,6 @@ plex_poster_upload_max_pixels                    posters       A
 plex_poster_upload_jpeg_quality                  posters       A
 plex_poster_audit_workers                        posters       A
 plex_poster_misidentified_check                  posters       A
-library_container_folders                        posters       A
 plex_poster_repair_cover_choice                  posters       A
 plex_database_folder                             health        A
 plex_database_backup_check                       health        A
@@ -1073,6 +1117,8 @@ plex_scan_progress_wait_seconds                  waits         A
 plex_scan_wait_max_seconds                       waits         A
 plex_scan_end_on_activity                        waits         A
 [safety]
+backup_compare_mirror_roots compare_music E
+backup_compare_depth compare_music E
 backup_strategy                                  backups       E
 backup_directory                                 backups       E
 backup_retention_days                            backups       E
@@ -1083,23 +1129,24 @@ recovery_limit_mode                              limits        E
 recovery_max_file_count                          limits        E
 recovery_max_bytes                               limits        E
 recovery_min_free_percent                        limits        E
+full_auto_recovery_response                      limits        E
+secondary_recovery_directory                     limits        A
 @recoveryLimitStatus                             limits        E
 recovery_limit_sizing                            limits        A
 recovery_limit_proposal_share_percent            limits        A
 recovery_usage_check                             limits        A
 recovery_usage_refresh_minutes                   limits        A
 recovery_usage_headroom_percent                  limits        A
+write_confirmation_policy                        writes        E
 apply_changes_immediately                        writes        E
 apply_checks_stall_minutes                       writes        A
 @libraryWritePolicyNote                          writes        E
 @requiredSafetyPolicies                          writes        E
-tag_editor_enabled                               writes        E
+external_edit_response                           writes        E
 approved_damage_handling                         writes        E
 approved_layer_ii_handling                       writes        A
 truncated_frame_handling                         writes        A
 duration_header_handling                         writes        A
-tag_editor_batch_size                            writes        A
-tag_editor_custom_fields                         writes        A
 tag_names_allow_overwrite                         writes        A
 rehearse_tag_writes                              writes        A
 isolate_failure_class                            writes        A
@@ -1163,7 +1210,6 @@ startup_screen                                   appearance    E
 library_checkup                                  appearance    E
 library_checkup_deep_schedule                    appearance    E
 duplicates_menu_visibility                       appearance    E
-tools_write_pilot_first                           appearance    E
 navigation_history_scope                         appearance    E
 home_sections                                    home          E
 home_show_approval_pace                          home          E
@@ -1188,6 +1234,8 @@ installer_download_retention_days                updates       A
 sqlite_library                                   updates       A
 sqlite_auto_update                               updates       A
 diagnostics_enabled                              diagnostics   A
+diagnostics_file_kib                             diagnostics   A
+@diagnosticsPreview                              diagnostics   A
 responsiveness_monitor_enabled                   diagnostics   A
 responsiveness_monitor_threshold_ms              diagnostics   A
 """
@@ -1282,21 +1330,26 @@ environment | monitor | This computer
     @environmentCard
 folders | folder | Your music folders
     : Where folder pickers start and what a new folder includes.
-    default_library_location default_recursive scan_hidden_folders
+    default_library_location default_recursive scan_hidden_folders library_container_folders
+    trusted_tag_folders
 intake | download | New music
     : Folders checked for new files, and when.
     intake_folders intake_check_schedule intake_check_time intake_full_auto
 scans | sync | Scans and checks
     : What a scan records and how often coverage is checked.
     scan_batch_size library_rescan_after_rule_change library_coverage_check_days
-    library_statistics_retention cover_facts_at_scan
+    library_statistics_retention
 load | cpu | Work at once
     : How many files and processes run together.
-    cover_facts_read_workers worker_processes nas_read_lanes
+    @workloadPreview worker_processes nas_read_lanes
 view | list | Library view
-    : The details pane, Recently changed, covers in the track list and chart clicks.
+    : The details pane, recent changes and covers in the track list.
     library_track_details_open library_recent_changes_days
-    library_recent_changes_include_outside library_track_cover_thumbnails analytics_chart_click
+    library_recent_changes_include_outside library_track_cover_thumbnails
+[library analytics]
+charts | list | Chart clicks
+    : Choose what happens when you click a chart.
+    analytics_chart_click
 genres | layers | Genres over time
     : Which year the genre charts start with, how they count tracks, and Plex's plays.
     genres_over_time_year genres_over_time_counting genres_over_time_other
@@ -1320,7 +1373,7 @@ acoustid | fingerprint | AcoustID fingerprint lookup
 catalogs | disc | Catalogs
     : Releases, dates and tracklists to match against.
     musicbrainz_enabled wikidata_release_corroboration_enabled discogs_search_enabled
-    discogs_credential_ref
+    discogs_credential_ref deezer_enabled
 guide | info | Read more
     : The online sources in the full guide.
     @providers:Documentation
@@ -1347,6 +1400,7 @@ saved | archive | Saved lookups
     musicbrainz_fixed_id_cache_days
 lanes | clock | Lanes and waits
     : How many lanes research runs and how long it waits.
+    tool_deep_after
     processing_lanes_deep_research research_skip_known_holds deep_research_complete_deferred
     deep_research_completion_wait_seconds deep_research_outage_wait_seconds
     research_repeat_failure_backoff research_lane_concurrent research_lane_conflict
@@ -1412,7 +1466,7 @@ keys | keyboard | Keys and refresh
 [identification rates]
 rates | gauge | Requests per second
     : How fast each service is asked.
-    provider_requests_per_second musicbrainz_requests_per_second deezer_enabled
+    provider_requests_per_second musicbrainz_requests_per_second
     deezer_requests_per_second itunes_requests_per_second acoustid_requests_per_second
     provider_rate_research_share
 outages | alert | Busy and failing services
@@ -1463,6 +1517,7 @@ apps | link | AI apps on this computer
 [ai ai_evidence]
 reports | search | Research reports
     : Who writes reports on hard tracks, what they send and cost.
+    @paidServiceBudgets ai_evidence_monthly_ceiling_usd
     ai_research_report_provider ai_research_report_sends ai_research_report_monthly_budget_usd
 covers | image | Cover reading
     : Who reads hard tracks' covers, and what it may cost.
@@ -1643,6 +1698,10 @@ measured | wave | Measured by audio analysis
 typed | pencil | Values you type
     : Whether the policies apply to your own values too.
     field_policy_reviewer_values
+[names tag_editor]
+editor | pencil | Tag editor
+    : Editing tags by hand.
+    tag_editor_enabled tag_editor_batch_size tag_editor_custom_fields
 [names files]
 naming | file | How files are named
     : The pattern every write follows.
@@ -1730,16 +1789,16 @@ repair | shield | Genre repair
 [covers embedding]
 embedding | image | Writing covers into files
     : The one switch, and the prompt before a cover is replaced.
-    embed_artwork confirm_artwork_replacement
+    embed_artwork confirm_artwork_replacement artwork_scope artwork_selection
 size | ruler | Cover size
     : The largest cover written, and the full-size original.
     artwork_max_dimension artwork_preserve_capped_originals
 replace | copies | When a cover is replaced
     : Identical and larger covers.
-    cover_write_skip_identical cover_write_keep_larger_existing
+    cover_write_skip_identical cover_write_keep_larger_existing artwork_replacement
 folder | folder | Folder images
     : Their format, and which album folders get one.
-    artwork_folder_image_format folder_art_find_album_folders_outside_audit
+    tool_folder_depth artwork_folder_image_format folder_art_find_album_folders_outside_audit
 extra | image | Back covers and disc images
     : Extra image files beside the music.
     artwork_save_back_cover artwork_save_disc_images
@@ -1810,6 +1869,10 @@ matching | search | Matching the act
     : Tie-ins, keywords and same-name acts.
     representative_cover_tie_in representative_cover_keyword_overrides
     representative_cover_same_name_acts
+[covers cover_checks]
+facts | list | Cover facts
+    : Choose when to check embedded covers and how many files to read at once.
+    cover_facts_at_scan cover_facts_at_write cover_facts_read_workers
 [covers albums_view]
 small | ruler | Small covers
     : Which albums the Albums view calls Small cover.
@@ -1817,17 +1880,14 @@ small | ruler | Small covers
 live | disc | Live shows
     : How live albums are recognised.
     albums_live_show_detection
-facts | list | Cover facts
-    : Reading cover facts again after writes.
-    cover_facts_at_write
 mixed | copies | Mixed covers
     : Albums whose tracks carry different covers.
     mixed_covers_main_cover mixed_covers_compilations mixed_covers_ties
 [duplicates duplicates]
 finding | search | Finding copies
-    : When copies are compared, pairs you keep apart, and files with a video track.
+    : When copies are compared, pairs you keep apart, music videos and your own copies.
     duplicate_copies_compare_after_scan duplicate_copies_remember_exclusions
-    @duplicateExclusionsOpen duplicate_copies_video_tracks
+    @duplicateExclusionsOpen duplicate_copies_video_tracks duplicate_copies_sound_workshop
 deciding | list | Deciding
     : Stepping through decisions, pilots and the copy table.
     duplicate_copies_collect_steps duplicate_copies_pattern_pilot_groups
@@ -1900,13 +1960,6 @@ lossless | wave | Lossless conversion
 ffmpeg | monitor | The ffmpeg tool
     : Conversions and playback need ffmpeg, on this computer.
     ffmpeg_executable
-mood | sparkle | Mood
-    : Mood review and playlists, with the optional mood add-on.
-    mood_review_low_confidence mood_playlist_include_low_confidence mood_model_directory
-overnight | sparkle | Measure overnight
-    : Mood, tempo and key measured in a nightly window; tags change only after your review.
-    overnight_measure overnight_measure_start overnight_measure_end
-    overnight_measure_tempo_key overnight_measure_mood
 flac | wave | FLAC files
     : Compression of the converted files.
     flac_compression_level
@@ -1923,6 +1976,21 @@ matroska | tag | Matroska and WebM files
 mismatched | alert | Files named as another format
     : MPEG Layer II under .mp3, and other mismatched files.
     mp2_in_mp3_container mp2_conversion_bitrate content_mismatch_files
+[audio analysis]
+mood | sparkle | Mood
+    : Mood review and playlists, with the optional mood add-on.
+    mood_review_low_confidence mood_playlist_include_low_confidence mood_model_directory
+overnight | sparkle | Measure overnight
+    : Mood, tempo and key measured in a nightly window; tags change only after your review.
+    overnight_measure overnight_measure_start overnight_measure_end
+    overnight_measure_tempo_key overnight_measure_mood
+[audio sound]
+lossy | wave | Songs from lossy files
+    : A FLAC made from an MP3 holds no more than the MP3.
+    sound_lossy_source_bits
+new_songs | sliders | New songs
+    : A saved recipe on songs that are new in your Library.
+    sound_new_songs sound_new_songs_recipe sound_new_songs_folder
 [audio loudness]
 tags | tag | Loudness tags
     : Tags that tell players how loud a track is.
@@ -1940,7 +2008,7 @@ audio | alert | Changing the audio
 [audio trim]
 silence | wave | Silence at the start and end
     : What Trim song starts and ends reports, and what a cut leaves.
-    audio_trim_silence_seconds audio_trim_keep_seconds
+    tool_trim_seconds audio_trim_silence_seconds audio_trim_keep_seconds
 noise | sliders | Background noise
     : How quiet a stretch must be.
     audio_trim_silence_level_db
@@ -1950,6 +2018,8 @@ unsupported | alert | Unsupported and empty files
     scan_unsupported_audio zero_length_audio_report
 sources | shield | Damaged sources
     : Real containers, RIFF wrappers and replacement copies.
+    tool_check_final_frames tool_check_duration_header
+    tool_check_flac_rebuild tool_check_mp4_container
     damaged_source_container riff_wrapped_mp3_repair replacement_copy_search
 decode | wave | Full decode check
     : How strictly a full decode judges, and its pace.
@@ -1960,7 +2030,8 @@ manifest | list | Library manifest
     library_manifest_decoded_md5 library_manifest_scope library_manifest_check_schedule
     library_manifest_check_day library_manifest_check_time library_manifest_check_missed
     library_manifest_check_depth
-backups | archive | Compare with backup copies
+[safety compare_music]
+backups | archive | Compare music backups
     : Mirror folders, and how copies are matched.
     backup_compare_mirror_roots backup_compare_depth
 [plex connection]
@@ -1973,13 +2044,17 @@ mapping | columns | Path mapping
 guide | info | Read more
     : Plex in the full guide.
     @integrations:Documentation
+[plex playlist_defaults]
+order | list | Playlist defaults
+    : New playlist order.
+    tool_playlist_order
 [plex sync]
 when | clock | When Plex is updated
     : After every write, or when you ask.
     plex_sync_mode
 changes | sync | What a sync changes in Plex
     : Direct, locked edits or a folder scan.
-    plex_refresh_metadata plex_empty_field_policy @plexMetadataPolicyStatus
+    tool_sync_compare plex_refresh_metadata plex_empty_field_policy @plexMetadataPolicyStatus
 moves | swap | What moves with a renamed file
     : Playlists, stars and plays follow the file.
     plex_playlist_carry plex_rename_user_data_carry
@@ -2068,7 +2143,7 @@ copies | image | Poster copies
     plex_poster_upload_max_pixels plex_poster_upload_jpeg_quality
 audit | search | Poster audit and repair
     : Fetches, misidentified albums and the cover choice.
-    plex_poster_audit_workers plex_poster_misidentified_check library_container_folders
+    plex_poster_audit_workers plex_poster_misidentified_check
     plex_poster_repair_cover_choice
 [plex health]
 backups | database | Plex database backups
@@ -2089,7 +2164,8 @@ indexing | clock | While Plex indexes
 [automation full_auto]
 process | bolt | Full Auto Process
     : The one switch that lets BeatNeat approve and write alone.
-    full_auto_processing_enabled confirm_full_auto_processing full_auto_moderate_evidence
+    full_auto_processing_enabled confirm_full_auto_processing full_auto_reviewed_metadata
+    full_auto_moderate_evidence
     kept_release_follow_up full_auto_album_move_undo full_auto_media_server_history
     full_auto_cue_sheets
 batches | layers | Batches
@@ -2103,6 +2179,9 @@ research | search | Research after a decision
     : Whether a decision ends the track's research.
     reviewer_decisions_close_research
 [automation batches]
+preview | list | Large batches
+    : Compare the first 50 with the rest. The automation pilot writes and checks files.
+    tools_write_pilot_first @batchPreview
 duplicates | copies | Duplicates batches
     : The size of a duplicates batch, and groups that do not fit.
     duplicates_batch_max_groups duplicates_batch_max_files duplicates_batch_oversized
@@ -2113,7 +2192,8 @@ refusals | alert | Refusals
     duplicates_transient_refusals duplicates_report_stale_percent
 runs | play | Runs
     : Failed batches, run history and resuming paused runs.
-    batch_failure_policy operation_run_retention_days operation_runs_resume_after_restart
+    batch_failure_policy batch_failure_limit operation_run_retention_days
+    operation_runs_resume_after_restart
     source_outage_wait_seconds operation_runs_resume_after_outage
 tranches | shield | Tranches
     : Pilots, gates, retries and checks of a tranche job.
@@ -2185,6 +2265,7 @@ history | list | Small writes and tag history
 limit | gauge | Recovery limit
     : How much recovery space writes may use.
     recovery_limit_mode recovery_max_file_count recovery_max_bytes recovery_min_free_percent
+    full_auto_recovery_response secondary_recovery_directory
     @recoveryLimitStatus
 sizing | sliders | Sizing
     : Your own limits, or the proposal.
@@ -2195,18 +2276,16 @@ usage | pulse | Usage checks
 [safety writes]
 apply | check | Apply
     : Whether Apply asks, and the checks every write passes.
-    apply_changes_immediately apply_checks_stall_minutes @libraryWritePolicyNote
-    @requiredSafetyPolicies
-editor | pencil | Tag editor
-    : Editing tags by hand.
-    tag_editor_enabled
+    write_confirmation_policy apply_changes_immediately apply_checks_stall_minutes
+    @libraryWritePolicyNote
+    @requiredSafetyPolicies external_edit_response
 repairs | shield | Repairs before a write
     : Damaged and MPEG Layer II files at Apply, truncated final frames and wrong headers.
     approved_damage_handling approved_layer_ii_handling truncated_frame_handling
     duration_header_handling
 editing | pencil | Tag edits
-    : Tracks per edit, custom fields, tags from names, rehearsals and refused classes.
-    tag_editor_batch_size tag_editor_custom_fields tag_names_allow_overwrite rehearse_tag_writes
+    : Tags from names, rehearsals and refused writes.
+    tag_names_allow_overwrite rehearse_tag_writes
     isolate_failure_class
 restore | archive | Restoring old values
     : Joined genres, ID3v1 comments and copied comments.
@@ -2233,8 +2312,8 @@ start | home | Start and check-ups
     : The startup screen and the Library check-up.
     startup_screen library_checkup library_checkup_deep_schedule
 menus | list | Menus and tools
-    : Duplicates in the menu, and pilots for large tool writes.
-    duplicates_menu_visibility tools_write_pilot_first
+    : When to show Duplicates in the menu.
+    duplicates_menu_visibility
 navigation | swap | Back and Forward
     : What the top bar's Back and Forward step through.
     navigation_history_scope
@@ -2273,7 +2352,7 @@ maintenance | shield | Maintenance
     @recoveryMaintenanceGroup
 log | file | Diagnostics log
     : The redacted local log.
-    diagnostics_enabled
+    diagnostics_enabled diagnostics_file_kib @diagnosticsPreview
 monitor | pulse | Responsiveness monitor
     : Logging the window's stalls.
     responsiveness_monitor_enabled responsiveness_monitor_threshold_ms
@@ -2360,6 +2439,30 @@ def section_subgroups(group: str, section: str) -> tuple[SettingsSubgroup, ...]:
     return SUBGROUPS.get((group, section), ())
 
 
+def former_location(key: str) -> str:
+    """Earlier words for search only. Links still use the original control name."""
+    if key.startswith("backup_compare_"):
+        return "Audio and formats Damaged and unsupported files Compare with backup copies"
+    if key.startswith("tag_editor_"):
+        return "Backups and recovery Writes Tag edits"
+    if key == "tools_write_pilot_first":
+        return "Appearance Menus and tools Write a pilot first"
+    if key == "library_container_folders":
+        return "Plex and media servers Posters Poster audit and repair bucket"
+    if key == "deezer_enabled":
+        return "Request rates and outages Requests per second"
+    if key in {"cover_facts_at_scan", "cover_facts_read_workers"}:
+        return "Library and scanning Folders and scanning Scans and checks Work at once"
+    if key == "cover_facts_at_write":
+        return "Albums view"
+    item = PLACEMENTS.get(key)
+    if item and item.section == "analytics":
+        return "Folders and scanning Library view"
+    if item and item.section == "analysis":
+        return "Formats and conversion"
+    return ""
+
+
 def subgroup_path(key: str) -> str:
     """Where a setting's row is, by name: the group, the section and the sub-group, joined by
     ``PATH_SEPARATOR`` ("Identification and research", "Online sources", "AcoustID fingerprint
@@ -2419,9 +2522,10 @@ _WORKSPACE_LOCATIONS: Final[Mapping[str, str]] = {
 def reference_placement(field: str, legacy_tab: str = "") -> SettingPlacement:
     """Where a setting is documented, including fields without a form row."""
 
-    if field == "mood_analysis_enabled":
-        group = _SECTION_CATEGORY["library", "formats"]
-        return SettingPlacement(field, group, "formats", ADVANCED, _UNLISTED_POSITION)
+    if field in LEGACY_FIELDS:
+        section = "formats" if field == "mood_analysis_enabled" else "sound"
+        group = _SECTION_CATEGORY["library", section]
+        return SettingPlacement(field, group, section, ADVANCED, _UNLISTED_POSITION)
     return _WORKSPACE_PLACEMENTS.get(field) or placement(field, legacy_tab)
 
 
@@ -2432,7 +2536,7 @@ def setting_location(field: str, label: str, legacy_tab: str = "") -> str:
     if field in _WORKSPACE_LOCATIONS:
         return _WORKSPACE_LOCATIONS[field]
     if field in LEGACY_FIELDS:
-        return f"{label} (compatibility)"
+        return f"{label} ({_WITHOUT_ROW[field]})"
     item = placement(field, legacy_tab)
     group = GROUPS_BY_KEY[item.group]
     parts = ["Settings", group.label, group.section(item.section).label]
@@ -2479,10 +2583,16 @@ SECTION_REASONS: Final[Mapping[tuple[str, str, str], str]] = {
         "full_auto",
         "A",
     ): "Full Auto batches and reviewer decisions; matter once it is on.",
+    ("library", "analytics", "A"): "How charts count songs, show plays and respond to clicks.",
+    ("names", "tag_editor", "E"): "Whether to edit tags by hand from the Library.",
+    ("names", "tag_editor", "A"): "Limits on the size and fields of a tag edit.",
+    ("library", "analysis", "E"): "Review mood and choose when to measure songs.",
     ("library", "formats", "E"): "Decides whether file formats change.",
     ("library", "formats", "A"): "Conversion details; the defaults are lossless or standard.",
     ("library", "damaged", "A"): "How damaged and unsupported files are reported.",
     ("library", "loudness", "E"): "Choose playback loudness and what Audio leveling changes.",
+    ("library", "sound", "E"): "How exact a lossless file made from a lossy song is.",
+    ("library", "sound", "A"): "Only for a saved recipe that runs on new songs.",
     ("library", "trim", "E"): "What Trim song starts and ends reports and what a cut leaves.",
     ("library", "trim", "A"): "Only for recordings with audible background noise.",
     ("library", "loudness", "A"): "Measurement choices and how Audio leveling can change audio.",
@@ -2645,6 +2755,7 @@ REASONS: Final[Mapping[str, str]] = {
     "duplicate_copies_keep_whole_albums": "Keeps complete albums together.",
     "duplicate_copies_location_priority": "Which of your folders wins between equal copies.",
     "duplicate_copies_video_tracks": "Whether music videos can be grouped or removed as copies.",
+    "duplicate_copies_sound_workshop": "Whether copies you made yourself count as duplicates.",
     "fingerprint_executable": "Fingerprints need fpcalc; set once per computer.",
     "automatic_fingerprinting": "Whether new files are fingerprinted after each scan.",
     "online_lookup_enabled": "Your consent for any provider lookup; nothing is asked without it.",
@@ -2664,6 +2775,9 @@ REASONS: Final[Mapping[str, str]] = {
     "assistant_claude_model": "The default Claude model suits most questions.",
     "assistant_model": "Only for an OpenAI-compatible endpoint or Ollama; per computer.",
     "assistant_endpoint_url": "Only for an OpenAI-compatible endpoint or Ollama; per computer.",
+    "ai_evidence_monthly_ceiling_usd": (
+        "Zero blocks paid requests. A limit never gives permission to send anything."
+    ),
     "ai_research_report_provider": "Who writes research reports on hard tracks; off by default.",
     "ai_cover_reading_provider": "Who reads hard tracks' covers; off by default.",
     "ai_research_report_sends": "What a report may send: your consent, like Network privacy.",
@@ -2721,7 +2835,7 @@ REASONS: Final[Mapping[str, str]] = {
     "plex_library_key": "Which Plex music library is compared and synced.",
     "plex_windows_root": "This computer's side of the path mapping.",
     "plex_server_root": "The Plex host's side of the path mapping.",
-    "plex_sync_mode": "Whether Plex is updated after each Apply or only on request.",
+    "plex_sync_mode": "Compare first, update Plex automatically or start a sync yourself.",
     "plex_refresh_metadata": "Whether a sync updates and locks fields and covers in Plex.",
     "plex_empty_field_policy": "What Plex keeps when a file's field is blank.",
     "plex_playlist_carry": "Keeps playlist entries when files are renamed or replaced.",
@@ -2769,7 +2883,7 @@ REASONS: Final[Mapping[str, str]] = {
     "library_checkup": "Refresh saved Library check-up findings when idle or on request.",
     "library_checkup_deep_schedule": "Schedule read-only audits through the background server.",
     "duplicates_menu_visibility": "Choose when Duplicates shows in the workspace menu.",
-    "tools_write_pilot_first": "Offer a separate pilot for large BPM and key or conversion writes.",
+    "tools_write_pilot_first": "Offer a separate pilot for large BPM and key writes.",
     "navigation_history_scope": "Every place you open, or one step per workspace.",
     "font_size": "The Text size of every screen.",
     "documentation_width": "The width of paragraphs in the full guide.",
@@ -2803,6 +2917,8 @@ REASONS: Final[Mapping[str, str]] = {
 def reason(key: str) -> str:
     """Why ``key`` sits where it does: its own reason, else its section's."""
 
+    if key.startswith(("tool_", "backup_compare_")):
+        return "Sets the starting choices for a manual check or preview."
     found = REASONS.get(key)
     if found is not None:
         return found

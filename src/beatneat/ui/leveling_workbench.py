@@ -14,7 +14,7 @@ from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Se
 from dataclasses import dataclass, replace
 from typing import Any, Final
 
-from PySide6.QtCore import QSignalBlocker
+from PySide6.QtCore import QSignalBlocker, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QLabel,
@@ -46,6 +46,7 @@ from beatneat.domain.audio_leveling import (
     LevelingMethod,
     LevelingMode,
     LevelingOptions,
+    PhysicalBothMode,
 )
 from beatneat.domain.format_conversion import left_as_changed
 from beatneat.domain.leveling_preview import LevelingChoice
@@ -59,6 +60,7 @@ from beatneat.domain.loudness import (
     TRACK_PEAK,
     TRACK_TAGS,
 )
+from beatneat.domain.sound_chain import LoudnessStep
 from beatneat.messages import Message, display_number
 from beatneat.ui import messages_tools_audio as audio_words
 from beatneat.ui import review_messages as labels
@@ -302,7 +304,11 @@ def _playback_peaks(item: LevelingItem) -> str:
 class LevelingWorkbench(MeasuringPage):
     """Tools > Audio files > Audio leveling."""
 
+    # A person made another choice, or an earlier measurement was opened with its own.
+    choices_changed = Signal()
+
     key = "audio_leveling"
+    pilot_default = False
     measure_operation = "library.leveling.measure"
     write_operation = "library.leveling.execute"
     undo_operation = "library.leveling.undo"
@@ -354,13 +360,14 @@ class LevelingWorkbench(MeasuringPage):
         self.missing_box = QCheckBox(labels.AUDIO_LEVEL_MISSING())
         self.missing_box.setObjectName("levelMissingOnly")
         self.missing_box.toggled.connect(self._missing_chosen)
-        column.addWidget(self.missing_box)
 
         self.choices = LevelingChoices(spacing=column.spacing())
         self.choices.changed.connect(self._chosen)
+        self.choices.changed.connect(self.header.refresh_effective)
         self.method_buttons, self.lossy_box = self.choices.method_buttons, self.choices.lossy_box
         self.mode, self.target = self.choices.mode, self.choices.target
         column.addWidget(self.choices)
+        column.addWidget(self.missing_box)
 
         self.choice_note = QLabel(labels.TOOL_LEVEL_KEPT())
         self.choice_note.setObjectName("toolPageNote")
@@ -385,6 +392,30 @@ class LevelingWorkbench(MeasuringPage):
     def show_measured(self, run: Document) -> None:
         request = (run.get("arguments") or {}).get("request") or {}
         self._show_choices(self._made_with(run), missing=request.get("missing_only"))
+        self.choices_changed.emit()
+
+    def step(self, old: LoudnessStep) -> LoudnessStep:
+        """These choices as a step of the Sound workshop. What the page doesn't show stays as in
+        ``old``."""
+
+        return LoudnessStep.model_validate(
+            old.model_dump()
+            | self.choices.options()
+            | {"missing_only": self.missing_box.isChecked()}
+        )
+
+    def show_step(self, step: LoudnessStep) -> None:
+        """Show the choices of this step, and what they make of the readings."""
+
+        if self.step(step) == step:
+            return
+        self._show_choices(
+            step.model_dump(mode="json"),
+            missing=step.missing_only,
+            both_with_gain=step.physical_both is PhysicalBothMode.ALBUM_AND_TAGS,
+        )
+        self.settings_changed()
+        self.readings_changed()
 
     def _show_choices(
         self,
@@ -422,6 +453,7 @@ class LevelingWorkbench(MeasuringPage):
         elif what == "target":
             self.spread.set_target(self._target)
         self.readings_changed()
+        self.choices_changed.emit()
 
     def _missing_chosen(self, _on: bool) -> None:
         # Reopening the options to change the filter should show the new candidates.
@@ -429,6 +461,7 @@ class LevelingWorkbench(MeasuringPage):
             self.group_chips.set_value(_READY)
         self.settings_changed()
         self.readings_changed()
+        self.choices_changed.emit()
 
     def request(self) -> Document:
         return {
@@ -514,12 +547,15 @@ class LevelingWorkbench(MeasuringPage):
         return MeasureCount(
             # A scope made entirely of excluded files still has a list to show.
             int(found["total"]),
-            labels.TOOL_MEASURE_COUNT(tracks=tracks, n=int(found["total"])),
+            self.count_text(tracks, int(found["total"])),
             albums=albums,
             note=_said(found.get("notice")),
             away=int(found["out_of_reach_count"]),
             gone=int(found["gone_count"]),
         )
+
+    def count_text(self, tracks: int, total: int) -> str:
+        return labels.TOOL_MEASURE_COUNT(tracks=tracks, n=total)
 
     def readings_outdated(self) -> None:
         self._stamp += 1
@@ -956,7 +992,7 @@ def _question(ready: Sequence[_Reading], left_out: Mapping[str, str]) -> WriteCo
         confirm_label=labels.AUDIO_LEVEL_APPLY(),
         problems=tuple(problems),
         # A gain changes the audio, so nothing is promised about it.
-        unchanged=() if gained or moved else beside_the_tags(),
+        unchanged=(labels.AUDIO_OTHER_TRACKS(),) if gained or moved else beside_the_tags(),
         reversibility=labels.AUDIO_LEVEL_UNDO_HELP(),
         can_undo=True,
     ).for_files(reading.item.source for reading in ready)

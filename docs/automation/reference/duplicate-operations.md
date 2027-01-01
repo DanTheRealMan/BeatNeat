@@ -22,7 +22,7 @@ The 33 operations of this area, generated from the code like the rest of the [op
 | [`library.duplicates.exclusions.remember`](#op-library-duplicates-exclusions-remember) | writes database |  | — | Keep two current Library copies apart in later duplicate comparisons and removal plans. |
 | [`library.duplicates.exclusions.forget`](#op-library-duplicates-exclusions-forget) | writes database |  | — | Forget a previously saved Not duplicates decision by `exclusion_id`. |
 | [`library.duplicates.remove.preview`](#op-library-duplicates-remove-preview) | preview |  | — | `allow_other_albums` previews one proven group held by the album scope. |
-| [`library.duplicates.remove.execute`](#op-library-duplicates-remove-execute) | writes media and database | yes | `preview_id` | Repeat `allow_other_albums` for a preview that used the one-group album exception. |
+| [`library.duplicates.remove.execute`](#op-library-duplicates-remove-execute) | writes media and database | yes | `preview_id` | Repeat `allow_other_albums` for a preview that used the one-group album exception, and `remove_own_copies` for one that named copies of yours. |
 | [`library.duplicates.remove.batches.preview`](#op-library-duplicates-remove-batches-preview) | preview |  | `preview_id` | Plan the album-aware removal of selected files in batches the tool packs, and bind every batch's preview into one confirmation. |
 | [`library.duplicates.remove.batches.execute`](#op-library-duplicates-remove-batches-execute) | writes media and database | yes | `preview_id` | Run a confirmed duplicates removal plan batch by batch through `library.duplicates.remove.execute`. |
 | [`library.duplicates.albums.audit`](#op-library-duplicates-albums-audit) | read-only |  | — | List the whole albums that past duplicate removals broke, with what it takes to make each whole again. |
@@ -365,14 +365,17 @@ Various Artists, a known compilation release type, a DJ, promo or compilation se
 Only) is held back (`carry_held_compilation` with the reason) and the removal goes ahead without it.
 
 - **Arguments:** `paths`, *`allow_other_albums`*, *`group_ids`*, *`keep`*,
-  *`playlist_removal_choice`*, *`synchronize_plex`*. `paths` (2-1,024 files, 1-256 groups),
-  `group_ids`, `synchronize_plex`, `keep` (a group id the preview lists mapped to the copy kept
-  instead of a ranked one; it replaces the kept copy of its own format class only, so with one copy
-  per format class the other class's kept copy stays kept, and a choice in a class that kept nothing
-  is kept in addition; the copies of its class are removed for it, and the metadata carry, the
-  user-data carry and the playlist successors are planned for it, `kept_by` `you`; a group the
-  whole-album rule decided is refused `keep_choice_whole_album`, and a group the named files do not
-  form or a file outside its group refuses the preview).
+  *`playlist_removal_choice`*, *`remove_own_copies`*, *`synchronize_plex`*. `paths` (2-1,024 files,
+  1-256 groups), `group_ids`, `synchronize_plex`, `keep` (a group id the preview lists mapped to the
+  copy kept instead of a ranked one; it replaces the kept copy of its own format class only, so with
+  one copy per format class the other class's kept copy stays kept, and a choice in a class that
+  kept nothing is kept in addition; the copies of its class are removed for it, and the metadata
+  carry, the user-data carry and the playlist successors are planned for it, `kept_by` `you`; a
+  group the whole-album rule decided is refused `keep_choice_whole_album`, and a group the named
+  files do not form or a file outside its group refuses the preview), `remove_own_copies` (paths of
+  copies you made in the Sound workshop, `own_copy_of` in a group's members: with
+  `duplicate_copies_sound_workshop` = `leave_alone`, the default, they stay unless you name them
+  here).
 - **Result:** the groups (each with `kept_by`: `ranking` or `you`), `carries_held_compilation`,
   `carries_held_compilation_count`, each group's `carry_held`, `user_data`, `user_data_carries`, the
   copies' `quality`, `companion_paths` per affected copy, the exact `companions` to recover,
@@ -382,10 +385,10 @@ Only) is held back (`carry_held_compilation` with the reason) and the removal go
   is true, preview with `playlist_removal_choice` set to `use_recovery` or `leave_playlists` to
   obtain confirmation.
 - **Safety:** preview; changes nothing.
-- **Settings:** `duplicate_copies_required_proof`, `duplicate_copies_carry_skip_compilations`
-  (default on), `duplicate_copies_carry_user_data`, the `duplicate_copies_user_data_*` settings and
-  `playlist_files_follow_changes` (the playlists are found with `playlist_index_enabled`,
-  `playlist_index_full_listing_days` and `nas_read_lanes`).
+- **Settings:** `duplicate_copies_required_proof`, `duplicate_copies_sound_workshop`,
+  `duplicate_copies_carry_skip_compilations` (default on), `duplicate_copies_carry_user_data`, the
+  `duplicate_copies_user_data_*` settings and `playlist_files_follow_changes` (the playlists are
+  found with `playlist_index_enabled`, `playlist_index_full_listing_days` and `nas_read_lanes`).
 - **Effect:** preview.
 - **Interfaces:** MCP `library_duplicates_remove_preview` · HTTP `POST
   /v1/library/duplicates/remove/preview` · terminal `automation call
@@ -395,7 +398,7 @@ Only) is held back (`carry_held_compilation` with the reason) and the removal go
 
 <a id="op-library-duplicates-remove-execute"></a>
 <details>
-<summary><code>library.duplicates.remove.execute</code>: Repeat <code>allow_other_albums</code> for a preview that used the one-group album exception.</summary>
+<summary><code>library.duplicates.remove.execute</code>: Repeat <code>allow_other_albums</code> for a preview that used the one-group album exception, and <code>remove_own_copies</code> for one that named copies of yours.</summary>
 
 Remove the confirmed duplicate copies recoverably, after carrying their metadata and user data to
 the kept copies. The preview is planned again (any change refuses). The carried metadata is written
@@ -418,11 +421,11 @@ scan are rescanned once, and Plex is verified to list the removed paths no longe
 carry held back as a compilation album (`carry_held_compilation`) is not written.
 
 - **Arguments:** `confirmation_id`, `paths`, *`allow_other_albums`*, *`group_ids`*, *`keep`*,
-  *`playlist_exception_confirmation_id`*, *`playlist_removal_choice`*, *`synchronize_plex`*.
-  `paths`, `confirmation_id`, `group_ids`, `synchronize_plex`, `keep` (the preview's), and
-  `playlist_removal_choice` if used in preview. Review any `playlist_problems` before supplying a
-  previewed `playlist_exception_confirmation_id`. Managed recovery backs up and restores the exact
-  local playlist entries with the audio.
+  *`playlist_exception_confirmation_id`*, *`playlist_removal_choice`*, *`remove_own_copies`*,
+  *`synchronize_plex`*. `paths`, `confirmation_id`, `group_ids`, `synchronize_plex`, `keep` (the
+  preview's), and `playlist_removal_choice` if used in preview. Review any `playlist_problems`
+  before supplying a previewed `playlist_exception_confirmation_id`. Managed recovery backs up and
+  restores the exact local playlist entries with the audio.
 - **Result:** the groups (with `kept_by`) with `user_data_carry` (ratings, plays, playlists,
   collections, labels, other tags, file frames, or 'nothing to carry'; its `journal_run_id` and
   `journal`), `carries_held_compilation`, `carries_held_compilation_count`, `plex_rescan`,
@@ -511,7 +514,7 @@ verified to list the removed paths no longer (`plex_rescan`).
   between batches. An operation run can continue its unstarted batches with the original preview and
   same Undo. Under `duplicates_plex_outage` = `pause_and_resume` the run pauses while Plex does not
   answer (`paused`, `stop_reason` `plex_unreachable`) and resumes when it does.
-- **Settings:** `batch_failure_policy` (a failed batch stops the run unless `continue`),
+- **Settings:** `batch_failure_policy`, `batch_failure_limit` (see `file_counts`),
   `duplicates_plex_outage`, `duplicates_receipt_user_data`.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `preview_id`.
@@ -908,7 +911,7 @@ plays, tags and playlist places again where Plex shows none (`plex_songs`, as
 - **Result:** per batch its restores, refusals and undone carries, `user_data_carry_undo` and
   `plex_rescan`.
 - **Safety:** writes media and database; uses the network; cancel and pause stop between files.
-- **Settings:** `batch_failure_policy` (a failed batch stops unless `continue`),
+- **Settings:** `batch_failure_policy`, `batch_failure_limit` (see `file_counts`),
   `recovery_restore_plex_sync`.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `preview_id`.

@@ -145,7 +145,7 @@ def test_after_undo_full_auto_waits_and_a_third_song_moves_nothing_of_the_pair(
         for song in pair:
             assert planned[song]["hold"]["outcome"] == "manual_release_review"
             assert actual[song]["outcome"] == "manual_release_review"
-            assert "undone" in actual[song]["reason"]
+            assert "You undid this change" in actual[song]["reason"]
             assert song.read_bytes() == originals[song]
 
 

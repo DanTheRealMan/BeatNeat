@@ -12,8 +12,8 @@ Three lanes side by side, each with its own heading and count:
   Restart; Cancel asks first and discards the job's progress). With nothing started it says so
   for this computer and the server, and gives the next scheduled check with a countdown.
   **Done today** lists the runs that finished today.
-* **Next** holds the server runs waiting in the queue and the next best step (the pipeline
-  ribbon's rule) with its own button.
+* **Next** holds the server runs waiting in the queue and, in a new library, its first step
+  with its own button (0.9.11: ``home_workspace.first_step_for``).
 * **Later** lists the scheduled checks by time (four rows, the rest under "N more"), each with
   how often it runs, where, and its settings.
 
@@ -68,6 +68,7 @@ from beatneat.application.job_progress import (
 from beatneat.application.run_names import run_kind
 from beatneat.db.operation_run_repository import RunCard
 from beatneat.messages import inline_field, viewing_draft
+from beatneat.ui import messages_settings_overviews as overview
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON, action_icon, icon_key, set_action_icon
 from beatneat.ui.activity_jobs import live_detail
@@ -1422,6 +1423,8 @@ _SCHEDULE_LABELS = {
         msg.HOME_SQLITE_CHECK,
         msg.HOME_DEEP_CHECK,
         msg.HOME_ACCURACY_CHECK,
+        overview.PLAYER_HISTORY,
+        overview.PLAYER_RETRY,
         msg.HOME_MOOD_KEY,
         msg.HOME_TEMPO_KEY,
         msg.HOME_MOOD,
@@ -1622,8 +1625,10 @@ class RunningPanel(QFrame):
         soon_words.addWidget(self.soon_detail)
         soon.addLayout(soon_words, 1)
 
-        # Next's quiet state: the next best step as a card, and nothing paused or queued.
-        self.step_card = _plain(QFrame(), "homeRunStepCard")
+        # Next's quiet state: a new library's first step as a card, and nothing queued.
+        # A child from the start (0.9.11), so its button keeps its place in the tab order.
+        self.step_card = _plain(QFrame(self), "homeRunStepCard")
+        self.step_card.hide()
         step = QVBoxLayout(self.step_card)
         step.setContentsMargins(14, 12, 14, 12)
         step.setSpacing(6)
@@ -1635,15 +1640,12 @@ class RunningPanel(QFrame):
         step_row.addWidget(self.step_tile, 0, Qt.AlignmentFlag.AlignTop)
         step_words = QVBoxLayout()
         step_words.setSpacing(2)
-        title_row = QHBoxLayout()
-        title_row.setSpacing(6)
-        self.step_title = ElidedLabel("homeRunStepTitle")
-        title_row.addWidget(self.step_title)
-        self.step_badge = IconLabel(msg.HOME_WRITE_READY(), "arrow", tone="accent")
-        title_row.addWidget(self.step_badge)
-        title_row.addStretch(1)
-        step_words.addLayout(title_row)
-        self.step_detail = ElidedLabel("homeRunStepDetail", style="caption")
+        # 0.9.11: whole sentences, on as many lines as they need (what a lookup sends, too).
+        self.step_title = _label("", "homeRunStepTitle")
+        self.step_title.setWordWrap(True)
+        step_words.addWidget(self.step_title)
+        self.step_detail = _label("", "homeRunStepDetail", style="caption")
+        self.step_detail.setWordWrap(True)
         step_words.addWidget(self.step_detail)
         step_row.addLayout(step_words, 1)
         step.addLayout(step_row)
@@ -1735,7 +1737,7 @@ class RunningPanel(QFrame):
         self._render_header(now)
 
     def set_next_step(self, step: Any) -> None:
-        """The next best step (``home_workspace.NextStep``), None until the counts are read.
+        """A new library's first step (``home_workspace.NextStep``), None for any other.
 
         0.8.61: the same step draws nothing (each Library summary hands the counts over)."""
 
@@ -1998,7 +2000,9 @@ class RunningPanel(QFrame):
             layout.addWidget(IconLabel("", "done", name="homeRunDoneIcon"))
             layout.addWidget(_label(clock_text(finished), "homeRunDoneTime", style="caption"))
             name = run_label(card.name or run_kind(card.operation).done_title)
-            layout.addWidget(_label(name, "homeRunDoneName"))
+            title = _label(name, "homeRunDoneName")
+            title.setWordWrap(True)
+            layout.addWidget(title, 2)
             where = _where_label(
                 "server" if card.transport in SERVER_TRANSPORTS else "this computer"
             )
@@ -2007,8 +2011,10 @@ class RunningPanel(QFrame):
                 if card.total is not None and card.unit
                 else ""
             )
-            detail = ElidedLabel("homeRunDoneDetail", style="caption")
-            detail.set_full_text("· " + " · ".join(p for p in (amount, where) if p))
+            detail = _label(
+                " · ".join(filter(None, (amount, where))), "homeRunDoneDetail", style="caption"
+            )
+            detail.setWordWrap(True)
             layout.addWidget(detail, 1)
             row.setAccessibleName(
                 msg.HOME_DONE_AT(time=clock_text(finished), name=name, amount=amount, where=where)
@@ -2215,8 +2221,8 @@ class RunningPanel(QFrame):
         from beatneat.ui.home_workspace import next_step_icon
 
         icon = next_step_icon(step)
-        self.step_title.set_full_text(step.title)
-        self.step_detail.set_full_text(
+        self.step_title.setText(step.title)
+        self.step_detail.setText(
             step.detail if highlighted else msg.HOME_NEXT_BEST(detail=step.detail)
         )
         self.step_tile.set_icon(icon, "accent")

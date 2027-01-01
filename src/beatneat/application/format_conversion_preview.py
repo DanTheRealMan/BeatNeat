@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import os
 import unicodedata
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 from mutagen import MutagenError
 
@@ -124,6 +124,8 @@ class ConversionCandidate:
     album: str | None = None
 
 
+SAME_TARGET: Final = "Another selected track uses this path."
+
 type InspectTags = Callable[
     [Path, ConversionAudioPlan], tuple[tuple[str, ...], str | None, tuple[str, ...]]
 ]
@@ -207,7 +209,7 @@ def preview_format_conversion(
         )
         for candidate in candidates
     ]
-    album_copies = _plan_companions(items, ready_targets, intake_folders)
+    album_copies = plan_companions(items, ready_targets, {}, intake_folders)
     recovery = None
     if placement.location is ConversionLocation.REPLACE:
         recovery, reason = _recovery_for_replacements(
@@ -235,12 +237,12 @@ def _key(path: Path) -> str:
 
 
 def _target_for(
-    candidate: ConversionCandidate, options: ConversionOptions, placement: ConversionPlacement
+    candidate: ConversionCandidate, suffix: str, placement: ConversionPlacement
 ) -> Path:
     _require_absolute(candidate.path)
     if not is_audio_name(candidate.path):
         raise ConversionPlanningError("The source does not have a recognized audio filename.")
-    name = candidate.path.with_suffix(options.target.suffix).name
+    name = candidate.path.with_suffix(suffix).name
     if not windows_segment_is_safe(name, file_name=True):
         raise ConversionPlanningError(
             "The proposed filename cannot be used on a music library drive."
@@ -271,28 +273,37 @@ def _target_for(
     return root / name
 
 
-def _preview_item(
+@dataclass(frozen=True, slots=True)
+class PlacedSong:
+    """Where one song goes. ``status`` is None when it can't go there: ``item`` says why."""
+
+    item: ConversionPreviewItem
+    status: os.stat_result | None = None
+
+
+def place_song(
     candidate: ConversionCandidate,
-    audio: ConversionOptions,
+    suffix: str,
     placement: ConversionPlacement,
-    ready_targets: set[str],
+    ready_targets: Collection[str],
     seen_sources: set[str],
-    probe: Callable[[Path], ConversionSourceAudio],
     max_path_length: int | None,
-    inspect_tags: InspectTags | None,
-    already: Callable[[Path, ConversionAudioPlan], bool] | None,
-    leave_headroom: Callable[[Path, ConversionAudioPlan], ConversionAudioPlan] | None,
-) -> ConversionPreviewItem:
+) -> PlacedSong:
+    """Choose the target of a song that becomes a file with ``suffix``, and look what is in the
+    way there. The audio is not read."""
+
     source = candidate.path
     if (
         placement.location is ConversionLocation.BESIDE
-        and source.suffix.casefold() == audio.target.suffix
+        and source.suffix.casefold() == suffix
         and source.is_absolute()
         and ".." not in source.parts
         and windows_segment_is_safe(source.name, file_name=True)
     ):
-        return ConversionPreviewItem(
-            source, source, "collision", reason="The destination is the source file."
+        return PlacedSong(
+            ConversionPreviewItem(
+                source, source, "collision", reason="The destination is the source file."
+            )
         )
     base = ConversionPreviewItem(
         source,
@@ -320,11 +331,11 @@ def _preview_item(
                 artist="; ".join(metadata.artists) or wav_info.get("IART") or candidate.artist,
                 album=metadata.album or wav_info.get("IPRD") or candidate.album,
             )
-        target = _target_for(candidate, audio, placement)
+        target = _target_for(candidate, suffix, placement)
     except ValueError as exc:
-        return replace(base, reason=conversion_error(exc))
+        return PlacedSong(replace(base, reason=conversion_error(exc)))
     except (MetadataMutationError, MutagenError, OSError) as exc:
-        return replace(base, status="unreadable", reason=conversion_error(exc))
+        return PlacedSong(replace(base, status="unreadable", reason=conversion_error(exc)))
     source_key, target_key = _key(source), _key(target)
     same_path = source_key == target_key
     same_path_replacement = same_path and base.retire_source
@@ -341,24 +352,66 @@ def _preview_item(
         ),
     )
     if same_path and not same_path_replacement:
-        return replace(base, status="collision", reason="The destination is the source file.")
+        return PlacedSong(
+            replace(base, status="collision", reason="The destination is the source file.")
+        )
     if source_key in seen_sources or target_key in ready_targets:
-        return replace(base, status="collision", reason="Another selected track uses this path.")
+        return PlacedSong(replace(base, status="collision", reason=SAME_TARGET))
     seen_sources.add(source_key)
     violations = path_limit_violations(
         target, role="conversion destination", max_path=max_path_length
     )
     if violations:
-        return replace(base, reason=violations[0].summary())
+        return PlacedSong(replace(base, reason=violations[0].summary()))
     try:
         _assert_no_reparse_components(target.parent)
         if not same_path_replacement and path_present(target):
-            return replace(base, status="collision", reason="The destination already exists.")
+            return PlacedSong(
+                replace(base, status="collision", reason="The destination already exists.")
+            )
         if problem := _write_problem(target.parent):
-            return replace(base, status="unreadable", reason=problem)
+            return PlacedSong(replace(base, status="unreadable", reason=problem))
         before = source_status if source_status is not None else checked_source_status(source)
         if (refusal := wavpack_path_change_refusal(source)) is not None:
-            return replace(base, reason=refusal)
+            return PlacedSong(replace(base, reason=refusal))
+    except (LosslessCodecError, MetadataMutationError, MutagenError, OSError, ValueError) as exc:
+        return PlacedSong(replace(base, status="unreadable", reason=str(exc)))
+    return PlacedSong(base, before)
+
+
+def changed_since(source: Path, before: os.stat_result, identity: PathIdentity) -> bool:
+    """Whether a song is another file than when its preview began."""
+
+    after = checked_source_status(source)
+    known = (identity.size_bytes, identity.modified_time_ns)
+    return (
+        not os.path.samestat(before, after)
+        or before.st_ctime_ns != after.st_ctime_ns
+        or (before.st_size, before.st_mtime_ns) != known
+        or (after.st_size, after.st_mtime_ns) != known
+    )
+
+
+def _preview_item(
+    candidate: ConversionCandidate,
+    audio: ConversionOptions,
+    placement: ConversionPlacement,
+    ready_targets: set[str],
+    seen_sources: set[str],
+    probe: Callable[[Path], ConversionSourceAudio],
+    max_path_length: int | None,
+    inspect_tags: InspectTags | None,
+    already: Callable[[Path, ConversionAudioPlan], bool] | None,
+    leave_headroom: Callable[[Path, ConversionAudioPlan], ConversionAudioPlan] | None,
+) -> ConversionPreviewItem:
+    source = candidate.path
+    placed = place_song(
+        candidate, audio.target.suffix, placement, ready_targets, seen_sources, max_path_length
+    )
+    base = placed.item
+    if placed.status is None or base.target is None:
+        return base
+    try:
         audio_plan = plan_conversion_audio(probe(source), audio)
         if already and already(source, audio_plan):
             name = {ConversionTarget.OPUS: "Opus", ConversionTarget.OGG_VORBIS: "Ogg Vorbis"}.get(
@@ -371,15 +424,7 @@ def _preview_item(
             ((), None, ()) if inspect_tags is None else inspect_tags(source, audio_plan)
         )
         identity = capture_file_identity(source)
-        after = checked_source_status(source)
-        if (
-            not os.path.samestat(before, after)
-            or before.st_ctime_ns != after.st_ctime_ns
-            or (before.st_size, before.st_mtime_ns)
-            != (identity.size_bytes, identity.modified_time_ns)
-            or (after.st_size, after.st_mtime_ns)
-            != (identity.size_bytes, identity.modified_time_ns)
-        ):
+        if changed_since(source, placed.status, identity):
             return replace(base, status="unreadable", reason="The audio changed during preview.")
     except LosslessDecodeError:
         return replace(base, status="unreadable", reason=DAMAGED_SONG)
@@ -387,7 +432,7 @@ def _preview_item(
         return replace(base, reason=conversion_error(exc))
     except (LosslessCodecError, MetadataMutationError, MutagenError, OSError, ValueError) as exc:
         return replace(base, status="unreadable", reason=conversion_error(exc))
-    ready_targets.add(target_key)
+    ready_targets.add(_key(base.target))
     return replace(
         base,
         status="ready",
@@ -399,11 +444,18 @@ def _preview_item(
     )
 
 
-def _plan_companions(
-    items: list[ConversionPreviewItem], audio_targets: set[str], intake_folders: Sequence[str]
+def plan_companions(
+    items: list[ConversionPreviewItem],
+    claimed: set[str],
+    source_folders: dict[Path, set[Path]],
+    intake_folders: Sequence[str],
 ) -> tuple[ConversionAlbumCopies, ...]:
+    """Plan the lyrics and album images that go along to another folder.
+
+    ``claimed`` (every planned target) and ``source_folders`` (by target folder) grow, so that a
+    long check can plan one folder after the other."""
+
     groups: dict[tuple[Path, Path], list[int]] = {}
-    source_folders: dict[Path, set[Path]] = {}
     for index, item in enumerate(items):
         if item.status != "ready" or item.target is None:
             continue
@@ -414,7 +466,6 @@ def _plan_companions(
         source_folders.setdefault(target_folder, set()).add(source_folder)
 
     copies: list[ConversionAlbumCopies] = []
-    claimed = set(audio_targets)
     for (source_folder, target_folder), indexes in groups.items():
         try:
             siblings = folder_paths(source_folder)

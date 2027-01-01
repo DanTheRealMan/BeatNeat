@@ -1460,7 +1460,8 @@ def _two_writers(service: AutomationService, database: Path, other_holder: str) 
         yield SimpleNamespace(desktop=desktop, server=server, engine=other_engine)
     finally:
         service.writer_lease = None
-        desktop.stop()
+        # The test goes on through this engine, as another program (0.9.11).
+        desktop.stop(for_good=False)
         server.release()
         other_engine.dispose()
 

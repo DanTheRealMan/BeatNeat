@@ -32,6 +32,12 @@ drains only a local automation API server (``ui/writer_takeover.py``).
 server (``ui/writer_handover.py``): the desktop releases it, the server takes it at once
 (``system.take_writing``), and the desktop reads the row with ``observe`` (no write) to name the
 server as the writer.
+
+0.9.11: the role is given back only when nothing writes any more. A program that closes ends its
+running writes first (``automation/end_writing``, ``ui/desktop_end``). ``stop`` then refuses every
+further write of this process for good, waits for a file step that still runs, and only after that
+deletes the row. If the step does not end in time, the row stays: the process ends with the role in
+its name, and the next program takes it as from a program that died, with the normal repair.
 """
 
 from __future__ import annotations
@@ -39,6 +45,7 @@ from __future__ import annotations
 import functools
 import logging
 import os
+import re
 import socket
 import threading
 import time
@@ -58,11 +65,15 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from beatneat.db import sqlite_library
 from beatneat.db.sqlite_uri import sqlite_file_uri
 from beatneat.process_alive import process_is_running, process_started_at
+from beatneat.writing_authority import WritingAuthority, writes_with
 
 LEASE_TTL = timedelta(seconds=90)
 HEARTBEAT_SECONDS = 20.0
 _LOG = logging.getLogger(__name__)
 _RETRY_SECONDS = 10.0
+# 0.9.11: how long giving the role back waits for a file step that has begun: one song's copy,
+# check and replacement on a slow drive.
+FILE_STEP_WAIT_SECONDS = 20.0
 _WRITE_VERBS = ("INSERT", "UPDATE", "DELETE", "REPLACE")
 # What the kinds a lease row stores are called where a person reads them (``program``).
 PROGRAM_NAMES = {"automation API server": "background server"}
@@ -91,6 +102,18 @@ class WriterDrainingError(WriterLeaseUnavailableError):
 
     code = "writer_draining"
     retry_after_seconds = 30
+
+
+def _closing_refusal() -> WriterDrainingError:
+    return WriterDrainingError(
+        "BeatNeat is closing and takes no more changes. Start it again to go on."
+    )
+
+
+def _given_back_refusal() -> WriterLeaseUnavailableError:
+    return WriterLeaseUnavailableError(
+        "This program gave writing back, so it changed nothing more. Try again."
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +230,11 @@ class WriterLease:
         # How many times this process took the lease, for the readiness report.
         self.acquired_count = 0
         self._acquisition_identity: UUID | None = None
+        # 0.9.11: what this acquisition's file steps belong to (``writing_authority``), whether
+        # the role is being given back now, and whether this process has stopped writing for good.
+        self._authority: WritingAuthority | None = None
+        self._letting_go = False
+        self._ended = False
 
     # ---- lease rows --------------------------------------------------------------------------
 
@@ -225,7 +253,7 @@ class WriterLease:
         now, told without making one: held, not publishing a new acquisition, and its ``admit``
         hook (a writer's start-up recovery, a hand-over) passing. Only cached state is read."""
 
-        if not self.held or self._publishing:
+        if not self.held or self._publishing or self._letting_go or self._ended:
             return False
         admit = self.admit
         if admit is None:
@@ -242,7 +270,7 @@ class WriterLease:
         (``writes_admitted``). Only cached state is read."""
 
         if self.held and getattr(self._local, "exempt", False):
-            return True
+            return not (self._letting_go or self._ended)
         return self.writes_admitted()
 
     def _run_hooks(self, hooks: tuple[Callable[[], None], ...] | list[Callable[[], None]]) -> None:
@@ -300,6 +328,11 @@ class WriterLease:
         """
 
         acquired, callback = self._acquire()
+        if callback is not None and self._ended:
+            # 0.9.11: ``stop`` came meanwhile and gives the row back: nothing starts any more.
+            with self._lock:
+                self._publishing = False
+            return False
         if callback is not None:
             try:
                 callback(self._starting)
@@ -312,7 +345,7 @@ class WriterLease:
 
     def _acquire(self) -> tuple[bool, Callable[[bool], None] | None]:
         with self._lock:
-            if self._publishing:
+            if self._publishing or self._ended:
                 return False, None
             self._last_attempt = time.monotonic()
             now = self._now()
@@ -380,12 +413,15 @@ class WriterLease:
             except (IntegrityError, OperationalError):
                 # IntegrityError: a claim that still met another process's row (never
                 # expected with the claims above); either way this process is not the writer.
-                self.held = False
+                self._not_held()
                 return False, None
             callback: Callable[[bool], None] | None = None
             if not still_held:
                 self.acquired_count += 1
                 self._acquisition_identity = uuid4()
+                if self._authority is not None:
+                    self._authority.close()  # what began before belongs to the earlier role
+                self._authority = WritingAuthority(_given_back_refusal)
                 callback = self.on_acquired
                 # 0.9.7: the bookkeeping hooks go to this thread only, with the callback (a
                 # refused acquire on another thread never runs them, nor admits writes).
@@ -405,7 +441,7 @@ class WriterLease:
     def _refused_by(self, row: Any) -> None:
         """Not acquired: record the live row's holder (none when the row is gone meanwhile)."""
 
-        self.held = False
+        self._not_held()
         if row is None or row.holder == self.holder:
             self.other_holder = None
             self.other_holder_record = None
@@ -413,6 +449,13 @@ class WriterLease:
         record = _live_lease_record(row, now=self._now())
         self.other_holder = None if record is None else record.describe()
         self.other_holder_record = record
+
+    def _not_held(self) -> None:
+        """Another program has the role, or it cannot be told: no file step begins any more."""
+
+        self.held = False
+        if self._authority is not None:
+            self._authority.close()
 
     def renew(self) -> bool:
         """Refresh our heartbeat; a lease taken over after going stale is lost."""
@@ -429,23 +472,60 @@ class WriterLease:
                     ).rowcount
             except OperationalError:
                 return self.held
-            self.held = bool(renewed)
+            if renewed:
+                self.held = True
+            else:
+                self._not_held()
             return self.held
 
-    def release(self, *, hooks: bool = True) -> None:
+    def release(self, *, hooks: bool = True, wait_seconds: float = FILE_STEP_WAIT_SECONDS) -> bool:
+        """Give writing to another program; this one may take it again later.
+
+        0.9.11: a job that changes files is waited for, then new writes are refused and a file
+        step that still runs is waited for. False: one did not end in time, or the row could not
+        be deleted. This program is the writer still.
+        """
+
+        deadline = time.monotonic() + max(0.0, wait_seconds)
+        authority = self._authority if self.held else None
+        if authority is not None and not authority.wait_for_changes(wait_seconds):
+            return False
         if hooks and self.held and self._verified:
             self._run_hooks(self.before_releasing)  # 0.9.7: while still held
+        self._letting_go = True
+        try:
+            if _nothing_runs(authority, deadline) and self._give_back():
+                return True
+            if authority is not None:
+                authority.reopen()
+            return False
+        finally:
+            self._letting_go = False
+
+    def _give_back(self) -> bool:
+        """Delete this lease's row. False: it could not be, so this process still has the role."""
+
         with self._lock:
-            self._verified = False
+            authority = self._authority
             try:
                 with self._lease_operation(), self._engine.begin() as connection:
                     connection.execute(
                         text("DELETE FROM writer_leases WHERE id = 1 AND holder = :holder"),
                         {"holder": self.holder},
                     )
+                    # Set under SQLite's write lock: a write of this process that was admitted
+                    # before and waited for the lock finds it at its commit.
+                    if authority is not None:
+                        authority.given_back = True
             except OperationalError:
-                pass
+                if self.held:
+                    if authority is not None:
+                        authority.given_back = False
+                    _LOG.warning("the writer lease could not be given back", exc_info=True)
+                    return False
+            self._verified = False
             self.held = False
+            return True
 
     def seems_free(self) -> bool:
         """Whether nobody is known to hold the lease (0.9.9): no other holder was read last, or
@@ -475,7 +555,7 @@ class WriterLease:
             record = _live_lease_record(None if row is None else tuple(row), now=self._now())
             if record is not None and record.holder == self.holder:
                 return record
-            self.held = False
+            self._not_held()
             self.other_holder = None if record is None else record.describe()
             self.other_holder_record = record
             return record
@@ -484,8 +564,14 @@ class WriterLease:
     def start(self) -> bool:
         """Install the write guard, try to take the lease and keep it fresh in the background."""
 
+        _listen_once(self._engine, "begin", _forget_authority)
+        _listen_once(self._engine, "commit", _refuse_late_commit)
         event.listen(self._engine, "before_cursor_execute", self._guard)
-        _STARTED[self._engine] = self
+        if event.contains(self._engine, "before_cursor_execute", _refuse_after_the_end):
+            # A new start on this engine, asked for by name: a later write is no forgotten one.
+            event.remove(self._engine, "before_cursor_execute", _refuse_after_the_end)
+        self._ended = False
+        _STARTED[self._engine] = (*_STARTED.get(self._engine, ()), self)
         self._starting = True
         try:
             acquired = self.acquire()
@@ -497,18 +583,59 @@ class WriterLease:
         self._thread.start()
         return acquired
 
-    def stop(self) -> None:
+    def stop(
+        self,
+        *,
+        release: bool = True,
+        for_good: bool = True,
+        wait_seconds: float = FILE_STEP_WAIT_SECONDS,
+    ) -> bool:
+        """This process has finished writing: refuse every later write, then give the role back.
+
+        0.9.11: the caller ends its running writes first. What was forgotten is refused from here
+        on, at its database entry and before it touches a file, also after the role is given
+        back. A job that changes files and a file step that has begun are waited for. False: one
+        did not end in time, the row could not be deleted, or ``release`` is False (a write still
+        runs, as the caller knows).
+        The role is this process's still, and the process must end: the next program then takes it
+        as from one that died.
+
+        ``for_good`` False: only this lease ends, one that a single job took for itself. The
+        process goes on without any, as before it.
+        """
+
+        if self._ended:
+            return not self.held
+        deadline = time.monotonic() + (max(0.0, wait_seconds) if release else 0.0)
+        if release and self.held:
+            self.wait_for_changes(wait_seconds)
         if self.held and self._verified:
-            # 0.9.7: while still held and guarded (``release`` below runs without the guard).
+            # 0.9.7: while still held and guarded.
             self._run_hooks(self.before_releasing)
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=5)
+        if for_good:
+            # Before our own guard goes, so there is no moment without one. This one is no part
+            # of the lease: the engine must not be kept by its own listener.
+            _listen_once(self._engine, "before_cursor_execute", _refuse_after_the_end)
+            self._ended = True
         if event.contains(self._engine, "before_cursor_execute", self._guard):
             event.remove(self._engine, "before_cursor_execute", self._guard)
-        if _STARTED.get(self._engine) is self:
-            del _STARTED[self._engine]
-        self.release(hooks=False)
+        others = tuple(one for one in _STARTED.pop(self._engine, ()) if one is not self)
+        if others:
+            _STARTED[self._engine] = others
+        authority = self._authority
+        if authority is not None:
+            authority.for_good = for_good
+            if not _nothing_runs(authority, deadline) and self.held:
+                return False
+        if not release and self.held:
+            return False
+        given_back = self._give_back()
+        if authority is not None and not for_good:
+            authority.reopen()
+        return given_back
 
     def _heartbeat_loop(self) -> None:
         while not self._stop.wait(self._heartbeat_seconds):
@@ -537,16 +664,29 @@ class WriterLease:
 
         class _Bypass:
             def __enter__(self) -> None:
-                lease._local.bypass = True
+                lease._local.bypass = _LEASE_ROW.changing = True
 
             def __exit__(self, *_exc: object) -> None:
-                lease._local.bypass = False
+                lease._local.bypass = _LEASE_ROW.changing = False
 
         return _Bypass()
 
+    def changes_running(self) -> tuple[str, ...]:
+        """0.9.11: the jobs of this process that change files now (``writing_authority.one_job``):
+        the role is not given back under them."""
+
+        authority = self._authority
+        return () if authority is None else authority.changes_running()
+
+    def wait_for_changes(self, wait_seconds: float) -> bool:
+        """0.9.11: wait for those jobs, at most ``wait_seconds``. False: one still runs."""
+
+        authority = self._authority
+        return authority is None or authority.wait_for_changes(wait_seconds)
+
     def _guard(
         self,
-        _connection: object,
+        _connection: Connection,
         _cursor: object,
         statement: str,
         _parameters: object,
@@ -555,11 +695,15 @@ class WriterLease:
     ) -> None:
         if getattr(self._local, "bypass", False):
             return
-        if not statement.lstrip()[:8].upper().startswith(_WRITE_VERBS):
+        if not _is_write(statement):
             return
         if self.held or (
             time.monotonic() - self._last_attempt >= _RETRY_SECONDS and self.acquire()
         ):
+            if self._letting_go:
+                raise WriterDrainingError(
+                    "BeatNeat is giving writing to another program. Try again in a moment."
+                )
             if not getattr(self._local, "exempt", False):
                 if self._publishing:
                     raise WriterRecoveringError(
@@ -568,6 +712,12 @@ class WriterLease:
                     )
                 if self.admit is not None:
                     self.admit()
+            # 0.9.11: this thread's next file step and this transaction's commit belong to it.
+            authority = self._authority
+            writes_with(authority)
+            _connection.info[_AUTHORITY] = authority
+            if authority is not None and _FILE_JOURNAL.match(statement):
+                authority.a_file_changes()
             return
         if reason := self.waiting_for_owner:
             raise WriterRecoveringError(reason)
@@ -585,13 +735,105 @@ class WriterLease:
 # 0.8.64 (review fix): each engine's lease in this process while it is started (``start`` to
 # ``stop``), so a write that holds the lease for its whole run (a playlist catch-up and its Undo)
 # finds this process's own.
-_STARTED: Final[weakref.WeakKeyDictionary[Engine, WriterLease]] = weakref.WeakKeyDictionary()
+_STARTED: Final[weakref.WeakKeyDictionary[Engine, tuple[WriterLease, ...]]] = (
+    weakref.WeakKeyDictionary()
+)
+# Set on a thread while it changes a lease's own row, which no guard refuses.
+_LEASE_ROW = threading.local()
 
 
 def started_lease(engine: Engine) -> WriterLease | None:
     """0.8.64: this process's started lease of ``engine`` (None: it has none)."""
 
-    return _STARTED.get(engine)
+    return _STARTED.get(engine, (None,))[-1]
+
+
+def writing_has_ended(engine: Engine) -> bool:
+    """0.9.11: whether this process has stopped writing to ``engine`` for good. It has no started
+    lease then, like a script, but unlike a script it must not write."""
+
+    return engine not in _STARTED and event.contains(
+        engine, "before_cursor_execute", _refuse_after_the_end
+    )
+
+
+def without_lease(engine: Engine) -> None:
+    """0.9.11: ``engine`` is a library that this thread opens now. What the thread does with it
+    before a lease is started belongs to no role, so the end of an earlier one in the same process
+    (a program opens its library once, a test more often) does not stop its file steps."""
+
+    writes_with(None)
+    _listen_once(engine, "before_cursor_execute", _write_of_a_script)
+
+
+def _nothing_runs(authority: WritingAuthority | None, deadline: float) -> bool:
+    """Refuse every new file step, then wait for the running ones and their jobs."""
+
+    if authority is None:
+        return True
+    left = deadline - time.monotonic()
+    if not authority.close(left):
+        return False
+    return authority.wait_for_changes(deadline - time.monotonic())
+
+
+def _listen_once(engine: Engine, name: str, listener: Callable[..., None]) -> None:
+    if not event.contains(engine, name, listener):
+        event.listen(engine, name, listener)
+
+
+# The journals of file changes. The notes of a tool's run and of submissions change no file.
+_FILE_JOURNAL: Final = re.compile(
+    r'\s*INSERT INTO "?(?!workflow_activity|acoustid_submission)\w+_events\b', re.IGNORECASE
+)
+
+
+def _is_write(statement: str) -> bool:
+    return statement.lstrip()[:8].upper().startswith(_WRITE_VERBS)
+
+
+def _write_of_a_script(
+    connection: Connection, _cursor: object, statement: str, *_context: object
+) -> None:
+    engine = connection.engine
+    # Not after the end of a role: a forgotten thread belongs to that role still, and the lease's
+    # own row is deleted on the thread that ends it.
+    if (
+        _is_write(statement)
+        and not getattr(_LEASE_ROW, "changing", False)
+        and engine not in _STARTED
+        and not writing_has_ended(engine)
+    ):
+        writes_with(None)
+
+
+def _refuse_after_the_end(
+    connection: Connection, _cursor: object, statement: str, *_context: object
+) -> None:
+    # Another lease that this process started on the engine has a guard of its own.
+    if (
+        _is_write(statement)
+        and not getattr(_LEASE_ROW, "changing", False)
+        and connection.engine not in _STARTED
+    ):
+        raise _closing_refusal()
+
+
+# What a connection's open transaction belongs to, from its first admitted write on.
+_AUTHORITY: Final = "beatneat_writing_authority"
+
+
+def _forget_authority(connection: Connection) -> None:
+    connection.info.pop(_AUTHORITY, None)
+
+
+def _refuse_late_commit(connection: Connection) -> None:
+    """A write that was admitted just before the role was given back, and got SQLite's write lock
+    only after it: another program may have written in between."""
+
+    authority = connection.info.get(_AUTHORITY)
+    if isinstance(authority, WritingAuthority) and authority.given_back:
+        raise _given_back_refusal()
 
 
 def try_preview_write(connection: Connection) -> bool:

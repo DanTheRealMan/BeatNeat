@@ -273,11 +273,15 @@ def test_copy_album_details_shows_old_and_new_and_writes_tags_and_cover(library)
     assert covers["gd01t02.mp3"]["before"]["width"] == 300
     assert covers["gd01t02.mp3"]["after"]["width"] == 400
     assert preview["cover"]["sha256"] == hashlib.sha256(COVER).hexdigest()
+    assert preview["cover"]["selection_reason"] == "manual"
+    assert preview["cover"]["release_id"]
     assert all(path.read_bytes() == before[path] for path in targets)
 
     result = service.invoke(DETAILS_EXECUTE, {"confirmation_id": preview["confirmation_id"]})
     assert result["status"] == "written", result
     assert result["tags"]["written"] == 2 and result["cover"]["written"] == 2
+    assert result["cover"]["release_id"] == preview["cover"]["release_id"]
+    assert result["cover"]["selection_reason"] == "manual"
     assert _tags(paths["first"])["TALB"] == ["Harbor Lights"]
     assert _cover(paths["first"]) == COVER and _cover(paths["second"]) == COVER
     with pytest.raises(ValueError, match="preview"):

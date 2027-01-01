@@ -40,6 +40,8 @@ from beatneat import __version__
 from beatneat.application.plex_integration import PlexClient, PlexPathMapper
 from beatneat.audio.playback import PlaybackEngine, playback_temp_root, shared_engine
 from beatneat.automation.activity import ActivityRegistry
+from beatneat.automation.argument_requests import check_tool_arguments, say_what_tools_know
+from beatneat.automation.argument_rules import check_arguments
 from beatneat.automation.mcp_installation import track_read_only_tools
 from beatneat.automation.playback_operations import (
     PlaybackHost,
@@ -216,6 +218,8 @@ class PlaybackOnlyService:
     def invoke(self, operation: str, arguments: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """The four playback operations by name; every other operation is refused."""
 
+        if operation in PLAYBACK_ONLY_OPERATIONS:
+            check_arguments(operation, arguments)
         values = dict(arguments or {})
         if operation == "library.play":
             return self.play_library_track(**play_arguments(values))
@@ -357,4 +361,6 @@ def create_playback_mcp_server(service: PlaybackOnlyService) -> MCPServer:
     )
     add_playback_tools(server, service, controls=False)
     track_read_only_tools(server, service.activity)
+    check_tool_arguments(server)
+    say_what_tools_know(server)
     return server

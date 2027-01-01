@@ -54,6 +54,6 @@ def test_the_settings_search_finds_the_container_row(qtbot: Any, tmp_path: Path)
 
     search.setText("bucket")
 
-    assert "Plex and media servers · Advanced  \N{RIGHTWARDS ARROW}  Library container folders" in [
+    assert "Library and scanning · Advanced  \N{RIGHTWARDS ARROW}  Library container folders" in [
         results.item(index).text() for index in range(results.count())
     ]

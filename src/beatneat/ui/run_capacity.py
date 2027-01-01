@@ -30,6 +30,9 @@ def backup_words(room: Mapping[str, Any]) -> str:
 def recovery_question(
     spec: WriteConfirmationSpec, plan: Mapping[str, Any]
 ) -> WriteConfirmationSpec:
+    notice = plan.get("recovery_notice")
+    if isinstance(notice, str) and notice and notice not in spec.problems:
+        spec = replace(spec, problems=(notice, *spec.problems))
     if room := plan.get("raise_limits"):
         return replace(
             spec, summary=spec.summary + " " + backup_words(room), confirm_label=words.RUN_RAISE()
@@ -37,23 +40,26 @@ def recovery_question(
     return spec
 
 
-def limit_mode(service: Any) -> str:
-    """Which recovery limits the saved settings use."""
+def saved_limits(service: Any) -> tuple[str, str]:
+    """Use the same limits and response for all parts of a repair."""
     from beatneat.db.settings_repository import UserSettingsRepository
 
     sessions = getattr(service, "session_factory", None)
     if sessions is None:
-        return "both"
+        return "both", "current"
     with sessions() as session:
-        return str(UserSettingsRepository(session).load().recovery_limit_mode)
+        saved = UserSettingsRepository(session).load()
+        return saved.recovery_limit_mode, saved.full_auto_recovery_response
 
 
-def cover_allowance(documents: list[dict[str, Any]], mode: str = "both") -> dict[str, Any] | None:
+def cover_allowance(
+    documents: list[dict[str, Any]], mode: str = "both", response: str = "current"
+) -> dict[str, Any] | None:
     """Include all reviewed albums, even when submitted in several smaller parts."""
     checks = [d.get("recovery_capacity") for d in documents]
     if not checks or not all(checks):
         return None
-    if len({doc.get("backup_directory") for doc in documents}) != 1:
+    if len({(doc.get("backup_directory"), doc.get("recovery_notice")) for doc in documents}) != 1:
         raise ValueError(words.RUN_MISMATCH())
     count = sum(c["planned_file_count"] for c in checks if c)
     needed = sum(c["planned_bytes"] for c in checks if c)
@@ -67,6 +73,17 @@ def cover_allowance(documents: list[dict[str, Any]], mode: str = "both") -> dict
     if (mode in {"both", "file_count"} and files > file_limit) or (
         mode in {"both", "disk_space"} and size > byte_limit
     ):
+        if response != "current":
+            from beatneat.ui import messages_write_safety as safety
+
+            action = {
+                "pause": safety.ROOM_RETRY,
+                "cleanup": safety.ROOM_CLEANUP,
+                "secondary": safety.ROOM_OTHER_FULL
+                if documents[0].get("recovery_notice")
+                else safety.ROOM_FIXED,
+            }[response]
+            raise ValueError(f"{words.RUN_FOLDER_SMALL()} {action()}")
         return dict(
             count=count,
             needed=needed,

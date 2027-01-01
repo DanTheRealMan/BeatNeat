@@ -59,7 +59,7 @@ def _setup() -> dict[str, str]:
     for name in _messages(setup):
         if name in assigned:
             continue
-        if name.startswith(("SETUP_CONNECT", "SETUP_DOWNLOAD", "SETUP_FPCALC")):
+        if name.startswith(("SETUP_CONNECT", "SETUP_DOWNLOAD", "SETUP_FPCALC", "SETUP_ACOUSTID")):
             group = "identification"
         elif name.startswith("SETUP_FOLDER_"):
             group = "folders"

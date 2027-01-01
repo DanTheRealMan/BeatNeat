@@ -1,5 +1,5 @@
-"""0.9.9: Plex artist items, Duplicate albums and Plex playlist repeats say "all right" only when
-every item of the scope was checked and nothing stays wrong.
+"""0.9.9: Plex artist items and Duplicate albums say "all right" only when every item of the scope
+was checked and nothing stays wrong.
 
 One table for each page: every way an item can go unchecked, or can't be put right here, times
 the scopes of that page. None of them may show the all-clear: not the heading, the green step,
@@ -15,7 +15,6 @@ from typing import Any
 import pytest
 from PySide6.QtWidgets import QCheckBox, QLineEdit
 from tests.ui import test_v099e_duplicate_albums as albums
-from tests.ui import test_v099e_playlist_repeats as repeats
 from tests.ui import test_v099e_plex_artists as artists
 from tests.ui.tool_pages import apply, cell, idle, open_page
 
@@ -23,14 +22,12 @@ from beatneat.messages import Catalog, using_catalog
 from beatneat.ui import review_messages as words
 from beatneat.ui.album_duplicates_tool import AlbumDuplicatesTool
 from beatneat.ui.plex_artists_tool import PlexArtistsTool
-from beatneat.ui.plex_playlist_repeats_tool import PlexPlaylistRepeatsTool
 from beatneat.ui.tool_run import ToolRunPage
 from beatneat.ui.tool_steps import PAGE_CHECK, PAGE_REVIEW
 
 _ALL_RIGHT = {
     message.text
     for message in (
-        words.PLEX_REPEATS_NONE,
         words.PLEX_ARTISTS_NONE,
         words.ALBUM_DUPLICATES_NONE,
         words.ALBUM_DUPLICATES_NO_DUPLICATE,
@@ -107,71 +104,6 @@ class Check:
 
 def _again(check: Check, keys: list[str]) -> None:
     apply(check.qtbot, check.page, keys)
-
-
-# Plex playlist repeats ---------------------------------------------------------------------------
-
-
-def _playlists(unread: set[str], orders: tuple[str, ...]) -> repeats.Service:
-    service = repeats.Service()
-    service.orders = {key: service.orders[key] for key in orders}
-    service.unread = unread
-    return service
-
-
-@pytest.mark.parametrize(
-    ("unread", "orders", "heading", "note"),
-    [
-        ({"30"}, ("30",), "1 could not be read", "0 playlists read"),
-        ({"20", "30"}, ("20", "30"), "2 could not be read", "0 playlists read"),
-        ({"10"}, ("10", "30"), "1 could not be read", "1 playlist read"),
-        (
-            {"30"},
-            ("10", "20", "30"),
-            "2 playlists have repeats · 1 could not be read",
-            "2 playlists read",
-        ),
-    ],
-)
-def test_a_playlist_that_plex_does_not_return_is_named(
-    qtbot: Any, unread: set[str], orders: tuple[str, ...], heading: str, note: str
-) -> None:
-    check = Check(qtbot, _playlists(unread, orders), PlexPlaylistRepeatsTool())
-    check.leaves_open(len(unread), 0)
-    assert (check.heading, check.note.split(" · ")[-1]) == (heading, note)
-    # It is neither "With repeats" nor "No repeats", and one click lists it with its reason.
-    chips = check.page._view.chips["show"]
-    assert chips.count("repeats") + chips.count("none") == len(orders) - len(unread)
-    check.shell.summary.open_button.click()
-    assert check.page.table.rowCount() == len(unread)
-    assert cell(check.page, 0, 4) == "Left out: Could not be read"
-
-
-def test_every_playlist_read_is_all_right(qtbot: Any) -> None:
-    check = Check(qtbot, _playlists(set(), ("30",)), PlexPlaylistRepeatsTool())
-    assert check.heading == "No playlist has repeats" and check.green()
-    assert check.note.endswith("1 playlist read")
-
-
-def test_without_a_playlist_nothing_is_claimed(qtbot: Any) -> None:
-    check = Check(qtbot, _playlists(set(), ()), PlexPlaylistRepeatsTool())
-    assert check.heading == "Plex has no playlist to check"
-    assert "No playlist has repeats" not in check.everything_said()
-
-
-def test_a_playlist_that_plex_does_not_return_after_the_change_is_named(qtbot: Any) -> None:
-    service = _playlists(set(), ("20", "30"))
-    check = Check(qtbot, service, PlexPlaylistRepeatsTool())
-    real = service.execute_plex_playlist_repeats
-
-    def lost(*args: Any, **kwargs: Any) -> Any:
-        service.unread = {"20"}
-        return real(*args, **kwargs)
-
-    service.execute_plex_playlist_repeats = lost  # type: ignore[method-assign]
-    _again(check, ["20"])
-    check.leaves_open(1, 0)
-    assert "1 " in check.heading
 
 
 # Plex artist items -------------------------------------------------------------------------------
@@ -505,17 +437,11 @@ def test_a_folder_plex_no_longer_explains_is_not_checked(qtbot: Any) -> None:
 # Every page --------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("page", ["repeats", "artists", "albums"])
+@pytest.mark.parametrize("page", ["artists", "albums"])
 def test_a_cancelled_check_claims_nothing(qtbot: Any, page: str) -> None:
     hold = threading.Event()
-    if page == "repeats":
-        service: Any = _playlists(set(), ("30",))
-        service.orders["40"] = ("Tide Mix", ["g", "h"])
-        service.hold = hold
-        check = Check(qtbot, service, PlexPlaylistRepeatsTool(), wait=False)
-        qtbot.waitUntil(lambda: bool(service.called("preview")), timeout=30_000)
-    elif page == "artists":
-        service = artists.Service(artists.FINE, wait=True)
+    if page == "artists":
+        service: Any = artists.Service(artists.FINE, wait=True)
         check = Check(qtbot, service, PlexArtistsTool(), wait=False)
         qtbot.waitUntil(lambda: bool(service.called("audit")), timeout=30_000)
     else:
@@ -537,13 +463,6 @@ def test_the_numbers_follow_the_language() -> None:
         members = [{**artists.TWIN_A, "track_count": 1_000}, {**artists.TWIN_B, "track_count": 234}]
         twins = PlexArtistsTool._merge_row(artists.TWIN_A["merge"], members)
         assert artist.cells[3] == twins.cells[3] == "1.234"
-        service = _playlists({"30"}, ("30",))
-        item = {"rating_key": "30", "title": "Slow Sunday", "leaf_count": 1_234}
-        unread = PlexPlaylistRepeatsTool._read(service, item, restorable=False)
-        service.orders["20"] = ("Night Drive", ["d"] * 1_235)
-        item = {"rating_key": "20", "title": "Night Drive", "leaf_count": 1_235}
-        read = PlexPlaylistRepeatsTool._read(service, item, restorable=False)
-        assert unread.cells[1] == "1.234" and read.cells[1:3] == ("1.235", "1.234")
         album = albums.group(1)
         album["containers"][0]["track_count"] = 1_234
         assert "1.234" in AlbumDuplicatesTool._group_row(album).cells[4]

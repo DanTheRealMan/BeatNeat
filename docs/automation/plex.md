@@ -16,6 +16,10 @@ Call `plex.playlists.repeats.preview` with the same playlist key to see the prop
 order and exactly which entry IDs and original positions would be kept or removed.
 Use `settings.update` with `plex_playlist_repeat_keep` set to `first` or `last`.
 First is the default. Audit and preview only read the playlist.
+After a stop, preview reports the playlist name and position. It leaves the receipt open and
+returns no plan to confirm. Find the change with `plex.playlists.carry.list`. Preview your choice
+with `plex.playlists.carry.preview` and confirm it with `plex.playlists.carry.execute`. Choose
+`restore` for the saved order or `leave` to keep the current list. Then preview the repeats again.
 
 The `plex_playlist_repeat_write_enabled` setting starts off. Turn it on before the first,
 supervised scratch check on each Plex server. The shared service requires it for
@@ -33,16 +37,18 @@ Once a removal preview returns a `plan_id`, pass it with `playlist_key` to
 `plex.playlists.repeats.prepare` to issue a one-hour confirmation for that exact preview.
 Pass the confirmation and the same playlist key to `plex.playlists.repeats.execute`.
 Execution rechecks the exact plan and uses the confirmation once. An operation run reports
-progress after each verified removal and accepts Cancel between edits. For a partly completed
-removal, keep its receipt and use a fresh preview to continue. Use the returned
+progress after each verified removal and accepts Cancel between edits. To continue after
+a stop, confirm `leave` and preview the remaining repeats. For Undo, use the original
 `change_id` with `plex.playlists.repeats.undo` to re-add the removed occurrences in their
 original positions. Plex assigns new entry IDs to the restored occurrences. The entries the
 removal kept retain their IDs. After a Plex update, repeat the restoration check for its
 current version before requesting Undo. `plex.playlists.repeats.history` lists the server's recent
 verification, removal and Undo receipts, including an interrupted edit's change ID.
 
-The audit reads the complete order. The repeat writer accepts up to 500 playlist entries so
-it can retain complete recovery evidence for each step.
+The audit reads the complete order. Long repeat removals use one confirmation. BeatNeat saves
+the full order in parts of 500 entries before removing anything. Use the returned change ID
+for Undo after a stop. Undo checks the remaining entry IDs and their positions before it
+restores anything.
 
 ## Make a Plex playlist from an M3U file
 
@@ -65,7 +71,7 @@ These operations create a new static audio playlist. They take no destination pl
    for this path replaces the previous one.
 4. After confirmation, call `plex.playlists.m3u.execute` with only the ready preview's
    single-use `confirmation_id`. It expires in one hour. The operation checks up to
-   10,000 songs in pages of 250 and reads back the final order. It returns
+   1,000,000 songs in pages of 250 and reads back the final order. It returns
    `change_id`, the verified song count and `same_name`. If another playlist
    took the name during creation, show the warning in `message`.
 5. For `interrupted`, check Plex and the change in `plex.playlists.recipes.list`.
@@ -172,6 +178,11 @@ All previews report `match_count` for known rule matches and `kept_count` for pr
 `missing_order_tags` counts matched tracks without usable key or BPM. When that count is
 positive, `read_tags_operation` offers the existing tag-read job. Confirmation binds the
 proposed order, displayed measurements, score policy, summary and counts.
+
+For a Plex destination, show every title and path in `unmatched` before asking to write
+the matched songs in `after`. A path must identify one song in Plex. With no matches,
+the preview is blocked. Sync to Plex and preview again to include newly matched songs.
+For a BPM sort, `missing_bpm` counts songs without a tempo.
 
 To remove a saved recipe, call `plex.playlists.recipes.delete.preview` with its `recipe_id`.
 Pass that ID and the returned `confirmation_id` to `plex.playlists.recipes.delete`.
@@ -373,6 +384,33 @@ uv run beatneat automation call plex.check.folder --input '{"folders": ["D:\\Mus
 
 ## Plex comparison and synchronization
 
+Set `plex_sync_mode` through `settings.update` (`PATCH /v1/settings`, MCP `settings_update`
+or `beatneat automation call settings.update --input-file settings.json`). The choices are
+`manual` (default), `prepare` (Prepare and show me) and `automatic`.
+
+```json
+{"changes":{"plex_sync_mode":"prepare"}}
+```
+
+Read `plex.followup.get` (`GET /v1/plex/followup` or MCP `plex_followup_get`).
+In prepare mode `paths` lists the first `limit` waiting songs, `waiting_count` counts all of
+them and `incomplete_count` includes unavailable comparisons. Review these exact paths with
+`plex.sync.preview` before confirming `plex.sync.execute`. The reminder holds no confirmation.
+
+Set `trusted_tag_folders` with `settings.update`. The same request body works with
+`PATCH /v1/settings`, MCP `settings_update` and
+`beatneat automation call settings.update --input-file folders.json`.
+
+```json
+{"changes":{"trusted_tag_folders":["D:/Music/Checked","!D:/Music/Checked/Incoming"]}}
+```
+
+Read the list with `settings.get`. An empty list restores ordinary behavior. The nearest
+ancestor wins. A leading `!` opts a subtree out. The list stays local to this computer.
+Review and Plex comparison items identify the applicable path in `trusted_tag_folder`.
+Blank file tags use `review_plex` even under `clear_plex`. A missing album or album artist
+holds the pair. Conflicting trusted covers leave the album poster unchanged.
+
 Plex comparison and manual selective synchronization use the same exact-selection confirmation
 contract:
 
@@ -472,6 +510,12 @@ empty `differences` means a match only for a track that is not in it.
 - A file whose tags were never read clears nothing in Plex, also with `clear_plex`.
 - `left_in_plex` on an item is a value that differs but stays, because nobody confirmed the
   **Various Artists** tag yet: `{"album_artist": [file, plex]}`.
+
+Use `plex.sync.undo` with the sync's `operation_id` to restore verified fields. The same operation
+is available as `POST /v1/plex/sync/undo` and `plex_sync_undo`. It returns `restored`, `left`
+and `unknown`. Each field needs the saved server, library, item, prior value and lock, confirmed
+request and matching read-back. A later edit, an incomplete request or an older sync without
+that evidence cannot authorize another write. A field left unverified needs a fresh comparison.
 
 A merge has no Undo, so a confirmed sync merges no split album that its comparison did not list
 (0.9.9). One that Plex split since is in `album_consolidation_skipped_items` with the `reason`
@@ -1502,7 +1546,17 @@ canonical spelling, or a part of one; since 0.9.10 case, accents, punctuation, a
 `offset`, `report` (every selected item to `<data>/reports/plex-artists-<UTC>-<id>.jsonl`: a
 `header`, one `item` line each, a `summary`).
 
-On a large library the first check reads for minutes. Submit it with `operations.runs.submit`: the
+**A check of a name or of a few items** (0.9.11; `query` or `rating_keys`) reads much less: the
+artist list, the tracks of the items with this name, their files, and what research found for
+their artists. Its answer for these items is the whole check's.
+
+- For a name it also asks Plex which items hold files of this artist, one request for each folder
+  (four at a time), so an album filed under another artist is found too.
+- `sources.whole_library` is `false`, and `summary` counts only the items that were read.
+- A name that reaches too far (such as a single letter) is answered by a check of everything.
+- The repair and merge previews read the same way.
+
+On a large library the check of everything reads for minutes. Submit it with `operations.runs.submit`: the
 run counts the library's songs over the whole check, says which step it is in, and ends within a
 moment of `operations.runs.cancel`.
 

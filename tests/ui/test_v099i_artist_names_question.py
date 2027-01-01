@@ -601,9 +601,7 @@ def test_a_click_on_the_spelling_in_use_answers_no_question(qtbot: Any) -> None:
 # Undo is promised only when the originals are kept -----
 
 
-def test_the_page_promises_no_undo_with_the_history_only_setting(
-    qtbot: Any, tmp_path: Path
-) -> None:
+def test_the_page_offers_undo_with_either_backup_setting(qtbot: Any, tmp_path: Path) -> None:
     service, _library_folder, _plex = _library(tmp_path)
     settings = {"backup_strategy": "database_history"}
     try:
@@ -615,7 +613,7 @@ def test_the_page_promises_no_undo_with_the_history_only_setting(
             return view.shell.header.touches.touches[-1], view.shell.steps.facts[PAGE_DONE].text()
 
         # Before the first check already, and after it.
-        qtbot.waitUntil(lambda: promised() == ("no_undo", "No Undo"), timeout=10_000)
+        qtbot.waitUntil(lambda: promised()[0] in {"undo", "some_undo"}, timeout=10_000)
         service.update_settings({"backup_strategy": "full_file"})
         page.audit_button.click()
         idle(qtbot, page, lambda: page._audit_summary is not None)

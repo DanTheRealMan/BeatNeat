@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, aliased
 from beatneat.application.audio_origins import AudioOrigins, ScannedFile
 from beatneat.application.audio_quality import quality_settings
 from beatneat.application.gui_yield import pause_for_gui
+from beatneat.application.sound_marks import counted_file, own_copies
 from beatneat.application.video_tracks import (
     INCLUDE,
     LEAVE_OUT,
@@ -55,6 +56,7 @@ from beatneat.domain.duplicate_copies import (
     unproven_replacement,
 )
 from beatneat.domain.lossy_origin import early_end, resolution_is_real
+from beatneat.domain.sound_note import WorkshopSound
 from beatneat.domain.source_damage import (
     SourceIntegrityClass,
     classify_source_integrity,
@@ -94,6 +96,10 @@ class DuplicateCandidateMember:
     # as that file), or the one it may still be when another program changed it since.
     made_from: LossyOrigin | None = None
     possible_origin: LossyOrigin | None = None
+    # 0.9.11: what the Sound workshop did to it.
+    sound: WorkshopSound | None = None
+    # The song in this group that a person made it of (``sound_marks.own_copies``).
+    own_copy_of: str | None = None
     # Where the analysed audio ends, and the bit rate a cutoff there would point to when it is
     # one that an old recording and a decoded MP3 share (:func:`domain.lossy_origin.early_end`).
     cutoff_hz: float | None = None
@@ -463,7 +469,11 @@ class DuplicateAnalysisService:
             return int(session.scalar(select(func.count()).select_from(grouped)) or 0)
 
     def _decided_left_out(
-        self, session: Session, only: Sequence[int] | None = None
+        self,
+        session: Session,
+        only: Sequence[int] | None = None,
+        *,
+        library: Sequence[ColumnElement[bool]] | None = None,
     ) -> frozenset[str]:
         """0.8.62 (T0994): the normalized paths of the grouped files the index leaves out that
         no stored verdict names: every such member of a group is decided first (read in bulk,
@@ -477,7 +487,8 @@ class DuplicateAnalysisService:
         if not suffixes:
             return frozenset()
         record = InventoryRecordModel
-        library = library_files(session)
+        if library is None:
+            library = library_files(session)
         # ``only`` (0.9.10): just the members of these groups.
         members = (
             _listed(only)
@@ -543,8 +554,8 @@ class DuplicateAnalysisService:
             # 0.8.62 (T0994): the files left out are decided first and filtered in SQL, before
             # the groups and their members are limited, so a page is full and the member cap
             # holds eligible copies only.
-            excluded = _without_paths(self._decided_left_out(session))
             library = library_files(session)
+            excluded = _without_paths(self._decided_left_out(session, library=library))
             scope: tuple[ColumnElement[bool], ...] = ()
             if anchor is not None:
                 current_fingerprint = (
@@ -594,7 +605,7 @@ class DuplicateAnalysisService:
                 .offset(offset)
                 .limit(limit)
             ).all()
-            found = self._groups_of(session, group_rows, member_limit, excluded)
+            found = self._groups_of(session, group_rows, member_limit, excluded, library)
         return self._described(found)
 
     def list_look_alikes(self, scope: LookAlikeScope | None = None) -> LookAlikeListing:
@@ -679,10 +690,11 @@ class DuplicateAnalysisService:
             )
             # A check decided the files left out when it listed the groups; the few groups read
             # again after a write decide only their own members.
+            library = library_files(session)
             excluded = _without_paths(
-                self._decided_left_out(session, [int(row.id) for row in ordered])
+                self._decided_left_out(session, [int(row.id) for row in ordered], library=library)
             )
-            found = self._groups_of(session, ordered, member_limit, excluded)
+            found = self._groups_of(session, ordered, member_limit, excluded, library)
         return self._described(found)
 
     def fingerprint_coverage(self, scope: LookAlikeScope | None = None) -> LookAlikeCoverage:
@@ -770,6 +782,7 @@ class DuplicateAnalysisService:
         group_rows: Sequence[Any],
         member_limit: int,
         excluded: tuple[ColumnElement[bool], ...],
+        library: Sequence[ColumnElement[bool]],
     ) -> list[_FoundGroup]:
         """The groups of these fingerprints with their copies, read together."""
 
@@ -797,7 +810,7 @@ class DuplicateAnalysisService:
             .where(
                 record.current_fingerprint_id.in_(_listed(list(by_group))),
                 record.fingerprint_state == "ready",
-                *library_files(session),
+                *library,
                 *_without_videos(self._videos),
                 *excluded,
             )
@@ -838,7 +851,7 @@ class DuplicateAnalysisService:
         groups: list[DuplicateCandidateGroup] = []
         for row, plain, effective_total in found:
             pause_for_gui()
-            members = tuple(described.get(it.inventory_record_id, it) for it in plain)
+            members = _with_own_copies([described.get(it.inventory_record_id, it) for it in plain])
             groups.append(
                 DuplicateCandidateGroup(
                     fingerprint_digest=row.fingerprint_digest,
@@ -863,12 +876,10 @@ class DuplicateAnalysisService:
         changed outside BeatNeat, and (0.9.10) of a file whose codec nothing else says."""
 
         wanted = [member for member in members if _may_be_lossless(member.path)]
-        if not wanted:
-            return {}
         codecs = _read_codecs(wanted)
         origins = AudioOrigins(self._session_factory)
         known: dict[int, DuplicateCandidateMember] = {}
-        for member in wanted:
+        for member in members:
             pause_for_gui()
             scanned = ScannedFile(
                 member.inventory_record_id,
@@ -878,23 +889,53 @@ class DuplicateAnalysisService:
                 member.duration_seconds,
             )
             profile = member.quality
-            found = origins.of(scanned)
+            codec = codecs.get(member.inventory_record_id)
+            found = counted_file(
+                origins,
+                scanned,
+                None if profile is None else profile.header.sound_note,
+                lossless=stores_lossless(replace(member, codec=codec)),
+            )
             early = early_end(profile, self._quality)
             measured = None if profile is None else profile.decoded
             known[member.inventory_record_id] = replace(
                 member,
-                made_from=found.origin if found is not None and found.certain else None,
-                possible_origin=None if found is None or found.certain else found.origin,
+                made_from=found.origin,
+                possible_origin=found.possible,
+                sound=found.sound,
                 cutoff_hz=None if measured is None else measured.cutoff_hz,
                 early_end_kbps=None if early is None else early.implied_kbps,
                 bits_per_sample=None if profile is None else profile.header.bits_per_sample,
-                codec=codecs.get(member.inventory_record_id),
+                codec=codec,
                 detail_proven=profile is not None
                 and resolution_is_real(profile, self._quality.transcode_sensitivity)
                 and profile.decoded is not None
                 and not stores_padding(profile.header, profile.decoded),
             )
         return known
+
+
+def _with_own_copies(
+    members: Sequence[DuplicateCandidateMember],
+) -> tuple[DuplicateCandidateMember, ...]:
+    """0.9.11: the group with the copies a person made of its song named as such."""
+
+    own = own_copies([member.sound for member in members])
+    if not any(own):
+        return tuple(members)
+    song = next((str(it.path) for it, mine in zip(members, own, strict=True) if not mine), None)
+    return tuple(
+        replace(it, own_copy_of=(it.sound.original if it.sound else None) or song) if mine else it
+        for it, mine in zip(members, own, strict=True)
+    )
+
+
+def left_alone(member: DuplicateCandidateMember, settings: UserSettings) -> bool:
+    """Whether the setting leaves this copy alone, because a person made it."""
+
+    return (
+        member.own_copy_of is not None and settings.duplicate_copies_sound_workshop == "leave_alone"
+    )
 
 
 @lru_cache(maxsize=4_096)
@@ -1026,6 +1067,8 @@ def unproven_keeper(
     ``settings`` every reason of the Duplicates ranking counts too
     (:func:`domain.duplicate_copies.unproven_replacement`)."""
 
+    if settings is not None and left_alone(member, settings):
+        return "own_copies"
     if keeper.damaged:
         return "kept_copy_damaged"
     if "unread" in (keeper.codec, member.codec):
@@ -1145,17 +1188,27 @@ def keep_order(members: Sequence[DuplicateCandidateMember], settings: UserSettin
     say of the files: nothing is read here.
 
     The playback comparison comes before the optional factors here too. A group that
-    needs measurements is held by :func:`unproven_keeper`."""
+    needs measurements is held by :func:`unproven_keeper`. A copy the setting leaves alone
+    comes last."""
+
+    apart = [member for member in members if left_alone(member, settings)]
+    ranked, decided_by = _ranked([it for it in members if it not in apart], settings)
+    return KeepOrder((*ranked, *_ranked(apart, settings)[0]), decided_by)
+
+
+def _ranked(
+    members: Sequence[DuplicateCandidateMember], settings: UserSettings
+) -> tuple[tuple[DuplicateCandidateMember, ...], str]:
 
     if len(members) < 2:
-        return KeepOrder(tuple(members), "")
+        return tuple(members), ""
     ranked = rank_copies(
         [_copy_facts(member, settings) for member in members], **_ranking_rules(settings)
     )
     by_path = {str(member.path): member for member in members}
-    return KeepOrder(
-        tuple(by_path[copy.facts.path] for copy in ranked), ranked[0].decided_by or "path"
-    )
+    best = ranked[0]
+    stage = best.deciding_stage if best.deciding_stage == "origin.sound" else best.decided_by
+    return tuple(by_path[copy.facts.path] for copy in ranked), stage or "path"
 
 
 def _ranking_rules(settings: UserSettings) -> dict[str, Any]:
@@ -1194,6 +1247,7 @@ def _copy_facts(member: DuplicateCandidateMember, settings: UserSettings) -> Cop
         path=str(member.path),
         lossless=member.lossless,
         origin=member.made_from,
+        sound=member.sound,
         bitrate=member.counted_bitrate,
         integrity=member.integrity,
         repair_codes=member.repair_codes,
@@ -1269,11 +1323,24 @@ type _Scored = tuple[DuplicateCandidateMember, int, tuple[str, ...]]
 
 def _below_better_copies(scored: list[_Scored]) -> list[_Scored]:
     """0.9.9: a file made from a lossy one scores below the best real copy that is at least as
-    good as its source, whatever its size, tags or cover add."""
+    good as its source, whatever its size, tags or cover add. 0.9.11: a copy whose sound was
+    changed scores below every copy with its own sound."""
 
     found: list[_Scored] = []
     for member, score, reasons in scored:
         origin = member.made_from
+        if member.sound is not None and member.sound.changed:
+            own_sound = [
+                points
+                for other, points, _reasons in scored
+                if other.sound is None or not other.sound.changed
+            ]
+            phrase = f"{member.sound.phrase[0].upper()}{member.sound.phrase[1:]}"
+            if own_sound and score >= min(own_sound):
+                score = max(min(own_sound) - 1, 0)
+                phrase += ": scored below the copies with their own sound"
+            found.append((member, score, (*reasons, phrase)))
+            continue
         if origin is None:
             found.append((member, score, reasons))
             continue

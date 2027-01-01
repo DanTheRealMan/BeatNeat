@@ -57,6 +57,7 @@ from beatneat.audio.lossless_codec import (
     read_flac_streaminfo,
     run_streaming,
 )
+from beatneat.media_reads import read_song_bytes
 
 _SCAN_LIMIT: Final = 16 * 1024 * 1024
 _MINIMUM_TIMEOUT_SECONDS: Final = 300.0
@@ -203,7 +204,7 @@ def inspect_flac_source(
         if found:
             last_header = _last_block_header(path, layout.marker_offset)
             if last_header is not None and _sizes_fit(path):
-                patched = repair_metadata_chain(path.read_bytes(), found, last_header)
+                patched = repair_metadata_chain(read_song_bytes(path), found, last_header)
                 audit = audit_flac_structure(io.BytesIO(patched), len(patched))
                 stray = found if not audit.findings else ()
     return FlacSourceFacts(
@@ -315,7 +316,7 @@ def repair_flac_metadata(
         raise FlacRebuildError("No forgotten metadata block to repair.", code="not_applicable")
     if staged.exists():
         raise FlacRebuildError("The staging name is taken.", code="staging_exists")
-    data = source.read_bytes()
+    data = read_song_bytes(source)
     patched = repair_metadata_chain(data, facts.stray_padding, facts.last_block_header)
     with staged.open("xb") as handle:
         handle.write(patched)
@@ -506,7 +507,7 @@ def rebuild_flac(
         if not all(checks.values()):
             failed = ", ".join(name for name, ok in checks.items() if not ok)
             raise FlacRebuildError(f"The rebuilt FLAC failed: {failed}.", code="verification")
-        data = staged.read_bytes()
+        data = read_song_bytes(staged)
     except (FlacRebuildError, LosslessCodecError, OSError, ValueError) as exc:
         staged.unlink(missing_ok=True)  # the staged file made here, never the source
         if isinstance(exc, FlacRebuildError):

@@ -44,7 +44,12 @@ The activity strip shows time left once there is enough information to estimate 
 When you change a filter, **Reading…** means the dimmed rows still belong to the previous view.
 
 Choose **All tracks**, **Needs attention**, **Ready to review**, **Recently changed**,
-**No cover** or **Lossless** under Views. The counts cover the current Library scope.
+**No cover** or **Lossless** under Views. Each count says what the view lists together with
+the search and the filters that are on.
+Library search, artist counts for genre repair, album cover matching and lyrics lookup
+recognize different ways of writing the same letters, such as Straße and STRASSE.
+Accents still matter. File locations keep their own matching rules.
+
 The first page in **All tracks** can show its total while the other view counts load. Search and
 the filter row narrow the chosen view. **Clear** returns to All tracks.
 
@@ -55,8 +60,31 @@ shows whole labels and counts any that do not fit. Double-click the cell to see 
 fixes. Close **Details** or use the horizontal scrollbar when the columns need more space.
 
 The counts read **N scanned › N fingerprinted › N identified › N to review**. Each count is a
-button: scanned, fingerprinted and identified list those tracks in the Library; to review opens
-Review. **Cancel scan** shows beside Scan now while a scan runs.
+button: scanned, fingerprinted and identified clear the filters and list those tracks in the
+Library; to review opens Review with the proposals to decide. **Cancel scan** shows beside Scan
+now while a scan runs.
+
+## Trust tags by folder
+
+If you have already checked the tags and covers in a folder, open **Settings > Library and
+scanning > Folders and scanning > Your music folders > Trust tags by folder**. Enter one full folder path per line and
+save. You can enter up to 64 paths. The list starts empty and stays on this computer.
+
+For example, enter `D:\Music\Checked` on one line and `!D:\Music\Checked\Incoming` on
+the next. The first folder and its subfolders use the tags and covers in the files. The
+exclamation mark restores normal research inside Incoming. The nearest folder wins, in any
+order. Adding an intake folder alone changes none of these choices.
+
+- **Library** marks the Folder column. **Deep Research** starts its text search with the
+  song's own title and artist when both are available.
+- **Review** keeps the current fields selected. Check differences and blanks, then untick
+  **Keep** for any value you want to change. Choose a different cover for the song if needed.
+  Saved song choices and field locks still apply. Approve All and Full Auto leave undecided
+  changes for you.
+- [**Sync to Plex**](plex.md#sync-modes-and-blank-values) marks the songs and shows differences.
+  Check the proposed changes before confirming. Empty fields never clear Plex values.
+
+Remove a line and save to undo that preference. Changing this list does not edit any songs.
 
 ## Intake inbox
 
@@ -199,6 +227,20 @@ The inventory is paged from the database and sorted globally, so startup never l
 library into memory.
 
 - **Loading.** The track table shows **Loading tracks** while the first page is read.
+- **Suggestions.** Press **/** in Tracks or Review and type part of a name. Matches show
+  artist, album, title or file and a count. Use the arrow keys to highlight a match,
+  **Enter** to use it or **Esc** to close the list. You can keep typing your own search.
+  For **Genre**, typing “rock” can show both Rock and Classic Rock. Choose Rock to see
+  only tracks tagged with that genre. A large Library can take a few seconds to offer
+  suggestions the first time.
+- **Editing tags.** In Edit tags and Review, you can choose an existing spelling or type
+  a new one. In fields that accept several names, separate them with semicolons. Choosing
+  a suggestion changes only the name at the cursor. Review the changes before writing.
+  When choosing a release or a source song, type to narrow the list. Check the path or
+  release details before choosing. In Paste a track list, use the line number to tell
+  repeated titles apart. **No line** leaves that song unpaired.
+- **Write a cover.** With no Library selection, search by title, artist, album or path.
+  Check the full path before choosing. This fills in one file and leaves the check to you.
 - **Filters.** **Search tracks** searches the title, artist, album, file name and folder across
   the whole database, not only the loaded rows. Letter case doesn't matter: "strasse" finds
   "Straße" too. **State** offers closed views: waiting in Review,
@@ -242,6 +284,9 @@ library into memory.
     preview for that exact track. The fingerprint chip opens its group in Fingerprint look-alikes,
     and the missing-positions chip reveals the track's album. Hover a chip for the indexed
     finding behind it.
+  - In Library and Review, type in **Find a column** to narrow the list. A checked column
+    marked **hidden for space** comes back when the window is wide enough. Clear its
+    checkmark to keep it hidden. Hover a value or a Needs badge for help beside its row.
   - Click a data header to sort. Drag a column edge to resize it. The text columns share the
     width available beside **Details** and show their whole value on hover.
   - A column you drag keeps your width (remembered with the layout) and the others make room;
@@ -329,6 +374,9 @@ covers that need attention and fix them. A cover is written only by **Write a co
 only through the Recycle Bin's confirmation. Your choices (Tracks or Albums, grid or list, the tile
 size, the filter, the sort and the one-track choice) are remembered.
 
+- **Cover status.** In a narrow window the four cover filters share a searchable menu.
+  Each shows the same count as its button. **More filters** still holds the separate
+  action to read cover facts.
 - **What an album is.** The tracks that share an album title and an album artist (the track
   artist when there is no album-artist tag), compared without case and with spacing folded: the
   same albums **Write a cover**'s "This album's files" writes. A title with its own disc number,
@@ -452,16 +500,16 @@ album's main cover…** for all selected albums. BeatNeat writes in parts of up 
   (the default) they are not counted as Mixed covers at all.
 - **You look at every cover first.** The one write confirmation shows each album's main cover
   large, with its size ("1,200 × 1,200 px"), how many tracks carry it and the file it comes
-  from, and every odd track with its current cover and a checkbox. A track whose cover was
-  reviewed, kept by a reviewer, is waiting to be written, or is a stand-in starts unchecked and is
-  listed first; check it only if the album's cover is right for it. The button counts what is
+  from, and each eligible track with its current cover and a checkbox. Tracks with a saved
+  cover or a decision to keep the current cover are left out. A stand-in starts unchecked.
+  Check it only if the album's cover is right for it. The button counts what is
   checked. In a long list, use the page number to move between pages. Your ticks stay
-  as you move. With **Database history only**, all tracks start unchecked.
+  as you move.
 - **The write** is the same cover write as Write a cover: each file is backed up and verified
   first, the tags and file names stay as they are, a track that changed since the preview is
-  refused, and Activity lists the write as one row. With **Full file backup**, the completion
-  message offers **Undo** to restore the original files. With **Database history only**, the old
-  pictures are not kept and you cannot undo the write. The backup choice shown in the confirmation
+  refused, and Activity lists the write as one row. With either setting, the completion
+  message offers **Undo** to restore the original files. **Database history only** saves the old
+  covers before releasing the copies. The backup choice shown in the confirmation
   holds even if you change the setting later. BeatNeat reads the written tracks again to
   update the Mixed covers count.
 
@@ -595,7 +643,7 @@ Full Auto skips the conductor, the orchestra and the soloists. The Tag editor ca
      classical recordings get soloists. MP3 files with ID3v2.3 tags get none. They count
      as unsupported.
 4. Check the backup message. With full backups, it estimates how much space the originals
-   need and on which drive. With **Database history only** you cannot undo the changes.
+   need and on which drive. With **Database history only**, BeatNeat saves the old tags for Undo.
    Database history needs room for one temporary original at a time. To keep originals,
    change **Settings > Backups and recovery** and preview again. If only part of the selection
    fits, choose **Recovery limits** to see the setting or confirm the songs that fit now.
@@ -607,7 +655,7 @@ Full Auto skips the conductor, the orchestra and the soloists. The Tag editor ca
    **Continue**. BeatNeat checks the recovery folder before it tries the next song. If the
    message asks for recovery, finish it first.
 
-With full backups, use **Undo** on the single entry in Activity for this fill. BeatNeat restores
+With either setting, use **Undo** on the single entry in Activity for this fill. BeatNeat restores
 the available originals. It names songs it skipped because another program had them open
 or because the song or its backup changed or went missing. Close the other program and
 try Undo again. Restoring a song clears any Review approvals you gave it after Fill.
@@ -623,7 +671,7 @@ verified copies that let you undo a change.
 Select tracks in Library, then choose **Tags and names > Edit tags** or **Edit tags** from
 the track context menu. If the editor is off, choose **Yes** to turn it on and keep working
 with those tracks. **No** leaves your selection in Library. You can also change **Tag editor**
-in **Settings > Backups and recovery > Writes**.
+in **Settings > Tags and names > Tag editor**. The Writes section also links there.
 
 Press **F2** to open the same form. One song shows its current tags. With several songs,
 **Different values** means they disagree. Leave that field alone to keep each song's value.
@@ -1273,9 +1321,7 @@ short, usually by an interrupted copy or download or an old rip. That partial fr
    already made.
 
 > [!IMPORTANT]
-> A repair can be undone only with **Settings > Backups and recovery > Backups and Undo > Backup strategy** set to **Full file
-> backup** (the default): the original is kept and `audio.repair.undo` restores it. With **Database
-> history only** the backup is released and the repair is final.
+> A repair that trims a frame keeps the whole original for Undo with either backup setting.
 
 **Full Auto and truncated frames.** **Settings > Backups and recovery > Writes > Truncated final MP3 frame**
 (`truncated_frame_handling`) decides what Full Auto does with such a file:

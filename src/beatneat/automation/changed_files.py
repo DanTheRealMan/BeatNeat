@@ -29,7 +29,7 @@ from beatneat.automation import comparison_undo
 from beatneat.automation.writer_permit import WriterPermit, WriterPermitRefused
 from beatneat.db import comparison_decisions
 from beatneat.db import file_comparisons as db
-from beatneat.db.inventory_scope import normalize_path
+from beatneat.db.inventory_scope import SavedFolder, normalize_path
 from beatneat.db.operation_run_repository import is_busy, retry_when_busy
 from beatneat.db.repositories import ProviderCacheRepository
 from beatneat.db.write_lock_wait import WriteLockWait
@@ -132,7 +132,17 @@ def _rate(speed: str, hours: float | None) -> int:
 
 
 def check_options(values: Mapping[str, Any]) -> None:
-    if set(values) - {"folder", "hours", "speed", "remember", "accept", "selected", "give_up"}:
+    db.selected_paths(values.get("paths"), values.get("folder"))
+    if set(values) - {
+        "paths",
+        "folder",
+        "hours",
+        "speed",
+        "remember",
+        "accept",
+        "selected",
+        "give_up",
+    }:
         raise ValueError("Choose a saved folder, a speed, hours and which files to remember.")
     _rate(values.get("speed", "gentle"), values.get("hours"))
     selected = values.get("selected")
@@ -206,13 +216,15 @@ class ChangedFiles:
         self,
         *,
         folder: str | None = None,
+        paths: list[str] | None = None,
         speed: str = "gentle",
         hours: float | None = None,
         use_filter: str | None = None,
     ) -> dict[str, Any]:
         rate = _rate(speed, hours)
-        scope = db.Scope.read(self.factory, folder)
+        scope = db.Scope.read(self.factory, folder, paths)
         total, size, _ = scope.counts(self.factory)
+        left_out = scope.left_out(self.factory, total)
         saved = db.stored(self.factory, scope)
         whole, audio, counts, recorded = saved.whole, saved.audio, saved.counts, saved.recorded_at
         for file in db.other_checks(self.factory, scope):
@@ -233,7 +245,7 @@ class ChangedFiles:
             total=total,
             # 0.9.10: they are in no other number. With one that could not be reached, no answer is
             # an all-clear.
-            **scope.left_out(self.factory).document(),
+            **left_out.document(),
             bytes=size,
             whole=whole,
             audio_only=audio,
@@ -243,8 +255,10 @@ class ChangedFiles:
             # of every chosen folder came to its end. An answer for all of them needs both.
             checked_since=_date(saved.checked_since),
             checked_at=_date(saved.checked_at),
-            check_complete=not saved.not_read_again and self._complete(scope),
-            latest_decision=self._latest(),
+            check_complete=not saved.not_read_again
+            and (not scope.paths or total == len(scope.paths))
+            and self._complete(scope),
+            latest_decision=None if scope.paths else self._latest(),
             speed=speed,
             hours=hours,
             estimated_seconds=math.ceil(size / rate) if rate else None,
@@ -256,9 +270,23 @@ class ChangedFiles:
         """Whether the latest check of every folder in ``scope`` ended by itself. A check of one
         folder says nothing about the others, and a cancelled one says nothing at all."""
 
-        waiting = {normalize_path(root.path) for root in scope.roots} or {""}
-        for folder, status in db.checks(self.factory, OPERATION):
-            covers = waiting if folder is None else waiting & {normalize_path(folder)}
+        # For selected songs, resolve each path against the latest check that included it.
+        # A partial run never replaces a folder or Library check.
+        waiting = (
+            {normalize_path(path) for path in scope.paths}
+            or {normalize_path(root.path) for root in scope.roots}
+            or {""}
+        )
+        for folder, status, paths in db.checks(self.factory, OPERATION, named=bool(scope.paths)):
+            if paths is not None:
+                covers = waiting.intersection(map(normalize_path, paths))
+            elif folder is None:
+                covers = waiting
+            elif scope.paths:
+                here = SavedFolder.of(folder)
+                covers = {key for key in waiting if here.holds(key)}
+            else:
+                covers = waiting & {normalize_path(folder)}
             if covers and status != "completed":
                 return False
             waiting = waiting - covers
@@ -295,7 +323,7 @@ class ChangedFiles:
         400,000-row list of paths or accepting later additions to the filter.
         """
         selection = _selection(use_filter, cutoff)
-        digest = hashlib.sha256(repr((scope.roots, use_filter, cutoff)).encode())
+        digest = hashlib.sha256(repr((scope.identity, use_filter, cutoff)).encode())
         count = size = last = 0
         for rows in db.pages(
             self.factory, scope, after=0, last=_MAX_ID, legacy=False, selection=selection
@@ -320,6 +348,7 @@ class ChangedFiles:
         self,
         *,
         folder: str | None = None,
+        paths: list[str] | None = None,
         after: str | None = None,
         limit: int = 100,
         outcome: str | None = None,
@@ -332,7 +361,7 @@ class ChangedFiles:
             raise ValueError("Choose a result to show.")
         if after is not None and not isinstance(after, str):
             raise ValueError("Choose a page of saved file comparisons.")
-        scope = db.Scope.read(self.factory, folder)
+        scope = db.Scope.read(self.factory, folder, paths)
         choices = GROUPS.get(outcome, (outcome,)) if outcome else tuple(RESULTS)
         start, last = _token(after) if after is not None else (choices[0], 0)
         if start not in choices:
@@ -482,6 +511,7 @@ class ChangedFiles:
         self,
         *,
         folder: str | None = None,
+        paths: list[str] | None = None,
         speed: str = "gentle",
         hours: float | None = None,
         remember: bool = False,
@@ -498,6 +528,8 @@ class ChangedFiles:
         rate = _rate(speed, hours)
         check_options(
             dict(
+                paths=paths,
+                folder=folder,
                 speed=speed,
                 hours=hours,
                 remember=remember,
@@ -529,6 +561,7 @@ class ChangedFiles:
                     controls.write_under(permit)
             return self._compare(
                 folder,
+                paths,
                 speed,
                 hours,
                 rate,
@@ -579,6 +612,7 @@ class ChangedFiles:
     def _compare(
         self,
         folder: str | None,
+        paths: list[str] | None,
         speed: str,
         hours: float | None,
         rate: int,
@@ -595,7 +629,7 @@ class ChangedFiles:
         permit: WriterPermit,
         wait: WriteLockWait,
     ) -> dict[str, Any]:
-        scope = db.Scope.read(self.factory, folder)
+        scope = db.Scope.read(self.factory, folder, paths)
         if checkpoint and "roots" in checkpoint:
             # Continue in the original saved folders only, even if new roots
             # were added during Pause. A removed or changed root still fails closed.
@@ -603,9 +637,10 @@ class ChangedFiles:
             scope = db.Scope(
                 tuple(root for root in scope.roots if str(root.path) in wanted),
                 scope.folders,
+                scope.paths,
             )
         key = hashlib.sha256(
-            repr((scope.roots, remember, accept, selected, give_up)).encode()
+            repr((scope.identity, remember, accept, selected, give_up)).encode()
         ).hexdigest()
         if checkpoint and checkpoint.get("scope") != key:
             raise ValueError("The saved folders changed. Start a new check.")
@@ -698,7 +733,7 @@ class ChangedFiles:
         saved = checkpoint or {}
         # What this check never reads, counted with its total. A decision is about its files only.
         left_out: dict[str, int] = saved.get("left_out") or (
-            {} if one or selection else scope.left_out(self.factory).document()
+            {} if one or selection else scope.left_out(self.factory, total).document()
         )
         done = int(saved.get("done", 0))
         counts: Counter[str] = Counter(saved.get("counts", {}))

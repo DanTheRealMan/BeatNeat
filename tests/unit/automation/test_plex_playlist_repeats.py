@@ -103,6 +103,18 @@ def test_preview_shows_exact_decisions_and_plain_reason_while_unverified(
     assert "restores its original position" in result["reason"]
 
 
+@pytest.mark.parametrize("server", ["disabled", "unverified", "unknown"])
+def test_no_repeats_does_not_require_write_access_or_server_proof(server: str) -> None:
+    plex = ReadOnlyPlex()
+    plex.entries = plex.entries[:2]
+    plex.playlist = PlexPlaylist("10", "Mix", False, 2)
+    if server == "unknown":
+        plex.status = lambda: PlexServerStatus("Test only", "0.1", "unknown", True)
+    preview = _tool(plex, plex_playlist_repeat_write_enabled=server != "disabled").preview("10")
+    assert preview["reason"] == "This playlist has no repeated Plex tracks."
+    assert not preview["removal_available"] and preview["plan_id"] is None
+
+
 def test_audit_refuses_non_static_or_inconsistent_playlist_read() -> None:
     plex = ReadOnlyPlex()
     tool = _tool(plex)
@@ -230,6 +242,110 @@ def _prepare(tool: PlexPlaylistRepeats) -> str:
     return str(tool.prepare("10", preview["plan_id"])["confirmation_id"])
 
 
+@pytest.mark.parametrize("size,stop", [(501, 1), (10_000, 2), (100_000, 3)])
+@pytest.mark.parametrize("crash", [False, True])
+def test_long_repeat_receipts_survive_a_stop_and_interrupted_undo(repeat_case, size, stop, crash):
+    tool, plex, _ = repeat_case
+    _verify(tool, plex)
+    rows = plex.lists["10"][1]
+    rows[:] = [
+        PlexPlaylistItem(
+            1000 + i,
+            "40" if i in {0, 3, size // 2, size - 2} else str(i + 1000),
+            None,
+            None,
+            None,
+            (),
+        )
+        for i in range(size)
+    ]
+    original = plex.order()
+    confirmation = _prepare(tool)
+    progress = []
+    if crash:
+
+        def interrupt(done, total, note):
+            if done == stop - 1:
+                plex.interrupt_action, plex.interrupt_after = "remove", True
+
+        with pytest.raises(RuntimeError, match="interruption"):
+            tool.execute("10", confirmation, progress=interrupt)
+        change = confirmation.split(".")[0]
+    else:
+        result = tool.execute(
+            "10",
+            confirmation,
+            progress=lambda done, total, _: progress.append((done, total)),
+            is_cancelled=lambda: (stop, 3) in progress,
+        )
+        assert result["removed_count"] == stop
+        assert result["status"] == ("removed" if stop == 3 else "stopped")
+        change = result["change_id"]
+    events = tool._repository().journal.events(change)
+    assert sum(len(event.details.get("backup", [])) for event in events) == size
+    assert not any(event.details.get("before") for event in events)
+    plex.interrupt_action, plex.interrupt_after = "move", True
+    with pytest.raises(RuntimeError, match="interruption"):
+        tool.undo(change)
+    assert tool.undo(change)["restored_count"] == stop
+    assert [key for _, key in plex.order()] == [key for _, key in original]
+    assert len({entry for entry, _ in plex.order()}) == size
+    assert all(row == original[i] for i, row in enumerate(plex.order()) if row[1] != "40")
+
+
+def test_interrupted_undo_uses_the_actual_subset_of_approved_repeats(repeat_case, monkeypatch):
+    tool, plex, _ = repeat_case
+    _verify(tool, plex)
+    rows = plex.lists["10"][1]
+    rows[:] = [
+        PlexPlaylistItem(
+            1000 + i, "40" if i in {0, 3, 499} else str(i + 1000), None, None, None, ()
+        )
+        for i in range(501)
+    ]
+    original = plex.order()
+    # An equivalent receipt lists approved occurrences in playlist order. Only the
+    # last one actually left. The verified order at Undo decides which one it was.
+    begin = tool._begin
+
+    def save(kind, key, confirmation, server, details):
+        details["removed"] = tuple(reversed(details["removed"]))
+        begin(kind, key, confirmation, server, details)
+
+    monkeypatch.setattr(tool, "_begin", save)
+    confirmation = _prepare(tool)
+    plex.interrupt_action, plex.interrupt_after = "remove", True
+    with pytest.raises(RuntimeError, match="interruption"):
+        tool.execute("10", confirmation)
+    change = confirmation.split(".")[0]
+    plex.interrupt_action, plex.interrupt_after = "move", True
+    with pytest.raises(RuntimeError, match="interruption"):
+        tool.undo(change)
+    assert tool.undo(change)["restored_count"] == 1
+    assert [key for _, key in plex.order()] == [key for _, key in original]
+    assert plex.order()[3] == original[3]
+
+
+def test_long_repeat_undo_rejects_foreign_entry_and_incomplete_backup(repeat_case, monkeypatch):
+    tool, plex, _ = repeat_case
+    _verify(tool, plex)
+    rows = plex.lists["10"][1]
+    rows.extend(PlexPlaylistItem(i, str(i), None, None, None, ()) for i in range(1000, 3000))
+    change = tool.execute("10", _prepare(tool))["change_id"]
+    commands = list(plex.commands)
+    rows.reverse()
+    with pytest.raises(ValueError, match="changed"):
+        tool.undo(change)
+    rows.reverse()
+    repo = tool._repository()
+    events = repo.journal.events(change)
+    monkeypatch.setattr(tool, "_repository", lambda: repo)
+    monkeypatch.setattr(repo.journal, "events", lambda _: events[2:])
+    with pytest.raises(ValueError, match="incomplete"):
+        tool.undo(change)
+    assert plex.commands == commands
+
+
 _WRITES = (
     ("prepare", {"playlist_key": "10", "plan_id": "a" * 64}),
     ("execute", {"playlist_key": "10", "confirmation_id": "a" * 32 + "." + "b" * 64}),
@@ -309,6 +425,79 @@ def test_disabling_repeat_removal_blocks_prepared_changes_but_allows_undo(repeat
     assert [key for _, key in plex.order()] == [key for _, key in original]
 
 
+def test_unstopped_preview_never_records_a_wait_or_closes_an_earlier_change(
+    repeat_case: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from beatneat.application.batch_planning import plan_digest
+    from beatneat.automation import plex_playlist_hold as holds
+
+    tool, plex, _ = repeat_case
+    _verify(tool, plex)
+    head = SimpleNamespace(change_id="1" * 32, started={}, latest={}, open=False)
+    monkeypatch.setattr(holds.PlexArrangeJournal, "waiting", lambda _journal: [head])
+    monkeypatch.setattr(holds, "_written", lambda *_: {"10"})
+
+    head.started["machine"] = plan_digest([plex.machine])
+
+    def count(_journal, _head, *, note=True):
+        assert not note
+
+    monkeypatch.setattr(holds, "counted", count)
+    monkeypatch.setattr(holds, "look_at", lambda *_: pytest.fail("preview closed a change"))
+    assert tool.preview("10")["removal_available"]
+
+
+@pytest.mark.allow_loopback
+def test_stopped_preview_is_read_only_on_all_transports(
+    repeat_case: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from beatneat.automation.service import changes_library
+    from beatneat.ui.messages_tools_plex import PLAYLIST_CARRY_INTERRUPTED
+
+    tool, plex, settings = repeat_case
+    plex.lists["10"][1].append(PlexPlaylistItem(18, "41", None, "Another repeat", None, ()))
+    _verify(tool, plex)
+    stop = []
+    result = tool.execute(
+        "10", _prepare(tool), progress=lambda n, *_: stop.append(n), is_cancelled=lambda: 1 in stop
+    )
+    head = tool._repository().journal.entry(result["change_id"])
+    operation = "plex.playlists.repeats.preview"
+    assert not changes_library(operation)
+    reason = PLAYLIST_CARRY_INTERRUPTED.text.format(name=plex.lists["10"][0], position=5)
+    args = {"playlist_key": "10"}
+    lease = WriterLease(tool.service.engine, kind="synthetic writer")
+    try:
+        assert lease.start()
+        with TestClient(create_api_app(tool.service, api_token="test-token")) as client:
+            response = client.post(
+                "/v1/plex/playlists/repeats/preview",
+                json=args,
+                headers={"Authorization": "Bearer test-token"},
+            )
+            assert response.status_code == 200 and response.json()["reason"] == reason
+
+        async def check_mcp() -> None:
+            async with Client(create_mcp_server(tool.service)) as mcp:
+                name = operation.replace(".", "_")
+                (item,) = [item for item in (await mcp.list_tools()).tools if item.name == name]
+                assert item.annotations.read_only_hint
+                reply = await mcp.call_tool(name, args)
+                assert not reply.is_error and reply.structured_content["reason"] == reason
+
+        asyncio.run(check_mcp())
+        monkeypatch.setattr(AppPaths, "from_platform", classmethod(lambda cls: tool.service.paths))
+        monkeypatch.setattr(
+            AutomationService, "_configured_plex", lambda self: (settings, plex, None)
+        )
+        capsys.readouterr()
+        assert main(["automation", "call", operation, "--input", json.dumps(args)]) == 0
+        assert reason in json.loads(capsys.readouterr().out)["reason"]
+        assert tool._repository().journal.entry(result["change_id"]) == head
+    finally:
+        lease.stop()
+
+
 def test_stop_leaves_verified_removal_receipt_and_needs_a_fresh_preview(repeat_case: Any) -> None:
     tool, plex, _ = repeat_case
     plex.lists["10"][1].append(PlexPlaylistItem(18, "41", None, "Another repeat", None, ()))
@@ -330,7 +519,7 @@ def test_stop_leaves_verified_removal_receipt_and_needs_a_fresh_preview(repeat_c
     assert result["removed_count"] == 1
     assert counters == [(0, 2), (1, 2)]
     assert plex.order() == original[:-1]
-    with pytest.raises(ValueError, match="preview changed"):
+    with pytest.raises(ValueError, match="stopped at song 5"):
         tool.execute("10", confirmation)
 
     new_preview = tool.preview("10")

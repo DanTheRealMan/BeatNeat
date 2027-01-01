@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Final
 
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 from beatneat.application import exact_files
 from beatneat.application import recovery_availability as availability
@@ -401,46 +402,7 @@ def _reconcile(
     undo = event.transaction_kind == "filename_undo"
     payload = {k: v for k, v in event.payload.items() if k != "member_index"}
     with factory.begin() as session:
-        inventory = InventoryRepository(session)
-        for index, move in enumerate(moves[: len(plan.members)]):
-            wanted, other = (move.new, move.old) if commit else (move.old, move.new)
-            current = _verified(wanted, move.expected)
-            if _at(other, exact_case=move.case_only) is not None:
-                raise FilenameRenameError(f"A file appeared at {other} during recovery.")
-            record = inventory.get_by_path(move.old)
-            original_id: object
-            status: object
-            if not preflight:
-                # Earlier versions had no record id. No file is moved in this branch.
-                if not commit:
-                    continue
-                record = record or inventory.get_by_path(move.new)
-                if record is None:
-                    raise FilenameRenameError("The original Library record is missing.")
-                original_id, status = record.id, record.status
-            else:
-                original_id, status = preflight[index].get("record"), preflight[index].get("status")
-            if not isinstance(original_id, int) or not isinstance(status, str):
-                raise FilenameRenameError("The record of the original Library entries is invalid.")
-            if (
-                not commit
-                and record
-                and record.id == original_id
-                and record.status == status
-                and record.modified_time_ns == current.modified_time_ns
-                and inventory.get_by_path(other) is None
-            ):
-                continue
-            inventory.recover_filename_location(
-                inspect_changed=inspect_media,
-                source_path=other,
-                target_path=wanted,
-                original_id=original_id,
-                original_status=status,
-                size_bytes=current.size_bytes,
-                modified_time_ns=current.modified_time_ns,
-                previous=incoming_snapshot(preflight, index, move.expected),
-            )
+        _reconcile_library(session, plan, moves, preflight, commit=commit)
         if commit:
             for index in range(completed, len(plan.members)):
                 store.append_in_session(
@@ -471,6 +433,58 @@ def _reconcile(
             parent_operation_id=event.parent_operation_id,
             event_type="COMMITTED" if commit else "ROLLED_BACK",
             payload=payload,
+        )
+
+
+def _reconcile_library(
+    session: Session,
+    plan: FilenameRenamePlan,
+    moves: list[_Move],
+    preflight: list[Evidence],
+    *,
+    commit: bool,
+) -> None:
+    """The Library has every song where the Rename left it."""
+
+    inventory = InventoryRepository(session)
+    for index, move in enumerate(moves[: len(plan.members)]):
+        wanted, other = (move.new, move.old) if commit else (move.old, move.new)
+        current = _verified(wanted, move.expected)
+        if _at(other, exact_case=move.case_only) is not None:
+            raise FilenameRenameError(f"A file appeared at {other} during recovery.")
+        record = inventory.get_by_path(move.old)
+        original_id: object
+        status: object
+        if not preflight:
+            # Earlier versions had no record id. No file is moved in this branch.
+            if not commit:
+                continue
+            record = record or inventory.get_by_path(move.new)
+            if record is None:
+                raise FilenameRenameError("The original Library record is missing.")
+            original_id, status = record.id, record.status
+        else:
+            original_id, status = preflight[index].get("record"), preflight[index].get("status")
+        if not isinstance(original_id, int) or not isinstance(status, str):
+            raise FilenameRenameError("The record of the original Library entries is invalid.")
+        if (
+            not commit
+            and record
+            and record.id == original_id
+            and record.status == status
+            and record.modified_time_ns == current.modified_time_ns
+            and inventory.get_by_path(other) is None
+        ):
+            continue
+        inventory.recover_filename_location(
+            inspect_changed=inspect_media,
+            source_path=other,
+            target_path=wanted,
+            original_id=original_id,
+            original_status=status,
+            size_bytes=current.size_bytes,
+            modified_time_ns=current.modified_time_ns,
+            previous=incoming_snapshot(preflight, index, move.expected),
         )
 
 
@@ -595,6 +609,68 @@ def recover_filename_move(
     _reconcile(
         plan, event, moves, preflight, store, factory, completed, commit=commit, copies=copies
     )
+
+
+def stopped_songs(
+    plan: FilenameRenamePlan,
+    stopped: FilenameRenameEvent,
+    store: FilenameRenameEventStore,
+    factory: SessionFactory,
+) -> list[tuple[_Move, str]]:
+    """0.9.11: where each file of a Rename that an earlier start left open is now: "original",
+    "moved" or "case" (between two spellings of its name). Raises for anything else, and when a
+    file can't go back without a place in the recovery folder. Nothing is changed."""
+
+    moves = _moves(plan, stopped)
+    preflight = store.recovery_evidence(stopped.operation_id).get(-1, [])
+    if len(preflight) != len(moves) or any(
+        item.get("index") != index for index, item in enumerate(preflight)
+    ):
+        raise FilenameRenameError("The record of the original files is incomplete.")
+    with factory() as session:
+        gone = retired_exports(session, plan.companion_moves, stopped.parent_operation_id)
+    found = []
+    for index in _order(plan, stopped.transaction_kind == "filename_undo"):
+        move, proof = moves[index], preflight[index]
+        if "left_export" in proof or (move.export and move.export.export_id in gone):
+            continue
+        state = _observation(move, proof)
+        if state not in {"original", "moved", "case"}:
+            raise FilenameRenameError(f"Check both {move.old} and {move.new}.")
+        found.append((move, state))
+    if any(state != "moved" for _, state in found):
+        for move, state in found:
+            if state == "original":
+                continue
+            path, dest = _action_paths(move, state)
+            if dest == move.held or _at(dest, exact_case=move.case_only) is not None:
+                raise FilenameRenameError(f"Check both {path} and {dest}.")
+    return found
+
+
+def settle_stopped_songs(
+    plan: FilenameRenamePlan,
+    stopped: FilenameRenameEvent,
+    songs: list[tuple[_Move, str]],
+    store: FilenameRenameEventStore,
+    factory: SessionFactory,
+) -> None:
+    """Put back the files a stopped Rename had already renamed, unless it had renamed them all.
+    Each step stands alone, so one that is interrupted goes on at the next start."""
+
+    moved = all(state == "moved" for _, state in songs)
+    for move, state in songs:
+        availability.stop_if_asked()
+        if state != "original" and not moved:
+            _return_file(move, state, stopped.operation_id)
+    preflight = store.recovery_evidence(stopped.operation_id).get(-1, [])
+    try:
+        with factory.begin() as session:
+            _reconcile_library(session, plan, _moves(plan, stopped), preflight, commit=moved)
+    except (FilenameRenameError, ValueError) as error:
+        # Its records changed since the stop, as after a scan. The files are right, and the next
+        # scan reads them.
+        availability.check_read(error)
 
 
 def _discard_unfinished_return(move: _Move, operation_id: str) -> None:

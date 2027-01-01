@@ -1205,7 +1205,7 @@ def test_a_picked_spelling_is_written_to_the_files_and_undone(qtbot: Any, tmp_pa
         idle(qtbot, page)
         assert page.select_key("k:eagles")
         run_menu_action(qtbot, page, "remove_choice")
-        idle(qtbot, page, lambda: "Removed your choice" in page.message_label.text())
+        idle(qtbot, page, lambda: "Removed your choice" in log(page))
         assert "The Eagles" not in _saved_names(service)
     finally:
         service.close()
@@ -1308,29 +1308,15 @@ def test_through_the_server_the_plan_the_write_and_the_undo_are_runs(
         service.close()
 
 
-def test_without_kept_backups_nothing_is_ticked_and_no_undo_is_promised(
-    qtbot: Any, tmp_path: Path
-) -> None:
-    """The setting that keeps only the history: the files can't be put back."""
-
+def test_local_artist_changes_can_be_undone_with_history(qtbot: Any, tmp_path: Path) -> None:
     service, _library_folder, _plex = _library(tmp_path)
     service.update_settings({"backup_strategy": "database_history"})
-    settings = service._settings().model_copy(update={"backup_strategy": "database_history"})
-    service._settings = lambda: settings
-    said = "With your backup setting, these changes cannot be undone."
     try:
         page, specs = _checked(qtbot, service)
-        assert page.checked_rows() == [] or page.checked_rows() == ()
-        assert said in page.note_label.text()
-        page.select_key("k:eagles")
-        assert "can't be undone, so this artist waits for your tick" in (
-            _panel(page).inspector.why.note
-        )
         apply(qtbot, page, ["k:eagles"])
-        assert specs[0].no_undo and specs[0].reversibility.startswith(said)
-        assert said in specs[0].summary and "Undo needs" not in specs[0].summary
+        assert not specs[0].no_undo and "cannot be undone" not in specs[0].summary
         assert "Unified 1 file." in page.message_label.text()
-        assert not page.undo_button.isVisible()
+        assert page.undo_button.isVisible()
     finally:
         service.close()
 

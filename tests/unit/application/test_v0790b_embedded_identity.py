@@ -151,7 +151,7 @@ def test_research_caps_and_marks_the_proposals_that_repeat_the_tags(tmp_path: Pa
     proposals, note = _service()._with_embedded_identity_conflict(
         cast(Any, inventory), (lesson, heel)
     )
-    assert note is not None and "1 proposal(s)" in note
+    assert note is not None and "1 proposal repeats tags" in note
     capped, untouched = proposals
     assert capped.recording_confidence_score == CONFLICT_RECORDING_CONFIDENCE
     assert capped.confidence_score == CONFLICT_RECORDING_CONFIDENCE

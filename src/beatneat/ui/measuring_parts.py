@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from operator import itemgetter
 from pathlib import Path
 from typing import Any, Final
 
@@ -39,6 +40,8 @@ from PySide6.QtWidgets import (
 
 from beatneat.db.engine import SessionFactory
 from beatneat.ui import review_messages as labels
+from beatneat.ui.local_lookups import LibraryIndex, LoadOnFocus, Match, Suggestions
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.table_fit import fit_table
 from beatneat.ui.table_widgets import PersistentTableBehavior, attach_empty_state
 from beatneat.ui.tool_changes import (
@@ -105,7 +108,10 @@ class MeasureModel(QAbstractTableModel):
     def __init__(self, columns: Sequence[MeasureColumn], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.columns = tuple(columns)
-        self.rows: list[MeasureRow] = []
+        self._rows: list[MeasureRow] = []
+        self._groups: tuple[list[tuple[Any, MeasureRow]], ...] = ([], [], [])
+        self._group_column = -1
+        self._grouped = 0
         # The ticked tracks, listed now or not (another chip is chosen). Read it anywhere, change
         # it only here: a count of the ticks holds as long as ``tick_changes`` stays.
         self.ticked: set[str] = set()
@@ -117,6 +123,18 @@ class MeasureModel(QAbstractTableModel):
         self._reason = next((at for at, column in enumerate(columns) if column.reason), -1)
 
     # The rows ---------------------------------------------------------------------------------
+
+    @property
+    def rows(self) -> list[MeasureRow]:
+        return self._rows
+
+    @rows.setter
+    def rows(self, rows: list[MeasureRow]) -> None:
+        # A replacement can change a reading without changing its path (Mood confirmation).
+        self._rows = rows
+        for group in self._groups:
+            group.clear()
+        self._grouped = 0
 
     def replace(self, rows: Iterable[MeasureRow]) -> None:
         self.beginResetModel()
@@ -291,14 +309,27 @@ class MeasureModel(QAbstractTableModel):
         column, order = self._sorted_by
         if column < 1:
             return
-        # Tracks without a value stay at the end in either order, and equal ones are listed by
-        # their folder: two songs can have the same file name.
-        ranked = [
-            (row.order(column - 1), row) for row in sorted(self.rows, key=lambda row: row.key)
-        ]
-        known = [item for item in ranked if item[0][0] < 2]
-        known.sort(key=lambda item: item[0], reverse=order == Qt.SortOrder.DescendingOrder)
-        self.rows = [row for _key, row in known] + [row for key, row in ranked if key[0] == 2]
+        # Keep only the current column. Read more appends to the list, so only the new
+        # songs need their display value and folder order worked out.
+        if self._group_column != column:
+            for group in self._groups:
+                group.clear()
+            self._group_column, self._grouped = column, 0
+        if self._grouped < len(self.rows):
+            for row in self.rows[self._grouped :]:
+                group_index, value = row.order(column - 1)
+                self._groups[group_index].append((value, row))
+            for group in self._groups:
+                group.sort(key=lambda item: item[1].key)
+            self._grouped = len(self.rows)
+        # Sort numbers and text separately using native comparisons. Stable sorting
+        # keeps ties in path order, and unread tracks stay last in either direction.
+        numbers, texts, unread = self._groups
+        descending = order == Qt.SortOrder.DescendingOrder
+        numbers.sort(key=itemgetter(0), reverse=descending)
+        texts.sort(key=itemgetter(0), reverse=descending)
+        ordered = (texts, numbers, unread) if descending else (numbers, texts, unread)
+        self._rows = [row for part in ordered for _, row in part]
 
 
 _SPOKEN: Final = Qt.ItemDataRole.AccessibleTextRole
@@ -427,6 +458,10 @@ class MeasureScope(QWidget):
         self.album_artist = self._field("measureScopeArtist", labels.AUDIO_LEVEL_ARTIST_OPTIONAL())
         column.addWidget(self.album)
         column.addWidget(self.album_artist)
+        self._edition: Match | None = None
+        self._linked: tuple[Suggestions, ...] = ()
+        for edit in (self.album, self.album_artist):
+            LoadOnFocus(edit, "album", self.install_index)
         self.folder_row = QWidget()
         row = QHBoxLayout(self.folder_row)
         row.setContentsMargins(0, 0, 0, 0)
@@ -443,13 +478,46 @@ class MeasureScope(QWidget):
         self.kind.currentIndexChanged.connect(self._kind_chosen)
         self._show_fields()
 
+    def _text_changed(self, edit: QLineEdit) -> None:
+        if edit is self.album or edit is self.album_artist:
+            self._edition = None
+        self.changed.emit()
+
+    def install_index(self, index: LibraryIndex) -> None:
+        if not self._linked:
+            self._linked = (
+                Suggestions(
+                    self.album,
+                    "album",
+                    other=self.album_artist,
+                    accept=self.choose_album,
+                    existing=True,
+                ),
+                Suggestions(
+                    self.album_artist,
+                    "album_artist",
+                    other=self.album,
+                    accept=self.choose_album,
+                    existing=True,
+                ),
+            )
+        for picker in self._linked:
+            picker.use(index)
+
+    def choose_album(self, item: Match) -> None:
+        with QSignalBlocker(self):
+            self.album.setText(item.value)
+            self.album_artist.setText(item.artist)
+            self._edition = item
+        self.changed.emit()
+
     def _field(self, name: str, words: str) -> QLineEdit:
         edit = QLineEdit()
         edit.setObjectName(name)
         edit.setPlaceholderText(words)
         edit.setAccessibleName(words)
-        edit.setClearButtonEnabled(True)
-        edit.textChanged.connect(lambda _text: self.changed.emit())
+        enable_search_clear(edit)
+        edit.textChanged.connect(lambda _text: self._text_changed(edit))
         return edit
 
     def open_with(self, paths: Sequence[Path], count: int, folder: str) -> None:
@@ -465,6 +533,31 @@ class MeasureScope(QWidget):
 
     def choose(self, kind: str) -> None:
         self.kind.setCurrentIndex(max(0, self.kind.findData(kind)))
+
+    def take(self, other: MeasureScope) -> None:
+        """Choose what ``other`` has chosen: the same tracks on another page."""
+
+        mine, theirs = ((*scope._texts(), scope.value) for scope in (self, other))
+        if self._edition == other._edition and (mine, self._selected, self._count) == (
+            theirs,
+            other._selected,
+            other._count,
+        ):
+            return
+        self._selected, self._count = other._selected, other._count
+        with QSignalBlocker(self), QSignalBlocker(self.kind):
+            for line, text in zip(self._fields(), other._texts(), strict=True):
+                line.setText(text)
+            self._edition = other._edition
+            self.choose(other.value)
+        self._show_fields()
+        self.changed.emit()
+
+    def _fields(self) -> tuple[QLineEdit, ...]:
+        return self.album, self.album_artist, self.folder
+
+    def _texts(self) -> tuple[str, ...]:
+        return tuple(line.text() for line in self._fields())
 
     @property
     def value(self) -> str:
@@ -486,6 +579,8 @@ class MeasureScope(QWidget):
                 return {"paths": [str(path) for path in self._selected]}
             raise ValueError(labels.TOOL_MEASURE_NO_SELECTION())
         if self.value == "album" and (album := self.album.text().strip()):
+            if self._edition and self._edition.paths:
+                return {"paths": list(self._edition.paths)}
             artist = self.album_artist.text().strip()
             return {"album": album, **({"album_artist": artist} if artist else {})}
         if self.value == "folder" and (folder := self.folder.text().strip()):

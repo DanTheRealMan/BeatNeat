@@ -332,6 +332,7 @@ class BatchUndoPlan:
                 for item in self.files
             ],
             "file_count": len(self.files),
+            "ready_count": len(self.files) - len(changed) if self.offered else 0,
             "changed_count": len(self.changed),
             "no_backup_count": sum(1 for note in self.changed if note.kind == NO_BACKUP_KIND),
             "backup_unreachable_count": sum(
@@ -1308,6 +1309,49 @@ def _confirmation(operation_id: str, member_ids: Sequence[str], offered: Sequenc
     return _digest(operation_id, [member_ids[place] for place in places]) + format(
         mask, f"0{_mask_width(member_ids)}x"
     )
+
+
+def preview_scope(operation_id: str, preview: Mapping[str, object]) -> list[str]:
+    """The exact changes to show and count, or none for a stale or incomplete reply.
+
+    Older writers do not send ready_count. A Review preview includes all member IDs
+    so its offered list can also be checked against the confirmation before asking.
+    """
+    files = preview.get("files")
+    confirmation = preview.get("confirmation_id")
+    if (
+        preview.get("operation_id") != operation_id
+        or preview.get("offered") is not True
+        or not isinstance(confirmation, str)
+        or not confirmation
+        or not isinstance(files, list)
+        or len(files) != preview.get("file_count")
+    ):
+        return []
+    ready: list[str] = []
+    for item in files:
+        if not isinstance(item, dict) or not item.get("name"):
+            return []
+        member = item.get("member_operation_id")
+        if not isinstance(member, str) or not member:
+            return []
+        if not item.get("refused_reason"):
+            ready.append(member)
+    if (
+        not ready
+        or len(set(ready)) != len(ready)
+        or len(ready) != preview.get("ready_count", len(ready))
+        or len(files) - len(ready) != preview.get("changed_count")
+    ):
+        return []
+    if operation_id.startswith("activity-"):
+        members = preview.get("group_members")
+        if not isinstance(members, list) or not all(isinstance(m, str) for m in members):
+            return []
+        indexes = _confirmed_indexes(confirmation, operation_id, members)
+        if not indexes or ready != [members[i] for i in sorted(indexes, reverse=True)]:
+            return []
+    return ready
 
 
 def _confirmed_indexes(

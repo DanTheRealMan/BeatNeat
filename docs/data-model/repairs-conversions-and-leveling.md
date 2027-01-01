@@ -551,9 +551,10 @@ One row per **Audio leveling** preview you can confirm: the exact gain changes y
 
 ## `audio_leveling_measurements`
 
-One row per file an **Audio leveling** measurement run measured: its loudness, its peak and what leveling could do for it. The run keeps each result as it goes, so Pause and Continue never measure a file twice, and the preview reads them.
+One row per file an **Audio leveling** measurement run or a **Sound workshop** check read: what was measured, and what would be done to it. The run keeps each result as it goes, so Pause and Continue never read a file twice, and the preview reads them.
 
 - Measuring reads the audio only: nothing is written to the file.
+- The rows of a Sound workshop check hold another document: `row` (what the list shows), `why` (`changed` or `unreadable` when the file could not be judged), `work` (the plan of the write) and `reading` (what was measured, taken again by the next check). A confirmed write keeps its songs the same way, under its own run.
 
 | | |
 |---|---|

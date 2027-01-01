@@ -63,6 +63,7 @@
   - [Wiedergabeverlauf verschieben oder sichern](user-guide/genre-explorer.md#moving-or-backing-up-the-plays)
   - [Tabellen und Export](user-guide/genre-explorer.md#tables-and-export)
 - [Plex](user-guide/plex.md)
+  - [Die Seite „Wiedergabelisten“](user-guide/plex.md#the-playlists-page)
   - [Mehrfach enthaltene Titel in Plex-Wiedergabelisten](user-guide/plex.md#repeated-tracks-in-plex-playlists)
   - [Regelbasierte Plex-Wiedergabelisten](user-guide/plex.md#rule-based-plex-playlists)
   - [Begleitdateien für Musik in Plex](user-guide/plex.md#plex-music-sidecars)

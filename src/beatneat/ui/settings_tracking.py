@@ -14,7 +14,7 @@ from collections.abc import Callable
 from typing import Any, Final
 
 from pydantic import ValidationError
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
@@ -97,6 +97,8 @@ def problem_text(error: ValueError) -> str:
 class SettingsChangeTracker(QObject):
     """Watch the Settings controls; show unsaved changes and changes from the profile."""
 
+    draft_changed = Signal(object)
+
     def __init__(
         self,
         workspace: SettingsWorkspace,
@@ -112,6 +114,7 @@ class SettingsChangeTracker(QObject):
         self._workspace = workspace
         self._collect = collect
         self._saved = saved
+        workspace.show_overview_settings(saved())
         self._named = named_baseline
         self._named_change = named_change
         self._stopped = False
@@ -157,6 +160,7 @@ class SettingsChangeTracker(QObject):
         """The window is closing: no refresh runs again."""
 
         self._stopped = True
+        self._workspace.stop_overviews()
         self._timer.stop()
 
     @property
@@ -213,6 +217,7 @@ class SettingsChangeTracker(QObject):
             return
         self._timer.stop()
         saved = self._saved()
+        self._workspace.show_overview_settings(saved)
         invalid_field = None
         try:
             candidate: UserSettings | None = self._collect()
@@ -226,6 +231,7 @@ class SettingsChangeTracker(QObject):
                 location = error.errors()[0].get("loc") or ()
                 invalid_field = str(location[0]) if location else None
         self._candidate = candidate
+        self.draft_changed.emit(candidate)
         if candidate is not None:
             self._pending = tuple(
                 PendingChange(
@@ -244,21 +250,21 @@ class SettingsChangeTracker(QObject):
         key = preset(current.settings_starting_profile).key
         named = self._named()
         if named is not None:
-            profile, baseline = named
+            baseline = named[1]
             changed = differing_settings(current, baseline)
-            self._workspace.show_profile_state(
-                key,
-                changed,
-                {field: self.value_text(field, getattr(baseline, field)) for field in changed},
-                name=profile.name,
-            )
+            comparison = {field: getattr(baseline, field) for field in changed}
         else:
             changed = changed_from_profile(current, key)
-            self._workspace.show_profile_state(
-                key,
-                changed,
-                {field: self.value_text(field, preset_value(key, field)) for field in changed},
-            )
+            comparison = {field: preset_value(key, field) for field in changed}
+        self._workspace.show_profile_state(
+            key,
+            changed,
+            {field: self.value_text(field, value) for field, value in comparison.items()},
+            saved_values={
+                field: self.value_text(field, getattr(saved, field)) for field in changed
+            },
+            name=named[0].name if named is not None else None,
+        )
 
 
 def setting_topic(field: str) -> str:

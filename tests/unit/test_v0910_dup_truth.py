@@ -60,6 +60,9 @@ class Checked(copies_of.DuplicateCopiesAuditor):
     def copy_facts(self, member: copies_of.Member) -> None:
         """Every fact is stated in the test."""
 
+    def _read_note(self, kept: copies_of.Member) -> None:
+        """These synthetic copies have no workshop tags or files on disk."""
+
     def _integrity_check(self, path: str) -> copies_of.IntegrityCheck | None:
         name = path.rpartition("\\")[2]
         self.asked.append(name)

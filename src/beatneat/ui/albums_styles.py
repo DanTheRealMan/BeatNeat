@@ -37,6 +37,9 @@ _RULES: Final = Template(
         font-family: $family_text;
         font-size: $font_body;
     }
+    QPushButton[segment="true"][large="true"] {
+        min-height: 34px;
+    }
     QPushButton[segment="true"][segmentPosition="first"] {
         border-top-left-radius: $control_radius;
         border-bottom-left-radius: $control_radius;

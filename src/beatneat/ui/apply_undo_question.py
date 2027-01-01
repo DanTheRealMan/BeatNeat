@@ -156,7 +156,7 @@ def apply_undo_question(
         confirm_label=words.ACTIVITY_BATCH_CONFIRM(n=count),
         unchanged=(words.REVIEW_UNDO_SAME(),),
         reversibility=words.LIBRARY_EDIT_UNDO_AGAIN() if tag_edit else words.REVIEW_UNDO_AGAIN(),
-        item_heading=words.CONVERT_FILE(),
+        item_heading=words.ACTIVITY_FILE_FIELD(),
     )
 
 

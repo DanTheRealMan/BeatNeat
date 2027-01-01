@@ -14,6 +14,13 @@ from beatneat.db.plex_playlist_carry_repository import fold_carry
 from .test_v0910_restore_places import Playlist
 
 
+@pytest.fixture(autouse=True)
+def no_unfinished_arrangements(monkeypatch):
+    # These carry models store only carry events. The arrangement hold has its own
+    # integration tests against the full schema in test_plex_playlist_hold.
+    monkeypatch.setattr("beatneat.db.plex_arrange_journal.PlexArrangeJournal.waiting", lambda _: ())
+
+
 class Crash(BaseException):
     pass
 
@@ -203,6 +210,8 @@ def layouts():
 
 @pytest.mark.parametrize("mode", ["replace", "return", "insert", "reverse"])
 def test_all_request_boundaries(mode, monkeypatch):
+    # This in-memory server has no concurrent arrangement.
+    monkeypatch.setattr(p, "playlist_hold", lambda *args, **kwargs: None)
     monkeypatch.setattr(p, "_source_still_present", lambda row: False)
     monkeypatch.setattr(
         p, "restore_receipts", lambda _, paths: {path: {"ok": True} for path in paths}
@@ -377,6 +386,8 @@ def test_settle_and_undo_after_an_outside_edit(tmp_path, choice, cut):
 
 def test_two_entries_of_the_same_moved_song_keep_both_places(monkeypatch):
     monkeypatch.setattr(p, "restore_receipts", lambda *_: {})
+    # This in-memory server has no concurrent arrangement.
+    monkeypatch.setattr(p, "playlist_hold", lambda *args, **kwargs: None)
     monkeypatch.setattr(p, "_source_still_present", lambda _: False)
     server = Server([(1, "1"), (2, "2"), (3, "1")], (0, 2), "replace")
     server.attempt()

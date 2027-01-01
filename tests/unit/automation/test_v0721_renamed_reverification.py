@@ -17,9 +17,15 @@ from typing import Any
 
 import pytest
 from tests.retry_clock import clock_with_sleep
+from tests.unit.automation.full_auto_preview import confirmed_preview
 
 import beatneat.automation.service as automation_module
-from beatneat.application.plex_integration import PlexClient, PlexTrack, _resolve_track_matches
+from beatneat.application.plex_integration import (
+    PlexArtist,
+    PlexClient,
+    PlexTrack,
+    _resolve_track_matches,
+)
 from beatneat.application.uat_seed import seed_synthetic_uat
 from beatneat.automation.service import AutomationService, _plex_regroup_candidates
 from beatneat.config import AppPaths
@@ -105,6 +111,11 @@ class _ReaddingPlex:
 
     def list_tracks(self, _library_key: str, **_kwargs: object) -> tuple[PlexTrack, ...]:
         return tuple(self._track(key) for key in self.indexed)
+
+    def read_artists(self, keys: list[str]) -> tuple[PlexArtist, ...]:
+        return tuple(
+            PlexArtist(rating_key=key, title=key.removeprefix("artist-"), guid=None) for key in keys
+        )
 
     def list_tracks_by_rating_keys(
         self, rating_keys: list[str], **_kwargs: object
@@ -201,7 +212,7 @@ def test_a_renamed_track_plex_re_added_is_found_and_resynchronized(
     assert (item["status"], item["rating_key"]) == ("synchronized", "43")
 
 
-def test_a_renamed_track_plex_no_longer_resolves_is_resynchronized_and_reported(
+def test_a_renamed_track_plex_no_longer_resolves_is_reported_for_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     service, fake, renamed = _plex_service(tmp_path, monkeypatch, "mp3-cleaner-uat-ambiguous")
@@ -222,9 +233,10 @@ def test_a_renamed_track_plex_no_longer_resolves_is_resynchronized_and_reported(
         service.close()
 
     assert metadata is not None
-    # Never counted as converged: the track is re-synchronized and left for review.
+    # The attempt stays visible for review. Plex never confirmed this song.
     assert metadata["status"] == "attention"
-    assert metadata["renamed_resynchronized_paths"] == [str(renamed)]
+    assert metadata["regrouped_paths"] == [str(renamed)]
+    assert metadata["renamed_resynchronized_paths"] == []
     assert metadata["round_count"] == 1
     (item,) = lanes["delayed_metadata_recheck_1"]["verification"]["items"]
     assert item["status"] == "not_in_plex"
@@ -295,6 +307,7 @@ def test_full_auto_reverifies_every_renamed_track_after_the_settle_delay(
     review_item = SimpleNamespace(
         top_candidate_id="candidate",
         review_state="required",
+        trusted_tag_folder=False,
         confidence_score=0.99,
         provider="musicbrainz",
         reason="Supported fixture release.",
@@ -321,11 +334,7 @@ def test_full_auto_reverifies_every_renamed_track_after_the_settle_delay(
         monkeypatch.setattr(
             service,
             "preview_full_auto",
-            lambda _paths: {
-                "preview_id": "confirmed",
-                "confirmation_id": "confirmed",
-                "preview": {"paths": [str(path) for path in paths]},
-            },
+            confirmed_preview(paths),
         )
         monkeypatch.setattr(service, "_inventory_records", lambda *_a, **_k: [])
         monkeypatch.setattr(service, "_full_auto_source_health_outcome", lambda *_a, **_k: None)

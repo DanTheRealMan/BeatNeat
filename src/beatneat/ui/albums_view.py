@@ -41,6 +41,7 @@ from PySide6.QtCore import (
     QAbstractTableModel,
     QEvent,
     QModelIndex,
+    QObject,
     QPersistentModelIndex,
     QPoint,
     QPointF,
@@ -118,6 +119,7 @@ from beatneat.ui.design_system import (
 from beatneat.ui.documentation_rendering import theme_tokens
 from beatneat.ui.library_workspace import RowChecks, SelectionActionBar
 from beatneat.ui.removal_wording import albums_removal_tooltip
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.segment_width import keep_room_for_checked_words
 from beatneat.ui.table_fit import TableFit, add_fit_action, fit_table, fitter_for
 from beatneat.ui.wrapping_row import WrappingRowLayout
@@ -1625,7 +1627,7 @@ class AlbumsView(QWidget):
         self.search_box.setObjectName("albumsSearchBox")
         self.search_box.setAccessibleName(words.LIBRARY_ALBUM_FILTER())
         self.search_box.setPlaceholderText(words.LIBRARY_ALBUM_FILTER_BY())
-        self.search_box.setClearButtonEnabled(True)
+        enable_search_clear(self.search_box)
         self.search_box.setMinimumWidth(180)
         self.search_box.textChanged.connect(self.text_changed)
         layout.addWidget(self.search_box, 0 if viewing_draft() else 1)
@@ -1635,6 +1637,25 @@ class AlbumsView(QWidget):
         chips_layout = WrappingRowLayout(chips) if viewing_draft() else QHBoxLayout(chips)
         chips_layout.setContentsMargins(0, 0, 0, 0)
         chips_layout.setSpacing(6)
+        from PySide6.QtWidgets import QSizePolicy
+
+        from beatneat.ui import messages_pages as messages
+        from beatneat.ui.local_choices import SearchCombo
+
+        row.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+        self._filter_row = row
+        self.cover_status = SearchCombo(chips)
+        self.cover_status.setObjectName("albumsCoverStatus")
+        self.cover_status.setAccessibleName(messages.LIBRARY_COVER_STATUS())
+        self.cover_status.setPlaceholderText(messages.LIBRARY_COVER_STATUS())
+        self.cover_status.setMinimumContentsLength(10)
+        self.cover_status.setSizeAdjustPolicy(
+            SearchCombo.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.cover_status.setMinimumWidth(130)
+        self.cover_status.hide()
+        chips_layout.addWidget(self.cover_status)
         self.chip_group = QButtonGroup(chips)
         self.chip_group.setExclusive(True)
         self.chips: dict[str, QPushButton] = {}
@@ -1649,6 +1670,10 @@ class AlbumsView(QWidget):
             self.chip_group.addButton(chip)
             chips_layout.addWidget(chip)
             self.chips[key] = chip
+            self.cover_status.addItem(chip.text(), key)
+        self.cover_status.activated.connect(
+            lambda index: self.filter_changed.emit(str(self.cover_status.itemData(index)))
+        )
         self.more_filters_button = QToolButton(chips)
         self.more_filters_button.setObjectName("albumsMoreFiltersButton")
         self.more_filters_button.setText(words.LIBRARY_ALBUM_MORE_FILTERS())
@@ -1677,7 +1702,48 @@ class AlbumsView(QWidget):
         self.more_filters_button.setMenu(self.more_filters_menu)
         chips_layout.addWidget(self.more_filters_button)
         layout.addWidget(chips)
+        row.installEventFilter(self)
         return row
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is getattr(self, "_filter_row", None) and event.type() in (
+            QEvent.Type.Resize,
+            QEvent.Type.Show,
+            QEvent.Type.FontChange,
+        ):
+            self._fit_cover_menu()
+        return super().eventFilter(watched, event)
+
+    def _fit_cover_menu(self) -> None:
+        wanted = self.more_filters_button.sizeHint().width() + sum(
+            chip.sizeHint().width() + 6 for chip in self.chips.values()
+        )
+        if not viewing_draft():
+            wanted += self.search_box.minimumWidth() + 8
+        compact = self._filter_row.width() < wanted
+        words = self.cover_status.currentText() or self.cover_status.placeholderText()
+        button_width = self.cover_status.fontMetrics().horizontalAdvance(words) + 48
+        self.cover_status.setMinimumWidth(max(130, button_width))
+        row_layout = self._filter_row.layout()
+        if isinstance(row_layout, QHBoxLayout):
+            narrow = (
+                self._filter_row.width()
+                < button_width
+                + self.search_box.minimumWidth()
+                + self.more_filters_button.sizeHint().width()
+                + 14
+            )
+            row_layout.setDirection(
+                QHBoxLayout.Direction.TopToBottom if narrow else QHBoxLayout.Direction.LeftToRight
+            )
+        for chip in self.chips.values():
+            if compact and chip.hasFocus():
+                self.cover_status.show()
+                self.cover_status.setFocus()
+            chip.setVisible(not compact)
+        if not compact and self.cover_status.hasFocus():
+            self.chips.get(self._filter, self.chips["all"]).setFocus()
+        self.cover_status.setVisible(compact)
 
     def show_album_tracks(
         self,
@@ -1712,25 +1778,19 @@ class AlbumsView(QWidget):
     def _build_options_row(self) -> QWidget:
         row = QWidget(self)
         row.setObjectName("albumsOptionsRow")
-        layout = WrappingRowLayout(row) if viewing_draft() else QHBoxLayout(row)
+        layout = WrappingRowLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         self.sort_combo = QComboBox(row)
-        # The English row has bounded widths. Draft captions can use a second line.
-        policy = (
-            QComboBox.SizeAdjustPolicy.AdjustToContents
-            if viewing_draft()
-            else QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.sort_combo.setSizeAdjustPolicy(policy)
-        self.sort_combo.setMinimumContentsLength(14)
+        self.sort_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.sort_combo.setObjectName("albumsSortCombo")
         self.sort_combo.setAccessibleName(words.LIBRARY_ALBUM_SORT())
         self.sort_combo.setToolTip(words.LIBRARY_ALBUM_SORT_ALL())
         for key in SORTS:
             self.sort_combo.addItem(words.LIBRARY_ALBUM_SORT_MENU(column=_SORTS[key]()), key)
         self.sort_combo.currentIndexChanged.connect(lambda _index: self._emit_sort())
-        layout.addWidget(self.sort_combo)
+        sorting = QHBoxLayout()
+        sorting.addWidget(self.sort_combo)
         # A compact arrow: the order's word is its accessible name and tooltip.
         self.direction_button = QPushButton(ARROW_UP, row)
         self.direction_button.setObjectName("albumsSortDirectionButton")
@@ -1739,10 +1799,10 @@ class AlbumsView(QWidget):
         self.direction_button.setMinimumWidth(32)
         self.direction_button.setToolTip(words.LIBRARY_ALBUM_ASC())
         self.direction_button.toggled.connect(self._direction_toggled)
-        layout.addWidget(self.direction_button)
+        sorting.addWidget(self.direction_button)
+        layout.addLayout(sorting)
         self.one_track_combo = QComboBox(row)
-        self.one_track_combo.setSizeAdjustPolicy(policy)
-        self.one_track_combo.setMinimumContentsLength(19)
+        self.one_track_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.one_track_combo.setObjectName("albumsOneTrackCombo")
         self.one_track_combo.setAccessibleName(words.LIBRARY_ALBUM_SINGLES())
         self.one_track_combo.setToolTip(words.LIBRARY_ALBUM_SINGLES_TIP())
@@ -1778,7 +1838,8 @@ class AlbumsView(QWidget):
         layout.addWidget(layout_switch)
         self.tile_size_label = QLabel(words.LIBRARY_ALBUM_SIZE(), row)
         self.tile_size_label.setObjectName("albumsTileSizeLabel")
-        layout.addWidget(self.tile_size_label)
+        sizing = QHBoxLayout()
+        sizing.addWidget(self.tile_size_label)
         self.tile_slider = QSlider(Qt.Orientation.Horizontal, row)
         self.tile_slider.setObjectName("albumsTileSizeSlider")
         self.tile_slider.setAccessibleName(words.LIBRARY_ALBUM_TILE_SIZE())
@@ -1792,7 +1853,8 @@ class AlbumsView(QWidget):
         self.tile_slider.valueChanged.connect(
             lambda value: self.tile_size_changed.emit(TILE_SIZE_ORDER[int(value)])
         )
-        layout.addWidget(self.tile_slider)
+        sizing.addWidget(self.tile_slider)
+        layout.addLayout(sizing)
         self.details_toggle = QPushButton(words.LIBRARY_ALBUM_INFO(), row)
         self.details_toggle.setObjectName("albumsDetailsToggle")
         self.details_toggle.setProperty("actionIcon", NO_ACTION_ICON)
@@ -2177,6 +2239,13 @@ class AlbumsView(QWidget):
         else:
             self.more_filters_button.setText(words.LIBRARY_ALBUM_MORE_FILTERS())
             self.more_filters_button.setChecked(False)
+        for i, chip in enumerate(self.chips.values()):
+            self.cover_status.setItemText(i, chip.text())
+        self.cover_status.setCurrentIndex(self.cover_status.findData(self._filter))
+        self.cover_status.setToolTip(
+            self.cover_status.currentText() or self.cover_status.accessibleName()
+        )
+        self._fit_cover_menu()
 
     @staticmethod
     def _filter_tooltip(key: str) -> str:

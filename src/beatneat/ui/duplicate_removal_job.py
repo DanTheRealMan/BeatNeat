@@ -54,10 +54,12 @@ class DuplicateRemovalJob(QObject):
         anchor: QWidget,
         window: QObject | None,
         read_only_hint: Callable[[str], str] = read_only_reason,
+        allow_resume: Callable[[Mapping[str, Any]], bool] = lambda _run: True,
     ) -> None:
         super().__init__(owner)
         self._factory = factory
         self._read_only_hint = read_only_hint
+        self._allow_resume = allow_resume
         self._runner = TaskRunner(self)
         self._runner.succeeded.connect(self._done)
         self._runner.failed.connect(self._failed)
@@ -177,6 +179,8 @@ class DuplicateRemovalJob(QObject):
             return self._task(
                 command, lambda service: service.get_operation_run(run_id, items_limit=0)
             )
+        if command == "resume_operation_run" and not self._allow_resume(self.run):
+            return False
 
         def change(service: AutomationService) -> dict[str, Any]:
             if command == "resume_operation_run":

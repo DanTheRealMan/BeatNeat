@@ -1477,15 +1477,17 @@ class AlbumsController(QObject):
             self._start_completeness()
 
     def set_filter(self, album_filter: str, *, from_result: bool = False) -> None:
-        if from_result and album_filter in FACT_FILTERS:
-            # Keep the requested filter through the background facts read. The link
-            # counts the whole library, independently of a previous Albums search.
+        if from_result:
+            # The link counts the whole library, independently of a previous Albums search or
+            # of hidden one-track albums (0.9.11: whatever the filter). A filter of the cover
+            # facts is kept through their background read.
             self.typing_timer.stop()
             self.text = self._typed = ""
             with QSignalBlocker(self.view.search_box):
                 self.view.search_box.clear()
             self.in_singles = False
-            if album_filter == "small_cover" and self.state.one_track != "show":
+            one_track = self.state.one_track
+            if one_track == "hide" or (album_filter == "small_cover" and one_track != "show"):
                 self._update_state(one_track="show")
                 self.view.set_one_track_choice("show")
         elif album_filter in FACT_FILTERS and not self.facts.facts_available:

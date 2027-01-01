@@ -127,6 +127,7 @@ PERSONAL_FIELDS: Final[frozenset[str]] = (
             "windows_notifications",
             "notification_sounds",
             "diagnostics_enabled",
+            "diagnostics_file_kib",
             "update_check_schedule",
             "update_check_releases",
             "sqlite_auto_update",
@@ -194,6 +195,52 @@ def apply_preset(
     return UserSettings.model_validate({**settings.model_dump(), **update})
 
 
+WORKLOAD_FIELDS: Final = (
+    "worker_processes",
+    "nas_read_lanes",
+    "duplicate_copies_analysis_workers",
+    "conversion_workers",
+    "decode_verify_workers",
+)
+
+
+def workload_choices(settings: UserSettings) -> dict[str, dict[str, int]]:
+    """Preview the existing five settings. A preset is never a second stored limit."""
+    return {
+        "own": {key: getattr(settings, key) for key in WORKLOAD_FIELDS},
+        "quiet": dict.fromkeys(WORKLOAD_FIELDS, 1),
+        "balanced": {key: getattr(_DEFAULTS, key) for key in WORKLOAD_FIELDS},
+        "fast": dict(zip(WORKLOAD_FIELDS, (0, 16, 6, 12, 12), strict=True)),
+    }
+
+
+def write_safety_changes(settings: UserSettings, key: str) -> dict[str, Any]:
+    """Only the protective parts of this starting profile that would change.
+
+    A full profile may grant automation, move files or remove a question. Never
+    inherit such a change here, even if a profile gains new overrides later.
+    """
+
+    protective = {
+        "backup_strategy": "full_file",
+        "apply_changes_immediately": False,
+        "confirm_full_auto_processing": True,
+        "confirm_artwork_replacement": True,
+        "batch_failure_policy": "stop",
+        "rehearse_tag_writes": True,
+        "path_update_mode": "keep_current",
+    }
+    changes = {
+        field: value
+        for field, value in protective.items()
+        if preset_value(key, field) == value and getattr(settings, field) != value
+    }
+    days = preset_value(key, "backup_retention_days")
+    if days > settings.backup_retention_days:
+        changes["backup_retention_days"] = days
+    return changes
+
+
 def presets_report(settings: UserSettings) -> dict[str, Any]:
     """Every profile with its values, the chosen one and what differs from it (read-only)."""
 
@@ -212,10 +259,15 @@ def presets_report(settings: UserSettings) -> dict[str, Any]:
                 "label": item.label,
                 "summary": item.summary,
                 "values": dict(item.values),
+                "write_safety": [
+                    {"setting": field, "value": current[field], "profile_value": value}
+                    for field, value in write_safety_changes(settings, item.key).items()
+                ],
             }
             for item in SETTINGS_PRESETS
         ],
         "profile_fields": len(PROFILE_FIELDS),
+        "workload": workload_choices(settings),
     }
 
 
@@ -226,10 +278,13 @@ __all__ = [
     "PRESETS_BY_KEY",
     "PROFILE_FIELDS",
     "SETTINGS_PRESETS",
+    "WORKLOAD_FIELDS",
     "SettingsPreset",
     "apply_preset",
     "changed_from_profile",
     "preset",
     "preset_value",
     "presets_report",
+    "workload_choices",
+    "write_safety_changes",
 ]

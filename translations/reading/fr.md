@@ -8,10 +8,10 @@ Cette liste compte 2 parties. Pour retrouver le numéro d’une phrase :
 
 | Partie | Pages | Numéros |
 | ---: | --- | --- |
-| [Partie 1](fr.md) | Accueil, Vérification, Bibliothèque, Doublons, Activité | 1–186, 398–944, 1567–1575, 1579–1600, 1623–1626, 1682–1689, 1704, 1800–1813, 1853–2040, 2110–2118, 2122–2139, 2143–2233, 2239–2248, 3120, 3212–3213, 3264–3265, 3286, 3289–3292, 3385–3515, 3519–3528, 3532–3536 |
-| [Partie 2](fr-2.md) | Outils, Paramètres, Installation, Menus, fenêtres et aide | 190–397, 948–1566, 1576–1578, 1601–1622, 1627–1681, 1690–1702, 1705–1708, 1850–1852, 2100–2102, 2120–2121, 2140–2142, 2234–2238, 2249–3118, 3123–3210, 3240–3263, 3280–3285, 3287–3288, 3293–3384, 3516–3518, 3529–3531, 3537–3548 |
+| [Partie 1](fr.md) | Accueil, Vérification, Bibliothèque, Doublons, Activité | 1–186, 400–944, 1567–1575, 1579–1600, 1623–1626, 1682–1689, 1704, 1800–1813, 1853–2040, 2110–2118, 2122–2139, 2143–2233, 2239–2248, 3120, 3212–3213, 3264–3265, 3286, 3289–3292, 3385–3515, 3519–3528, 3532–3536 |
+| [Partie 2](fr-2.md) | Outils, Paramètres, Installation, Menus, fenêtres et aide | 190–397, 948–1566, 1576–1578, 1601–1622, 1627–1681, 1690–1702, 1705–1708, 1850–1852, 2100–2102, 2120–2121, 2140–2141, 2234–2238, 2249–3118, 3123–3210, 3240–3263, 3280–3285, 3287–3288, 3293–3384, 3516–3517, 3529–3531, 3537–3548 |
 
-## 1. Avertissements et confirmations (1023)
+## 1. Avertissements et confirmations (1021)
 
 ### À lire en premier · risque de perte de données (247)
 
@@ -287,14 +287,12 @@ Cette liste compte 2 parties. Pour retrouver le numéro d’une phrase :
 | 3526 | Check every file before you confirm. This closes the recovery entry and records your decision in Activity. BeatNeat will leave every file where it is. | Vérifiez chaque fichier avant de confirmer. Cette action clôt l’entrée de récupération et consigne votre décision dans Activité. BeatNeat laissera chaque fichier à son emplacement actuel. |
 | 3527 | Decision recorded in Activity. No files changed. | Décision consignée dans Activité. Aucun fichier n’a été modifié. |
 
-### Autres avertissements et confirmations (776)
+### Autres avertissements et confirmations (774)
 
 #### Accueil
 
 | Nº | Anglais | Traduction proposée |
 | ---: | --- | --- |
-| 398 | 1 · {n} file changed. Undo in Activity needs the saved backup.<br>2 · {n} files changed. Undo in Activity needs the saved backups.<br>1 000 000 · {n} files changed. Undo in Activity needs the saved backups. | 1 · {n} fichier modifié. Pour annuler dans Activité, gardez la sauvegarde.<br>2 · {n} fichiers modifiés. Pour annuler dans Activité, gardez les sauvegardes.<br>1 000 000 · {n} de fichiers modifiés. Pour annuler dans Activité, gardez les sauvegardes. |
-| 399 | 1 · {n} approval. Apply uses your confirmation setting.<br>2 · {n} approvals. Apply uses your confirmation setting.<br>1 000 000 · {n} approvals. Apply uses your confirmation setting. | 1 · {n} approbation. La demande de confirmation dépend de votre réglage.<br>2 · {n} approbations. La demande de confirmation dépend de votre réglage.<br>1 000 000 · {n} d’approbations. La demande de confirmation dépend de votre réglage. |
 | 400 | The last verified backup ({amount}) finished {age}. Home asks for one every {interval}. | La dernière sauvegarde vérifiée ({amount}) s’est terminée {age}. L’accueil en demande une tous les {interval}. |
 | 401 | Database backup is overdue | Sauvegarde de la base en retard |
 | 402 | A confirmation follows. | Une confirmation suivra. |
@@ -696,7 +694,7 @@ Cette liste compte 2 parties. Pour retrouver le numéro d’une phrase :
 | 643 | Open Repair MP4 containers in Tools for the selected files: an M4A whose container size still counts a video track a downloader removed gets the right size. Every audio sample, tag and cover stays; preview first, Undo in Activity. | Ouvrir la réparation des conteneurs MP4 dans Outils. Corriger la taille des M4A qui inclut encore une piste vidéo retirée au téléchargement. Audio, tags et pochettes restent intacts. Aperçu préalable et annulation dans Activité. |
 | 644 | Find artists spelled more than one way, choose each one's canonical spelling, and preview and confirm writing it to the tags, renaming the files and syncing Plex. | Repérer les variantes et choisir une orthographe de référence. Prévisualiser puis confirmer l’écriture des tags, le renommage et la synchronisation avec Plex. |
 | 645 | A later scan found a change that BeatNeat didn't make. | Une analyse ultérieure a trouvé une modification que BeatNeat n’a pas faite. |
-| 646 | The selection overlaps the active Process to approval batch. Select disjoint tracks to run both jobs in parallel. | La sélection recoupe le lot « Traiter jusqu’à approbation » en cours. Choisissez d’autres morceaux pour lancer les deux tâches en parallèle. |
+| 646 | Some songs are already being checked for approval. Choose other songs to run both jobs at once. | Certains titres sont déjà en cours de vérification pour approbation. Choisissez d’autres titres pour lancer les deux tâches en même temps. |
 | 647 | Select up to 500 scanned tracks. | Sélectionnez jusqu’à 500 morceaux analysés. |
 | 648 | Find Plex artists that list the same album more than once, review each group's cause and proposal, and preview and confirm merging the duplicates into one album in Plex. | Trouver les artistes dont Plex affiche plusieurs fois le même album. Examiner chaque cause et proposition, prévisualiser puis confirmer la fusion des doublons dans Plex. |
 | 649 | Find Plex artist items whose title is another spelling of their artist, that hold another act's tracks or several acts, and preview and confirm the repair in Plex. Undo puts titles and matches back. | Trouver les fiches d’artistes Plex dont le titre est une autre orthographe de leur artiste, ou qui contiennent les morceaux d’un autre artiste ou de plusieurs. Prévisualiser et confirmer la réparation dans Plex. L’annulation rétablit les titres et les correspondances. |
@@ -1090,19 +1088,19 @@ Cette liste compte 2 parties. Pour retrouver le numéro d’une phrase :
 | 3264 | 1 · Kodi forgot {n} picture<br>2 · Kodi forgot {n} pictures<br>1 000 000 · Kodi forgot {n} pictures | 1 · Kodi a oublié {n} image<br>2 · Kodi a oublié {n} images<br>1 000 000 · Kodi a oublié {n} images |
 | 3265 | 1 · Gave back {n} approval<br>2 · Gave back {n} approvals<br>1 000 000 · Gave back {n} approvals | 1 · {n} approbation rétablie<br>2 · {n} approbations rétablies<br>1 000 000 · {n} approbations rétablies |
 
-## 2. Autres textes par page (12368)
+## 2. Autres textes par page (13803)
 
 | Page | Nombre |
 | --- | ---: |
-| [Accueil](../fr.po) | 683 |
-| [Vérification](../fr.po) | 1201 |
-| [Bibliothèque](../fr.po) | 1075 |
-| [Doublons](../fr.po) | 929 |
-| [Activité](../fr.po) | 717 |
-| [Outils](../fr.po) | 5680 |
+| [Accueil](../fr.po) | 666 |
+| [Vérification](../fr.po) | 1216 |
+| [Bibliothèque](../fr.po) | 1140 |
+| [Doublons](../fr.po) | 934 |
+| [Activité](../fr.po) | 734 |
+| [Outils](../fr.po) | 6291 |
 | [Statistiques](../fr.po) | 1245 |
-| [Paramètres](../fr.po) | 233 |
+| [Paramètres](../fr.po) | 900 |
 | [Installation](../fr.po) | 319 |
-| [Mode automatique](../fr.po) | 106 |
+| [Mode automatique](../fr.po) | 132 |
 | [Arrivée](../fr.po) | 2 |
-| [Menus, fenêtres et aide](../fr.po) | 178 |
+| [Menus, fenêtres et aide](../fr.po) | 224 |

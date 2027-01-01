@@ -58,7 +58,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, Protocol
 
 from beatneat.domain.artist_names import (
     agent_artist_guid,
@@ -726,7 +726,29 @@ def classify(
     )
 
 
-def title_homes(items: Iterable[ItemFacts]) -> dict[str, list[str]]:
+def title_keys(title: str) -> set[str]:
+    """The artists a title spells (:func:`title_homes`)."""
+
+    if is_generic_artist(title):
+        return set()
+    spelled = {artist_spelling_key(title)}
+    in_order = uninverted(title)
+    if in_order is not None:
+        spelled.add(artist_spelling_key(in_order))
+    return spelled - {""}
+
+
+class TitledItem(Protocol):
+    """An artist item as far as its title tells: its facts, or the item Plex listed."""
+
+    @property
+    def rating_key(self) -> str: ...
+
+    @property
+    def title(self) -> str: ...
+
+
+def title_homes(items: Iterable[TitledItem]) -> dict[str, list[str]]:
     """Spelling key -> the items (rating keys) titled for it.
 
     An item is the home of the identity its title spells (look-alikes, case, typography, "The",
@@ -737,13 +759,7 @@ def title_homes(items: Iterable[ItemFacts]) -> dict[str, list[str]]:
 
     homes: dict[str, list[str]] = {}
     for item in items:
-        if item.generic:
-            continue
-        spelled = {artist_spelling_key(item.title)}
-        in_order = uninverted(item.title)
-        if in_order is not None:
-            spelled.add(artist_spelling_key(in_order))
-        for key in spelled - {""}:
+        for key in title_keys(item.title):
             homes.setdefault(key, []).append(item.rating_key)
     for found in homes.values():
         found.sort(key=rating_key_order)
@@ -1128,6 +1144,7 @@ __all__ = [
     "sort_title",
     "stale_sort_title",
     "title_homes",
+    "title_keys",
     "title_relation",
     "uninverted",
 ]

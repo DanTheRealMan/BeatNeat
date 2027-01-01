@@ -291,6 +291,7 @@ class ReviewQueueItem:
     # proposal cannot be written without breaking an album, why the track waits (plain words).
     field_policy_kept: tuple[str, ...] = ()
     own_edits: tuple[tuple[str, str], ...] = ()
+    trusted_tag_folder: str | None = None
     field_policy_hold: str | None = None
     proposed_album_artist: str | None = field(default=None, metadata={"serialize": False})
     proposed_positions: Positions | None = field(default=None, metadata={"serialize": False})

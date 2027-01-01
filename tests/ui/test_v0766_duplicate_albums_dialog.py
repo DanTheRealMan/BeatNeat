@@ -7,11 +7,11 @@ from __future__ import annotations
 import threading
 from typing import Any
 
+from tests.ui.legacy_duplicate_tool import DuplicateCopiesTool
 from tests.ui.test_v0761_duplicate_copies_dialog import FakeDuplicatesService
 from tests.ui.tool_pages import audit, cell, idle, log, open_page, run_menu_action
 
 from beatneat.ui.duplicate_details import by_album_cluster, group_details_text
-from beatneat.ui.tool_adapters_duplicates import DuplicateCopiesTool
 
 ALBUM = "C:/Music/Main Library/Rush/A Farewell To Kings"
 ARCHIVE = "C:/Music/Shared Archive/Rush/A Farewell To Kings"

@@ -6,7 +6,24 @@ from collections.abc import Mapping
 from itertools import chain
 from typing import Any
 
+from beatneat.ui import messages_write_safety as batch
 from beatneat.ui import review_messages as msg
+
+
+def file_counts_words(result: Mapping[str, Any]) -> str:
+    counts = result.get("file_counts")
+    if not isinstance(counts, Mapping):
+        return ""
+    words = batch.FILE_COUNTS(
+        failed=int(counts["failed"]),
+        skipped=int(counts["skipped"]),
+        left=int(counts["not_started"]),
+    )
+    if counts["not_started"] and (
+        result.get("file_run") == "restore" or result.get("preview_required")
+    ):
+        words += " " + batch.FILE_AGAIN()
+    return words
 
 
 def restored_songs_words(result: Mapping[str, Any]) -> str:
@@ -39,4 +56,4 @@ def kept_copies_keep_values(result: Mapping[str, Any]) -> bool:
     )
 
 
-__all__ = ["kept_copies_keep_values", "restored_songs_words"]
+__all__ = ["file_counts_words", "kept_copies_keep_values", "restored_songs_words"]

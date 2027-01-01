@@ -14,6 +14,66 @@ share the operations, so one table serves all three.
 The tables come from the generated [operation reference](../automation.md#operation-reference), with
 `scripts/interface_changes.py`.
 
+## 0.9.11
+
+No operation, argument or field is gone. Two things can stop a call that worked before.
+
+### What to know first
+
+- **Breaking: a name that an operation doesn't know is refused.** Unknown arguments and fields, and
+  values of the wrong kind, are refused on every way in, and nothing runs. Before, a wrong name was
+  ignored, and the operation ran without it. The answer has the `error`, the `argument` and the
+  `nearest` name that BeatNeat knows:
+  - HTTP: status 422
+  - MCP: a tool error with `status` 422
+  - terminal: exit code 2
+- **Breaking: a settings profile doesn't go back to 0.9.10.** `settings.profile.export` writes
+  version `mp3-cleaner-settings-profile-v118`, and an older BeatNeat refuses it. Keep a profile
+  that the older version wrote for a computer that still has that version.
+- **Copies that the Sound workshop made stay.** `library.duplicates.remove.preview` leaves them alone
+  and names their original in `own_copy_of`. Send `remove_own_copies` to remove them too.
+- **`first_track` can be `null`.** In `library.mood.batch.writes` and
+  `library.tempo_key.batch.writes`, a batch that was undone whole names no song.
+
+### New: Playlists and the Sound workshop
+
+- **Playlists:** `library.playlists.arrange.*` shuffles a playlist, spreads its artists and takes
+  repeats out. `library.playlists.export.*` writes it as a file or for another program. Playlist
+  files outside the folders that BeatNeat knows are `blocked`, with the reason `outside`.
+- **Sound workshop:** `library.sound.check` measures and plans, `.preview` and `.execute` write, and
+  `.undo` takes back.
+- **Read a check page by page with `after`.** Send the `next_after` of the last page to
+  `library.sound.rows`. An `offset` can skip a song when another one is written meanwhile.
+
+### All names of 0.9.11
+
+| Operation | New arguments | New fields and values |
+|---|---|---|
+| `library.duplicates.remove.execute` | `remove_own_copies` |  |
+| `library.duplicates.remove.preview` | `remove_own_copies` | `duplicate_copies_sound_workshop`, `leave_alone`, `own_copy_of` |
+| `library.playlists.arrange.changes` (new operation) | `limit` | `change_id`, `changed_at`, `changes`, `choices`, `closed`, `copy_name`, `done`, `message`, `name`, `open`, `playlist`, `state`, `undone` |
+| `library.playlists.arrange.execute` (new operation) | `confirmation_ids` (needed) | `all_applied`, `applied`, `change_id`, `choices`, `entries`, `help`, `interrupted`, `kept`, `message`, `refused`, `status`, `stopped`, `undone` |
+| `library.playlists.arrange.preview` (new operation) | `playlists` (needed), `include_order`, `keep`, `remove_repeats`, `seed`, `shuffle`, `spread`, `spread_by`, `strength` | `blocked`, `confirmation_id`, `copy_name`, `digest`, `first`, `last`, `pinned`, `playlist`, `ready`, `status`, `unchanged` |
+| `library.playlists.arrange.resolve` (new operation) | `change_id` (needed), `choice` (needed) | `applied`, `choices`, `continue`, `entries`, `help`, `interrupted`, `keep`, `kept`, `message`, `put_back`, `refused`, `status`, `stopped`, `undone` |
+| `library.playlists.arrange.undo` (new operation) | `change_id` (needed) | `applied`, `choices`, `entries`, `help`, `interrupted`, `kept`, `message`, `refused`, `status`, `stopped`, `undone` |
+| `library.playlists.export.execute` (new operation) | `confirmation_id` (needed), `replace` | `applied`, `artist`, `change_id`, `entry`, `help`, `interrupted`, `left_out`, `message`, `path`, `place`, `reason`, `refused`, `status`, `stopped`, `title`, `written` |
+| `library.playlists.export.preview` (new operation) | `playlist` (needed), `device`, `digest`, `folder`, `format`, `name`, `order`, `path`, `program` | `artist`, `blocked`, `confirmation_id`, `csv`, `entry`, `file`, `kodi`, `left_out`, `m3u`, `m3u8`, `message`, `navidrome`, `place`, `pls`, `ready`, `reason`, `replaces`, `status`, `title`, `titles_changed`, `unchanged`, `written`, `xspf` |
+| `library.playlists.export.targets` (new operation) |  | `blocked`, `device`, `folder`, `formats`, `kodi`, `navidrome`, `program`, `targets` |
+| `library.playlists.list` (new operation) |  | `blocked`, `change_id`, `code`, `copy`, `help`, `name`, `place`, `playlist`, `playlists`, `problems`, `program`, `reason`, `songs` |
+| `library.playlists.read` (new operation) | `playlist` (needed), `limit`, `offset`, `spread_by` | `album`, `artist`, `blocked`, `change_id`, `code`, `copy`, `decade`, `digest`, `entries`, `genre`, `help`, `mood`, `outside_library`, `reason`, `song`, `songs`, `spacing`, `unknown` |
+| `library.sound.check` (new operation) | `request` (needed), `readings_from` | `copy_count`, `estimate`, `gone_count`, `held_count`, `operation`, `out_of_reach_count`, `ready_count`, `refused_count`, `source_changed_count`, `stopped`, `unneeded_count`, `unreadable_count` |
+| `library.sound.copies.update` (new operation) | `originals` | `away`, `changed`, `checked_count`, `counts`, `current`, `edited`, `failed`, `items`, `message`, `missing`, `operation_id`, `original`, `path`, `state`, `stays`, `stopped`, `unsure`, `updated` |
+| `library.sound.execute` (new operation) | `confirmation_id` (needed), `playlist_exception_confirmation_id` | `COMMITTED`, `can_undo`, `counts`, `items`, `message`, `operation_id`, `path`, `state`, `stopped`, `target` |
+| `library.sound.plan` (new operation) | `request` (needed) | `adds`, `blocked`, `by_album`, `chain`, `changes`, `channels`, `cut`, `estimate`, `folder`, `gone_count`, `keeps`, `limiter`, `loudness`, `mark`, `missing_steps`, `notice`, `out_of_reach_count`, `pass_on`, `place`, `potential_count`, `range`, `recipe_id`, `rumble`, `save`, `scope`, `steps`, `tone`, `too_many_channels_count`, `total`, `writer` |
+| `library.sound.preview` (new operation) | `check_run_id` (needed), `chosen` | `all`, `change`, `confirmation_id`, `estimate`, `left_out`, `media_server_risks`, `media_server_warning`, `none`, `ready_count`, `recovery_capacity`, `some`, `undo` |
+| `library.sound.recipes` (new operation) |  | `chain`, `changed_at`, `id`, `name`, `note`, `version` |
+| `library.sound.recipes.delete` (new operation) | `recipe_id` (needed) | `deleted` |
+| `library.sound.recipes.save` (new operation) | `recipe` (needed) | `chain`, `id`, `name`, `version` |
+| `library.sound.rows` (new operation) | `check_run_id` (needed), `after`, `limit`, `offset`, `status` | `album_group`, `before`, `change`, `copy`, `gain_db`, `held`, `left_out`, `made_from_lossy`, `next_after`, `notes`, `path`, `ready`, `reason`, `refused`, `steps`, `target`, `unneeded` |
+| `library.sound.undo` (new operation) | `operation_ids`, `run_id` | `FAILED`, `UNDONE`, `failed_count`, `items`, `message`, `state`, `stopped`, `total`, `undone_count` |
+| `library.unreadable.list` |  | `only_changed_copy` |
+| `library.unreadable.recycle.preview` |  | `only_changed_copy` |
+
 ## 0.9.10
 
 No operation, argument or field is gone, and no operation of 0.9.9 needs a new argument. Some

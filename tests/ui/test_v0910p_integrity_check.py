@@ -306,7 +306,7 @@ def test_files_never_checked_get_a_verdict_and_the_worst_are_listed_first(
     assert model.data(model.index(0, 2), STATE_KEY_ROLE) == "failed"
     assert model.data(model.index(0, 1), STATE_KEY_ROLE) == "not_started"
     # The pane says why, and both places lead to the repair.
-    assert "Replace this file with a good copy" in page.why.note.text()
+    assert "Full decode check" in page.why.note.text()
     opened: list[bool] = []
     page.repair_requested.connect(lambda: opened.append(True))
     page.outcome.buttons[0].click()

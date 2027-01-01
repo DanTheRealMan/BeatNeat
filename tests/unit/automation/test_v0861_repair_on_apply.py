@@ -917,7 +917,11 @@ def test_bulk_apply_stop_keeps_the_first_committed_member_with_one_undo(tmp_path
 
     def progress(done: int, _total: int, message: str) -> None:
         nonlocal let_stop
-        if done == 1 and message.endswith(".mp3"):
+        if (
+            done == 1
+            and message.endswith(".mp3")
+            and any(path.read_bytes() != before for path, before in started.items())
+        ):
             let_stop = True
 
     try:

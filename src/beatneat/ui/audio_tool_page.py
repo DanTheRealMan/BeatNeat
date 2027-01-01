@@ -47,8 +47,7 @@ class AudioToolPage(ToolShell):
     """A tool page that says how its steps ended and is as high as what it shows.
 
     ``write_blocked`` is the hook of 0.9.8 for a click that writes. The window's own
-    ``write_blocker`` (``tools_open_audio.connect_tool_page``), which the notice follows as well,
-    goes before it."""
+    ``write_blocker``, which the notice follows as well, goes before it."""
 
     def __init__(
         self,

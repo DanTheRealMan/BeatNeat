@@ -186,6 +186,8 @@ class SplittingPlex:
         item: dict[str, Any] = {
             "ratingKey": key,
             "type": "track",
+            "librarySectionID": "1",
+            "Field": [{"name": name, "locked": 1} for name in sorted(track.get("locked", ()))],
             "parentRatingKey": track["album"],
             "grandparentRatingKey": album["artist"],
             "title": track["title"],
@@ -194,6 +196,8 @@ class SplittingPlex:
             "originalTitle": track["artist"],
             "Media": [{"Part": [{"file": track["file"]}]}],
         }
+        if date := track.get("originallyAvailableAt"):
+            item["originallyAvailableAt"] = date
         if album["year"]:
             item["year"] = album["year"]
         return item
@@ -234,6 +238,12 @@ class SplittingPlex:
 
     def _edit(self, query: dict[str, list[str]]) -> None:
         track = self.tracks[query["id"][0]]
+        locked = track.setdefault("locked", set())
+        for name in ("title", "originalTitle", "originallyAvailableAt"):
+            if flag := query.get(f"{name}.locked"):
+                (locked.add if flag[0] == "1" else locked.discard)(name)
+        if "originallyAvailableAt.value" in query:
+            track["originallyAvailableAt"] = query["originallyAvailableAt.value"][0]
         if "title.value" in query:
             track["title"] = query["title.value"][0]
         if "originalTitle.value" in query:
@@ -300,7 +310,8 @@ class SplittingPlex:
     ) -> bytes:
         parsed = urlparse(url)
         path = parsed.path
-        query = parse_qs(parsed.query)
+        # Restoring an absent override sends an explicit empty value.
+        query = parse_qs(parsed.query, keep_blank_values=True)
         with self.lock:
             self.requests.append((method, path))
             return self._handle(method, path, query, headers)

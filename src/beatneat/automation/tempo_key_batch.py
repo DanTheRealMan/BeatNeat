@@ -31,7 +31,7 @@ from beatneat.application.measurement_decode import measurement_runner
 from beatneat.application.measurement_revision import MeasurementRevision
 from beatneat.application.metadata_mutation import MetadataMutationError, checked_source_status
 from beatneat.application.overnight_measure import SCHEDULE_NAME
-from beatneat.application.parallel_work import file_read_processes, ordered_map
+from beatneat.application.parallel_work import file_read_processes, ordered_map, read_slot
 from beatneat.application.source_revision import Revision, SourceChangedError, source_revision
 from beatneat.application.tempo_key_comparison import (
     key_tag,
@@ -1129,7 +1129,11 @@ def _measure_tracks(
         for track in tracks:
             if should_stop():
                 break
-            yield measure(track, is_cancelled=should_stop)
+            with read_slot(should_stop) as acquired:
+                if not acquired:
+                    return
+                result = measure(track, is_cancelled=should_stop)
+            yield result
     elif not should_stop():
         # On Pause or Stop no further read is handed to a worker (the map looks before each one
         # and while it waits for one), no more results are committed, and the reads already
@@ -1142,6 +1146,7 @@ def _measure_tracks(
             processes=processes,
             chunk_size=1,
             window=processes,
+            shared_reads=True,
             minimum_items=2,
             pause=pause_for_gui,
             on_close=partial(_stop_reads, stop_file=stop_file, reads=reads),

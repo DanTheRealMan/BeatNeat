@@ -148,6 +148,8 @@ def entry_words(entry: ActivityEntry) -> tuple[str, str]:
 
 def _entry_words(entry: ActivityEntry) -> tuple[str, str]:
     """Only replace captions assembled from structured facts. Preserve recorded reasons."""
+    if entry.source == "unreadable_entry":
+        return msg.ACTIVITY_ENTRY_UNREADABLE(), ""
     facts = entry.description
     change = entry.change
     # An Undo of a part of the row has no facts: its title and detail name that part.
@@ -353,6 +355,17 @@ def _workflow(entry: ActivityEntry, workflow: WorkflowDescription) -> tuple[str,
         detail = f"{msg.TOOL_PAGE_NO_UNDO()} · {detail}"
     if undone:
         detail += " · " + msg.HOME_LATER_UNDONE()
+    if entry.source == "plex_sync":
+        from beatneat.ui import messages_tools_plex as text
+
+        if entry.undo_operation == "plex.sync.undo":
+            detail += " " + text.PLEX_LOCK_QUESTION()
+        elif workflow.fields_back:
+            detail += " " + text.PLEX_LOCK_DONE()
+        elif workflow.fields_unverified:
+            detail += " " + text.PLEX_TOOLS_AGAIN_UNFINISHED()
+        elif said.startswith(NO_UNDO):
+            detail += " " + text.PLEX_LOCK_UNKNOWN()
     if workflow.name == "Sync to Plex":
         from beatneat.ui import messages_tools_plex as text
 

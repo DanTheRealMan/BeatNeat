@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from time import time
@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import Session, aliased
 
 from beatneat.db.engine import SessionFactory
 from beatneat.db.inventory_scope import normalize_path
@@ -25,6 +25,7 @@ from beatneat.db.models import (
     PlexNfoEventModel,
     _ReviewedSidecarEventColumns,
 )
+from beatneat.domain.playlist_files import PLAYLIST_SUFFIXES
 
 type _SidecarModel = (
     type[PlexNfoEventModel]
@@ -57,6 +58,10 @@ _ALLOWED: Final[dict[PlexNfoPhase, frozenset[PlexNfoPhase]]] = {
     "UNDO_ABORTED": frozenset({"UNDO_INTENT"}),
 }
 _PENDING: Final = ("INTENT_RECORDED", "PREPARED", "UNDO_INTENT", "UNDO_PREPARED")
+# 0.9.11: how a stopped change of a playlist file ends when another program saved the file. The
+# database wants the closing event to say so (``OTHER_VERSION``; migration 0204).
+_OTHER_VERSION_ENDS: Final[frozenset[PlexNfoPhase]] = frozenset({"ABORTED", "UNDO_ABORTED"})
+OTHER_VERSION: Final = "other_version"
 
 
 def playlist_target_key(path: Path) -> str:
@@ -64,8 +69,12 @@ def playlist_target_key(path: Path) -> str:
 
 
 def pending_playlist_target(factory: SessionFactory, paths: Iterable[Path]) -> Path | None:
-    """Check the rule journal by target. It predates the shared pending file index."""
-    targets = {playlist_target_key(path): path for path in paths if path.suffix.lower() == ".m3u"}
+    """Check the playlist file journal by target. It predates the shared pending file index."""
+    targets = {
+        playlist_target_key(path): path
+        for path in paths
+        if path.suffix.casefold() in PLAYLIST_SUFFIXES
+    }
     if not targets:
         return None
     event = PlaylistFileEventModel
@@ -86,6 +95,38 @@ def pending_playlist_target(factory: SessionFactory, paths: Iterable[Path]) -> P
             .limit(1)
         )
     return targets[key] if key is not None else None
+
+
+def playlist_file_heads(
+    factory: SessionFactory,
+    *,
+    limit: int | None = None,
+    target: Path | None = None,
+    rules: bool = True,
+) -> tuple[PlexNfoEvent, ...]:
+    """0.9.11: the last event of each playlist file change, the newest first. Without ``limit``
+    only those that stopped before they were finished: the database lets no other change of that
+    file begin. ``rules`` False: without the files of saved rules. A preview alone is no change."""
+
+    event = PlaylistFileEventModel
+    later = aliased(event)
+    query = select(event).where(
+        event.phase != "PREVIEWED",
+        ~select(later.sequence)
+        .where(later.operation_id == event.operation_id, later.event_index > event.event_index)
+        .exists(),
+    )
+    if limit is None:
+        query = query.where(event.phase.in_((*_PENDING, "RECOVERY_REQUIRED")))
+    if not rules:
+        query = query.where(func.json_type(event.plan_document, "$.purpose") == "text")
+    if target is not None:
+        query = query.where(event.target_key == playlist_target_key(target))
+    with factory() as session:
+        return tuple(
+            _event(cast(_ReviewedSidecarEventColumns, row))
+            for row in session.scalars(query.order_by(event.sequence.desc()).limit(limit))
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,13 +167,29 @@ class PlexNfoEventStore:
             return "album_cover"
         return "plex_nfo"
 
-    def preview(self, target_key: str, plan_document: str) -> PlexNfoEvent:
-        return self._insert(uuid4().hex, target_key, 1, "PREVIEWED", plan_document, {}, int(time()))
+    def preview(
+        self,
+        target_key: str,
+        plan_document: str,
+        *,
+        operation_id: str | None = None,
+        claim: Callable[[Session], None] | None = None,
+    ) -> PlexNfoEvent:
+        """0.9.11: ``operation_id``: the ID a change was promised before. ``claim`` uses up its
+        confirmation in the same transaction."""
+
+        identifier = uuid4().hex if operation_id is None else operation_id
+        return self._insert(
+            identifier, target_key, 1, "PREVIEWED", plan_document, {}, int(time()), claim
+        )
 
     def advance(
         self, event: PlexNfoEvent, phase: PlexNfoPhase, details: dict[str, object] | None = None
     ) -> PlexNfoEvent:
-        if phase not in _ALLOWED.get(event.phase, ()):
+        allowed = _ALLOWED.get(event.phase, frozenset())
+        if self._model is PlaylistFileEventModel and event.phase == "RECOVERY_REQUIRED":
+            allowed = _OTHER_VERSION_ENDS
+        if phase not in allowed:
             raise ValueError(f"The {self._label} event must follow its immutable plan and phase.")
         now = int(time())
         # Only a sealed album group has a rolling clock. Its trigger checks the
@@ -262,6 +319,7 @@ class PlexNfoEventStore:
         plan_document: str,
         details: dict[str, object],
         occurred_at: int,
+        claim: Callable[[Session], None] | None = None,
     ) -> PlexNfoEvent:
         plan = json.loads(plan_document)
         if not isinstance(plan, dict) or plan.get("target_key") != target_key:
@@ -270,6 +328,8 @@ class PlexNfoEventStore:
         document = json.dumps(details, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         try:
             with self._sessions.begin() as session:
+                if claim is not None:
+                    claim(session)
                 row = self._model(
                     operation_id=operation_id,
                     target_key=target_key,

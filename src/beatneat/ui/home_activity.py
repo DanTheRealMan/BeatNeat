@@ -56,6 +56,12 @@ from beatneat.application.activity_feed import (
     WriteDescription,
 )
 from beatneat.application.program_activity import PROGRAM_SOURCES, ProgramChange
+from beatneat.application.sound_activity import (
+    BY_WORKSHOP,
+    SOUND_COPY_TAGS,
+    SOUND_REPLACED,
+    SOUND_SOURCES,
+)
 from beatneat.messages import display_time, viewing_draft
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON
@@ -63,6 +69,7 @@ from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.design_system import GlyphLabel
 from beatneat.ui.documentation_rendering import FlowLayout, theme_tokens
 from beatneat.ui.home_glyphs import HomeGlyph, paint_home_glyph
+from beatneat.ui.messages_tools_audio import SOUND_BY
 from beatneat.ui.program_words import program_words
 from beatneat.ui.widget_paint import widget_painter
 
@@ -106,6 +113,7 @@ _BY: Final[dict[str, str]] = {
     "full_auto": "by Full Auto",
     "audio_leveling": "by Audio leveling",
     "format_conversion": "by Format conversion",
+    **dict.fromkeys(SOUND_SOURCES, BY_WORKSHOP),
 }
 
 
@@ -155,7 +163,9 @@ def row_shape(entry: ActivityEntry) -> str:
     if journal == "lossless_conversion":
         return "swap"
     if journal == "format_conversion":
-        return "levels" if entry.source == "audio_leveling" else "swap"
+        if entry.source == SOUND_COPY_TAGS:
+            return "tag"
+        return "levels" if entry.source in {"audio_leveling", SOUND_REPLACED} else "swap"
     if journal in {"plex_artist_repair", "plex_album_merge", "plex_nfo"} or entry.kind == "plex":
         return "plex"
     if journal == "workflow":
@@ -282,6 +292,7 @@ _SOURCES = {
     "full_auto": msg.HOME_BY_AUTO,
     "audio_leveling": msg.HOME_BY_LEVEL,
     "format_conversion": msg.HOME_BY_CONVERSION,
+    **dict.fromkeys(SOUND_SOURCES, SOUND_BY),
 }
 
 
@@ -700,7 +711,7 @@ class HomeActivityRow(QFrame):
             return
         button = self.undo_button
         if button is None:
-            count = entry.undo_asked
+            count = entry.undo_targets
             label = msg.HOME_UNDO() if count <= 1 else msg.HOME_UNDO_ALL(count=count)
             if entry.source == "album_cover_group":
                 label = msg.HOME_UNDO_PICTURE(n=entry.count)

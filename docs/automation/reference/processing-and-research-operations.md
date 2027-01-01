@@ -381,7 +381,7 @@ offset, dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 che
 - **Arguments:** `confirmation_id`, `direction`. direction and confirmation_id. An import fills only
   an empty tag. An export creates a new .lrc for timed words or .txt for plain words. Returns
   operation_id and undo_operation.
-- **Safety:** keeps a verified backup.
+- **Safety:** verifies a backup before writing.
 - **Effect:** writes media and database; an execute echoes its preview's `preview_id`.
 - **Interfaces:** MCP `library_lyrics_local_execute` · HTTP `POST /v1/library/lyrics/local/execute`
   · terminal `automation call library.lyrics.local.execute`.
@@ -736,9 +736,9 @@ Arguments, result and safety are those of `library.mood.batch.writes`. Undo a ba
   `standing` (true: only batches with something left to undo), or `run_id` for one batch with its
   files.
 - **Result:** `writes` (`run_id`, `status`, `written_at`, `written_count`, `undone_count`,
-  `standing_count` and `first_track`, the first song that stands), and for one `run_id` also `items`
-  (`path`, `operation_id`, `undone`). The numbers come from the journal: a write that stopped early
-  counts, and a file undone in Activity counts as undone. Undo a batch with
+  `standing_count` and `first_track`, the first song that stands: null when none does), and for one
+  `run_id` also `items` (`path`, `operation_id`, `undone`). The numbers come from the journal: a
+  write that stopped early counts, and a file undone in Activity counts as undone. Undo a batch with
   `library.mood.batch.undo` and its `run_id`.
 - **Safety:** read-only.
 - **Effect:** read-only.
@@ -1123,9 +1123,9 @@ Deezer citations are shown as not used. A report citing only Deezer is uncited.
   `count_only` (only counts, and gives the cost ceiling; sends nothing).
 - **Result:** `selected`, `asked`, `cached`, `answered`, `unreadable`, `refused`, `failed`,
   `over_item_cap`, `cost_usd`, `tokens`, `budget` (caps, this month's spend and what is left),
-  `stop_reason` (`budget_month`, `budget_run`, `budget_item`, `budget_unknown`, or `provider_<kind>`
-  when the key, the model or the address is refused), `cancelled`, and `items` (each track's outcome
-  and lead candidate).
+  `stop_reason` (`budget_month`, `budget_run`, `budget_item`, `budget_combined`, `budget_unknown`,
+  or `provider_<kind>` when the key, the model or the address is refused), `cancelled`, and `items`
+  (each track's outcome and lead candidate).
 - **Safety:** evidence only; writes only its own tables (reports and spend), never a file, a tag, a
   Review decision or Plex. Best as a run (`operations.runs.submit`), which stops between tracks,
   with Continue.
@@ -1157,7 +1157,11 @@ Each stored report lists `citation_exclusions` with a URL and reason.
 Local (Ollama) requests cost nothing and are counted.
 
 - **Arguments:** none.
-- **Safety:** read-only.
+- **Result:** `features`, `audd` (cumulative held charges including uncertain outcomes, plus this
+  month), `combined` (month, spend and balance).
+- **Safety:** read-only. No spending limit authorizes a request.
+- **Settings:** `ai_evidence_monthly_ceiling_usd` (null for no shared limit, zero blocks paid
+  requests). AudD keeps its cumulative cap and per-excerpt approval.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_ai_evidence_spend` · HTTP `GET /v1/library/ai-evidence/spend` ·
   terminal `automation call library.ai_evidence.spend`.
@@ -1243,15 +1247,15 @@ an optional header and a trailing ID3v1, without removing bytes.
 <details>
 <summary><code>library.changed_files.preview</code>: Files that changed by themselves.</summary>
 
-Count tracks and bytes in the Library or a saved folder. Show how many whole files or sounds have
-records and the estimated time at the chosen speed. `out_of_reach_count` files are in no other
+Count tracks and bytes for paths, Library or a saved folder. Show how many whole files or sounds
+have records and the estimated time at the chosen speed. `out_of_reach_count` files are in no other
 number: the last scan could not reach them and no check reads them, so with one of them never say
 that no file changed.
 
 `gone_count` files are no longer there. Set use_filter to saved_since or everything for the count
 and use_present agreement for ordinary saves. Findings always require a separate selection.
 
-- **Arguments:** *`folder`*, *`hours`*, *`speed`*, *`use_filter`*.
+- **Arguments:** *`folder`*, *`hours`*, *`paths`*, *`speed`*, *`use_filter`*.
 - **Safety:** reads the database only. A check can find more records in completed local manifest
   checks.
 - **Effect:** preview.
@@ -1264,24 +1268,26 @@ and use_present agreement for ordinary saves. Findings always require a separate
 <details>
 <summary><code>library.changed_files.run</code>: Files that changed by themselves.</summary>
 
-Read each file again and compare it with an earlier record, even when the size and date match. Set
-remember to true for Remember these files. After confirming the count, pass use_present from preview
-as accept for all ordinary saves in the filter or accept from a single save.
+Use the same paths as in preview. Read each file again and compare it with an earlier record, even
+when the size and date match. Set remember to true for Remember these files.
 
-A finding requires its individual accept value in selected and explicit give_up=true after the
-warning. The earlier record is given up. BeatNeat can't tell any more whether this file was damaged
-before.
+After confirming the count, pass use_present from preview as accept for all ordinary saves in the
+filter or accept from a single save. A finding requires its individual accept value in selected and
+explicit give_up=true after the warning. The earlier record is given up.
 
-Speeds are Gentle (gentle, about 30 MB/s), Normal (normal, about 100 MB/s) or As fast as possible
-(fast). Omit hours for no session limit. Submit as an operation run for Pause, Continue and Cancel.
+BeatNeat can't tell any more whether this file was damaged before. Speeds are Gentle (gentle, about
+30 MB/s), Normal (normal, about 100 MB/s) or As fast as possible (fast). Omit hours for no session
+limit.
 
-The run pauses with database_busy if the database stays busy after retries. The result of a check
-names the files that it could not read at all (`out_of_reach_count`) and those that are no longer
-there (`gone_count`). A decision to use present files keeps each earlier record; its result's `undo`
-names the `run_id` for `library.changed_files.undo.preview`.
+Submit as an operation run for Pause, Continue and Cancel. The run pauses with database_busy if the
+database stays busy after retries. The result of a check names the files that it could not read at
+all (`out_of_reach_count`) and those that are no longer there (`gone_count`).
 
-- **Arguments:** *`accept`*, *`folder`*, *`give_up`*, *`hours`*, *`remember`*, *`selected`*,
-  *`speed`*.
+A decision to use present files keeps each earlier record; its result's `undo` names the `run_id`
+for `library.changed_files.undo.preview`.
+
+- **Arguments:** *`accept`*, *`folder`*, *`give_up`*, *`hours`*, *`paths`*, *`remember`*,
+  *`selected`*, *`speed`*.
 - **Safety:** only comparison records change. Never changes, repairs or replaces a media file.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_changed_files_run` · HTTP `POST /v1/library/changed-files/run` ·
@@ -1333,8 +1339,8 @@ Undo a previewed decision: bring back the earlier record of each file and the re
 <summary><code>library.changed_files.results</code>: Files that changed by themselves.</summary>
 
 Show the latest result per track with differences first, separately for the whole file and the
-sound. Choose a saved folder or an outcome. Groups are Needs a look (needs_look), Saved since then
-(saved_since), Unchanged (unchanged), Could not be read (could_not_read) and Everything
+sound. Choose paths, a saved folder or an outcome. Groups are Needs a look (needs_look), Saved since
+then (saved_since), Unchanged (unchanged), Could not be read (could_not_read) and Everything
 (everything).
 
 Needs a look includes sound_lost for previously readable sound and sound_uncertain for a smaller
@@ -1344,7 +1350,7 @@ another page of up to 500 results.
 For an accepted record, `undo` holds the `decision` that can be undone, or says why there is no
 Undo.
 
-- **Arguments:** *`after`*, *`folder`*, *`limit`*, *`outcome`*.
+- **Arguments:** *`after`*, *`folder`*, *`limit`*, *`outcome`*, *`paths`*.
 - **Safety:** reads saved results only. Compare with a backup copy of this file before you replace
   anything.
 - **Effect:** read-only.

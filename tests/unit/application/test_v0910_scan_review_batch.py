@@ -8,10 +8,12 @@ from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository
 
 
-def test_changed_review_songs_read_the_old_snapshot_together(tmp_path, monkeypatch):
+def _reads(tmp_path, monkeypatch, songs):
+    """How often one batch of so many changed songs asks the database."""
+    tmp_path.mkdir()
     engine = create_database(tmp_path / "test.sqlite")
     factory = create_session_factory(engine)
-    entries = [(tmp_path / f"{n}.mp3", None) for n in range(30)]
+    entries = [(tmp_path / f"{n}.mp3", None) for n in range(songs)]
     with factory.begin() as session:
         inventory = InventoryRepository(session)
         for path, _ in entries:
@@ -41,4 +43,11 @@ def test_changed_review_songs_read_the_old_snapshot_together(tmp_path, monkeypat
     finally:
         event.remove(engine, "before_cursor_execute", count)
     assert checked == [path for path, _ in entries]
-    assert len(reads) <= 4
+    return len(reads)
+
+
+def test_changed_review_songs_read_the_old_snapshot_together(tmp_path, monkeypatch):
+    few = _reads(tmp_path / "few", monkeypatch, 30)
+    # More songs, no more reads: the batch asks once for each kind of evidence.
+    assert few == _reads(tmp_path / "many", monkeypatch, 300)
+    assert few < 10

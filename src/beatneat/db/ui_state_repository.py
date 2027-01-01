@@ -27,6 +27,9 @@ Since 0.8.67 a new library remembers that the first start's guide is still to co
 Since 0.9.10 the Mood tool remembers which of its two views the person uses
 (``ui-mood-view-v1``: the list or the map, and whether the map is shown as its table).
 
+Since 0.9.11 Review's list on the left remembers its folded groups and which entries it showed
+(``ui-review-rail-v1``), and whether it shows all filters, so it opens as it was left.
+
 All are per-user interface state, not settings: settings profiles do not carry them and no
 operation reads them.
 """
@@ -1085,6 +1088,83 @@ class ReviewColumnsStateRepository:
             {"columns": column_count, "hidden": sorted(hidden)}, separators=(",", ":")
         )
         model.updated_at = datetime.now(UTC)
+
+
+REVIEW_RAIL_KEY = "ui-review-rail-v1"
+
+
+class ReviewRailStateRepository:
+    """Review's list on the left (0.9.11): the keys of its folded groups, the entries it showed
+    with the characters of their highest number, and its tick Show all filters
+    (``ui-review-rail-v1``)."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def load(self) -> tuple[frozenset[str], dict[str, int], bool]:
+        """What was folded, shown and ticked; a missing or malformed document reads as nothing."""
+
+        value = self._session.scalar(
+            select(AppSettingModel.value).where(AppSettingModel.key == REVIEW_RAIL_KEY)
+        )
+        try:
+            document = json.loads(value or "{}")
+        except (ValueError, RecursionError):
+            document = None
+        document = document if isinstance(document, dict) else {}
+        folded, shown = document.get("folded"), document.get("shown")
+        return (
+            frozenset(key for key in folded if isinstance(key, str))
+            if isinstance(folded, list)
+            else frozenset(),
+            {key: room for key, room in shown.items() if type(room) is int and 0 <= room <= 15}
+            if isinstance(shown, dict)
+            else {},
+            document.get("all") is True,
+        )
+
+    def save(self, folded: frozenset[str], shown: dict[str, int], everything: bool) -> None:
+        """Upsert all three (the caller commits)."""
+
+        document = {"folded": sorted(folded), "shown": shown, "all": everything}
+        values = {
+            "value": json.dumps(document, separators=(",", ":")),
+            "updated_at": datetime.now(UTC),
+        }
+        statement = insert(AppSettingModel).values(key=REVIEW_RAIL_KEY, **values)
+        self._session.execute(statement.on_conflict_do_update(index_elements=["key"], set_=values))
+
+
+SETTINGS_PINS_KEY = "ui-settings-pins-v1"
+
+
+class SettingsPinsRepository:
+    """Store only the keys of settings with a visible editor, never their values."""
+
+    def __init__(self, session: Session, allowed: frozenset[str]) -> None:
+        self._session = session
+        self._allowed = allowed
+
+    def load(self) -> tuple[str, ...]:
+        value = self._session.scalar(
+            select(AppSettingModel.value).where(AppSettingModel.key == SETTINGS_PINS_KEY)
+        )
+        if not value or len(value) > 128_000:
+            return ()
+        try:
+            keys = json.loads(value)
+        except (ValueError, RecursionError):
+            return ()
+        if not isinstance(keys, list):
+            return ()
+        return tuple(dict.fromkeys(k for k in keys if isinstance(k, str) and k in self._allowed))
+
+    def save(self, keys: tuple[str, ...]) -> None:
+        if not self._allowed.issuperset(keys) or len(set(keys)) != len(keys):
+            raise ValueError("Invalid pinned settings")
+        values = {"value": json.dumps(keys), "updated_at": datetime.now(UTC)}
+        statement = insert(AppSettingModel).values(key=SETTINGS_PINS_KEY, **values)
+        self._session.execute(statement.on_conflict_do_update(index_elements=["key"], set_=values))
 
 
 SETTINGS_COLUMNS_KEY = "ui-settings-columns-v1"

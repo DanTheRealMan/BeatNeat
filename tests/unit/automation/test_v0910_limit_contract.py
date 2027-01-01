@@ -82,7 +82,12 @@ def test_new_total_path_constants_need_a_reason():
         # Outstanding scope limits, including work owned by other lanes.
         "MAX_COMPARED_TRACKS": "folder_art",
         "_MAX_TRACKS": "plex_integration plex_nfo_planning cover_only_runs",
-        "MAX_TRACKS": "browser_review/apply_preview plex_sync_form",
+        # A trial compares at most 24 selected songs. Sound bounds explicit choices
+        # and Undo receipts. Plex stops if artist membership grows beyond its budget.
+        "MAX_TRACKS": "browser_review/apply_preview plex_sync_form rule_trial",
+        "MAX_SONGS": "album_overview",  # Comparing selected songs side by side.
+        "MAX_SOUND_SONGS": "sound_requests",
+        "MAX_SCOPE_TRACKS": "plex_artist_scope",
         "MAX_FOLLOWUP_PATHS": "plex_followup_operations",
         "MAX_RESEARCH_PATHS": "plex_poster_operations",
         "MAX_SWEEP_TRACKS": "plex_scan_sweep_operations",
@@ -106,6 +111,11 @@ def test_new_total_path_constants_need_a_reason():
 # Count occurrences too: adding another cut under an already known name must fail.
 # A recorded exception can be a known defect. See docs/developer/library-limits.md.
 _ALLOWED_CUTS = {
+    # Crossing this threshold switches to reading the whole library.
+    ("application/artist_name_slice.py", "MAX_SLICE_FILES"): 1,
+    # Explicit Sound choices or receipts, and the artist membership check above.
+    ("domain/sound_requests.py", "MAX_SOUND_SONGS"): 1,
+    ("application/plex_artist_scope.py", "MAX_SCOPE_TRACKS"): 1,
     # Display, detail pages, samples or diagnostic context
     ("application/activity_feed.py", "MEMBER_FACT_LIMIT"): 1,
     ("application/activity_feed.py", "[:CHANGE_TRACK_LIMIT]"): 4,
@@ -213,7 +223,7 @@ _CUT = re.compile(
 def _cuts(source):
     for match in _CUT.finditer(source):
         cut = match.group().strip()
-        numbers = re.findall(r"\d[\d_]*", cut)
+        numbers = re.findall(r"\b\d(?:_?\d)*\b", cut)
         if "=" in cut:
             name = cut.split(":")[0].split("=")[0].strip()
             if not re.search(
@@ -233,6 +243,7 @@ def _cuts(source):
 
 
 def test_detects_sql_slices_and_differently_named_ceilings():
+    assert list(_cuts("name[:MP4_MOST]\npaths[:MAX_MP4_PATHS]")) == ["[:MAX_MP4_PATHS]"]
     assert list(
         _cuts(
             "SONG_CEILING = 300_000\ntracks[:100000]\n"

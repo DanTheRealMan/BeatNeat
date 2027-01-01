@@ -41,6 +41,7 @@ from typing import Any, Final, Literal
 
 from beatneat.audio.media import is_hidden_or_staging_name, is_library_media_path
 from beatneat.audio.unsupported_audio import unsupported_audio_format
+from beatneat.media_reads import read_slot
 
 MANIFEST_KIND: Final = "mp3-cleaner-library-manifest"
 MANIFEST_VERSION: Final = 1
@@ -165,6 +166,7 @@ def walk(
             stack.extend(reversed(folders))
 
 
+@read_slot()
 def sha256_of(path: Path, *, is_cancelled: Callable[[], bool] | None = None) -> str | None:
     """The file's SHA-256 (None when cancelled part way)."""
 

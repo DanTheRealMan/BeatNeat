@@ -64,6 +64,7 @@ from beatneat.application.mutation_plan import (
 )
 from beatneat.application.path_readiness import settings_backup_root
 from beatneat.application.playlists_left import playlists_left_in
+from beatneat.application.review_tag_history import finish_tag_writes
 from beatneat.application.song_artists import tag_version_preview
 from beatneat.application.tool_run_activity import record_left_out
 from beatneat.audio.id3_writer import ID3WriteError
@@ -504,7 +505,12 @@ class TagEditorBatches:
                     ),
                 }
             )
-        payload = {"writes": writes, "left_out": left_out, "unchanged": unchanged}
+        payload: dict[str, Any] = {
+            "writes": writes,
+            "left_out": left_out,
+            "unchanged": unchanged,
+            "backup_strategy": settings.backup_strategy,
+        }
         return (
             {**payload, "names_overwrite": settings.tag_names_allow_overwrite}
             if isinstance(edit, TagNamePattern)
@@ -829,6 +835,8 @@ class TagEditorBatches:
         self, index: int, payload: Mapping[str, Any], run: str, expires: datetime
     ) -> dict[str, Any]:
         settings = self.service._settings()
+        if payload.get("backup_strategy", "full_file") != settings.backup_strategy:
+            raise ValueError(_STALE)
         _require_name_overwrite(payload.get("names_overwrite"), settings)
         planned = [
             _Write(
@@ -887,6 +895,7 @@ class TagEditorBatches:
             ).apply(manifest=ready[0].manifest, authorization=ready[0].authorization)
             FileProjectionService(session_factory=self.sessions).project(receipt.operation_id)
             operation = receipt.operation_id
+            receipts: tuple[MetadataMutationReceipt, ...] = (receipt,)
         else:
             plan = BulkMutationPlan.build(
                 [
@@ -894,29 +903,30 @@ class TagEditorBatches:
                     for write in ready
                 ]
             )
-            operation = (
-                BulkMetadataMutationExecutor(
-                    event_store=BulkFileTransactionEventStore(self.sessions),
-                    file_event_store=FileTransactionEventStore(self.sessions),
-                    project=FileProjectionService(session_factory=self.sessions).project,
-                )
-                .apply(
-                    plan=plan,
-                    authorization=BulkMutationAuthorization(
-                        plan_id=plan.plan_id,
-                        apply_authorized=True,
-                        manifest_ids=tuple(write.manifest.manifest_id for write in ready),
-                        source_removal_manifest_ids=(),
-                    ),
-                )
-                .operation_id
+            bulk = BulkMetadataMutationExecutor(
+                event_store=BulkFileTransactionEventStore(self.sessions),
+                file_event_store=FileTransactionEventStore(self.sessions),
+                project=FileProjectionService(session_factory=self.sessions).project,
+            ).apply(
+                plan=plan,
+                authorization=BulkMutationAuthorization(
+                    plan_id=plan.plan_id,
+                    apply_authorized=True,
+                    manifest_ids=tuple(write.manifest.manifest_id for write in ready),
+                    source_removal_manifest_ids=(),
+                ),
             )
+            operation = bulk.operation_id
+            receipts = bulk.member_receipts
         BulkWriteRuns(self.sessions).record(
             run_id=run,
             position=index,
             chunk_operation_id=operation,
             provider=TAG_EDITOR_WRITE_PROVIDER,
             file_count=len(ready),
+        )
+        finish_tag_writes(
+            self.sessions, receipts, history=settings.backup_strategy == "database_history"
         )
         return {"written": len(ready), "operation_id": operation, "left_out": left_out}
 
@@ -964,7 +974,7 @@ class TagEditorBatches:
             result.update(
                 backup_retained=retained,
                 backup_notices=[item["notice"] for item in outcomes.values() if item.get("notice")],
-                undo_operation=TAG_UNDO if retained and written else None,
+                undo_operation=TAG_UNDO if written else None,
                 chunk_count=total,
             )
         if stopped:
@@ -1082,7 +1092,9 @@ class TagEditorBatches:
                 patch = probe.manifest.managed_values.tag_patch
                 if patch is not None and patch.release_fill:
                     _require_available_fill_target(probe.target_path)
-            decisions = [receipt_from_event(file_events[-1]).manifest.decision_id]
+            decisions = [
+                receipt_from_event(file_events[-1], verify_current_files=False).manifest.decision_id
+            ]
             kind = "single"
         else:
             if not BulkFileTransactionEventStore(self.sessions).load_transaction(operation):
@@ -1091,7 +1103,7 @@ class TagEditorBatches:
                 event_store=BulkFileTransactionEventStore(self.sessions),
                 file_event_store=FileTransactionEventStore(self.sessions),
                 project=FileProjectionService(session_factory=self.sessions).project,
-            ).receipt_for_operation(operation)
+            ).receipt_for_operation(operation, verify_current_files=False)
             decisions = [member.manifest.decision_id for member in receipt.member_receipts]
             kind = "bulk"
         with self.sessions() as session:

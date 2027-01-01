@@ -139,7 +139,6 @@ from typing import TYPE_CHECKING, Any, Final
 from uuid import uuid4
 
 from beatneat.application.jriver_playlists import (
-    MAX_CHANGES_PER_PLAYLIST,
     SMARTLIST_NOTE,
     PlaylistChanged,
     apply_changes,
@@ -248,8 +247,6 @@ _FIELD_WORDS: Final = {RATING: "rating", PLAYS: "plays", LAST_PLAYED: "last play
 # 0.8.64: a follow-up made by Repair JRiver playlists (automation/jriver_playlist_operations):
 # its lines are its own, so a waiting-changes preview never plans it again.
 PLAYLIST_REPAIR_KIND: Final = "playlist_repair"
-# A follow-up's exact preview stays inside one 64 KB journal event.
-_PREVIEW_BUDGET: Final = 56_000
 # 0.8.64: how long Home names the removed copies whose history could not be carried.
 NOT_CARRIED_DAYS: Final = 14
 
@@ -1694,20 +1691,28 @@ class JRiverFollowUp:
         for entry in self.journal.recent(limit=2_000):
             if entry.scope != scope or entry.state == "CANCELLED":
                 continue
+            if (
+                entry.entry_id != carry["follow_up_id"]
+                and entry.started.get("kind") != PLAYLIST_REPAIR_KIND
+            ):
+                continue
+            events = self.journal.events(entry.entry_id)
+            preview = latest_preview(events)
+            if preview is None:
+                continue
             repair = (
                 own is not None
                 and entry.started.get("kind") == PLAYLIST_REPAIR_KIND
                 and entry.sequence > own.sequence
                 and any(
                     isinstance(copy, Mapping) and copy.get("path") == local
-                    for copy in entry.started.get("removed_copies") or ()
+                    for copy in preview.details.get(
+                        "removed_copies", entry.started.get("removed_copies")
+                    )
+                    or ()
                 )
             )
             if entry.entry_id != carry["follow_up_id"] and not repair:
-                continue
-            events = self.journal.events(entry.entry_id)
-            preview = latest_preview(events)
-            if preview is None:
                 continue
             states = line_states(events)
             backups = line_backups(events)
@@ -2225,7 +2230,6 @@ class JRiverFollowUp:
             )
         listed: Sequence[JRiverPlaylist] = cache["playlists"]
         keys_by_playlist: dict[int, tuple[int, ...] | None] = cache["playlist_keys"]
-        budget = len(json.dumps(plan.lines))
         full = False
         for playlist in listed:
             if not playlist.static:
@@ -2283,9 +2287,6 @@ class JRiverFollowUp:
             if not support.playlist_edits:
                 plan.add({**report, "reason": "edit_not_verified"})
                 continue
-            if len(changes) > MAX_CHANGES_PER_PLAYLIST:
-                plan.add({**report, "reason": "too_many_changes"})
-                continue
             line: Line = {
                 "action": "playlist",
                 "file": playlist.name,
@@ -2308,17 +2309,11 @@ class JRiverFollowUp:
                     if change[2] is not None and change[2] in cache.get("target_paths", {})
                 },
             }
-            weight = len(json.dumps(line))
-            if (
-                full
-                or budget + weight > _PREVIEW_BUDGET
-                or len(plan.lines) >= (MAX_LINES_PER_FOLLOW_UP - 10)
-            ):
+            if full or len(plan.lines) >= (MAX_LINES_PER_FOLLOW_UP - 10):
                 # Too much for one exact preview: Repair JRiver playlists takes the rest.
                 full = True
                 plan.add({**report, "reason": "too_many_playlists"})
                 continue
-            budget += weight
             plan.add(line)
         smartlists = [playlist.name for playlist in listed if playlist.kind == "Smartlist"]
         if smartlists:
@@ -3746,7 +3741,7 @@ class JRiverFollowUp:
         view = self.view()
         entry = self.journal.entry(follow_up_id)
         if entry is None or entry.started.get("server") != SERVER:
-            raise FollowUpRefused("That JRiver follow-up is not in the journal.")
+            raise FollowUpRefused("BeatNeat could not find this JRiver change in Activity.")
         if entry.state not in UNDOABLE_HEADS:
             raise FollowUpRefused("Only a sent JRiver follow-up can be undone.")
         # 0.9.9: what it left short is filled again, whatever address JRiver has now, and what

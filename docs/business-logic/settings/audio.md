@@ -4,24 +4,25 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Duplicates](duplicates.md) · Next: [Plex and media servers](plex.md)
 
-Conversion, playback loudness, song starts and ends, and damaged or unsupported files. This page explains the 58 settings of **Settings > Audio and formats**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+Conversion, the Sound workshop, playback loudness, song starts and ends, and damaged or unsupported files. This page explains the 66 settings of **Settings > Audio and formats**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 58 Audio and formats settings at a glance</summary>
+<summary>The 66 Audio and formats settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
 | `lossless_conversion_enabled` | [Audio and formats → Formats and conversion → Lossless conversion](#setting-lossless-conversion-enabled) | On | On · Off | Allow verified lossless conversion from WAV and SHN to FLAC. | yes |
 | `lossless_conversion_replace_originals` | [Audio and formats → Formats and conversion → Converted originals](#setting-lossless-conversion-replace-originals) | On (move to the recovery folder) | On · Off | Move verified conversion originals to the recovery folder or keep them beside the FLAC. | yes |
 | `ffmpeg_executable` | [Audio and formats → Formats and conversion → ffmpeg executable](#setting-ffmpeg-executable) | ffmpeg | ffmpeg (default) · An absolute path · Not found · Empty | Select the FFmpeg program for audio conversion and playback of APE files. | machine-local |
-| `mood_review_low_confidence` | [Audio and formats → Formats and conversion → Mood Review](#setting-mood-review-low-confidence) | Off | On · Off | List tracks with an unsure Energy or Feel under To confirm in the Mood tool. | machine-local |
-| `mood_playlist_include_low_confidence` | [Audio and formats → Formats and conversion → Use low-confidence Mood scores in playlists](#setting-mood-playlist-include-low-confidence) | On | On · Off | Allow uncertain scores in playlist ranges and key-and-energy ordering. | yes |
-| `mood_model_directory` | [Audio and formats → Formats and conversion → CLAP model folder override](#setting-mood-model-directory) | Empty | `empty` · `path` | Use a different local copy of the pinned CLAP checkpoint. | machine-local |
-| `overnight_measure` | [Audio and formats → Formats and conversion → Measure mood, tempo and key overnight](#setting-overnight-measure) | Off | `off` · `nightly` | Read every track a few hours each night until the whole Library is done. | yes |
-| `overnight_measure_start` | [Audio and formats → Formats and conversion → Overnight: starts at](#setting-overnight-measure-start) | 02:00 | 00:00-05:30 · 06:00-23:30 | The local time each night's measurement begins. | yes |
-| `overnight_measure_end` | [Audio and formats → Formats and conversion → Overnight: ends at](#setting-overnight-measure-end) | 06:30 | 00:00-08:00 · 08:30-23:30 | When the nightly window ends: the running measurement pauses and waits for the next. | yes |
-| `overnight_measure_tempo_key` | [Audio and formats → Formats and conversion → Overnight: tempo and key](#setting-overnight-measure-tempo-key) | On | On · Off | Include BPM and key in the nightly measurement. | yes |
-| `overnight_measure_mood` | [Audio and formats → Formats and conversion → Overnight: mood](#setting-overnight-measure-mood) | On | On · Off | Whether the overnight window measures mood, with the optional mood add-on. | yes |
+| `mood_review_low_confidence` | [Audio and formats → Analysis → Mood Review](#setting-mood-review-low-confidence) | Off | On · Off | List tracks with an unsure Energy or Feel under To confirm in the Mood tool. | machine-local |
+| `mood_playlist_include_low_confidence` | [Audio and formats → Analysis → Use low-confidence Mood scores in playlists](#setting-mood-playlist-include-low-confidence) | On | On · Off | Allow uncertain scores in playlist ranges and key-and-energy ordering. | yes |
+| `mood_model_directory` | [Audio and formats → Analysis → CLAP model folder override](#setting-mood-model-directory) | Empty | `empty` · `path` | Use a different local copy of the pinned CLAP checkpoint. | machine-local |
+| `overnight_measure` | [Audio and formats → Analysis → Measure mood, tempo and key overnight](#setting-overnight-measure) | Off | `off` · `nightly` | Read every track a few hours each night until the whole Library is done. | yes |
+| `overnight_measure_start` | [Audio and formats → Analysis → Overnight: starts at](#setting-overnight-measure-start) | 02:00 | 00:00-05:30 · 06:00-23:30 | The local time each night's measurement begins. | yes |
+| `overnight_measure_end` | [Audio and formats → Analysis → Overnight: ends at](#setting-overnight-measure-end) | 06:30 | 00:00-08:00 · 08:30-23:30 | When the nightly window ends: the running measurement pauses and waits for the next. | yes |
+| `overnight_measure_tempo_key` | [Audio and formats → Analysis → Overnight: tempo and key](#setting-overnight-measure-tempo-key) | On | On · Off | Include BPM and key in the nightly measurement. | yes |
+| `overnight_measure_mood` | [Audio and formats → Analysis → Overnight: mood](#setting-overnight-measure-mood) | On | On · Off | Whether the overnight window measures mood, with the optional mood add-on. | yes |
+| `sound_lossy_source_bits` | [Audio and formats → Sound workshop → FLAC from lossy songs](#setting-sound-lossy-source-bits) | 16 bit | `16` · `24` | How many bits a lossless file has that is made from an MP3 or another lossy song. | yes |
 | `loudness_tags_enabled` | [Audio and formats → Playback loudness → Allow loudness tag writes](#setting-loudness-tags-enabled) | Off | On · Off | Offers separately confirmed ReplayGain writes. The read-only audit is always available. | yes |
 | `loudness_tags_album` | [Audio and formats → Playback loudness → Album gain and peak](#setting-loudness-tags-album) | On | On · Off | Preview a shared gain and peak for a complete, selected album. | yes |
 | `loudness_tags_write_mode` | [Audio and formats → Playback loudness → Existing loudness tags](#setting-loudness-tags-write-mode) | Only where missing | `missing` · `recompute` | Keep already stored values or recalculate the selected tracks and whole albums. | yes |
@@ -31,6 +32,11 @@ Conversion, playback loudness, song starts and ends, and damaged or unsupported 
 | `audio_leveling_missing_only` | [Audio and formats → Playback loudness → Skip tracks with loudness tags](#setting-audio-leveling-missing-only) | On | On · Off | Open Audio leveling with its scope limited to tracks without loudness tags. | yes |
 | `audio_trim_silence_seconds` | [Audio and formats → Song starts and ends → Shortest silence to report](#setting-audio-trim-silence-seconds) | 3 s | 1-2.9 s · 3 s (default) · 3.1-60 s | List songs with at least this much silence at an end. Range 1 to 60 seconds. | yes |
 | `audio_trim_keep_seconds` | [Audio and formats → Song starts and ends → Silence kept at a cut](#setting-audio-trim-keep-seconds) | 0.5 s | 0 s · 0.5 s (default) · 0.6-5 s | How long a trimmed song stays quiet at each end. Range 0 to 5 seconds. | yes |
+| `tool_trim_seconds` | [Audio and formats → Song starts and ends → Listening preview](#setting-tool-trim-seconds) | 10 s | `5` · `10` · `20` | Listen to ten seconds of the new start or end by default. | yes |
+| `tool_check_final_frames` | [Audio and formats → Damaged and unsupported files → Check final MP3 frames](#setting-tool-check-final-frames) | On | On · Off | Repair files starts with all four checks. | yes |
+| `tool_check_duration_header` | [Audio and formats → Damaged and unsupported files → Check MP3 duration headers](#setting-tool-check-duration-header) | On | On · Off | Repair files starts with all four checks. | yes |
+| `tool_check_flac_rebuild` | [Audio and formats → Damaged and unsupported files → Check for FLAC files to rebuild](#setting-tool-check-flac-rebuild) | On | On · Off | Repair files starts with all four checks. | yes |
+| `tool_check_mp4_container` | [Audio and formats → Damaged and unsupported files → Check MP4 containers](#setting-tool-check-mp4-container) | On | On · Off | Repair files starts with all four checks. | yes |
 | `flac_compression_level` | [Audio and formats → Formats and conversion → Advanced → FLAC compression level](#setting-flac-compression-level) | 8 | 0 (minimum) · 1-7 · 8 (maximum, default) | 0 (fastest) to 8 (smallest); every level is lossless. | yes |
 | `conversion_workers` | [Audio and formats → Formats and conversion → Advanced → Conversion workers](#setting-conversion-workers) | 8 | 1 · 2 to 32 | Maximum simultaneous conversion stages on this computer. | machine-local |
 | `conversion_location` | [Audio and formats → Formats and conversion → Advanced → Default conversion location](#setting-conversion-location) | Beside the original | `beside` · `mirror_tree` · `replace` · `export_only` | Where a new conversion starts. The tool can change it before preview. | yes |
@@ -44,6 +50,9 @@ Conversion, playback loudness, song starts and ends, and damaged or unsupported 
 | `mp2_in_mp3_container` | [Audio and formats → Formats and conversion → Advanced → MPEG Layer II under .mp3](#setting-mp2-in-mp3-container) | Convert to a real MP3 | `convert_to_mp3` · `rename_to_mp2` · `report` | Choose whether to convert, rename or report MP2 files named as MP3. | yes |
 | `mp2_conversion_bitrate` | [Audio and formats → Formats and conversion → Advanced → MP2 conversion bitrate](#setting-mp2-conversion-bitrate) | CBR 320 kbps | `cbr_320` · `match_source` · `vbr_v0` | Choose the MP3 bit rate when converting MPEG Layer II audio. | yes |
 | `content_mismatch_files` | [Audio and formats → Formats and conversion → Advanced → Files named as another format](#setting-content-mismatch-files) | Rename to its content's extension | `rename` · `leave` | Choose whether to correct file extensions that disagree with the audio format. | yes |
+| `sound_new_songs` | [Audio and formats → Sound workshop → Advanced → Recipe on new songs](#setting-sound-new-songs) | No | `no` · `copies` · `library` | Whether a saved Sound workshop recipe runs on songs that are new in your Library. | machine-local |
+| `sound_new_songs_recipe` | [Audio and formats → Sound workshop → Advanced → Recipe for new songs](#setting-sound-new-songs-recipe) | None | No recipe chosen (default) · One of your recipes | Which of your saved recipes runs on new songs. | machine-local |
+| `sound_new_songs_folder` | [Audio and formats → Sound workshop → Advanced → Folder for copies of new songs](#setting-sound-new-songs-folder) | None | Empty (default) · A folder | Where the copies go when the recipe only makes copies in another folder. | machine-local |
 | `loudness_tags_reference_lufs` | [Audio and formats → Playback loudness → Advanced → Reference loudness](#setting-loudness-tags-reference-lufs) | -18 LUFS | -30 to -19 LUFS · -18 LUFS · -17 to -10 LUFS | The target playback loudness used to calculate ReplayGain gain. Range -30 to -10 LUFS. | yes |
 | `loudness_tags_true_peak` | [Audio and formats → Playback loudness → Advanced → True peak](#setting-loudness-tags-true-peak) | On | On · Off | Measure between-sample peaks as well as peaks at samples. | yes |
 | `audio_leveling_allow_lossy_reencode` | [Audio and formats → Playback loudness → Advanced → Allow lossy re-encoding](#setting-audio-leveling-allow-lossy-reencode) | Off | On · Off | Decide whether the re-encoding method can include lossy sources, which may lose quality. | yes |
@@ -66,9 +75,8 @@ Conversion, playback loudness, song starts and ends, and damaged or unsupported 
 | `library_manifest_check_time` | [Audio and formats → Damaged and unsupported files → Advanced → Library manifest check: time](#setting-library-manifest-check-time) | 03:00 | 00:00-05:59 · 06:00-23:59 | The local time a scheduled Library manifest check starts (24-hour, HH:MM). | yes |
 | `library_manifest_check_missed` | [Audio and formats → Damaged and unsupported files → Advanced → Library manifest check: missed checks](#setting-library-manifest-check-missed) | First scheduled time of day after startup | `next_clock` · `next_time` · `after_start` | A missed check catches up at the first configured local time after startup. | yes |
 | `library_manifest_check_depth` | [Audio and formats → Damaged and unsupported files → Advanced → Library manifest check: what it reads](#setting-library-manifest-check-depth) | Hashes of new and changed files | `hashes` · `sizes` | Choose whether the manifest check hashes changed files or compares file details. | yes |
-| `backup_compare_mirror_roots` | [Audio and formats → Damaged and unsupported files → Advanced → Compare with backup copies: mirror folders](#setting-backup-compare-mirror-roots) | Empty (the genre repair's mirror folders) | \<library root\>=\<mirror folder\>, one per line · Empty | Choose the mirror folders the backup comparison reads. | machine-local |
-| `backup_compare_depth` | [Audio and formats → Damaged and unsupported files → Advanced → Compare with backup copies: matching](#setting-backup-compare-depth) | By size | `sizes` · `hashes` | A Library file matches its mirror copy by size, or by size and SHA-256 (both copies read). | yes |
 | `mood_analysis_enabled` | [Former Mood switch (compatibility)](#setting-mood-analysis-enabled) | Off | On · Off | Keep the older saved value for compatibility. The Mood add-on controls availability. | machine-local |
+| `sound_enhanced_may_replace` | [Enhanced songs may replace the original (not in Settings yet)](#setting-sound-enhanced-may-replace) | Off | On · Off | Whether a song with added sound may take its original's place. Asked each time. | machine-local |
 
 </details>
 
@@ -170,7 +178,7 @@ Conversion, playback loudness, song starts and ends, and damaged or unsupported 
 
 **What never changes.** Confirming saves facts for playlists. Mood tags have their own question.
 
-*Settings → Audio and formats → Formats and conversion → Mood Review · machine-local: settings profiles do not export it.*
+*Settings → Audio and formats → Analysis → Mood Review · machine-local: settings profiles do not export it.*
 
 </details>
 
@@ -195,7 +203,7 @@ Conversion, playback loudness, song starts and ends, and damaged or unsupported 
 
 **What never changes.** The preview binds this policy and shows the exact playlist order before you confirm.
 
-*Settings → Audio and formats → Formats and conversion → Use low-confidence Mood scores in playlists · exported and imported with settings profiles.*
+*Settings → Audio and formats → Analysis → Use low-confidence Mood scores in playlists · exported and imported with settings profiles.*
 
 </details>
 
@@ -220,7 +228,7 @@ Conversion, playback loudness, song starts and ends, and damaged or unsupported 
 
 **What never changes.** Mood verifies the expected files and SHA-256 before loading the model locally.
 
-*Settings → Audio and formats → Formats and conversion → CLAP model folder override · machine-local: settings profiles do not export it.*
+*Settings → Audio and formats → Analysis → CLAP model folder override · machine-local: settings profiles do not export it.*
 
 </details>
 
@@ -247,7 +255,7 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 
 **What never changes.** The measurement only reads the files and saves the results in the database. BPM, key and mood tags change only after you preview them and confirm.
 
-*Settings → Audio and formats → Formats and conversion → Measure mood, tempo and key overnight · exported and imported with settings profiles.*
+*Settings → Audio and formats → Analysis → Measure mood, tempo and key overnight · exported and imported with settings profiles.*
 
 </details>
 
@@ -272,7 +280,7 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 
 **What never changes.** The measurement only reads the files and saves the results in the database. BPM, key and mood tags change only after you preview them and confirm.
 
-*Settings → Audio and formats → Formats and conversion → Overnight: starts at · exported and imported with settings profiles.*
+*Settings → Audio and formats → Analysis → Overnight: starts at · exported and imported with settings profiles.*
 
 </details>
 
@@ -297,7 +305,7 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 
 **What never changes.** The measurement only reads the files and saves the results in the database. BPM, key and mood tags change only after you preview them and confirm.
 
-*Settings → Audio and formats → Formats and conversion → Overnight: ends at · exported and imported with settings profiles.*
+*Settings → Audio and formats → Analysis → Overnight: ends at · exported and imported with settings profiles.*
 
 </details>
 
@@ -322,7 +330,7 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 
 **What never changes.** The measurement only reads the files and saves the results in the database. BPM, key and mood tags change only after you preview them and confirm.
 
-*Settings → Audio and formats → Formats and conversion → Overnight: tempo and key · exported and imported with settings profiles.*
+*Settings → Audio and formats → Analysis → Overnight: tempo and key · exported and imported with settings profiles.*
 
 </details>
 
@@ -347,7 +355,32 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 
 **What never changes.** The measurement only reads the files and saves the results in the database. BPM, key and mood tags change only after you preview them and confirm.
 
-*Settings → Audio and formats → Formats and conversion → Overnight: mood · exported and imported with settings profiles.*
+*Settings → Audio and formats → Analysis → Overnight: mood · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-sound-lossy-source-bits"></a>
+<details>
+<summary><b>FLAC from lossy songs</b> · <code>sound_lossy_source_bits</code> · default: 16 bit</summary>
+
+**What it decides.** An MP3 or AAC song has no bit depth of its own. When it is saved as FLAC, ALAC, WAV or AIFF, this decides how finely the samples are stored. It adds no quality: the new file holds what the lossy song held.
+
+**Choices and their effect**
+
+- **16 bit (default)** (`16`): As on a CD. The rounding is spread as very quiet noise, far below the music.
+- **24 bit** (`24`): Stores the decoded samples more finely. The file is about twice as big.
+
+**Default.** 16 bit, which every player reads and nobody can tell from 24 bit here.
+
+**Example.** A 4-minute MP3 of 9 MB becomes a FLAC of about 20 MB at 16 bit, and of about 45 MB at 24 bit. Both sound like the MP3.
+
+**Works with other settings.** A conversion can choose its own bit depth. Lossless songs keep theirs. In Duplicates, such a file counts as the lossy song it was made from.
+
+**When to change it.** Choose 24 bit when you will work on the files in an audio editor.
+
+**What never changes.** The original stays, or goes to the backup when you choose to replace it.
+
+*Settings → Audio and formats → Sound workshop → FLAC from lossy songs · exported and imported with settings profiles.*
 
 </details>
 
@@ -579,6 +612,132 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 **What never changes.** Looking for silence only reads files. A cut needs its own preview and confirmation, and keeps a backup of the original for Undo. Full Auto never trims.
 
 *Settings → Audio and formats → Song starts and ends → Silence kept at a cut · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-tool-trim-seconds"></a>
+<details>
+<summary><b>Listening preview</b> · <code>tool_trim_seconds</code> · default: 10 s</summary>
+
+**What it decides.** Choose the length of the sample played on either side of a proposed trim.
+
+**Choices and their effect**
+
+- **5 s** (`5`): You hear five seconds at each cut. Quick for many songs.
+- **10 s** (`10`): You hear ten seconds at each cut.
+- **20 s** (`20`): You hear twenty seconds at each cut. Good for slow fades.
+
+**Default.** Ten seconds gives you time to hear the music close to each cut.
+
+**Example.** Try twenty seconds to hear a quiet introduction or the last notes fading away.
+
+**Works with other settings.** A longer listen leaves the cut and silence settings alone.
+
+**When to change it.** Change this if you often make the same choice when opening the tool. For example, try a different choice for one preview. The next time you open the tool, your saved choice still applies.
+
+**What never changes.** A starting choice never gives permission to change files or update a server. Check the preview before you decide.
+
+*Settings → Audio and formats → Song starts and ends → Listening preview · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-tool-check-final-frames"></a>
+<details>
+<summary><b>Check final MP3 frames</b> · <code>tool_check_final_frames</code> · default: On</summary>
+
+**What it decides.** Look for incomplete sound at the very end of MP3 songs.
+
+**Choices and their effect**
+
+- **On**: Start with this box checked. You can clear it for one run.
+- **Off**: Start with this box clear. You can select it for one run.
+
+**Default.** All four checks start on so a normal check can find different problems together.
+
+**Example.** A song that stops abruptly may have an unfinished last frame, so review the possible loss before deciding.
+
+**Works with other settings.** A shortcut for one problem still checks only that problem.
+
+**When to change it.** Change this if you often make the same choice when opening the tool. For example, try a different choice for one preview. The next time you open the tool, your saved choice still applies.
+
+**What never changes.** A starting choice never gives permission to change files or update a server. Check the preview before you decide.
+
+*Settings → Audio and formats → Damaged and unsupported files → Check final MP3 frames · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-tool-check-duration-header"></a>
+<details>
+<summary><b>Check MP3 duration headers</b> · <code>tool_check_duration_header</code> · default: On</summary>
+
+**What it decides.** Check the length written inside an MP3 file.
+
+**Choices and their effect**
+
+- **On**: Start with this box checked. You can clear it for one run.
+- **Off**: Start with this box clear. You can select it for one run.
+
+**Default.** All four checks start on so a normal check can find different problems together.
+
+**Example.** If a player shows a short running time for a full song, look at the duration header first.
+
+**Works with other settings.** A shortcut for one problem still checks only that problem.
+
+**When to change it.** Change this if you often make the same choice when opening the tool. For example, try a different choice for one preview. The next time you open the tool, your saved choice still applies.
+
+**What never changes.** A starting choice never gives permission to change files or update a server. Check the preview before you decide.
+
+*Settings → Audio and formats → Damaged and unsupported files → Check MP3 duration headers · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-tool-check-flac-rebuild"></a>
+<details>
+<summary><b>Check for FLAC files to rebuild</b> · <code>tool_check_flac_rebuild</code> · default: On</summary>
+
+**What it decides.** Look for FLAC files that could be rebuilt from readable sound.
+
+**Choices and their effect**
+
+- **On**: Start with this box checked. You can clear it for one run.
+- **Off**: Start with this box clear. You can select it for one run.
+
+**Default.** All four checks start on so a normal check can find different problems together.
+
+**Example.** When a player rejects an album, review which songs can be rebuilt and which have to be skipped.
+
+**Works with other settings.** A shortcut for one problem still checks only that problem.
+
+**When to change it.** Change this if you often make the same choice when opening the tool. For example, try a different choice for one preview. The next time you open the tool, your saved choice still applies.
+
+**What never changes.** A starting choice never gives permission to change files or update a server. Check the preview before you decide.
+
+*Settings → Audio and formats → Damaged and unsupported files → Check for FLAC files to rebuild · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-tool-check-mp4-container"></a>
+<details>
+<summary><b>Check MP4 containers</b> · <code>tool_check_mp4_container</code> · default: On</summary>
+
+**What it decides.** Inspect the structure that holds the sound in an MP4 file.
+
+**Choices and their effect**
+
+- **On**: Start with this box checked. You can clear it for one run.
+- **Off**: Start with this box clear. You can select it for one run.
+
+**Default.** All four checks start on so a normal check can find different problems together.
+
+**Example.** If a player cannot open a recording, check its container before considering a different format.
+
+**Works with other settings.** A shortcut for one problem still checks only that problem.
+
+**When to change it.** Change this if you often make the same choice when opening the tool. For example, try a different choice for one preview. The next time you open the tool, your saved choice still applies.
+
+**What never changes.** A starting choice never gives permission to change files or update a server. Check the preview before you decide.
+
+*Settings → Audio and formats → Damaged and unsupported files → Check MP4 containers · exported and imported with settings profiles.*
 
 </details>
 
@@ -923,6 +1082,82 @@ A file with a video track stays out of Duplicates either way. Backups go to the 
 **What never changes.** Only the name changes: the audio and tags are byte-identical, a verified backup is kept and Undo restores the former name.
 
 *Settings → Audio and formats → Formats and conversion → Advanced → Files named as another format · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-sound-new-songs"></a>
+<details>
+<summary><b>Recipe on new songs</b> · <code>sound_new_songs</code> · default: No</summary>
+
+**What it decides.** BeatNeat waits until it finishes tagging each song. You can leave the recipe off, send copies to another folder or allow changes in your Library.
+
+**Choices and their effect**
+
+- **No (default)** (`no`): Recipes run only when you start them.
+- **Only copies in another folder** (`copies`): Each new song gets a copy in the chosen folder. Your Library stays as it is.
+- **Also in the Library** (`library`): The recipe may also write in your Library: beside the song or in its place.
+
+**Default.** No. BeatNeat makes no copies and changes no song by itself.
+
+**Example.** With Only copies in another folder and a recipe that saves MP3, every album you add also lands on the stick for the car, already in the right format.
+
+**Works with other settings.** It needs a recipe, and copies need a folder. Until both are chosen, nothing runs. This choice belongs to this computer and does not travel with a settings profile.
+
+**When to change it.** Turn it on when you always make the same copies of new music.
+
+**What never changes.** A recipe never starts on songs that were there before, and never puts a song with added sound in the place of its original. What it changes in the Library has a backup and Undo.
+
+*Settings → Audio and formats → Sound workshop → Advanced → Recipe on new songs · machine-local: settings profiles do not export it.*
+
+</details>
+
+<a id="setting-sound-new-songs-recipe"></a>
+<details>
+<summary><b>Recipe for new songs</b> · <code>sound_new_songs_recipe</code> · default: None</summary>
+
+**What it decides.** Save the steps you want in Tools \> Sound workshop, then choose that recipe here. Leave this blank to skip those steps.
+
+**Choices and their effect**
+
+- **No recipe chosen (default)**: Nothing runs on new songs.
+- **One of your recipes**: New songs get the steps of this recipe, in its order.
+
+**Default.** No recipe. Pick one after you have heard what it does to a few songs.
+
+**Example.** Pick For the car, which levels the songs and saves them as MP3.
+
+**Works with other settings.** It counts only while Recipe on new songs is not No. If you delete the recipe, nothing runs until you choose another one.
+
+**When to change it.** Change it when your player or your taste changes.
+
+**What never changes.** A recipe never starts on songs that were there before, and never puts a song with added sound in the place of its original. What it changes in the Library has a backup and Undo.
+
+*Settings → Audio and formats → Sound workshop → Advanced → Recipe for new songs · machine-local: settings profiles do not export it.*
+
+</details>
+
+<a id="setting-sound-new-songs-folder"></a>
+<details>
+<summary><b>Folder for copies of new songs</b> · <code>sound_new_songs_folder</code> · default: None</summary>
+
+**What it decides.** The folder in which copies of new songs are made, on this computer or on a drive it can reach.
+
+**Choices and their effect**
+
+- **Empty (default)**: No copies of new songs are made.
+- **A folder**: Copies go there. Your Library is not changed.
+
+**Default.** Empty. Choose a folder outside your Library, so that copies don't turn up in it.
+
+**Example.** D:\\Phone, a folder that your phone's program keeps in step.
+
+**Works with other settings.** It counts only with Only copies in another folder. While the drive is away, the copies wait.
+
+**When to change it.** Change it when the copies should go to another drive.
+
+**What never changes.** A recipe never starts on songs that were there before, and never puts a song with added sound in the place of its original. What it changes in the Library has a backup and Undo.
+
+*Settings → Audio and formats → Sound workshop → Advanced → Folder for copies of new songs · machine-local: settings profiles do not export it.*
 
 </details>
 
@@ -1492,56 +1727,6 @@ A file is Verified, Worth a look, Damaged or Can't be decoded. A changed choice 
 
 </details>
 
-<a id="setting-backup-compare-mirror-roots"></a>
-<details>
-<summary><b>Compare with backup copies: mirror folders</b> · <code>backup_compare_mirror_roots</code> · default: Empty (the genre repair's mirror folders)</summary>
-
-**What it decides.** Which folders Compare with backup copies compares with each Library root: a backup drive or share with the same folder layout, as it was when the copy was made.
-
-**Choices and their effect**
-
-- **\<library root\>=\<mirror folder\>, one per line**: Up to 8 lines, both absolute; for example "M:\\Music=D:\\Backup\\Music".
-- **Empty**: The genre repair's mirror folders (Genre repair: mirror folders) are compared.
-
-**Default.** Empty: the same backup copies the genre repair already reads. Machine-local: never in a settings profile; each computer keeps its own.
-
-**Example.** Two backup copies, a local drive and a NAS share: each is listed, and every audio file missing from the Library is classified.
-
-**Works with other settings.** A pair whose mirror or Library folder does not answer is left out and reported, so a sleeping share never makes every file look missing.
-
-**When to change it.** Set it when the comparison should use other copies than the genre repair.
-
-**What never changes.** Mirror copies are only read; a restore uses the recovery folder.
-
-*Settings → Audio and formats → Damaged and unsupported files → Advanced → Compare with backup copies: mirror folders · machine-local: settings profiles do not export it.*
-
-</details>
-
-<a id="setting-backup-compare-depth"></a>
-<details>
-<summary><b>Compare with backup copies: matching</b> · <code>backup_compare_depth</code> · default: By size</summary>
-
-**What it decides.** By size reads only the folder listings, so a missing or emptied file shows quickly, while the slower hashing of every same-size pair also catches a change that kept the size. The mirror copy compared is the one at the same relative path.
-
-**Choices and their effect**
-
-- **By size · Recommended** (`sizes`): The same size counts as unchanged; only the folder listings are read.
-- **By size and SHA-256** (`hashes`): Both copies of every same-size pair are read and hashed (slow on a share).
-
-**Default.** By size: a missing or emptied file is what music loss looks like, and listings are quick.
-
-**Example.** A FLAC whose tags the app wrote has another size than its mirror copy: it is counted as written by the app either way; By size and SHA-256 also catches a same-size change.
-
-**Works with other settings.** The scheduled manifest check records hashes of the Library side anyway.
-
-**When to change it.** Choose By size and SHA-256 for a thorough check of a local mirror.
-
-**What never changes.** Read-only: the mirrors and the Library are read, never written.
-
-*Settings → Audio and formats → Damaged and unsupported files → Advanced → Compare with backup copies: matching · exported and imported with settings profiles.*
-
-</details>
-
 <a id="setting-mood-analysis-enabled"></a>
 <details>
 <summary><b>Former Mood switch</b> · <code>mood_analysis_enabled</code> · default: Off</summary>
@@ -1564,6 +1749,31 @@ A file is Verified, Worth a look, Damaged or Can't be decoded. A changed choice 
 **What never changes.** Audio stays on this computer. A mood tag still needs a confirmed preview.
 
 *Former Mood switch (compatibility) · machine-local: settings profiles do not export it.*
+
+</details>
+
+<a id="setting-sound-enhanced-may-replace"></a>
+<details>
+<summary><b>Enhanced songs may replace the original</b> · <code>sound_enhanced_may_replace</code> · default: Off</summary>
+
+**What it decides.** Whether a song with sound added to it, such as rebuilt highs, may take the place of its original. The Sound workshop has no such step yet, so Settings doesn't show this choice.
+
+**Choices and their effect**
+
+- **On**: It may, but you are asked each time.
+- **Off**: Enhanced songs are always copies (default).
+
+**Default.** Off. Added sound is a guess, and the original is the only real one.
+
+**Example.** With Off, an enhanced MP3 is saved as a copy with (enhanced) in its name.
+
+**Works with other settings.** A recipe on new songs never does this, whatever is chosen here. The choice belongs to this computer and does not travel with a settings profile.
+
+**When to change it.** Leave it off. It matters only once the workshop can add sound.
+
+**What never changes.** Replacing always keeps the original in the backup, with Undo.
+
+*Enhanced songs may replace the original (not in Settings yet) · machine-local: settings profiles do not export it.*
 
 </details>
 

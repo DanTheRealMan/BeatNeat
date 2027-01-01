@@ -336,10 +336,10 @@ class LookAlikesPage(ToolShell):
                 ScopeChoice("all", msg.LOOK_ALIKES_SCOPE_ALL(), msg.LOOK_ALIKES_SCOPE_ALL_NOTE()),
                 ScopeChoice(
                     "selected",
-                    msg.LOOK_ALIKES_SCOPE_SELECTED(),
-                    msg.LOOK_ALIKES_SCOPE_SELECTED_NOTE(n=count)
+                    msg.LIBRARY_SCOPE_NAMED(count=count)
                     if count
-                    else msg.LOOK_ALIKES_SCOPE_SELECTED_NONE(),
+                    else msg.LOOK_ALIKES_SCOPE_SELECTED(),
+                    msg.LOOK_ALIKES_CONTEXT() if count else msg.LOOK_ALIKES_SCOPE_SELECTED_NONE(),
                 ),
                 ScopeChoice(
                     "folder", msg.LOOK_ALIKES_SCOPE_FOLDER(), msg.LOOK_ALIKES_SCOPE_FOLDER_NOTE()
@@ -351,6 +351,9 @@ class LookAlikesPage(ToolShell):
         self.cards.blockSignals(False)
 
     def _scope_changed(self) -> None:
+        if self.checked_selection and self.scope_value != "selected":
+            self._say_marks_off(self.forget_results())
+            self.removable_paths = None
         self.folder_row.setVisible(self.scope_value == "folder")
         self.refresh()
         self.scope_chosen.emit()
@@ -689,7 +692,8 @@ class LookAlikesPage(ToolShell):
         if row.found.suggested is None:
             self._say(msg.LOOK_ALIKES_NO_SUGGESTION())
             return
-        self.keep_only(row.found.suggested)
+        if self._decide(row, row.found.goes_for_suggested):
+            self.step(1)
 
     def keep_all(self) -> None:
         row = self.group.row
@@ -716,7 +720,7 @@ class LookAlikesPage(ToolShell):
         """Mark the other copies of every sure group that has no decision yet."""
 
         others = {
-            row.key: row.found.others(row.found.suggested)
+            row.key: row.found.goes_for_suggested
             for row in self.model.groups()
             if row.under("sure")
             and row.key not in self._locked

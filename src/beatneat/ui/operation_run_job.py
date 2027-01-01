@@ -33,6 +33,7 @@ from beatneat.automation.desktop_server import (
     DesktopServerUnavailable,
 )
 from beatneat.ui.action_availability import read_only_reason
+from beatneat.ui.messages_tools_shared import JOB_WRITER_CHANGED
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.tool_server_service import ServerRuns, continue_run, start_run, stop_run
 from beatneat.ui.window_jobs import ITEM_LOOP, WindowJob
@@ -99,7 +100,7 @@ def _where_now(service: Backend | None, factory: ServiceFactory, server: ServerF
 
 def _readable_error(message: str) -> str:
     if message == WRITER_REQUIRED or message.startswith(
-        ("The local background server", "The database writer changed", "The background server")
+        ("The local background server", "The background server")
     ):
         return message
     return message[:300] if message else "The action could not finish. Try again."
@@ -394,7 +395,11 @@ class OperationRunJob(QObject):
     @Slot(str, str)
     def _fail(self, _phase: str, message: str) -> None:
         self._timer.stop()
-        self.error = _readable_error(message)
+        self.error = (
+            JOB_WRITER_CHANGED()
+            if self._runner.failure_code == "writer_changed"
+            else _readable_error(message)
+        )
         self.lost_run_id = str(self.run.get("run_id") or "") or self.lost_run_id
         self.run = {}
         self.job.state = "finished"

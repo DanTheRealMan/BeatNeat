@@ -196,44 +196,36 @@ TOOLS: Final = (
         ),
     ),
     Tool(
-        "plex-repeats",
-        "Plex playlist repeats",
+        "playlists",
+        "Playlists",
         PLEX,
-        ("plex_playlist_repeats",),
-        "“Evening mix” holds two songs twice, “Kitchen songs” one.",
+        ("playlists",),
+        "“Evening mix” holds two songs twice, “Kitchen songs” one. For Build, some songs have "
+        "moods, and all have a year and a genre.",
         (
             (
-                "Open “Evening mix”.",
-                "You see its order now and its order without the repeats.",
+                "Open “Evening mix” and turn on Remove repeats.",
+                "You see the order now and after. Two songs leave: 7 entries become 5.",
             ),
             (
-                "Remove the repeats. The first time, it asks to test this Plex server on a "
-                "playlist of its own.",
-                "The test ends by itself. After it the repeats can go: 7 entries become 5.",
+                "Turn on Shuffle and Spread, and tick one song to keep it at its number.",
+                "The new order follows each switch. The ticked song stays where it is.",
+            ),
+            (
+                "Apply.",
+                "The question names the songs that leave. Nothing changes before you say yes.",
             ),
             (
                 "Undo.",
                 "All 7 entries are back in the old order.",
             ),
-        ),
-    ),
-    Tool(
-        "plex-playlists",
-        "Plex playlists",
-        PLEX,
-        ("plex_playlists",),
-        "Build a playlist from rules. Some songs have moods, and all have a year and a genre.",
-        (
             (
-                "Make a recipe with the decade 2010s and preview it.",
-                "About 50 songs are listed before anything is created.",
+                "Choose Build. Make a recipe with the decade 2010s and add the genre Ambient.",
+                "About 50 songs are listed before anything is created. With the genre there "
+                "are fewer.",
             ),
             (
-                "Add a genre, for example Ambient.",
-                "The list gets shorter.",
-            ),
-            (
-                "Create the playlist, then undo it.",
+                "Create that playlist, then undo it.",
                 "The playlist is made and goes again. The recipe stays.",
             ),
         ),
@@ -850,6 +842,20 @@ TOOLS: Final = (
                 "Undo.",
                 "The songs have their full length again.",
             ),
+        ),
+    ),
+    Tool(
+        "workshop",
+        "Sound workshop",
+        AUDIO,
+        ("sound_workshop",),
+        "One song in the Formats folder.",
+        (
+            (
+                "Choose a song and check it before making a copy.",
+                "The page shows the song and the proposed output. The original stays in place.",
+            ),
+            ("Go back without confirming.", "No copy was made."),
         ),
     ),
     Tool(

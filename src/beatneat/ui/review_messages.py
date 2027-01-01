@@ -11,6 +11,7 @@ from beatneat.ui.messages_review import *  # noqa: F403
 
 # 0.9.9: the texts of the tool pages have their own files, one for each group of tools.
 from beatneat.ui.messages_tools_audio import *  # noqa: F403
+from beatneat.ui.messages_tools_listening import *  # noqa: F403
 from beatneat.ui.messages_tools_plex import *  # noqa: F403
 from beatneat.ui.messages_tools_shared import *  # noqa: F403
 from beatneat.ui.messages_tools_tags import *  # noqa: F403
@@ -3473,11 +3474,6 @@ HOME_PERCENT = Message(
 )
 
 # Suggested next step on Home
-HOME_STEP = Message(
-    "home.step",
-    "Next step",
-    "Suggested next step on Home.",
-)
 HOME_STEP_NAME = Message(
     "home.step_name",
     "Next step: {button}",
@@ -3504,23 +3500,6 @@ HOME_SCAN_LIBRARY = Message(
     "Scan your library",
     "Suggested next step on Home.",
 )
-HOME_SCAN = Message(
-    "home.scan",
-    "Scan",
-    "Suggested next step on Home.",
-)
-HOME_FINGERPRINT = Message(
-    "home.fingerprint",
-    "Fingerprint {n} track",
-    "Suggested next step on Home.",
-    plural="Fingerprint {n} tracks",
-    fields={"n": "number"},
-)
-HOME_SHOW_FINGERPRINT = Message(
-    "home.show_fingerprint",
-    "Show tracks to fingerprint",
-    "Suggested next step on Home.",
-)
 HOME_NEED_FINGERPRINT = Message(
     "home.need_fingerprint",
     "{n} tracks need fingerprints.",
@@ -3535,11 +3514,6 @@ HOME_IDENTIFY = Message(
     plural="Identify {n} tracks",
     fields={"n": "number"},
 )
-HOME_SHOW_IDENTIFY = Message(
-    "home.show_identify",
-    "Show tracks to identify",
-    "Suggested next step on Home.",
-)
 HOME_NEED_IDENTIFY = Message(
     "home.need_identify",
     "{n} tracks are ready for provider lookup.",
@@ -3547,76 +3521,9 @@ HOME_NEED_IDENTIFY = Message(
     plural="{n} tracks are ready for provider lookup.",
     fields={"n": "number"},
 )
-HOME_REVIEW = Message(
-    "home.review",
-    "Review {n} proposal",
-    "Suggested next step on Home.",
-    plural="Review {n} proposals",
-    fields={"n": "number"},
-)
 HOME_START_REVIEW = Message(
     "home.start_review",
     "Start review",
-    "Suggested next step on Home.",
-)
-HOME_AWAITING_REVIEW = Message(
-    "home.awaiting_review",
-    "{n} proposals await a human decision.",
-    "Suggested next step on Home.",
-    plural="{n} proposals await a human decision.",
-    fields={"n": "number"},
-)
-HOME_APPLY = Message(
-    "home.apply",
-    "Apply {n} approved change",
-    "Suggested step only. Writing still requires confirmation.",
-    plural="Apply {n} approved changes",
-    fields={"n": "number"},
-)
-HOME_OPEN_APPROVALS = Message(
-    "home.open_approvals",
-    "Open approvals",
-    "Suggested next step on Home.",
-)
-HOME_APPROVAL_NOTE = Message(
-    "home.approval_note",
-    "{n} approval. Apply uses your confirmation setting.",
-    "An approval does not write a file.",
-    plural="{n} approvals. Apply uses your confirmation setting.",
-    fields={"n": "number"},
-)
-HOME_WRITTEN = Message(
-    "home.written",
-    "{n} file written",
-    "Suggested next step on Home.",
-    plural="{n} files written",
-    fields={"n": "number"},
-)
-HOME_VIEW_APPLIED = Message(
-    "home.view_applied",
-    "View applied files",
-    "Suggested next step on Home.",
-)
-HOME_APPLIED_NOTE = Message(
-    "home.applied_note",
-    "{n} file changed. Undo in Activity needs the saved backup.",
-    "Suggested next step on Home.",
-    plural="{n} files changed. Undo in Activity needs the saved backups.",
-    fields={"n": "number"},
-)
-HOME_CURRENT = Message(
-    "home.current",
-    "Your library is up to date",
-    "Suggested next step on Home.",
-)
-HOME_SCAN_CHANGES = Message(
-    "home.scan_changes",
-    "Scan for changes",
-    "Suggested next step on Home.",
-)
-HOME_NOTHING_PENDING = Message(
-    "home.nothing_pending",
-    "No pipeline work is currently pending.",
     "Suggested next step on Home.",
 )
 
@@ -15448,8 +15355,8 @@ LIBRARY_WAIT = Message(
 )
 LIBRARY_OVERLAP = Message(
     "library.overlap",
-    "The selection overlaps the active Process to approval batch. Select disjoint tracks to "
-    "run both jobs in parallel.",
+    "Some songs are already being checked for approval. Choose other songs to "
+    "run both jobs at once.",
     "Library selection. Explain what an action does or why it is unavailable.",
 )
 LIBRARY_SYNCING = Message(
@@ -21962,20 +21869,10 @@ TOOLS_CATALOG_ALBUM_DUPLICATES_DESCRIPTION = Message(
 TOOLS_CATALOG_PLEX_PLAYLISTS_NAME = Message(
     "tools.catalog.plex_playlists.name", "Plex playlists", "Name shown in the Tools catalog."
 )
-TOOLS_CATALOG_PLEX_PLAYLISTS_DESCRIPTION = Message(
-    "tools.catalog.plex_playlists.description",
-    "Save a recipe and preview the full order for Plex or a Navidrome playlist file",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
 TOOLS_CATALOG_PLEX_PLAYLIST_REPEATS_NAME = Message(
     "tools.catalog.plex_playlist_repeats.name",
     "Plex playlist repeats",
     "Name shown in the Tools catalog.",
-)
-TOOLS_CATALOG_PLEX_PLAYLIST_REPEATS_DESCRIPTION = Message(
-    "tools.catalog.plex_playlist_repeats.description",
-    "Find repeated Plex tracks and preview the exact entries in one playlist",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
 )
 TOOLS_CATALOG_PLEX_SIDECARS_NAME = Message(
     "tools.catalog.plex_sidecars.name", "Plex music sidecars", "Name shown in the Tools catalog."
@@ -24440,16 +24337,6 @@ RECIPE_EDITOR_LISTED = Message(
     "As listed",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
-RECIPE_EDITOR_KEY_ORDER = Message(
-    "recipe.editor.key_order",
-    "By key and energy",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_PREFER = Message(
-    "recipe.editor.prefer",
-    "Prefer compatible keys and gradual changes in BPM and measured Energy.",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
 RECIPE_EDITOR_RANDOM = Message(
     "recipe.editor.random",
     "Randomize",
@@ -24752,8 +24639,7 @@ RECIPE_EDITOR_SELECT = Message(
 )
 TOOL_PLAYLISTS_TOO_MANY = Message(
     "tools.playlists.too_many",
-    "{n} tracks are selected in Library, more than the 500 a playlist of selected tracks takes, "
-    "so this page builds the playlist from rules. Select fewer tracks to use them instead.",
+    "You selected {n} songs. Choose up to 1,000,000 songs or use rules.",
     "Tools > Plex playlists (0.9.8): the Library selection is larger than a playlist of "
     "selected tracks takes, so the page opened on rules. Say why and what to do instead.",
     fields={"n": "number"},
@@ -25586,11 +25472,6 @@ AUDIO_LEVEL_QUEUED = Message(
     "Waiting to start",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
-AUDIO_LEVEL_PAUSING = Message(
-    "tools.audio.level.pausing",
-    "Pausing",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
 AUDIO_LEVEL_CANCELLING = Message(
     "tools.audio.level.cancelling",
     "Cancelling at the next safe point",
@@ -25599,11 +25480,6 @@ AUDIO_LEVEL_CANCELLING = Message(
 AUDIO_LEVEL_PAUSED = Message(
     "tools.audio.level.paused",
     "Paused",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_INTERRUPTED = Message(
-    "tools.audio.level.interrupted",
-    "Interrupted",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
 AUDIO_LEVEL_READY = Message(
@@ -25631,19 +25507,9 @@ AUDIO_LEVEL_TITLE = Message(
     "Audio leveling",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
-AUDIO_LEVEL_SELECTED_TRACKS = Message(
-    "tools.audio.level.selected_tracks",
-    "Selected tracks",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
 AUDIO_LEVEL_ALBUM = Message(
     "tools.audio.level.album",
     "Album",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_TREE = Message(
-    "tools.audio.level.tree",
-    "Folder tree",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
 AUDIO_LEVEL_LIBRARY = Message(
@@ -25659,21 +25525,6 @@ AUDIO_LEVEL_ALBUM_TITLE = Message(
 AUDIO_LEVEL_ARTIST_OPTIONAL = Message(
     "tools.audio.level.artist_optional",
     "Album artist, optional",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_SOURCE = Message(
-    "tools.audio.level.source",
-    "Source folder",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_BROWSE = Message(
-    "tools.audio.level.browse",
-    "Browse…",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_BROWSE_SOURCE = Message(
-    "tools.audio.level.browse_source",
-    "Browse for the source folder",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
 AUDIO_LEVEL_MISSING = Message(
@@ -25824,273 +25675,9 @@ AUDIO_LEVEL_REMOVE = Message(
 )
 
 # Tools. Format conversion, its preview and exact file placement.
-AUDIO_CONVERT_BESIDE = Message(
-    "tools.audio.convert.beside",
-    "Beside the original",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_REPLACE = Message(
-    "tools.audio.convert.replace",
-    "Replace the original",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
 AUDIO_CONVERT_FINISHED = Message(
     "tools.audio.convert.finished",
     "Finished",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_TITLE = Message(
-    "tools.audio.convert.title",
-    "Format conversion",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_SCOPE = Message(
-    "tools.audio.convert.scope",
-    "Conversion scope",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_FILTER = Message(
-    "tools.audio.convert.filter",
-    "Whole Library",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_TARGET_FORMAT = Message(
-    "tools.audio.convert.target_format",
-    "Target format",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_MP3_QUALITY = Message(
-    "tools.audio.convert.mp3_quality",
-    "MP3 quality preset",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_DEFAULT_QUALITY = Message(
-    "tools.audio.convert.default_quality",
-    "Default quality",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_BITRATE = Message(
-    "tools.audio.convert.bitrate",
-    "Bitrate",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_DEFAULT_BITRATE = Message(
-    "tools.audio.convert.default_bitrate",
-    "Default bitrate",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_RATE = Message(
-    "tools.audio.convert.rate",
-    "Sample rate cap",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_KEEP_RATE = Message(
-    "tools.audio.convert.keep_rate",
-    "Keep source rate",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_DEPTH = Message(
-    "tools.audio.convert.depth",
-    "Sample depth cap",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_KEEP_DEPTH = Message(
-    "tools.audio.convert.keep_depth",
-    "Keep source depth",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_BITS = Message(
-    "tools.audio.convert.bits",
-    "{n} bit",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural="{n} bit",
-    fields={"n": "number"},
-)
-AUDIO_CONVERT_PRESET = Message(
-    "tools.audio.convert.preset",
-    "MP3 preset",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_LOCATION = Message(
-    "tools.audio.convert.location",
-    "Conversion location",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_OUTPUT = Message(
-    "tools.audio.convert.output",
-    "Output folder",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_GROUP = Message(
-    "tools.audio.convert.group",
-    "Group by artist and album",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_GROUP_ACCESS = Message(
-    "tools.audio.convert.group_access",
-    "Group exports by artist and album",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_PILOT = Message(
-    "tools.audio.convert.pilot",
-    "Convert the first {n} candidates as a pilot",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural="Convert the first {n} candidates as a pilot",
-    fields={"n": "number"},
-)
-AUDIO_CONVERT_PILOT_TIP = Message(
-    "tools.audio.convert.pilot_tip",
-    "Preview and confirm the pilot first. The remaining tracks use a separate preview.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_COVER = Message(
-    "tools.audio.convert.cover",
-    "Maximum cover size",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_KEEP_SIZE = Message(
-    "tools.audio.convert.keep_size",
-    "Keep original size",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_CANCEL = Message(
-    "tools.audio.convert.cancel",
-    "Cancel: Format conversion",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_BROWSE = Message(
-    "tools.audio.convert.browse",
-    "Browse for output folder",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_LIMIT = Message(
-    "tools.audio.convert.limit",
-    "Select at most {n} tracks or choose a different scope.",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural="Select at most {n} tracks or choose a different scope.",
-    fields={"n": "number"},
-)
-AUDIO_CONVERT_CONVERTING = Message(
-    "tools.audio.convert.converting",
-    "Converting formats",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_RETIRE = Message(
-    "tools.audio.convert.retire",
-    "The original goes to the recovery folder.",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural="The originals go to the recovery folder.",
-)
-AUDIO_CONVERT_RETURN_ORIGINAL = Message(
-    "tools.audio.convert.return_original",
-    "Undo brings it back and moves the new file to recovery.",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural="Undo brings them back and moves the new files to recovery.",
-)
-AUDIO_CONVERT_STAYS_BESIDE = Message(
-    "tools.audio.convert.stays_beside",
-    "The original stays beside the new file.",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural="The originals stay beside the new files.",
-)
-AUDIO_CONVERT_STAYS = Message(
-    "tools.audio.convert.stays",
-    "The original stays where it is.",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural="The originals stay where they are.",
-)
-AUDIO_CONVERT_MOVE_NEW = Message(
-    "tools.audio.convert.move_new",
-    "Undo moves the new file to recovery. The original stays in place.",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural="Undo moves the new files to recovery. The originals stay in place.",
-)
-AUDIO_CONVERT_SUMMARY = Message(
-    "tools.audio.convert.summary",
-    "Convert {n} track using the reviewed format. {effect}",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural="Convert {n} tracks using the reviewed format. {effect}",
-    fields={"n": "number", "effect": "text"},
-)
-AUDIO_CONVERT_BACKUP = Message(
-    "tools.audio.convert.backup",
-    "Keep a verified copy of the original.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_VERIFY = Message(
-    "tools.audio.convert.verify",
-    "Decode and verify each converted file.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_UNDO_SAME = Message(
-    "tools.audio.convert.undo_same",
-    "Unchanged files are required before Undo can finish.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_SEPARATE_ARTISTS = Message(
-    "tools.audio.convert.separate_artists",
-    "The converted file will leave out the separate artist list (ARTISTS).",
-    "Format conversion preview. Keep ARTISTS as the literal name of the omitted tag.",
-)
-AUDIO_CONVERT_EXACT = Message(
-    "tools.audio.convert.exact",
-    "Exact copy of the source audio.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_MATCH = Message(
-    "tools.audio.convert.match",
-    "Matching audio length and sound.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_LARGER = Message(
-    "tools.audio.convert.larger",
-    "Same audio, bigger file.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_LOSSY = Message(
-    "tools.audio.convert.lossy",
-    "Converting between lossy formats re-encodes the sound, so quality is lost.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_OPUS = Message(
-    "tools.audio.convert.opus",
-    "Opus always works at 48 kHz. That adds no detail to the sound.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_NO_TAGS = Message(
-    "tools.audio.convert.no_tags",
-    "The new file will have no tags.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_COPIES = Message(
-    "tools.audio.convert.copies",
-    "Copies {tags}.",
-    "Tools. Format conversion, its preview and exact file placement.",
-    fields={"tags": "text"},
-)
-AUDIO_CONVERT_IN_PLACE = Message(
-    "tools.audio.convert.in_place",
-    "Replaces this file in place. The original is kept in recovery and can be restored.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_SOURCE_COLLISION = Message(
-    "tools.audio.convert.source_collision",
-    "The destination is the source file.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_DUPLICATE = Message(
-    "tools.audio.convert.duplicate",
-    "Another selected track uses this path.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_EXISTS = Message(
-    "tools.audio.convert.exists",
-    "The destination already exists.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_CHANGED = Message(
-    "tools.audio.convert.changed",
-    "The audio changed during preview.",
     "Tools. Format conversion, its preview and exact file placement.",
 )
 
@@ -34157,74 +33744,9 @@ TOOL_REFRESH_MISSING = Message(
     plural="Left out {n} receipts without verified changes.",
     fields={"n": "number"},
 )
-TOOL_REPEAT_ENTRY = Message(
-    "tools.repeat.entry",
-    "Repeated entry",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_REMOVED = Message(
-    "tools.repeat.removed",
-    "Removed",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_POSITION = Message(
-    "tools.repeat.position",
-    "Position {value} of {maximum}",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-    fields={"maximum": "text", "value": "text"},
-)
-TOOL_REPEAT_IDS = Message(
-    "tools.repeat.ids",
-    "Plex rating key {key} · Plex entry {entry}",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-    fields={"entry": "text", "key": "text"},
-)
-TOOL_REPEAT_REMOVE = Message(
-    "tools.repeat.remove",
-    "Remove {quantity} repeated Plex entries",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-    plural="Remove {quantity} repeated Plex entries",
-    fields={"quantity": "text"},
-)
-TOOL_REPEAT_SUMMARY = Message(
-    "tools.repeat.summary",
-    "Remove the selected occurrences from {title}.",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-    fields={"title": "text"},
-)
-TOOL_REPEAT_VERIFY = Message(
-    "tools.repeat.verify",
-    "Verify the current order and remove the exact reviewed Plex entries.",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_REVERSIBLE = Message(
-    "tools.repeat.reversible",
-    "Undo can re-add them at their original positions.",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
 TOOL_REPEAT_CHANGES = Message(
     "tools.repeat.changes",
     "Changes a Plex playlist",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_ORDER = Message(
-    "tools.repeat.order",
-    "Original and proposed order",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_REVIEW = Message(
-    "tools.repeat.review",
-    "Review the exact positions before removing repeats.",
     "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
     "positions and IDs unchanged.",
 )
@@ -34263,106 +33785,6 @@ TOOL_REPEAT_RESTORE_VERIFY = Message(
     "Check the last recorded order and verify each restored position.",
     "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
     "positions and IDs unchanged.",
-)
-TOOL_REPEAT_CHECK = Message(
-    "tools.repeat.check",
-    "Verify Plex repeat restoration",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_SCRATCH_SUMMARY = Message(
-    "tools.repeat.scratch_summary",
-    "Create a scratch music playlist, test exact repeat restoration and delete it.",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_SCRATCH = Message(
-    "tools.repeat.scratch",
-    "Scratch playlist",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_ABSENT = Message(
-    "tools.repeat.absent",
-    "Absent",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_ABSENT_AFTER = Message(
-    "tools.repeat.absent_after",
-    "Absent after check",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_SOURCE = Message(
-    "tools.repeat.source",
-    "Source playlist",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_TESTED = Message(
-    "tools.repeat.tested",
-    "Tested in two positions",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_COMPARISON = Message(
-    "tools.repeat.comparison",
-    "Used for comparison",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_SCRATCH_WARNING = Message(
-    "tools.repeat.scratch_warning",
-    "Creates and deletes a scratch Plex playlist",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_SCRATCH_REVIEW = Message(
-    "tools.repeat.scratch_review",
-    "Review the scratch playlist check before starting.",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
-)
-TOOL_REPEAT_UNKNOWN_ARTIST = Message(
-    "tools.repeat.unknown_artist",
-    "Unknown artist",
-    "Details shown before removing repeated playlist entries. Preserve the original title "
-    "and numbers.",
-)
-TOOL_REPEAT_UNTITLED = Message(
-    "tools.repeat.untitled",
-    "Untitled",
-    "Details shown before removing repeated playlist entries. Preserve the original title "
-    "and numbers.",
-)
-TOOL_REPEAT_KEEP = Message(
-    "tools.repeat.keep",
-    "Keep {position}",
-    "Details shown before removing repeated playlist entries. Preserve the original title "
-    "and numbers.",
-    fields={"position": "text"},
-)
-TOOL_REPEAT_DROP = Message(
-    "tools.repeat.drop",
-    "Remove {position}",
-    "Details shown before removing repeated playlist entries. Preserve the original title "
-    "and numbers.",
-    fields={"position": "text"},
-)
-TOOL_REPEAT_PROPOSED = Message(
-    "tools.repeat.proposed",
-    "Proposed order",
-    "Details shown before removing repeated playlist entries. Preserve the original title "
-    "and numbers.",
-)
-TOOL_REPEAT_OCCURRENCES = Message(
-    "tools.repeat.occurrences",
-    "{title} · {quantity} repeated occurrences",
-    "Details shown before removing repeated playlist entries. Preserve the original title "
-    "and numbers.",
-    plural="{title} · {quantity} repeated occurrences",
-    fields={"quantity": "text", "title": "text"},
 )
 TOOL_PLEXPLAN_CHANGES = Message(
     "tools.plexplan.changes",
@@ -43672,7 +43094,7 @@ SYNC_DIALOG_FILE_NOTE = Message(
 )
 SYNC_DIALOG_TOO_MANY = Message(
     "sync_dialog.too_many",
-    "The recipe matches more than 500 tracks.",
+    "The recipe matches more than 1,000,000 songs.",
     "Fixed playlist information in Tools. Preserve any additional service detail "
     "without translation.",
 )
@@ -52196,9 +51618,9 @@ M3U_HELP = Message(
 M3U_ADVICE = Message(
     "m3u.advice",
     "Choose an M3U or M3U8 file and a new name. Preview checks paths relative to the file and "
-    "follows known moves. You can include up to 10,000 different songs. If some are missing, "
-    "check each line and choose whether to skip them. Undo removes only the new playlist while "
-    "it is unchanged.",
+    "follows known moves. BeatNeat checks the songs in groups. If some are missing, "
+    "check each line and choose whether to skip them. Undo removes an unchanged playlist. "
+    "If you added songs, Undo leaves them in the playlist.",
     "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
 )
 M3U_REASON_MISSING = Message(
@@ -52228,7 +51650,7 @@ M3U_REASON_UNSUPPORTED = Message(
 )
 M3U_TOO_LARGE = Message(
     "m3u.too_large",
-    "Found {tracks} different songs. The limit is 10,000 songs.",
+    "Found {tracks} different songs. Plex can't be checked for this many songs here.",
     "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
     fields={"tracks": "number"},
 )

@@ -14,6 +14,7 @@ from typing import Any, Final, cast
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -47,6 +48,7 @@ from beatneat.messages import Message, display_number, viewing_draft
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import install_menu_painting, set_action_icon
 from beatneat.ui.exact_values import show_number
+from beatneat.ui.local_lookups import TEXT_FIELDS, LibraryIndex, LoadOnFocus, Suggestions
 from beatneat.ui.theme_restyle import restyle
 
 type Document = dict[str, Any]
@@ -303,6 +305,8 @@ class PlaylistRules(QWidget):
         self._loading = False
         self.rows: dict[str, RuleRow] = {}
         self.field_rows: list[tuple[FieldRule, RuleRow]] = []
+        self._available: Mapping[str, dict[str, int]] = {}
+        self.music_folder = ""
         self._list = QVBoxLayout(self)
         self._list.setContentsMargins(0, 0, 0, 0)
         self._list.setSpacing(6)
@@ -332,6 +336,10 @@ class PlaylistRules(QWidget):
             self._bpm(words.RECIPE_EDITOR_MIN_BPM()),
             self._bpm(words.RECIPE_EDITOR_MAX_BPM()),
         )
+        self.bpm_variants = QCheckBox(words.PLAYLIST_BPM_VARIANTS())
+        self.bpm_variants.setAccessibleName(words.PLAYLIST_BPM_VARIANTS())
+        self.bpm_variants.setMinimumHeight(24)
+        self.bpm_variants.toggled.connect(self._edited)
         self.days = QSpinBox()
         self.days.setAccessibleName(words.RECIPE_EDITOR_DAYS())
         self.days.setRange(1, 3650)
@@ -442,6 +450,7 @@ class PlaylistRules(QWidget):
         if key == "bpm":
             for field in self.bpm:
                 form.addRow(field.accessibleName(), field)
+            form.addRow(self.bpm_variants)
         elif key == "decade":
             form.addRow(self.decade)
         elif key == "recently_fixed":
@@ -461,6 +470,8 @@ class PlaylistRules(QWidget):
             plain = words.PLEX_PLAYLISTS_RULE_FIXED(n=self.days.value())
             return plain, html.escape(plain)
         if key == "bpm":
+            if self.bpm_variants.isChecked():
+                name = f"{name} ({words.PLAYLIST_BPM_VARIANTS()})"
             low, high = (
                 display_number(field.value(), decimals=field.decimals()) for field in self.bpm
             )
@@ -535,6 +546,14 @@ class PlaylistRules(QWidget):
         self, field: PlaylistField, rule: PlaylistMetadataRule | None = None
     ) -> RuleRow:
         editor = FieldRule(field, rule)
+        if field in TEXT_FIELDS:
+            picker = Suggestions(editor.value, field)
+            if field in self._available:
+                index = LibraryIndex()
+                index.counts(field, self._available[field])
+                picker.use(index)
+            else:
+                LoadOnFocus(editor.value, "rule:" + field, picker.use, lambda: self.music_folder)
         editor.changed.connect(self._edited)
         row = RuleRow(field, editor, editor.describe, self)
         row.opened.connect(lambda: self.open_row(row))
@@ -570,6 +589,7 @@ class PlaylistRules(QWidget):
 
     def _clear(self, key: str) -> None:
         if key == "bpm":
+            self.bpm_variants.setChecked(False)
             for number in self.bpm:
                 show_number(number, 0)
         elif key == "decade":
@@ -640,6 +660,15 @@ class PlaylistRules(QWidget):
     def set_counts(self, counts: Mapping[str, dict[str, int]]) -> None:
         """Offer only values seen in this library. A typed search is never itself a rule."""
         self._loading = True
+        self._available = counts
+        # A draft can outlive a change of music library. Keep its text but replace the
+        # suggestions and their counts, including when the new list is empty.
+        for editor, _row in self.field_rows:
+            suggestions = editor.value.completer()
+            if isinstance(suggestions, Suggestions):
+                index = LibraryIndex()
+                index.counts(editor.field, counts.get(editor.field, {}))
+                suggestions.use(index)
         for key, picker in {**self.pickers, "decade": self.decade}.items():
             kept = picker.currentData()
             available = counts.get(key, {})
@@ -720,6 +749,7 @@ class PlaylistRules(QWidget):
         self._choose_decade(rule.get("decade"))
         for number, key in zip(self.bpm, ("bpm_min", "bpm_max"), strict=True):
             show_number(number, float(rule.get(key) or 0))
+        self.bpm_variants.setChecked(rule.get("bpm_variants") is True)
         self.days.setValue(rule.get("fixed_days") or 30)
         for key, row in self.rows.items():
             row.set_open(False)
@@ -762,6 +792,8 @@ class PlaylistRules(QWidget):
         for number, key in zip(self.bpm, ("bpm_min", "bpm_max"), strict=True):
             if "bpm" in shown and number.value():
                 result[key] = number.value()
+        if self.bpm_variants.isChecked() and ("bpm_min" in result or "bpm_max" in result):
+            result["bpm_variants"] = True
         if result.get("bpm_min", 0) > result.get("bpm_max", 999):
             raise ValueError(words.PLEX_PLAYLISTS_BPM_ORDER())
         result["decade"] = self.decade.currentData() if "decade" in shown else None

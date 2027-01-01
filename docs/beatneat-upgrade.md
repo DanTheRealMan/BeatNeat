@@ -116,7 +116,11 @@ Close the desktop and stop the server. If you used guided setup, choose
 previous version. When the update upgraded the database, it also restores the backup taken
 before the update.
 
-With the **Windows setup**, the first start after the update asks whether it should make that backup.
+If a saved preference is newer than this version, BeatNeat keeps it for later and tells you
+it skipped it. Other preferences still apply. Invalid values for known settings still stop startup.
+
+The Windows desktop, including a start from source, offers a verified backup before an upgrade.
+If that upgrade fails, look for the backup name in the startup message.
 It shows the place: `inventory-before-upgrade-….sqlite3` beside your library. The earlier version can't
 restore it from its own Settings, because it isn't made for the newer library. Put it back by hand:
 

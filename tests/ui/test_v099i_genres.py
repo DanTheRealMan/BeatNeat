@@ -989,27 +989,18 @@ def test_a_repair_that_wrote_nothing_leaves_its_groups_ready_and_not_chosen(
     assert "Nothing was written." in page.summary.note_label.text()
 
 
-def test_the_header_says_at_once_when_nothing_can_be_undone(qtbot: Any) -> None:
-    """The setting is read when the page opens, and again each time it shows."""
-
+def test_database_history_keeps_genre_undo_after_reopening(qtbot: Any) -> None:
     service = Service()
     service.kept = False
-    page = make(qtbot, service)
-    qtbot.waitUntil(lambda: "no_undo" in page.header.touches.touches, timeout=10_000)
-    assert page.steps.facts[PAGE_DONE].text() == "No Undo"
-    service.kept = True
-    page.hide()
-    page.show()
-    qtbot.waitUntil(lambda: "undo" in page.header.touches.touches, timeout=10_000)
-    page.check_button.click()
-    idle(qtbot, page)
+    service.more = {"recovery": {"backups_kept": False, "undo_available": True}}
+    page = checked(qtbot, service)
+    assert "undo" in page.header.touches.touches
     assert page.cards.ticked()
-    # Backups were switched off after the check: nothing stays chosen for the person.
-    service.kept = False
     page.hide()
     page.show()
-    qtbot.waitUntil(lambda: "no_undo" in page.header.touches.touches, timeout=10_000)
-    assert not page.cards.ticked()
+    qtbot.waitUntil(lambda: not page._counter.busy, timeout=10_000)
+    assert "undo" in page.header.touches.touches
+    assert page.cards.ticked()
 
 
 def test_an_undo_of_an_earlier_checks_batch_says_so(qtbot: Any, confirmed: list[Any]) -> None:

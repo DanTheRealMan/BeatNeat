@@ -21,7 +21,9 @@ from typing import Literal
 
 from beatneat.application.plex_poster_state import same_image
 
-type ChosenBy = Literal["cover_file", "most_files", "plex", "first_file"]
+type ChosenBy = Literal[
+    "cover_file", "most_files", "plex", "first_file", "trusted_folder", "trusted_conflict"
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +40,7 @@ def album_cover(
     *,
     cover_files: Sequence[str] = (),
     poster: str | None = None,
+    trusted: frozenset[str] = frozenset(),
 ) -> AlbumCover:
     """The album's cover. ``files`` are (path, fingerprint of its cover), ``cover_files`` the
     fingerprints of the images beside them, ``poster`` that of Plex's cover (None: it has none)."""
@@ -56,6 +59,14 @@ def album_cover(
         found = (paths for first, paths in groups if same_image(first, cover))
         return frozenset(next(found, ()))
 
+    # Only the trusted songs can settle a mixed album. If they disagree, no
+    # file gets to replace the single poster on behalf of the others.
+    if trusted and count > 1:
+        choices = [paths for _, paths in groups if not trusted.isdisjoint(paths)]
+        if len(choices) > 1:
+            return AlbumCover(frozenset(), count, "trusted_conflict")
+        if choices:
+            return AlbumCover(frozenset(choices[0]), count, "trusted_folder")
     for image in cover_files:
         if (having := who_has(image)) or same_image(image, poster):
             return AlbumCover(having, count, "cover_file")

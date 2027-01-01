@@ -586,13 +586,13 @@ def test_tools_opens_first_and_builds_its_groups_and_steps_later(
         qtbot.waitUntil(lambda: not page.waiting_groups, timeout=5_000)
         assert built == [*tools.groups.values(), page.plex_note] and not page._rows
         tools.refresh_states()
-        qtbot.waitUntil(lambda: tools.groups["plex"].open, timeout=5_000)
-        assert built[-1] is tools.groups["plex"].body
+        qtbot.waitUntil(lambda: tools.groups[TOOL_GROUPS[0].key].open, timeout=5_000)
+        assert built[-1] is tools.groups[TOOL_GROUPS[0].key].body
         assert page._rows and "artist_names" not in page._rows
         assert set(tools.rows) == set(TOOLS_BY_KEY)
         assert len(built) == 2 * len(TOOL_GROUPS) + 1
         assert tools.groups["plex"].isVisibleTo(tools)
-        assert tools.rows["plex_sidecars"].isVisibleTo(tools)
+        assert tools.rows["cover_facts"].isVisibleTo(tools)
         assert all(
             not row.isVisibleTo(tools) for row in tools.rows.values() if row.entry.requires_plex
         )
@@ -636,11 +636,10 @@ def test_the_search_reaches_any_tool_before_the_groups_are_built(
     try:
         assert tools.list_page.waiting_groups
         tools._finder.setText("Loudness tags")
-        assert tools.list_page.waiting_groups
         results = tools.list_page.results
-        assert results.isVisibleTo(tools)
-        # The phrase opens the tool with its choice made; the tool itself follows.
-        assert [match.action for match in results.matches] == ["audio_leveling_tags", ""]
+        assert tools.rows["audio_leveling"].isVisibleTo(tools)
+        # The directory shows the matching row once, with its specific shortcut.
+        assert [match.action for match in results.matches] == ["audio_leveling_tags"]
         assert {match.key for match in results.matches} == {"audio_leveling"}
     finally:
         tools.shutdown()

@@ -62,6 +62,7 @@ from beatneat.application.mutation_plan import PathIdentity, SourceIdentity
 from beatneat.application.path_readiness import settings_backup_root, settings_max_path
 from beatneat.application.playlists_left import PLAYLISTS_LEFT, playlists_left_text
 from beatneat.application.removal_playlists import PlaylistRemovalPlan, preview_playlist_removal
+from beatneat.application.unfinished_carries import RUN_KEY, give_back_run_id
 from beatneat.application.write_readiness import record_integrity, write_refusal
 from beatneat.automation.rename_user_data import (
     REMOVAL_KEY,
@@ -110,7 +111,6 @@ if TYPE_CHECKING:
 
 PREVIEW_OPERATION: Final = "library.recovery.restore.undo.preview"
 EXECUTE_OPERATION: Final = "library.recovery.restore.undo.execute"
-RUN_KEY: Final = "recovery_restore_run_id"
 UNDO_KEY: Final = "duplicate_undo_of_restore"
 # On a restore by which an Undo put a song back itself: the restore it goes on undoing.
 PUT_BACK_KEY: Final = "restore_undo_put_back"
@@ -238,12 +238,6 @@ def carry_undo_id(run_id: str, operation_id: str) -> str:
     ``operation_id`` back: the same two ids always give it, so the journal proves it."""
 
     return hashlib.sha256(f"restore:{run_id}:{operation_id}".encode()).hexdigest()[:32]
-
-
-def give_back_run_id(run_id: str) -> str:
-    """The run id of the rating carries an Undo of restore run ``run_id`` gives back."""
-
-    return hashlib.sha256(f"restore-undo:{run_id}".encode()).hexdigest()[:32]
 
 
 def restore_undo_document(run_id: str, available: bool) -> dict[str, Any]:
@@ -1048,7 +1042,7 @@ class RestoreUndoOperations:
             else None
         )
         blocked = capacity is not None and not capacity.allowed
-        synchronize = (
+        synchronize = settings.plex_sync_mode != "prepare" and (
             settings.recovery_restore_plex_sync if synchronize_plex is None else synchronize_plex
         )
         authority = {

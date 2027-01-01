@@ -933,14 +933,27 @@ class ReviewQueueController(WindowController):
             chips.insert(0, ("research", name()))
         self._window.review_page.review_filter_chip_row.set_filters(chips)
 
-    def set_review_state_filter(self, key: str) -> None:
+    def show_whole_state(self, key: str) -> None:
+        """0.9.11: every proposal of one state. A number of the whole queue led here (Library's
+        "to review", "Show 12" beside Apply), so a search or filter chosen earlier ends."""
+
+        self.clear_review_filters()
+        self.set_review_state_filter(key)
+
+    def choose_review_state(self, key: str) -> None:
+        """0.9.11: the state segment. It counts within the songs that Research handed over, so
+        another state stays within them too (their chip ends that)."""
+
+        self.set_review_state_filter(key, keep_research=True)
+
+    def set_review_state_filter(self, key: str, *, keep_research: bool = False) -> None:
         """Show the proposals of one state (0.8.58: the state segment's To decide, Approved,
         Applied, Kept and Skipped; ``all``: none chosen). Kept shows its own list: the kept
         tracks left the queue."""
 
         if key not in {"all", "decide", "approved", "applied", "kept", "skipped"}:
             return
-        if key != self._research_state and self._research:
+        if key != self._research_state and self._research and not keep_research:
             self._research = ()
             self._show_filter_chips()
         returning = self._window._review_state_filter == "kept" and key != "kept"
@@ -1146,8 +1159,8 @@ class ReviewQueueController(WindowController):
         return self._rail_counts()[0]
 
     def _rail_counts(self) -> tuple[dict[str, int], dict[str, int]]:
-        """The counts under the current filters, and each entry's count over the whole queue
-        (whether the rail shows it)."""
+        """The counts under the current filters, and each entry's count over the whole list
+        shown (whether the rail leaves it out)."""
 
         index = self.review_queue_index()
         spec = self._review_filter_spec()
@@ -1162,8 +1175,7 @@ class ReviewQueueController(WindowController):
         )
         counts = counts_for(facets, ReviewQuery(spec.state, spec.facets, spec.terms), dynamic)
         counts["state:kept"] = self._list_facts.kept
-        whole = replace(dynamic, search=None)
-        return counts, totals_for(facets, whole)
+        return counts, totals_for(facets, dynamic, spec.state)
 
     def _show_rail_counts(self) -> None:
         page = self._window.review_page
@@ -1184,13 +1196,13 @@ class ReviewQueueController(WindowController):
             rail.set_active(self._facet_filters)
             self._show_filter_chips()
             self._review_filter_typing.start()
-        counts, totals = self._rail_counts()
-        rail.set_counts(counts, totals)
         rail.set_letter_count(
             settings.review_garbled_letters,
             self._letter_filter.bits(index, self._review_queue_generation, settings),
             failed=self._letter_filter.failed,
         )
+        counts, totals = self._rail_counts()
+        rail.set_counts(counts, totals, self._window._review_state_filter)
         self._window.review_workspace.filter_chips.set_counts(counts)
 
     def refresh_letter_filter(self) -> None:
@@ -1715,12 +1727,8 @@ class ReviewQueueController(WindowController):
             if self._window._safe_mode
             else REVIEW_REFRESH_HOLD_TEXT
             if self._review_rows_predate_write
-            else "Apply waits for the running task to finish."
-            if self._window._has_active_job(
-                ignore_identification=True,
-                ignore_library_processing=True,
-                ignore_automatic_plex=True,
-            )
+            else self._window._retry_after_job(blocker)
+            if (blocker := self._window._review_blocking_job())
             else ""
         )
         home = getattr(self._window, "home_workspace", None)
@@ -1752,12 +1760,8 @@ class ReviewQueueController(WindowController):
         if self._window._safe_mode:
             page.review_action_status.setText("Media writes are disabled in Safe Mode")
             return
-        if self._window._has_active_job(
-            ignore_identification=True,
-            ignore_library_processing=True,
-            ignore_automatic_plex=True,
-        ):
-            page.review_action_status.setText("Apply is waiting for the active task to finish")
+        if blocker := self._window._review_blocking_job():
+            page.review_action_status.setText(self._window._retry_after_job(blocker))
             return
         items = self._window._review_items
         index = self._index
@@ -2255,6 +2259,7 @@ class ReviewQueueController(WindowController):
     def reload_review_queue(
         self,
         *,
+        background: bool = False,
         defer_selection_render: bool = False,
         restore_selection: bool = True,
         then: Callable[[], object] | None = None,
@@ -2280,7 +2285,7 @@ class ReviewQueueController(WindowController):
         ignores a read already running, which may predate the change, and holds Review's
         decisions and writes until rows read after the change are shown. Without
         ``defer_startup_work`` (tests, embedders) the queue is read here and ``then`` runs at
-        once, as before.
+        once unless the caller explicitly requests a background read.
 
         0.8.36 (part RA): ``changed_paths``, the files the change wrote, moved or decided (a
         rename names the old and the new path): only their rows are read again
@@ -2294,7 +2299,7 @@ class ReviewQueueController(WindowController):
             # 0.8.65: an Apply's files may wait for the cover their approval saved (asked of
             # the rows shown, before they are replaced).
             self._window.artwork_apply_controller.note_written_paths(changed_paths)
-        if not self._window._defer_startup_work:
+        if not background and not self._window._defer_startup_work:
             self._review_queue_generation += 1
             settings = self._window._user_settings
             with self._window._session_factory() as session:
@@ -3240,17 +3245,7 @@ class ReviewQueueController(WindowController):
     def _show_damaged_source_in_library(self, path_text: str) -> None:
         """Open Library filtered to damaged sources with this file found by name."""
 
-        path = Path(path_text)
-        index = self._window.library_page.inventory_pipeline_filter.findData("damaged_source")
-        self._window.library_page.inventory_search_box.blockSignals(True)
-        self._window.library_page.inventory_pipeline_filter.blockSignals(True)
-        self._window.library_page.inventory_search_box.setText(path.name)
-        if index >= 0:
-            self._window.library_page.inventory_pipeline_filter.setCurrentIndex(index)
-        self._window.library_page.inventory_search_box.blockSignals(False)
-        self._window.library_page.inventory_pipeline_filter.blockSignals(False)
-        self._window.library_page.apply_inventory_filters()
-        self._window.navigation.setCurrentRow(Workspace.LIBRARY)
+        self._window.library_page.show_library_state("damaged_source", text=Path(path_text).name)
 
     @Slot(str)
     def open_source_proposal(self, path_text: str) -> None:

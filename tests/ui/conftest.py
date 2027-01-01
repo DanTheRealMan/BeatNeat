@@ -10,12 +10,13 @@ from collections.abc import Iterator
 import pytest
 import shiboken6
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QThread
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QFontDatabase, QGuiApplication
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QStyleFactory, QWidget
 
 from beatneat.ui import thread_lifetime
 from beatneat.ui.appearance import set_application_style_sheet
+from beatneat.ui.fonts import register_bundled_fonts
 from beatneat.ui.theme_restyle import key_style
 
 # 0.9.9: Qt keeps the first thread that uses it as its main thread for the whole process. A test
@@ -23,6 +24,19 @@ from beatneat.ui.theme_restyle import key_style
 # test_kodi_album_cover_visibility) took that place, and the first window a later test closed then
 # waited forever for a thread that had ended. The program itself makes its QApplication first.
 QThread.currentThread()
+
+
+@pytest.fixture(scope="session")
+def qapp(qapp: QApplication) -> QApplication:
+    """Give a fontless offscreen platform the same fonts loaded by desktop startup.
+
+    Without a font, Qt measures every glyph as a square until an unrelated test
+    registers the fonts. Layout, pointer and keyboard tests then depend on order.
+    """
+
+    if qapp.platformName() == "offscreen" and not QFontDatabase.families():
+        assert register_bundled_fonts().complete
+    return qapp
 
 
 @pytest.fixture(autouse=True)

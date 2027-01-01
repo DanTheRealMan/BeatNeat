@@ -31,11 +31,13 @@ class CheckStopped(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class CheckStep:
-    """One pass of a check: its name in the code, its share of the time, and what it does."""
+    """One pass of a check: its name in the code, its share of the time, and what it does.
+    ``unit`` follows its count ("12 of 32 folders")."""
 
     key: str
     share: float
     text: str
+    unit: str = ""
 
 
 @dataclass(slots=True)
@@ -52,11 +54,19 @@ class CheckSteps:
     songs: int = 0
     keys_only: bool = False
     clock: Callable[[], float] = time.monotonic
+    # 0.9.11: how far a check had come that this one goes on from: the rest of the scale is its.
+    reached: int = 0
     _behind: float = field(default=0.0, repr=False)
     _now: CheckStep | None = field(default=None, repr=False)
     _place: int = field(default=0, repr=False)
     _position: int = field(default=0, repr=False)
     _reported: float = field(default=float("-inf"), repr=False)
+
+    @property
+    def position(self) -> int:
+        """How far the check has come, in songs."""
+
+        return max(self.reached, self._position)
 
     def stop_if_cancelled(self) -> None:
         if self.is_cancelled is not None and self.is_cancelled():
@@ -66,6 +76,8 @@ class CheckSteps:
         """The step ``key`` starts: what came before it is done, a step left out included."""
 
         self.stop_if_cancelled()
+        if not self.steps:
+            return
         place = next(index for index, step in enumerate(self.steps) if step.key == key)
         self._behind = sum(step.share for step in self.steps[:place])
         self._now, self._place = self.steps[place], place
@@ -85,10 +97,12 @@ class CheckSteps:
         part = min(1.0, done / total) if total else 0.0
         whole = sum(step.share for step in self.steps) or 1.0
         # A count that grew past its estimate never takes the position back.
-        self._position = max(
-            self._position, int(self.songs * (self._behind + part * self._now.share) / whole)
-        )
+        share = (self._behind + part * self._now.share) / whole
+        reached = self.reached + int((self.songs - self.reached) * share)
+        self._position = max(self._position, reached)
         count = f": {done:,} of {max(done, total):,}" if total and done else ""
+        if count and self._now.unit:
+            count += f" {self._now.unit}"
         text = f"Step {self._place + 1} of {len(self.steps)}. {self._now.text}{count}"
         self.report(self._position, self.songs or None, self._now.key if self.keys_only else text)
 

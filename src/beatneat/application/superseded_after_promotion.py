@@ -69,6 +69,7 @@ from beatneat.db.file_transaction_repository import (
     FileTransactionEventStore,
 )
 from beatneat.filesystem.path_identity import path_key
+from beatneat.media_reads import read_slot
 
 # The steps after the intent an Apply records before its write can stand.
 _FILE_STEPS: tuple[tuple[str, ...], ...] = (
@@ -379,6 +380,7 @@ def _identity(value: object, *, sha_field: str) -> tuple[int, str] | None:
     return size, sha.lower()
 
 
+@read_slot()
 def _own_staged_copy(staged: Path, after: tuple[int, str]) -> tuple[bool, Path | None]:
     """(True, the Apply's own staged copy: exactly its after bytes), (True, None) when there is
     none, (False, None) when something else is there."""

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from threading import Lock
 from typing import Final
 
 from beatneat.application.ai_evidence import (
@@ -15,6 +14,7 @@ from beatneat.application.ai_evidence import (
 )
 from beatneat.application.ai_evidence_runs import saved_connect
 from beatneat.application.assistant_setup import key_store_factory
+from beatneat.application.paid_budget import COMBINED_REFUSAL, PAID_REQUEST, exceeds_ceiling
 from beatneat.config import UserSettings
 from beatneat.db.ai_evidence_repository import AiEvidenceStore, month_of, utc_now
 from beatneat.db.engine import SessionFactory
@@ -32,7 +32,6 @@ from beatneat.domain.gemini_grounding import GroundedResult
 from beatneat.providers.additional_ai_clients import GeminiGroundingClient
 from beatneat.providers.ai_evidence_clients import REPORT_MAX_TOKENS
 
-_REQUEST: Final = Lock()
 # Gemini determines the query count. Reserve for ten queries at the published marginal rate.
 _SEARCH_ALLOWANCE: Final = 10
 
@@ -73,7 +72,7 @@ def request_grounded_result(
     if estimated > feature.budget.item:
         raise AiEvidenceUnavailable("The track budget cannot cover the Gemini request estimate.")
     store = AiEvidenceStore(session_factory)
-    with _REQUEST:
+    with PAID_REQUEST:
         if is_cancelled is not None and is_cancelled():
             return None
         month, _run = store.spent("research_report", month=month_of(utc_now()))
@@ -82,6 +81,14 @@ def request_grounded_result(
             raise AiEvidenceUnavailable(
                 refusal_sentence(refusal, "research_report", feature.budget)
             )
+        with session_factory() as session:
+            if exceeds_ceiling(
+                session,
+                month_of(utc_now()),
+                feature.budget.item,
+                run_ceiling=settings.ai_evidence_monthly_ceiling_usd,
+            ):
+                raise AiEvidenceUnavailable(COMBINED_REFUSAL)
         if client is None:
             key = key_store_factory().key("gemini")
             if not key:

@@ -31,6 +31,11 @@ from beatneat.application.interrupted_stage import (
     recorded_disposal,
     set_aside_interrupted_stage,
 )
+from beatneat.application.kept_playlists import (
+    settle_or_keep,
+    take_undo_back,
+    without_saved_elsewhere,
+)
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
     _assert_no_reparse_components,
@@ -59,6 +64,7 @@ from beatneat.application.playlist_file_transactions import (
     manifest_songs,
     playlist_backup,
     playlist_before_is_intact,
+    playlist_changes,
     playlist_stage,
     playlist_swaps_from_evidence,
     playlist_was_never_published,
@@ -66,7 +72,6 @@ from beatneat.application.playlist_file_transactions import (
     require_playlist_backup,
     require_playlist_publication,
     require_shared_undo_stage,
-    settle_review_playlist_swaps,
     unrecorded_playlist_stages,
 )
 from beatneat.application.playlist_file_updates import require_playlist_roots
@@ -86,6 +91,7 @@ from beatneat.db.file_transaction_repository import (
 )
 from beatneat.db.repositories import normalize_path
 from beatneat.logging import diagnostic_event
+from beatneat.media_reads import read_slot
 
 __all__ = [
     "FileRecoveryFailure",
@@ -96,6 +102,7 @@ __all__ = [
     "dispose_rollback_copy",
     "file_apply_write_is_complete",
     "intent_stage_not_promoted",
+    "left_undo_stage",
     "recheck_intent_stage_apply",
     "recheck_stopped_apply",
     "recover_file_transactions",
@@ -276,6 +283,15 @@ def recover_file_transactions(
         stages += set_aside_refused_stages(event_store, memo=memo)
     except Exception as error:  # statistics of a sweep, never a failed start
         diagnostic_event("refused_stage_sweep_failed", reason=f"{type(error).__name__}"[:300])
+    for undo in event_store.stopped_undos():
+        availability.stop_if_asked()
+        try:
+            if (stage := left_undo_stage(undo)) is not None:
+                _retire_undo_stage(event_store, undo, stage)
+        except Exception as error:  # a held or changed copy stays visible in Recovery
+            diagnostic_event(
+                "undo_stage_kept", operation_id=undo.operation_id, reason=type(error).__name__
+            )
     for failure in failures:
         diagnostic_event(
             "file_recovery_transaction_failed",
@@ -295,6 +311,68 @@ def recover_file_transactions(
         superseded=superseded,
         failed=tuple(failures),
     )
+
+
+def left_undo_stage(event: FileTransactionEvent) -> Path | None:
+    """Inspect only the exact name recorded by the Undo. Never glob."""
+    if event.transaction_kind != "file_undo":
+        return None
+    source = _absolute_path(event.payload.get("source"))
+    staged = _absolute_path(event.payload.get("staged"))
+    if staged not in undo_staging_paths(source, event.operation_id, source.suffix):
+        return None
+    try:
+        return staged if path_present(staged) else None
+    except OSError:
+        return staged  # An inaccessible name isn't proof the copy went away.
+
+
+def _retire_undo_stage(
+    store: FileTransactionEventStore, head: FileTransactionEvent, staged: Path
+) -> None:
+    """A later successful Undo can leave the older failed attempt's copy behind."""
+    events = store.load_transaction(head.operation_id)
+    prepared = next((event for event in events if event.event_type == "PREPARED"), None)
+    if not prepared or not head.parent_operation_id or events[-1] != head:
+        return  # The name alone may have been occupied before the attempt.
+    source, target, backup, recorded, _, original, _ = _validated_payload(prepared)
+    parent = store.load_transaction(head.parent_operation_id)
+    if (
+        recorded != staged
+        or prepared.parent_operation_id != head.parent_operation_id
+        or not parent
+        or parent[-1].transaction_kind != "file_apply"
+        or parent[-1].event_type not in {"COMMITTED", "RECOVERED_COMMITTED"}
+        or parent[-1].payload.get("manifest_document") != prepared.payload.get("manifest_document")
+        or parent[-1].payload.get("after") != prepared.payload.get("before")
+        or staged in (source, target, backup)
+        or not _regular_file(staged)
+    ):
+        return
+    approved = staged.lstat()
+    if approved.st_nlink != 1:
+        return
+    data = exact_files.named_content(staged)
+    # The song may be back at the old name, or still at the Apply destination.
+    # A digest from the journal alone cannot replace the last surviving copy.
+    for path in dict.fromkeys((source, target, backup)):
+        if path == backup and data != exact_files.content(original):
+            continue
+        if not _regular_file(path):
+            continue
+        with exact_files.hold(path) as kept:
+            if kept.data != data:
+                continue
+            exact_files.retire(
+                staged,
+                data,
+                approved=approved,
+                require_object=True,
+                protect_streams=True,
+                keep=kept,
+                last_original=True,
+            )
+            return
 
 
 def recovery_paths(event: FileTransactionEvent) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
@@ -467,6 +545,9 @@ def _recheck_files(event: FileTransactionEvent, event_store: FileTransactionEven
     """Re-judge one recovery-required Apply or Undo from its files (0.7.38 to 0.8.65)."""
 
     operation_id = event.operation_id
+    settled = _recheck_saved_playlist(event_store, operation_id)
+    if settled is not None:
+        return _Judged("rolled_forward" if settled == "FILESYSTEM_COMMITTED" else "not_promoted")
     if event.transaction_kind == "file_undo":
         outcome = _recheck_prepared_undo(event_store, event)
         if outcome is not None:
@@ -500,6 +581,44 @@ def _recheck_files(event: FileTransactionEvent, event_store: FileTransactionEven
     if supersede_file_apply_after_promotion(event_store, operation_id) is not None:
         return _Judged("superseded", set_aside)
     return _Judged("left", set_aside)
+
+
+def _recheck_saved_playlist(
+    event_store: FileTransactionEventStore, operation_id: str
+) -> FileEventType | None:
+    """0.9.11: end a change that an earlier start left open because another program had saved its
+    playlist. Read-only until every copy and the song prove one side; the rest is what a start does
+    after the program ended. None: that wasn't it, or something isn't proven."""
+
+    events = event_store.load_transaction(operation_id)
+    checkpoint = _operative_checkpoint(events)
+    if (
+        checkpoint is None
+        or checkpoint.event_type not in _PROMOTION_CHECKPOINTS | {"PREPARED"}
+        or events[-1].event_type != "RECOVERY_REQUIRED"
+    ):
+        return None
+    try:
+        source, target, backup, _, before, after, manifest = _validated_payload(checkpoint)
+        if source == target or not manifest.playlist_edits:
+            return None
+        swaps = _playlist_checkpoint(checkpoint, manifest)
+        if len(without_saved_elsewhere(swaps)) == len(swaps):
+            return None
+        for swap in swaps:
+            require_playlist_backup(swap.edit, playlist_backup(backup.parent, swap.edit))
+        applying = checkpoint.transaction_kind == "file_apply"
+        base, destination = (source, target) if applying else (target, source)
+        found = _optional_identity(base)
+        if not _matches_identity(found, before) and (
+            found is not None or not _matches_identity(_optional_identity(destination), after)
+        ):
+            return None
+    except (CompanionFileError, MetadataMutationError, OSError, TypeError, ValueError) as error:
+        check_read(error)
+        return None
+    outcome = retry_required_file_transaction(event_store, operation_id)
+    return None if outcome == "RECOVERY_REQUIRED" else outcome
 
 
 def _recheck_prepared_undo(
@@ -663,7 +782,7 @@ class IntentStageEvidence:
 
 
 def intent_stage_not_promoted(
-    events: Sequence[FileTransactionEvent],
+    events: Sequence[FileTransactionEvent], event_store: FileTransactionEventStore | None = None
 ) -> IntentStageEvidence | None:
     """Whether a recovery-required Apply interrupted at its intent is provably not promoted.
 
@@ -678,7 +797,7 @@ def intent_stage_not_promoted(
     if checkpoint is None:
         return None
     try:
-        assessment = _assess_intent(checkpoint)
+        assessment = _assess_intent(checkpoint, event_store)
     except (OSError, TypeError, ValueError, MetadataMutationError):
         return None
     if not assessment.not_promoted:
@@ -699,7 +818,7 @@ def recheck_intent_stage_apply(
     """
 
     events = event_store.load_transaction(operation_id)
-    if intent_stage_not_promoted(events) is None:
+    if intent_stage_not_promoted(events, event_store) is None:
         return None
     latest = events[-1]
     checkpoint = _intent_checkpoint(events)
@@ -1100,6 +1219,7 @@ def _dispose_rollback_copy_at(copy: Path, before: SourceIdentity) -> RollbackCop
         return "kept"
 
 
+@read_slot()
 def _content_digest(path: Path) -> tuple[int, str]:
     """Size and SHA-256 of a regular file that has no media suffix (the rollback copy)."""
 
@@ -1307,7 +1427,13 @@ def _classify(event: FileTransactionEvent, event_store: FileTransactionEventStor
                             event.parent_operation_id or event.operation_id,
                         ),
                     )
-            if not settle_review_playlist_swaps(playlist_swaps, event.operation_id, commit=True):
+            if not settle_or_keep(
+                event_store.session_factory,
+                playlist_swaps,
+                event.operation_id,
+                backups=backup.parent,
+                commit=True,
+            ):
                 return "RECOVERY_REQUIRED"
             return _committed(event, source, before)
         if _matches_identity(base_identity, before) and (
@@ -1320,10 +1446,13 @@ def _classify(event: FileTransactionEvent, event_store: FileTransactionEventStor
             )
         ):
             if event.event_type == "SOURCE_REMOVAL_INTENT":
-                if not applying:
-                    playlist_swaps = leave_changed_playlists(playlist_swaps, commit=False)
-                if not settle_review_playlist_swaps(
-                    playlist_swaps, event.operation_id, commit=False
+                sessions, change = event_store.session_factory, event.operation_id
+                if not (
+                    settle_or_keep(
+                        sessions, playlist_swaps, change, backups=backup.parent, commit=False
+                    )
+                    if applying
+                    else take_undo_back(sessions, playlist_swaps, change, backups=backup.parent)
                 ):
                     return "RECOVERY_REQUIRED"
                 if not recover_companion_layout(
@@ -1468,6 +1597,7 @@ def _remove_begun_undo_copy(event: FileTransactionEvent, manifest: MutationManif
     staged = _absolute_path(event.payload.get("staged"))
     original = platform_paths.managed_path(manifest.backup_path)
 
+    @read_slot()
     def begun(descriptor: int) -> bool:
         os.lseek(descriptor, 0, os.SEEK_SET)
         with os.fdopen(descriptor, "rb", closefd=False) as copy, original.open("rb") as whole:
@@ -1555,10 +1685,7 @@ def _assess_intent(
     if manifest is None or not assessment.not_promoted:
         return assessment
     recovery = platform_paths.managed_path(manifest.backup_path).parent
-    changes: dict[Path, Path | None] = {
-        manifest.source.path: manifest.target_path,
-        **{move.source.path: move.target_path for move in manifest.playlist_departures},
-    }
+    changes = playlist_changes(manifest)
     try:
         stages = [
             stage
@@ -1682,6 +1809,7 @@ def _is_partial_copy(copy: Path, *, of: Path, size: int) -> bool:
     return _inspect_copy(copy, of=of, size=size) is not None
 
 
+@read_slot()
 def _inspect_copy(copy: Path, *, of: Path, size: int, full: bool = False) -> InspectedCopy | None:
     """Bind a prefix (also a complete Undo stage when requested) to the inspected file."""
     if not _regular_file(copy) or not _regular_file(of):

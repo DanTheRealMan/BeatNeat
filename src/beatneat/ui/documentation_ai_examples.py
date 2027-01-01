@@ -1032,7 +1032,7 @@ def _blocks() -> tuple[DocBlock, ...]:
             "tip",
             "Check Activity for Undo",
             "Full file backup (the default) keeps the originals for Undo. Database history "
-            "only keeps the old tags of an Apply for Undo and releases the backup. Removed "
+            "only saves tags and covers for Undo and keeps any copy it needs. Removed "
             "copies go to the recovery folder or the Recycle Bin.",
             icon_name="history",
         ),

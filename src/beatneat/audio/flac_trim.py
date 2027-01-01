@@ -36,6 +36,7 @@ from beatneat.audio.lossless_codec import (
     read_flac_streaminfo,
     run_streaming,
 )
+from beatneat.media_reads import read_song_bytes
 
 SUPPORTED_BITS: Final = frozenset({16, 24})
 _SEEK_SECONDS: Final = 10
@@ -271,7 +272,7 @@ def seek_points(data: bytes, audio_start: int, sample_rate: int) -> list[tuple[i
 
 
 def _write_seek_table(path: Path) -> int:
-    data = path.read_bytes()
+    data = read_song_bytes(path)
     with path.open("rb") as stream:
         layout = read_flac_layout(stream, len(data))
     points = seek_points(data, layout.audio_offset, layout.sample_rate)

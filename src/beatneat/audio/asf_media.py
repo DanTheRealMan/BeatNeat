@@ -70,6 +70,7 @@ from beatneat.audio.tag_support import (
     verified_image_type,
 )
 from beatneat.domain.genre_values import split_genre_values, stored_genre_values, value_form
+from beatneat.media_reads import read_slot
 
 _LABEL = "WMA"
 _CHUNK = 1024 * 1024
@@ -224,7 +225,8 @@ def stage_asf_metadata_copy(source: Path, destination: Path, values: ManagedID3V
             ".wma",
             tag_preservation.metadata_scope(values, inspect_asf(source).metadata),
         )
-        shutil.copy2(source, destination)
+        with read_slot():
+            shutil.copy2(source, destination)
         audio = _load(destination)
         _apply_managed_values(audio.tags, values)
         audio.save()
@@ -331,6 +333,7 @@ def require_asf_writable(path: Path) -> None:
         raise ID3WriteError(f"The WMA (ASF) structure could not be verified: {exc}") from exc
 
 
+@read_slot()
 def asf_audio_payload_digest(path: Path) -> bytes:
     """SHA-256 of the stream properties, the file properties (but its file size) and every
     byte from the Data Object to the end of the file."""

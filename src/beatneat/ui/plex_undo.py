@@ -1,4 +1,4 @@
-"""Use the normal Plex comparison only for files a completed Undo restored."""
+"""Explain and queue the Plex checks for exactly the files Undo restored."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from beatneat.ui import messages_pages
 from beatneat.ui import messages_tools_plex as text
 
 if TYPE_CHECKING:
@@ -13,14 +14,44 @@ if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
 
 
+def field_name(field: str) -> str:
+    from beatneat.ui import review_messages as words
+
+    names = {
+        "title": words.FIELD_TITLE,
+        "originalTitle": words.FIELD_ARTIST,
+        "artist.title": text.PLEX_SYNC_ALBUM_ARTIST,
+        "album.title": words.FIELD_ALBUM,
+        "originallyAvailableAt": text.PLEX_SYNC_DATE,
+        "titleSort": text.PLEX_ARTISTS_SORT_TITLE,
+    }
+    return names[field]() if field in names else field
+
+
+def value_and_lock(value: str, locked: bool) -> str:
+    lock = text.PLEX_ARTISTS_LOCKED() if locked else text.PLEX_ARTISTS_UNLOCKED()
+    return f"{value} · {lock}" if value else lock
+
+
+def field_result(result: Mapping[str, object]) -> str:
+    left = result.get("left")
+    details = []
+    if isinstance(left, list) and left:
+        labels = [f"{field['item']} · {field_name(field['field'])}" for field in left[:20]]
+        if len(left) > len(labels):
+            labels.append(f"+{len(left) - len(labels)}")
+        details.append(text.PLEX_LOCK_LEFT(fields=", ".join(labels)))
+    if result.get("unknown"):
+        details.append(text.PLEX_LOCK_UNKNOWN())
+    return " ".join(details) or text.PLEX_LOCK_DONE()
+
+
 def compare_label() -> str:
     return text.ACTIVITY_SYNC_NAME()
 
 
 def follows_by_itself(settings: UserSettings) -> bool:
-    """Whether the automatic update takes restored files: it compares them with Plex and sends
-    the values that differ, as Sync to Plex does. That reaches a field in spite of its lock. The
-    lock stays: a sync locks what it sends, and no journal says who locked a song's field first."""
+    """Only an automatic connection follows a file Undo without another question."""
 
     from beatneat.ui.plex_sync_controller import automatic_setup_gap
 
@@ -31,6 +62,8 @@ def question(window: MainWindow) -> tuple[str, ...]:
     settings = window._user_settings
     if not settings.plex_enabled:
         return ()
+    if settings.plex_sync_mode == "prepare":
+        return (messages_pages.CONTENT_PREPARE_NOTE(),)
     if follows_by_itself(settings):
         return (text.PLEX_UNDO_AUTO(),)
     return (text.PLEX_UNDO_MANUAL(),)
@@ -80,14 +113,10 @@ def after_restore(
     if len(paths) > 3:
         files = text.PLEX_UNDO_MORE(file=files, n=len(paths) - 3)
     controller = window.plex_sync_controller
+    if settings.plex_sync_mode == "prepare":
+        return " " + messages_pages.CONTENT_PREPARE_NOTE(), None
     if follows_by_itself(settings):
-        moved = [(path, old) for path, old in pairs if str(path) != str(old)]
-        controller.queue_automatic_plex_sync(
-            paths,
-            scan_required=bool(moved),
-            former_paths=tuple(old for path, old in moved if path.parent != old.parent),
-            pending_discovery=tuple(path for path, _ in moved),
-        )
+        controller.queue_field_undo(pairs)
         note = text.PLEX_UNDO_QUEUED(files=files)
     else:
         note = text.PLEX_UNDO_LEFT(files=files)

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from beatneat.application import exact_files
 from beatneat.application.apply_failure_text import changed_song_names
 from beatneat.application.audio_integrity import _is_exact_apev2_trailer
+from beatneat.application.external_edits import external_edit
 from beatneat.application.filesystem_safety import IN_USE_WINERRORS
 from beatneat.application.fingerprint_service import (
     _MAXIMUM_REPAIR_COPY_SOURCE_BYTES,
@@ -54,6 +55,7 @@ from beatneat.domain.pipeline import (
     recording_hold,
     recording_messages,
 )
+from beatneat.media_reads import read_slot
 
 
 def same_recording(
@@ -108,6 +110,7 @@ def _approved_decode(session_factory: sessionmaker[Session], row: InventoryRecor
     return value if value is not None and math.isfinite(value) and value > 0 else None
 
 
+@read_slot()
 def _measure(settings: UserSettings, held: exact_files.Held) -> FingerprintResult:
     """Fingerprint the held source. APE cover bytes can look like damaged MPEG frames."""
     adapter = chromaprint_adapter(settings)
@@ -603,6 +606,14 @@ def recheck_confirmed_recordings(
         try:
             observed = path.stat()
         except FileNotFoundError:
+            external_edit(
+                settings,
+                session_factory,
+                path,
+                source.size_bytes,
+                source.modified_time_ns,
+                source.sha256_hex,
+            )
             missing.append(path.name)
             failures.append(
                 (
@@ -638,6 +649,14 @@ def recheck_confirmed_recordings(
         except MetadataMutationError as error:
             if not isinstance(error, WriteRefusedError) and error.kind != "source_changed":
                 raise
+            external_edit(
+                settings,
+                session_factory,
+                path,
+                source.size_bytes,
+                source.modified_time_ns,
+                source.sha256_hex,
+            )
             failures.append((path.name, error))
     if len(failures) == 1:
         raise failures[0][1]

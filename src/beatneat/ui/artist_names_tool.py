@@ -512,16 +512,6 @@ def _plex_key(entry: Mapping[str, Any]) -> str:
     return str(entry.get("rating_key") or entry.get("title") or "")
 
 
-def keeps_originals(service: Any) -> bool:
-    """Whether a write keeps the originals (Settings > Backups and recovery); without them
-    nothing puts the files back."""
-
-    from beatneat.application.backup_policy import full_backups_are_on
-
-    sessions = getattr(service, "session_factory", None)
-    return sessions is None or full_backups_are_on(sessions)
-
-
 def _drop_kept_model() -> None:
     """The service keeps its model of the library for ten minutes. After a write or an Undo that
     the background server did, this window's own model is out of date."""
@@ -616,6 +606,7 @@ class ArtistNamesTool:
             progress_text=words.ARTIST_NAMES_REMOVING.text,
             needs_row=True,
             applies=_has_choice,
+            writes="change",
         ),
         ToolAction(
             "choices",
@@ -653,8 +644,6 @@ class ArtistNamesTool:
         self._moved: dict[str, str] = {}
         # The last check asked Plex and got no answer.
         self._plex_silent = False
-        # What the last check read of the backup setting.
-        self._undo = True
         self.checked = Checked()
 
     def whole_scope(self, _query: Mapping[str, Any]) -> bool:
@@ -667,7 +656,7 @@ class ArtistNamesTool:
     def read_undo(service: Any) -> Touch:
         """How a write can be taken back, as the settings are now."""
 
-        return "undo" if keeps_originals(service) else "no_undo"
+        return "undo"
 
     @staticmethod
     def undo_kind(row: ToolRow) -> str:
@@ -756,7 +745,6 @@ class ArtistNamesTool:
         for key in self._moved:
             self.picks.pop(key, None)  # saved, and its row has the other identity now
         self._moved = {}
-        self._undo = keeps_originals(service)
         aliases = _aliases(query)
         merges = _merges_plex(query)
         rows = tuple(self._row(item, aliases, merges) for item in items)
@@ -804,8 +792,6 @@ class ArtistNamesTool:
                 mapping(item.get("alphabet")).get("status") == "needs_lookup" for item in items
             ),
         )
-        if found and not self._undo:
-            note.append(words.APPLY_BACKUP_NO_UNDO())
         if typed:
             note.insert(0, words.TOOL_ANSWERS_NAMES(n=1))
         with using_catalog(Catalog("en")):  # the saved record of the last check
@@ -884,7 +870,6 @@ class ArtistNamesTool:
             _group(item, aliases=aliases),
             aliases,
             plex=merges,
-            undo=self._undo,
             saved=self._saved,
         )
         pick = self.picks.get(str(item.get("identity_id")), "")
@@ -1032,6 +1017,9 @@ class ArtistNamesTool:
             request = self._request(planned, query)
             with long_lived_build():  # the model again when a choice was saved or it is old
                 preview = mapping(self._as_shown(service.preview_artist_name_unify(**request)))
+            for key in ("synchronize_plex", "merge_plex_artists", "merge_album_splits"):
+                if preview.get(key) is False:
+                    request[key] = False
             plans = {
                 row.key: planned_for(artist, preview)
                 for row in planned
@@ -1064,8 +1052,7 @@ class ArtistNamesTool:
         renames = int(preview.get("rename_count") or 0)
         problems = self._problems(preview, refused, len(rows), request)
         if files:
-            undo = keeps_originals(service)
-            spec = self._confirmation(preview, files, problems, len(picked), request, undo=undo)
+            spec = self._confirmation(preview, files, problems, len(picked), request)
         else:
             spec = self._merge_question(preview, problems, len(picked))
         notes = _shortfalls(planned, plans, preview)
@@ -1166,8 +1153,6 @@ class ArtistNamesTool:
         problems: tuple[str, ...],
         picked: int,
         request: Mapping[str, Any],
-        *,
-        undo: bool,
     ) -> WriteConfirmationSpec:
         """What changes in the files and in Plex, and what has no Undo."""
 
@@ -1176,7 +1161,7 @@ class ArtistNamesTool:
         if renames:
             summary.append(words.ARTIST_NAMES_CONFIRM_RENAMED(n=renames))
         # Said above the list too: below it, a long one hides the line.
-        summary.append(words.TOOL_ADAPTER_BACKUP_UNDO() if undo else words.APPLY_BACKUP_NO_UNDO())
+        summary.append(words.APPLY_RETAINED_ONE())
         synchronized = bool(request["synchronize_plex"])
         # Every merge by name with its songs, and every album whose parts Plex may split off:
         # these are the parts that have no Undo.
@@ -1198,8 +1183,6 @@ class ArtistNamesTool:
             summary.append(words.ARTIST_NAMES_CONFIRM_ALBUMS())
         if merges or albums:
             irreversible = words.ARTIST_NAMES_MERGE_STAYS()
-        if not undo:
-            irreversible = words.APPLY_BACKUP_NO_UNDO()
         if picked:
             summary.append(words.ARTIST_NAMES_CONFIRM_KEPT(n=picked))
         labels = {
@@ -1235,8 +1218,8 @@ class ArtistNamesTool:
             confirm_label=title,
             reversibility=irreversible,
             # Joining the parts that Plex just split off an album only puts it back together.
-            no_undo=bool(merges) or not undo,
-            can_undo=not merges and undo,
+            no_undo=bool(merges),
+            can_undo=not merges,
         )
 
     def apply(self, service: Any, preview: PreviewOutcome, progress: Progress) -> ApplyOutcome:
@@ -1265,7 +1248,7 @@ class ArtistNamesTool:
             message = [words.ARTIST_NAMES_DONE_ONLY_PLEX(n=merged)]
         elif merged:
             message.append(words.ARTIST_NAMES_DONE_PLEX(n=merged))
-            if files and result.get("backup_retained", 1) and result.get("operation_id"):
+            if files and result.get("operation_id"):
                 self._merged.add(str(result["operation_id"]))
         problems = []
         if doubt := files_in_doubt(result):
@@ -1283,7 +1266,7 @@ class ArtistNamesTool:
             problems.append(words.ARTIST_NAMES_PLEX_BEHIND())
         return ApplyOutcome(
             " ".join(message),
-            str(result.get("operation_id")) if files and result.get("backup_retained", 1) else None,
+            str(result.get("operation_id")) if files else None,
             merged if context.get("only_plex") else files,
             tuple(problems),
             lines=unification_lines(result),
@@ -1369,17 +1352,44 @@ class ArtistNamesTool:
         if key == "alphabet_lookup":
             return alphabet_lookup_preview(service)
         if key == "remove_choice" and rows:
+            from beatneat.ui import messages_tools_tags as captions
+
             row = rows[0]
-            service.remove_artist_name_override(self._moved.get(row.key, row.key))
-            self._moved.pop(row.key, None)
-            _drop_kept_model()
-            self.picks.pop(row.key, None)
-            self._saved.pop(row.key, None)
-            name = row.cells[0] if row.cells else row.key
-            return ActionOutcome(
-                words.ARTIST_NAMES_REMOVED(name=name),
-                (f"Removed your choice for {name} ({row.key})",),
-                reaudit=True,
+            artist = artist_of(row)
+            if artist is None or not _has_choice(row):
+                return PreviewOutcome(None, 0, captions.SPELLING_STALE())
+            identity = self._moved.get(row.key, row.key)
+            names = {identity, *artist.item.get("one_artist", ())}
+            choices = [
+                item
+                for item in entries(mapping(service.artist_name_overrides()).get("items"))
+                if item.get("identity_id") in names
+            ]
+            if len(choices) != 1:
+                return PreviewOutcome(None, 0, captions.SPELLING_STALE())
+            saved = dict(choices[0])
+            old = str(saved.get("canonical") or "")
+            if not old or old not in {artist.canonical, artist.used, artist.saved.get(row.key)}:
+                return PreviewOutcome(None, 0, captions.SPELLING_STALE())
+            # Only name a successor we can establish from this identity's reviewed evidence.
+            after = artist.preferred or captions.SPELLING_RECHECK()
+            if artist.preferred:
+                after += " · " + words.ARTIST_NAMES_PREFERRED()
+            title = words.ARTIST_NAMES_REMOVE()
+            return PreviewOutcome(
+                WriteConfirmationSpec(
+                    title=title,
+                    summary=captions.SPELLING_RETURN(),
+                    rows=(ChangeRow(artist.name, words.FIELD_ARTIST(), old, after),),
+                    steps=(captions.SPELLING_RETURN(),),
+                    confirm_label=title,
+                    kind="change",
+                    no_undo=True,
+                    reversibility=captions.SPELLING_RESTORE(),
+                ),
+                1,
+                captions.SPELLING_RETURN(),
+                context=(row.key, saved),
             )
         if key == "choices":
             items = entries(mapping(service.artist_name_overrides()).get("items"))
@@ -1413,6 +1423,21 @@ class ArtistNamesTool:
     def apply_action(
         self, service: Any, key: str, preview: PreviewOutcome, progress: Progress
     ) -> ApplyOutcome:
+        if key == "remove_choice":
+            from beatneat.ui.messages_tools_tags import SPELLING_STALE
+
+            row_key, saved = preview.context
+            current = entries(mapping(service.artist_name_overrides()).get("items"))
+            if not isinstance(saved, dict) or not saved.get("identity_id") or saved not in current:
+                return ApplyOutcome(SPELLING_STALE(), None, reaudit=True)
+            service.remove_artist_name_override(saved["identity_id"])
+            self._moved.pop(row_key, None)
+            _drop_kept_model()
+            self.picks.pop(row_key, None)
+            self._saved.pop(row_key, None)
+            return ApplyOutcome(
+                words.ARTIST_NAMES_REMOVED(name=saved["canonical"]), None, count=1, reaudit=True
+            )
         if key != "alphabet_lookup" or not isinstance(preview.context, str):
             return ApplyOutcome(words.ARTIST_NAMES_NOTHING_TO_DO(), None)
         result = mapping(

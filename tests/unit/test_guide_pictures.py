@@ -20,7 +20,7 @@ class GuidePicturesTest(unittest.TestCase):
             and not p.name.startswith("readme-")
         }
         plan = pictures.picture_names()
-        self.assertEqual(len(plan), 36)
+        self.assertEqual(len(plan), 34)
         for view in (
             "status-icon",
             "earlier-commands",

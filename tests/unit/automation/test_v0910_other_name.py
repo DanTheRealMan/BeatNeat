@@ -149,7 +149,9 @@ def test_the_page_plans_what_its_row_says(tmp_path: Path, name: str, plex_enable
         assert artist is not None and (artist.used, artist.picked) == (name, "")
         if name != LISTED:
             assert row.cells[2].startswith(says) and tool.why(row).text == says
-            tool.run_action(service, "remove_choice", [row], {})
+            change = tool.run_action(service, "remove_choice", [row], {})
+            assert change.spec is not None and row.key in rows()
+            assert tool.apply_action(service, "remove_choice", change, lambda *_: None).count == 1
             assert rows()[PAIR_ID].cells[0] == LISTED
     finally:
         service.close()

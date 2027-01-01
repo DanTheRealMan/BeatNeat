@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -149,6 +149,46 @@ class MediaServerFollowUpJournal:
     ) -> JournalEvent:
         """Append one event and read it back from the database (the verified backup)."""
 
+        if (
+            event_type == "PREVIEWED"
+            and details
+            and any(line.get("action") == "playlist" for line in details.get("lines", ()))
+        ):
+            document = json.dumps(dict(details), separators=(",", ":"))
+            if len(document) > 48_000:
+                # One transaction, one confirmation. The last event binds every page and
+                # carries the searchable confirmation. Escaping can double a page's size.
+                pages = [
+                    NewJournalEvent(
+                        follow_up_id,
+                        event_type,
+                        follow_up_id,
+                        scope,
+                        message,
+                        {"playlist_page": document[start : start + 24_000]},
+                    )
+                    for start in range(0, len(document), 24_000)
+                ]
+                pages.append(
+                    NewJournalEvent(
+                        follow_up_id,
+                        event_type,
+                        follow_up_id,
+                        scope,
+                        message,
+                        {
+                            "confirmation_id": details["confirmation_id"],
+                            "playlist_digest": hashlib.sha256(document.encode("ascii")).hexdigest(),
+                        },
+                    )
+                )
+                written_parts = self.journal.append_many(pages)
+                checked = self.events(follow_up_id)[-1]
+                if checked.sequence != written_parts[-1].sequence or checked.details != json.loads(
+                    document
+                ):
+                    raise RuntimeError("The follow-up journal did not read back what it stored.")
+                return checked
         written = self.journal.append(
             NewJournalEvent(
                 follow_up_id,
@@ -169,7 +209,33 @@ class MediaServerFollowUpJournal:
         return stored[-1]
 
     def events(self, follow_up_id: str) -> tuple[JournalEvent, ...]:
-        return self.journal.events(follow_up_id)
+        events = self.journal.events(follow_up_id)
+        if not any("playlist_digest" in e.details or "playlist_page" in e.details for e in events):
+            return events
+        result: list[JournalEvent] = []
+        pages: list[str] = []
+        for event in events:
+            if event.event_type == "PREVIEWED" and "playlist_page" in event.details:
+                pages.append(event.details["playlist_page"])
+                continue
+            if pages or "playlist_digest" in event.details:
+                document = "".join(pages)
+                if (
+                    event.event_type != "PREVIEWED"
+                    or not pages
+                    or hashlib.sha256(document.encode("ascii")).hexdigest()
+                    != event.details.get("playlist_digest")
+                ):
+                    raise ValueError("The playlist snapshot does not match its digest.")
+                preview = json.loads(document)
+                if preview["confirmation_id"] != event.details["confirmation_id"]:
+                    raise ValueError("The playlist snapshot does not match its digest.")
+                event = replace(event, details=preview)
+                pages.clear()
+            result.append(event)
+        if pages:
+            raise ValueError("The playlist snapshot does not match its digest.")
+        return tuple(result)
 
     def entry(self, follow_up_id: str) -> JournalEntry | None:
         return self.journal.entry(follow_up_id)
@@ -330,6 +396,21 @@ class PlaylistSnapshot:
     count: int
 
 
+# Migration 0171 allows 200,000 keys per row. Bind each subsequent row to the
+# original snapshot ID, full digest and part number, without changing old IDs.
+_SNAPSHOT_KEYS: Final = 200_000
+
+
+def _part_id(snapshot_id: str, digest: str, part: int) -> str:
+    if not part:
+        return snapshot_id
+    return hashlib.sha256(f"{snapshot_id}/{digest}/{part}".encode()).hexdigest()[:32]
+
+
+def _order_digest(keys: Sequence[int]) -> str:
+    return hashlib.sha256(",".join(str(key) for key in keys).encode("ascii")).hexdigest()
+
+
 class PlaylistSnapshotStore:
     """0.8.64: the journaled orders of JRiver static playlists (see the module)."""
 
@@ -348,28 +429,30 @@ class PlaylistSnapshotStore:
 
         validate_hex_id(follow_up_id, "A follow-up id")
         ordered = [int(key) for key in keys]
-        digest = hashlib.sha256(",".join(str(key) for key in ordered).encode("ascii")).hexdigest()
+        digest = _order_digest(ordered)
         snapshot_id = uuid4().hex
         with self._factory.begin() as session:
-            session.execute(
-                text(
-                    "INSERT INTO media_server_playlist_snapshots (snapshot_id, follow_up_id, "
-                    "server_scope, playlist_id, playlist_name, key_count, keys_sha256, "
-                    "keys_document, taken_at) VALUES (:id, :follow_up, :scope, :playlist, :name, "
-                    ":count, :digest, :keys, :now)"
-                ),
-                {
-                    "id": snapshot_id,
-                    "follow_up": follow_up_id,
-                    "scope": scope,
-                    "playlist": int(playlist_id),
-                    "name": name[:1024],
-                    "count": len(ordered),
-                    "digest": digest,
-                    "keys": json.dumps(ordered, separators=(",", ":")),
-                    "now": datetime.now(UTC),
-                },
-            )
+            for part, start in enumerate(range(0, max(len(ordered), 1), _SNAPSHOT_KEYS)):
+                page = ordered[start : start + _SNAPSHOT_KEYS]
+                session.execute(
+                    text(
+                        "INSERT INTO media_server_playlist_snapshots (snapshot_id, follow_up_id, "
+                        "server_scope, playlist_id, playlist_name, key_count, keys_sha256, "
+                        "keys_document, taken_at) VALUES (:id, :follow_up, :scope, :playlist, "
+                        ":name, :count, :digest, :keys, :now)"
+                    ),
+                    {
+                        "id": _part_id(snapshot_id, digest, part),
+                        "follow_up": follow_up_id,
+                        "scope": scope,
+                        "playlist": int(playlist_id),
+                        "name": name[:1024],
+                        "count": len(page),
+                        "digest": _order_digest(page),
+                        "keys": json.dumps(page, separators=(",", ":")),
+                        "now": datetime.now(UTC),
+                    },
+                )
         if self.load(snapshot_id, digest) != ordered:
             raise RuntimeError("The playlist snapshot did not read back what it stored.")
         return PlaylistSnapshot(snapshot_id, int(playlist_id), digest, len(ordered))
@@ -378,29 +461,38 @@ class PlaylistSnapshotStore:
         """A snapshot's keys in order, checked against their digest."""
 
         validate_hex_id(snapshot_id, "A playlist snapshot id")
+        keys: list[int] = []
+        part = 0
         with self._factory() as session:
-            row = (
-                session.execute(
-                    text(
-                        "SELECT key_count, keys_sha256, keys_document FROM "
-                        "media_server_playlist_snapshots WHERE snapshot_id = :id"
-                    ),
-                    {"id": snapshot_id},
+            while True:
+                row = (
+                    session.execute(
+                        text(
+                            "SELECT key_count, keys_sha256, keys_document FROM "
+                            "media_server_playlist_snapshots WHERE snapshot_id = :id"
+                        ),
+                        {"id": _part_id(snapshot_id, digest, part)},
+                    )
+                    .mappings()
+                    .first()
                 )
-                .mappings()
-                .first()
-            )
-        if row is None:
-            raise ValueError("That playlist snapshot is not in the journal.")
-        loaded = json.loads(str(row["keys_document"]))
-        keys = [int(key) for key in loaded if type(key) is int]
-        found = hashlib.sha256(",".join(str(key) for key in keys).encode("ascii")).hexdigest()
-        if (
-            len(keys) != len(loaded)
-            or len(keys) != int(row["key_count"])
-            or found != str(row["keys_sha256"])
-            or found != digest
-        ):
+                if row is None:
+                    if not part:
+                        raise ValueError("That playlist snapshot is not in the journal.")
+                    break
+                page = json.loads(str(row["keys_document"]))
+                if (
+                    not isinstance(page, list)
+                    or not all(type(key) is int for key in page)
+                    or len(page) != int(row["key_count"])
+                    or _order_digest(page) != row["keys_sha256"]
+                ):
+                    raise ValueError("The playlist snapshot does not match its digest.")
+                keys.extend(page)
+                if len(page) < _SNAPSHOT_KEYS:
+                    break
+                part += 1
+        if _order_digest(keys) != digest:
             raise ValueError("The playlist snapshot does not match its digest.")
         return keys
 

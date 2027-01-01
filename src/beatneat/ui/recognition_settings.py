@@ -26,6 +26,7 @@ from beatneat.providers.credentials import (
     delete_keyring_secret,
     store_keyring_secret,
 )
+from beatneat.ui import messages_pages as words
 from beatneat.ui.notices import show_notice
 from beatneat.ui.settings_credentials import CredentialStatusLabel, mark_key_control
 
@@ -78,6 +79,11 @@ def confirm_recognition_settings(
     available = max(0, pricing.limit_microunits - held_microunits)
     lookups = available // pricing.quote_microunits
     lookup_word = "lookup" if lookups == 1 else "lookups"
+    coverage = (
+        f"The remaining budget covers {lookups:,} more {lookup_word} at this quote."
+        if settings.ai_evidence_monthly_ceiling_usd is None
+        else words.PAID_AUDD()
+    )
     mode = "Offer in the Library menu" if settings.commercial_recognition == "on" else "Off"
     answer = show_notice(
         "question",
@@ -86,7 +92,7 @@ def confirm_recognition_settings(
         f"AudD prepaid recognition · {mode}\n"
         f"Total spending limit · {limit}\n"
         f"Quote · {quote} per lookup\n"
-        f"The remaining budget covers {lookups:,} more {lookup_word} at this quote.\n\n"
+        f"{coverage}\n\n"
         "The limit counts past confirmed and uncertain charges. Each excerpt still needs "
         "your separate approval. Save these choices?",
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,

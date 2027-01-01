@@ -209,7 +209,7 @@ DETAILS: dict[str, SettingDetails] = {
             "exactly matches the names and IDs you applied earlier to that song. BeatNeat "
             "keeps the original for Undo even with Database history only. Personal lists "
             "stay in place without holding up Full Auto. A new list follows your backup "
-            "setting. Choose full backups for Undo."
+            "setting. Undo works with either choice."
         ),
         example=(
             "With Primary artist only (the default), the guest stays in the title and "
@@ -357,7 +357,7 @@ DETAILS: dict[str, SettingDetails] = {
             "A change of artist can remove that artist's old sort name, including one you "
             "entered. A spelling change keeps it. The preview shows the replacement or an "
             "empty field. Fill only adds missing names. "
-            "Undo requires a retained backup. Database history alone cannot restore the file."
+            "Undo works with either backup setting."
         ),
         example="The band still appears as The Alders. Its sort name is Alders, The.",
     ),

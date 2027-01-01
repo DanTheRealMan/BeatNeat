@@ -86,12 +86,21 @@ class _Match:
     local: Path | None = None
 
 
-def read_playlist(source: Path) -> tuple[NfoFileSnapshot, bytes]:
+def read_playlist(
+    source: Path, *, known: bool = False, importing: bool = False
+) -> tuple[NfoFileSnapshot, bytes]:
+    """``known``: a file the check of the Library's own folders found, also on a network path."""
+
+    from beatneat.domain.playlist_files import IMPORT_SUFFIXES
+
     if (
         not source.is_absolute()
-        or source.suffix.casefold() not in PLAYLIST_SUFFIXES
+        or (
+            source.suffix.casefold() not in PLAYLIST_SUFFIXES
+            and not (importing and source.suffix.casefold() in IMPORT_SUFFIXES)
+        )
         or ".." in source.parts
-        or str(source).startswith(("//", "\\\\"))
+        or (not known and str(source).startswith(("//", "\\\\")))
         or ":" in str(source).removeprefix(source.drive)
     ):
         raise ValueError("Choose an absolute path to a local .m3u or .m3u8 file.")

@@ -94,9 +94,9 @@ def test_leveling_and_measuring_name_what_stays(tmp_path: Path) -> None:
 
     tags = leveling(GainMethod.TAGS)
     assert tags.can_undo and tags.unchanged == named
-    # A change of the audio itself promises nothing about it.
+    # A change of the audio itself protects only the other songs.
     gain = leveling(GainMethod.TAGS, GainMethod.MP3_FRAME_GAIN)
-    assert gain.can_undo and gain.unchanged == ()
+    assert gain.can_undo and gain.unchanged == ("The sound of every other song",)
 
     tempo = tempo_key_workbench._question([], {}, 0)
     assert tempo.can_undo and tempo.unchanged == named

@@ -14,7 +14,6 @@ writer lease, the database and the window's threads.
 from __future__ import annotations
 
 import logging
-import os
 import sys
 import threading
 from collections.abc import Callable, Iterator
@@ -96,11 +95,15 @@ from beatneat.installation_guard import (
     check_current_installation,
     check_published_installation,
 )
+from beatneat.installer.native_backup import launch_backup
 from beatneat.logging import configure_logging, diagnostic_event, diagnostic_log_files
+from beatneat.process_alive import end_process_now
 from beatneat.providers.credential_entries import copy_earlier_entries
+from beatneat.ui import messages_pages as notices
 from beatneat.ui import thread_lifetime
 from beatneat.ui.action_icons import deferred_tints, tint_deferred
 from beatneat.ui.appearance import install_window_appearance, keyed_window_stylesheet
+from beatneat.ui.desktop_end import end_window_writing, role_kept
 from beatneat.ui.desktop_writer import DESKTOP_WRITER_KIND, DesktopWriter, read_only_notice
 from beatneat.ui.desktop_writer import unclosed_changes_message as unclosed_changes_message
 from beatneat.ui.fonts import register_bundled_fonts
@@ -371,6 +374,43 @@ def start_playlist_tag_catch_up(window: Any, writer: Any, *, safe_mode: bool) ->
     return monitor
 
 
+def start_sound_new_songs(window: Any, writer: Any, *, safe_mode: bool) -> Any | None:
+    """0.9.11: the chosen recipe of the Sound workshop on songs that are new in the Library, while
+    this desktop holds the writer (``automation/sound_new_songs``). Not in Safe Mode; never while
+    the window is read-only or closing (closing stops it first, so a run the closing window
+    pauses is continued by the program that writes next)."""
+
+    factory = getattr(window, "_create_ui_automation_service", None)
+    if safe_mode or not callable(factory):
+        return None
+    from beatneat.automation.sound_new_songs import start_monitor
+
+    held: dict[str, Any] = {}
+
+    def service() -> Any:
+        # One service for the window's life: its runs' owner is this writer's identity.
+        if "service" not in held:
+            held["service"] = factory()
+            held["service"].operation_runs.background = True
+        return held["service"]
+
+    def paused() -> bool:
+        state = getattr(window, "__dict__", {})
+        return getattr(writer, "state", None) != "ready" or any(
+            state.get(name) for name in ("_components_shut_down", "_sound_new_songs_stopped")
+        )
+
+    monitor = start_monitor(
+        service,
+        transport="desktop",
+        paused=paused,
+        report=lambda message: diagnostic_event("sound_new_songs", message=message),
+    )
+    with suppress(AttributeError, TypeError):
+        window.__dict__["_sound_new_songs_monitor"] = monitor
+    return monitor
+
+
 def start_navidrome_scans(session_factory: Any, *, safe_mode: bool) -> Any | None:
     """0.8.67: Navidrome's scans after writes, while this desktop writes. Nothing runs while
     Navidrome is off; a window that only reads leaves the scans to the program that writes."""
@@ -593,13 +633,15 @@ def end_desktop_process(exit_code: int) -> int:
     """``exit_code``, or the process ends now with it while a detached read still runs (0.8.37).
 
     At the interpreter's exit PySide deletes every Qt object Python owns, a running thread's
-    too, which aborts the process. Closing refuses while a job writes (``MainWindow.closeEvent``),
-    so what still runs here only reads: the logs are flushed and the process ends without the
+    too, which aborts the process. The logs are flushed and the process ends without the
     interpreter's teardown, as daemon threads are left behind.
+
+    0.9.11: what still runs here only reads, or it is a change that did not end in time. Then the
+    writer's role was kept (``ui/desktop_end``) and must end with the process.
     """
 
     running = thread_lifetime.running_detached_threads()
-    if not running:
+    if not running and not role_kept():
         return exit_code
     diagnostic_event("desktop_exit_with_reads_running", threads=running, exit_code=exit_code)
     logging.shutdown()
@@ -614,22 +656,7 @@ def end_desktop_process(exit_code: int) -> int:
 def _end_process_now(exit_code: int) -> None:
     """End this process at once with ``exit_code``, without any teardown."""
 
-    if sys.platform == "win32":
-        # ``os._exit`` ends a Windows process through ExitProcess, which still runs the Qt
-        # libraries' own teardown beside the thread it stops (an access violation, 0xC0000005,
-        # in this part's runs); TerminateProcess ends it at once, as ``_exit`` does elsewhere.
-        import ctypes
-        from ctypes import wintypes
-
-        kernel32 = vars(ctypes)["WinDLL"]("kernel32", use_last_error=True)
-        current = kernel32.GetCurrentProcess
-        current.argtypes = []
-        current.restype = wintypes.HANDLE  # the pseudo-handle -1, pointer-sized
-        terminate = kernel32.TerminateProcess
-        terminate.argtypes = [wintypes.HANDLE, wintypes.UINT]
-        terminate.restype = wintypes.BOOL
-        terminate(current(), exit_code)
-    os._exit(exit_code)
+    end_process_now(exit_code)
 
 
 @dataclass(frozen=True, slots=True)
@@ -644,6 +671,7 @@ class _PreparedDesktop:
     recovery_notice: SessionRecoveryNotice
     # 0.8.65 (ASF3, H1): the files whose interrupted change this start could not close.
     unclosed_changes: tuple[str, ...] = ()
+    unknown_preferences: bool = False
 
 
 def _startup_view(paths: AppPaths) -> StartupView:
@@ -657,7 +685,7 @@ def _startup_view(paths: AppPaths) -> StartupView:
 
 def _reconcile_screen_choices(
     presenter: StartupPresenter, data_dir: Path, session_factory: SessionFactory
-) -> None:
+) -> bool:
     """Once the database is open (after the restore and the compaction): the saved settings
     decide the start-up window from now on, and the copy beside the database follows them when
     it differs (0.8.64, T1015c; on the start's worker thread).
@@ -668,13 +696,14 @@ def _reconcile_screen_choices(
 
     committed = _committed_screen_choices(session_factory)
     if committed is None:
-        return
+        return False
     _write_screen_choices(data_dir, committed, force=True)
     again = _committed_screen_choices(session_factory)
     if again is not None and again != committed:
         _write_screen_choices(data_dir, again, force=False)
         committed = again
     presenter.use_saved_choices(committed.startup_screen, committed.theme, committed.font_size)
+    return committed.unknown_preferences
 
 
 def _committed_screen_choices(session_factory: SessionFactory) -> CommittedScreenChoices | None:
@@ -705,7 +734,7 @@ def _prepare_desktop(
     check_update: Callable[[], None],
     *,
     safe_mode: bool,
-    database_opened: Callable[[SessionFactory], None] | None = None,
+    database_opened: Callable[[SessionFactory], bool | None] | None = None,
 ) -> _PreparedDesktop:
     """Perform pre-window I/O in order, with no Qt widget work.
 
@@ -740,8 +769,7 @@ def _prepare_desktop(
 
             configure_layout_store(session_factory, paths.data_dir)
             settings = load_user_settings(session_factory)
-            if database_opened is not None:
-                database_opened(session_factory)
+            unknown_preferences = bool(database_opened and database_opened(session_factory))
             if safe_mode:
                 settings = settings.model_copy(
                     update={
@@ -754,7 +782,10 @@ def _prepare_desktop(
                     }
                 )
             log_path = paths.log_dir / "beatneat.jsonl" if settings.diagnostics_enabled else None
-            configure_logging(log_path=log_path)
+            if settings.diagnostics_file_kib == 1024:
+                configure_logging(log_path=log_path)
+            else:
+                configure_logging(log_path=log_path, max_bytes=settings.diagnostics_file_kib * 1024)
             layout_store(session_factory).load(session_factory)
             diagnostic_event(
                 "desktop_started", version=__version__, safe_mode=safe_mode, platform=sys.platform
@@ -834,6 +865,7 @@ def _prepare_desktop(
             restore,
             recovery_notice,
             unclosed_changes,
+            unknown_preferences,
         )
     except BaseException:
         if writer is not None:
@@ -1181,6 +1213,10 @@ def _handle_startup_failure(
             if isinstance(error, InterruptedUpgradeError)
             else "Check the log for details and retry when the problem has been resolved."
         )
+        if step == StartupStep.MIGRATIONS and not isinstance(error, InterruptedUpgradeError):
+            backup = launch_backup(paths.database_path)
+            if backup is not None:
+                explanation = notices.UPGRADE_COPY(path=str(backup))
         with suppress(OSError):
             crash_store.record_exception(
                 type(error), error.__traceback__, thread_name="desktop startup", safe_mode=safe_mode
@@ -1282,6 +1318,7 @@ def _run_desktop(
     statistics: LibraryStatisticsMonitor | None = None
     overnight: Any | None = None
     playlist_tags: Any | None = None
+    new_songs: Any | None = None
     navidrome: Any | None = None
     restored_songs: Any | None = None
     review_check: ReviewIndexMaintenance | None = None
@@ -1298,6 +1335,8 @@ def _run_desktop(
             elif callable(show_startup_notice):
                 show_startup_notice(title, message, warning=True)
 
+        if prepared.unknown_preferences and callable(show_startup_notice):
+            show_startup_notice(notices.SAVED_CHOICES(), notices.UNKNOWN_CHOICES(), warning=True)
         if restore_error:
             startup_health_notice(
                 "Database restore needs attention",
@@ -1372,6 +1411,8 @@ def _run_desktop(
         overnight = start_overnight_measure(window, writer, safe_mode=safe_mode)
         # 0.9.7: the background read of BPM, key and mood tags no scan has read yet.
         playlist_tags = start_playlist_tag_catch_up(window, writer, safe_mode=safe_mode)
+        # 0.9.11: the chosen recipe of the Sound workshop on new songs.
+        new_songs = start_sound_new_songs(window, writer, safe_mode=safe_mode)
         navidrome = start_navidrome_scans(session_factory, safe_mode=safe_mode)
         restored_songs = follow_restored_songs(window, safe_mode=safe_mode)
         if isinstance(window, QObject):
@@ -1402,6 +1443,8 @@ def _run_desktop(
             overnight.stop()
         if playlist_tags is not None:
             playlist_tags.stop()
+        if new_songs is not None:
+            new_songs.stop()
         if navidrome is not None:
             navidrome.stop()
         if restored_songs is not None:
@@ -1420,7 +1463,7 @@ def _run_desktop(
         stop_using_recovery_ledger(RECOVERY_FIGURES_CLOSE_SECONDS)
         dispose = getattr(prepared.engine, "dispose", None)
         if isinstance(writer, DesktopWriter):
-            writer.stop(after_release=dispose)
+            end_window_writing(window, writer, after_release=dispose)
         else:
             writer.stop()
             if callable(dispose):

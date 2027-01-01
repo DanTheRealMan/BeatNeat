@@ -16,16 +16,20 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any, Final
+
+from PySide6.QtWidgets import QLineEdit
 
 from beatneat.domain.plex_artist_repair import BLOCKER_MESSAGES, CLASS_MESSAGES
 from beatneat.messages import Message
 from beatneat.ui import review_messages as msg
 from beatneat.ui.credit_details import code_text
+from beatneat.ui.local_choices import part_at_cursor, units
 from beatneat.ui.tool_common import entries as _entries
 from beatneat.ui.tool_common import mapping as _mapping
 from beatneat.ui.tool_model import ToolRow
+from beatneat.ui.tool_suggestions import Suggestion, Suggestions, folded
 
 # A confirmation lists at most this many items.
 CONFIRMATION_ROWS: Final = 200
@@ -36,6 +40,125 @@ def artist_names(text: object) -> list[str] | None:
 
     names = [name.strip() for name in str(text or "").split(";") if name.strip()]
     return list(dict.fromkeys(names)) or None
+
+
+@dataclass(frozen=True, slots=True)
+class ChosenArtist:
+    position: int
+    name: str
+    key: str
+    library: tuple[str, str]
+
+
+def artist_library(settings: Any) -> tuple[str, str]:
+    if not settings.plex_enabled:
+        return ("", "")
+    return str(settings.plex_server_url or ""), str(settings.plex_library_key or "")
+
+
+def cached_artists(service: Any) -> tuple[tuple[str, str], tuple[Suggestion, ...]]:
+    """Read only existing Plex models. A requested check refreshes the underlying cache."""
+    from time import monotonic
+
+    from beatneat.automation import plex_artist_repair_operations as repair
+
+    if not hasattr(service, "_settings") or not hasattr(service, "_artist_names"):
+        return ("", ""), ()
+    settings = service._settings()
+    library = artist_library(settings)
+    if not all(library):
+        return library, ()
+    saved = service._artist_names().cached_model()
+    artists = saved[0].plex_items if saved else ()
+    operations = service._plex_artists() if hasattr(service, "_plex_artists") else None
+    if isinstance(operations, repair.PlexArtistRepairOperations):
+        key = operations._snapshot_key(settings)
+        with repair._CACHE_LOCK:
+            few = repair._FEW_CACHE.get(key)
+            if (
+                few
+                and few[0] > monotonic()
+                and (not saved or few[1].check.names.built_at > saved[0].built_at)
+            ):
+                artists = few[1].check.names.plex_items
+    return library, tuple(
+        Suggestion(
+            item.rating_key,
+            item.title,
+            f"{item.title} · Plex {item.rating_key}",
+            folded(item.title),
+        )
+        for item in sorted(
+            artists, key=lambda item: (folded(item.title), item.title, item.rating_key)
+        )
+        if item.title.strip() and ";" not in item.title and item.rating_key
+    )
+
+
+class ArtistChoice(Suggestions):
+    def __init__(self, edit: QLineEdit) -> None:
+        super().__init__(edit)
+        self.library = ("", "")
+        self.chosen: dict[int, ChosenArtist] = {}
+        self.part = (0, 0)
+        edit.textChanged.connect(self._keep)
+
+    def _keep(self, text: str) -> None:
+        tokens = text.split(";")
+        self.chosen = {
+            i: choice
+            for i, choice in self.chosen.items()
+            if i < len(tokens) and tokens[i].strip() == choice.name
+        }
+
+    def term(self) -> str:
+        start, end = self.part = part_at_cursor(self.edit)
+        return self.edit.text()[start:end]
+
+    def _current(self) -> bool:
+        settings = getattr(self.edit.window(), "_user_settings", None)
+        if settings is None or artist_library(settings) == self.library:
+            return True
+        self.items = ()
+        self.matches.clear()
+        self.popup.hide()
+        return False
+
+    def suggest(self) -> None:
+        if self._current():
+            super().suggest()
+
+    def accept(self, item: Suggestion) -> None:
+        if not self._current():
+            return
+        text = self.edit.text()
+        head, tail = text[: self.part[0]], text[self.part[1] :]
+        position = head.count(";")
+        head += " " if head.endswith(";") else ""
+        self.chosen[position] = ChosenArtist(position, item.value, item.key, self.library)
+        self.popup.hide()
+        self.edit.setText(head + item.value + tail)
+        self.edit.setCursorPosition(units(head + item.value))
+
+
+def artist_scope(service: Any, query: Mapping[str, Any]) -> tuple[ChosenArtist, ...]:
+    text = str(query.get("artists") or "")
+    if text.strip() and not artist_names(text):
+        raise ValueError(msg.PICK_EMPTY())
+    chosen = tuple(query.get("artist_choices") or ())
+    if chosen:
+        library = artist_library(service._settings())
+        tokens = text.split(";")
+        for item in chosen:
+            if (
+                not all(library)
+                or item.library != library
+                or not item.key
+                or not 0 <= item.position < len(tokens)
+                or tokens[item.position].strip() != item.name
+            ):
+                raise ValueError(msg.PICK_AGAIN())
+    return chosen
 
 
 def forget_plex_lists(*, names: bool = False) -> None:

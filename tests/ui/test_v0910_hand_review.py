@@ -79,5 +79,5 @@ def test_undone_keeps_changes_and_confidence(qtbot, tmp_path):
         artwork_updated=False,
         duration_display="seconds",
     )[0]
-    assert "%" in cells[4] and "Undone" in cells[6]
+    assert "Original" in cells[4] and "%" in cells[4] and "Undone" in cells[6]
     assert cells[8] and "Undone" not in cells[8] and cells[8] != "Applied"

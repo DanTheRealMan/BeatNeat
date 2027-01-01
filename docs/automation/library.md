@@ -154,7 +154,7 @@ changes from newest to oldest. It lists verified BeatNeat changes by default.
 `recent_changes_include_outside` overrides the saved choice for one request. Enabled reads also
 include changes that a later scan proved against an earlier snapshot. Those results have
 `recent_change: "outside"`. `include_needs` and `include_view_counts` ask for indexed issues and
-scoped view counts. The `similar_audio` issue counts current, exact Chromaprint matches
+view counts. Each view counts within the request's scope, search and filters. The `similar_audio` issue counts current, exact Chromaprint matches
 in the requested Library scope as `similar_tracks`. The `incomplete_album` issue requires
 consistent single-disc track positions and totals.
 `library.albums.list` groups the same Library into albums (album title and album artist, else the
@@ -725,14 +725,16 @@ The integrity audit (v9) reports the first four as fail findings with the same c
   (False when the file name names another song than the title tag; such a file has no confirmed
   copy), `copies` (up to five: current files with the same artist and title and a ready
   fingerprint, the closest length first), `copy` (the confirmed one), `status` (`removable`,
-  `no_readable_copy`, `name_tags_disagree`, `backup_better`) and, with `check_backups`, `backup`
+  `no_readable_copy`, `name_tags_disagree`, `only_changed_copy`, `backup_better`) and, with
+  `check_backups`, `backup`
   (`status`: `no_mirror_folders`, `no_better_backup`, `backup_better` with `copy` and `replace`,
   or `check_unavailable`). The result adds `by_kind`, `removable_count`, `outdated_failures` and
   `next_step` (`library.fingerprint.missing` with `retry_outdated` while older failures wait).
 - **`library.unreadable.recycle.preview`**: `paths` (1-256), `copies` (a file's path mapped to one
   of its listed copies). Each file is `ready` or `refused` with `reason`: `not_unreadable`,
-  `file_missing`, `no_readable_copy`, `name_tags_disagree`, `copy_unavailable`,
-  `copy_not_listed`, `backup_decodes_better`, `backup_check_unavailable`, `user_data_unreadable`,
+  `file_missing`, `no_readable_copy`, `name_tags_disagree`, `only_changed_copy` (the Sound
+  workshop changed the sound of every readable copy: name one in `copies` if it may take the
+  song's place), `copy_unavailable`, `copy_not_listed`, `backup_decodes_better`, `backup_check_unavailable`, `user_data_unreadable`,
   `user_data_target_not_in_plex`. The backup check uses `audio.replace_from_backup.preview`'s
   comparison for MP3 and FLAC; another format, or a file that decodes nothing, is compared by
   SHA-256 and an error-tolerant decode. The Plex user-data carry follows
@@ -2614,7 +2616,8 @@ after Continue. A result from a version before 0.9.10 has neither number.
   write is a run: Pause and Cancel take effect between songs, and Continue never writes a song
   twice.
 - `library.mood.batch.writes` lists the last writes, newest first: `run_id`, `status`, `written_at`,
-  `written_count`, `undone_count`, `standing_count` and `first_track` (the first song that stands).
+  `written_count`, `undone_count`, `standing_count` and `first_track` (the first song that stands,
+  or null when none does).
   The numbers come from the journal, so a write that ended early counts, and so does an Undo in
   Activity. `standing` (true) leaves out the writes
   that are undone whole. With a `run_id` it returns that write and its files (`items`).

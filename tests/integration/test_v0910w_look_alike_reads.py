@@ -169,9 +169,10 @@ def test_a_page_of_groups_takes_the_same_few_reads_for_any_number_of_copies(
             assert len(service.read_look_alikes(ids[:count])) == count
         finally:
             event.remove(engine, "before_cursor_execute", note)
+        assert sum("FROM scan_roots" in statement for statement in statements) == 1
         return sum(statement.lstrip().startswith("SELECT") for statement in statements)
 
-    # Two of them read the saved folders, which are the Library (0.9.10).
+    # Exclusions and displayed members share the same saved folders for this page.
     assert reads(12) == reads(1) <= 8
 
 

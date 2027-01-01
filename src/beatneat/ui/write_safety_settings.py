@@ -29,6 +29,7 @@ from PySide6.QtWidgets import QComboBox, QFormLayout, QLineEdit
 
 from beatneat.config import UserSettings
 from beatneat.domain.tag_editor import MAX_CUSTOM_FIELDS
+from beatneat.ui import messages_write_safety as safety
 from beatneat.ui import review_messages as words
 from beatneat.ui.settings_captions import field_caption
 from beatneat.ui.settings_editor_rows import ScalarSettingRow, ScalarSettingsEditors
@@ -67,6 +68,15 @@ class FileWritePolicySettingsGroup(ScalarSettingsEditors):
                 (words.SETTINGS_CHOICE_BACKUP_STRATEGY_DATABASE_HISTORY.text, "database_history"),
             ),
             tooltip=words.SETTINGS_UNDO_CHOICE.text,
+        ),
+        ScalarSettingRow(
+            "external_edit_response",
+            safety.EDIT_LABEL.text,
+            "externalEditResponseComboBox",
+            safety.EDIT_LABEL.text,
+            "choice",
+            tuple((label.text, key) for key, label in safety.EDIT_CHOICES.items()),
+            terms=("externally modified file", "files that changed by themselves", "rescan"),
         ),
         # 0.8.61: what Review's Apply does with an approved file whose audit found damage.
         ScalarSettingRow(
@@ -137,6 +147,15 @@ class FileWritePolicySettingsGroup(ScalarSettingsEditors):
             ),
         ),
         ScalarSettingRow(
+            "write_confirmation_policy",
+            safety.QUESTIONS.text,
+            "writeConfirmationPolicyComboBox",
+            safety.QUESTIONS.text,
+            "choice",
+            tuple((message.text, key) for key, message in safety.QUESTION_CHOICES.items()),
+            terms=("confirmation", "prompt", "apply", "rename", "cover", "full auto"),
+        ),
+        ScalarSettingRow(
             "apply_changes_immediately",
             "Apply confirmation",
             "applyChangesImmediatelyCheckBox",
@@ -172,18 +191,13 @@ class FileWritePolicySettingsGroup(ScalarSettingsEditors):
     )
 
 
-class WriteSafetySettingsGroup:
-    """Settings > Safety: the tag-write rehearsal and the failure-class isolation."""
+class TagEditorSettingsGroup:
+    """The Library tag editor, built when Tags and names opens."""
 
     def __init__(self, settings: UserSettings) -> None:
         self.tag_editor_enabled = WrappingCheckBox("Enable editing tags from Library")
         self.tag_editor_enabled.setObjectName("tagEditorEnabledCheckBox")
         self.tag_editor_enabled.setAccessibleName("Enable the Library tag editor")
-        self.tag_names_allow_overwrite = WrappingCheckBox("Replace existing tags from names")
-        self.tag_names_allow_overwrite.setObjectName("tagNamesOverwriteCheckBox")
-        self.tag_names_allow_overwrite.setAccessibleName(
-            "Allow name patterns to replace filled tags"
-        )
         self.tag_editor_batch_size = QComboBox()
         self.tag_editor_batch_size.setObjectName("tagEditorBatchSizeComboBox")
         self.tag_editor_batch_size.setAccessibleName("Maximum tracks in one tag edit")
@@ -204,6 +218,49 @@ class WriteSafetySettingsGroup:
         self.tag_editor_custom_fields.setToolTip(
             "Enter field names separated by commas. Only explicit tag edits and CSV imports "
             "can write fields in this list."
+        )
+        self.set_values(settings)
+
+    def add_rows(self, form: QFormLayout) -> None:
+        form.addRow("Tag editor", self.tag_editor_enabled)
+        form.addRow("Maximum tracks per tag edit", self.tag_editor_batch_size)
+        form.addRow("Custom fields BeatNeat can write", self.tag_editor_custom_fields)
+
+    def set_values(self, settings: UserSettings) -> None:
+        self.tag_editor_enabled.setChecked(settings.tag_editor_enabled)
+        self._select_batch_size(settings.tag_editor_batch_size)
+        self.tag_editor_custom_fields.setText(", ".join(settings.tag_editor_custom_fields))
+
+    def _select_batch_size(self, size: int | None) -> None:
+        """Select the saved size; another number (from the API or a profile) is listed too."""
+
+        box = self.tag_editor_batch_size
+        index = box.findData(size)
+        if index < 0:
+            box.addItem(f"{size:,} tracks · current", size)
+            index = box.count() - 1
+        box.setCurrentIndex(index)
+
+    def values(self) -> dict[str, Any]:
+        return {
+            "tag_editor_enabled": self.tag_editor_enabled.isChecked(),
+            "tag_editor_batch_size": self.tag_editor_batch_size.currentData(),
+            "tag_editor_custom_fields": [
+                name
+                for raw in self.tag_editor_custom_fields.text().split(",")
+                if (name := raw.strip())
+            ],
+        }
+
+
+class WriteSafetySettingsGroup:
+    """Settings > Safety: the tag-write rehearsal and the failure-class isolation."""
+
+    def __init__(self, settings: UserSettings) -> None:
+        self.tag_names_allow_overwrite = WrappingCheckBox("Replace existing tags from names")
+        self.tag_names_allow_overwrite.setObjectName("tagNamesOverwriteCheckBox")
+        self.tag_names_allow_overwrite.setAccessibleName(
+            "Allow name patterns to replace filled tags"
         )
         self.rehearse = WrappingCheckBox("Rehearse each tag write in the preview")
         self.rehearse.setObjectName("rehearseTagWritesCheckBox")
@@ -271,9 +328,6 @@ class WriteSafetySettingsGroup:
         self.set_values(settings)
 
     def add_rows(self, form: QFormLayout) -> None:
-        form.addRow("Tag editor", self.tag_editor_enabled)
-        form.addRow("Maximum tracks per tag edit", self.tag_editor_batch_size)
-        form.addRow("Custom fields BeatNeat can write", self.tag_editor_custom_fields)
         form.addRow("Tags from names", self.tag_names_allow_overwrite)
         form.addRow("Rehearse tag writes", self.rehearse)
         form.addRow("Isolate a refused class", self.isolate_class)
@@ -292,9 +346,6 @@ class WriteSafetySettingsGroup:
         )
 
     def set_values(self, settings: UserSettings) -> None:
-        self.tag_editor_enabled.setChecked(settings.tag_editor_enabled)
-        self._select_batch_size(settings.tag_editor_batch_size)
-        self.tag_editor_custom_fields.setText(", ".join(settings.tag_editor_custom_fields))
         self.tag_names_allow_overwrite.setChecked(settings.tag_names_allow_overwrite)
         self.rehearse.setChecked(settings.rehearse_tag_writes)
         self.isolate_class.setChecked(settings.isolate_failure_class)
@@ -302,25 +353,8 @@ class WriteSafetySettingsGroup:
         self.restore_v1_comment.setChecked(settings.credits_restore_id3v1_comment)
         self.restore_copied_comment.setChecked(settings.comment_frames_restore_trailer)
 
-    def _select_batch_size(self, size: int | None) -> None:
-        """Select the saved size; another number (from the API or a profile) is listed too."""
-
-        box = self.tag_editor_batch_size
-        index = box.findData(size)
-        if index < 0:
-            box.addItem(f"{size:,} tracks · current", size)
-            index = box.count() - 1
-        box.setCurrentIndex(index)
-
     def values(self) -> dict[str, Any]:
         return {
-            "tag_editor_enabled": self.tag_editor_enabled.isChecked(),
-            "tag_editor_batch_size": self.tag_editor_batch_size.currentData(),
-            "tag_editor_custom_fields": [
-                name
-                for raw in self.tag_editor_custom_fields.text().split(",")
-                if (name := raw.strip())
-            ],
             "tag_names_allow_overwrite": self.tag_names_allow_overwrite.isChecked(),
             "rehearse_tag_writes": self.rehearse.isChecked(),
             "isolate_failure_class": self.isolate_class.isChecked(),

@@ -72,6 +72,7 @@ from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.db.writer_lease import WriterLease
+from beatneat.domain.sound_chain import StepKind
 from beatneat.ui import tempo_key_workbench
 from beatneat.ui.appearance import apply_appearance
 from beatneat.ui.desktop_writer import DESKTOP_WRITER_KIND, DesktopWriter
@@ -82,9 +83,11 @@ from beatneat.ui.main_window import MainWindow
 from beatneat.ui.measuring_page import MeasuringPage
 from beatneat.ui.mood_page import MoodPage
 from beatneat.ui.navigation_map import Workspace
+from beatneat.ui.playlists_page import BUILD, PlaylistsPage
 from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
 from beatneat.ui.reviewer_decisions import RecordDecisionDialog, RevokeDecisionDialog
 from beatneat.ui.saved_views_dialog import SavedViewsDialog
+from beatneat.ui.sound_steps import SoundSteps
 from beatneat.ui.tempo_key_workbench import TempoKeyWorkbench
 from beatneat.ui.tool_server_service import ToolServerService
 from beatneat.ui.track_context_menu import menu_action
@@ -525,6 +528,22 @@ def test_track_menus_across_selections_with_writable_or_unrelated_holder(
                         stop = window.library_workspace.stop_playback_button
                         assert not stop.isHidden() and row["enabled"] == stop.isEnabled()
                         assert row["changes"] == "nothing"
+                    elif count == "none" and row["id"] == "review_research" and name == "review":
+                        assert row["enabled"]
+                        for item in row["children"]:
+                            if item["id"] == "toggle_evidence":
+                                assert item["enabled"] and item["changes"] == "nothing"
+                            else:
+                                assert not item["enabled"] and item["reason"] == (
+                                    "Select at least one track."
+                                )
+                        assert any(item["id"] == "toggle_evidence" for item in row["children"])
+                    elif count == "none" and row["id"] == "more" and name == "review":
+                        assert row["enabled"]
+                        assert any(
+                            item["id"] == "plex_playlists" and item["enabled"]
+                            for item in row["children"]
+                        )
                     elif count == "none" and row["id"] != "plex_playlists":
                         assert not row["enabled"] and row["reason"] == "Select at least one track."
                     elif read_only and row["changes"] in {"records", "files"}:
@@ -947,7 +966,10 @@ def test_playlist_recipe_uses_the_selected_track_on_the_verified_writer(
         action = menu_action(menu, "plex_playlists")
         assert action is not None and action.isEnabled()
         action.trigger()
-    dialog = window.tools_workspace.pages.currentWidget()
+    # 0.9.11: the recipe builder is Build on the Playlists page.
+    page = window.tools_workspace.pages.currentWidget()
+    assert isinstance(page, PlaylistsPage) and page.view == BUILD
+    dialog = page.builder
     assert isinstance(dialog, PlexPlaylistsDialog) and not dialog.isWindow()
     assert dialog._paths == (path,)
     qtbot.waitUntil(lambda: dialog.available and dialog._loaded, timeout=15_000)
@@ -1008,19 +1030,15 @@ def test_tools_conversion_preserves_its_verified_writer_through_apply_and_undo(
     window.navigation.setCurrentRow(Workspace.TOOLS)
     tools = window.tools_workspace
 
-    def preview():
+    def check() -> SoundSteps:
         tools.open_tool("lossless")
-        page = tools._conversion_page
-        assert page is not None
-        what = page.recipe.what
-        what.scope_kind.setCurrentIndex(what.scope_kind.findData("folder"))
-        what.folder.setText(str(folder))
-        what.folder.editingFinished.emit()
-        page.location.setCurrentIndex(page.location.findData("beside"))
-        qtbot.waitUntil(lambda: page.recipe.count() == 1 and not page._counter.busy, timeout=15000)
-        page.plan_button.click()
-        qtbot.waitUntil(page.write_button.isEnabled, timeout=15000)
-        assert [(row.source, row.target) for row in page._rows] == [(str(source), str(converted))]
+        page = tools._sound_steps_page
+        assert page is not None and page.chain.kinds == (StepKind.SAVE,)
+        page.tracks.folder.setText(str(folder))
+        page.tracks.choose("folder")
+        settle(qtbot, page)
+        page.summary.check_button.click()
+        settle(qtbot, page, lambda: page.bar.apply_button.isEnabled())
         assert not converted.exists() and source.read_bytes() == original
         return page
 
@@ -1031,33 +1049,31 @@ def test_tools_conversion_preserves_its_verified_writer_through_apply_and_undo(
 
         return confirm
 
-    def said(page) -> str:
+    def said(page: SoundSteps) -> str:
         return page.outcome.message_label.text()
 
-    page = preview()
+    page = check()
     with monkeypatch.context() as lost:
         page._confirm = accept_after_holder_loss(lost)
-        page.write_button.click()
-        qtbot.waitUntil(lambda: "writer changed" in said(page) and not page._work.busy)
+        page.bar.apply_button.click()
+        settle(qtbot, page, lambda: "writer changed" in said(page))
         assert not converted.exists() and source.read_bytes() == original
 
-    page = preview()
     page._confirm = lambda *_args: True
-    page.write_button.click()
-    qtbot.waitUntil(page.undo_button.isEnabled, timeout=18000)
-    assert page._run["status"] == "completed"
-    assert len(page._receipts()) == 1
+    settle(qtbot, page, lambda: page.bar.apply_button.isEnabled())
+    page.bar.apply_button.click()
+    settle(qtbot, page, lambda: page.bar.undo_button.isEnabled())
     assert converted.is_file() and source.read_bytes() == original
 
     with monkeypatch.context() as lost:
         page._confirm = accept_after_holder_loss(lost)
-        page.undo_button.click()
-        qtbot.waitUntil(lambda: "writer changed" in said(page) and not page._work.busy)
+        page.bar.undo_button.click()
+        settle(qtbot, page, lambda: "writer changed" in said(page))
         assert converted.is_file() and source.read_bytes() == original
 
     page._confirm = lambda *_args: True
-    page.undo_button.click()
-    qtbot.waitUntil(lambda: not converted.exists() and not page._work.busy, timeout=15000)
+    page.bar.undo_button.click()
+    settle(qtbot, page, lambda: not converted.exists())
     assert source.read_bytes() == original
 
 
@@ -1328,6 +1344,8 @@ def test_tools_audio_catalog_writes_and_undoes_only_selected_tracks_on_the_verif
     tools.list_page.results.rows[0].click()
     assert tools.pages.currentWidget() is leveling
     assert leveling.method_buttons["tags"].isChecked()
+    # A single highlighted row is not a choice of scope from the directory.
+    leveling.tracks.choose("paths")
     settle(qtbot, leveling, lambda: leveling._counted is not None)
     assert isinstance(leveling._service, ToolServerService)
     assert tuple(map(Path, _measured_paths(leveling))) == (source,)
@@ -1997,12 +2015,15 @@ def test_plex_playlist_menu_without_selection_imports_the_accepted_filter(
     assert menu is not None
     action = menu_action(menu, "plex_playlists")
     assert action is not None and action.isEnabled()
-    assert action in menu.actions()
+    group = menu_action(menu, "more").menu() if entry == "review" else menu
+    assert action in group.actions()
     tools = menu_action(menu, "open_in_tool")
     assert tools is not None and not tools.isEnabled()
     assert menu_action(tools.menu(), "plex_playlists") is None
     action.trigger()
-    dialog = window.tools_workspace.pages.currentWidget()
+    page = window.tools_workspace.pages.currentWidget()
+    assert isinstance(page, PlaylistsPage) and page.view == BUILD
+    dialog = page.builder
     assert isinstance(dialog, PlexPlaylistsDialog)
     qtbot.waitUntil(lambda: dialog._source_filter is not None and dialog.available, timeout=12_000)
     assert dialog.destination.kind == "new" and dialog.source.value() == "rules"

@@ -157,6 +157,28 @@ def test_the_preview_refuses_what_the_staged_copy_would_refuse(
         service.close()
 
 
+def test_credits_history_restores_the_exact_tags(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from beatneat.application.review_tag_history import recorded
+
+    service, target = _written(tmp_path, monkeypatch)
+    try:
+        service.update_settings({"backup_strategy": "database_history"})
+        before = target.read_bytes()
+        plan = service.preview_credits_repair(paths=[target])
+        result = service.execute_credits_repair(
+            confirmation_id=plan["confirmation_id"], paths=[target]
+        )
+        operation = result["undo"]["operation_id"]
+        assert recorded(service.session_factory, [operation]) == {operation}
+        assert plan["undo"]["available"] and result["undo"]["available"]
+        assert not result["backup_retained"] and target.read_bytes() != before
+        service.undo_credits_repair(operation)
+        assert target.read_bytes() == before
+        assert not recorded(service.session_factory, [operation])
+    finally:
+        service.close()
+
+
 def test_without_the_rehearsal_execute_finds_it_and_isolates_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

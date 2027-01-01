@@ -35,6 +35,7 @@ from beatneat.ui.wrapping_check_box import WrappingCheckBox
 _FULL_AUTO = "full_auto_processing_enabled"
 _CONFIRM = "confirm_full_auto_processing"
 _MODERATE_EVIDENCE = "full_auto_moderate_evidence"
+_REVIEWED = "full_auto_reviewed_metadata"
 _HELD_COVER = "full_auto_reviewed_cover_on_held_tracks"
 
 
@@ -89,6 +90,20 @@ class FullAutoExecutionSettingsGroup(ScalarSettingsEditors):
             text="Offer one Undo for a confirmed whole-album move",
         ),
         ScalarSettingRow(
+            _REVIEWED,
+            auto.REVIEWED_METADATA.text,
+            "fullAutoReviewedMetadataComboBox",
+            auto.REVIEWED_METADATA.text,
+            "choice",
+            (
+                (auto.REVIEW_PROTECT.text, "protect"),
+                (auto.REVIEW_SUGGEST.text, "suggest"),
+                (auto.REVIEW_AUTOMATIC.text, "automatic"),
+            ),
+            terms=("reviewer decisions", "reviewed metadata", "reviewed tags", "keep current"),
+            tooltip=auto.REVIEW_SUMMARY(),
+        ),
+        ScalarSettingRow(
             _MODERATE_EVIDENCE,
             "Moderate evidence",
             "fullAutoModerateEvidenceComboBox",
@@ -100,22 +115,17 @@ class FullAutoExecutionSettingsGroup(ScalarSettingsEditors):
                     "apply_confident_fields",
                 ),
                 ("Hold the whole track for Review", "hold_track"),
+                (auto.SKIP_SONG.text, "skip"),
             ),
-            tooltip=(
-                "When evidence proves some fields but not others, Full Auto writes the proven "
-                "ones and keeps the rest unchanged: a proven album with a disputed date keeps "
-                "the current date, an unsafe artist credit keeps the current artist, and an "
-                "unproven album keeps album, album artist, date, genre, producer, publisher and "
-                "cover while confirmed title, artist and composer corrections are written. "
-                "Choose Hold to leave such tracks entirely for Review."
-            ),
+            tooltip=auto.MODERATE_OPTIONS(),
+            terms=("low confidence", "skip", "moderate evidence"),
         ),
     )
 
     def __init__(self, settings: UserSettings, change_held_cover: Callable[[bool], None]) -> None:
         super().__init__(settings)
         processing = cast(QCheckBox, self.controls[_FULL_AUTO])
-        for field in (_CONFIRM, _MODERATE_EVIDENCE):
+        for field in (_CONFIRM, _MODERATE_EVIDENCE, _REVIEWED):
             dependent = self.controls[field]
             dependent.setEnabled(processing.isChecked())
             processing.toggled.connect(dependent.setEnabled)

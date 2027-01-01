@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import report_blocker, set_action_blocker
+from beatneat.ui.closing import accepted
 from beatneat.ui.cover_pictures import CoverPictures
 from beatneat.ui.cover_tiles import CoverTile, show_touches
 from beatneat.ui.folder_art_review import (
@@ -61,6 +62,7 @@ from beatneat.ui.folder_art_sheet import FolderSheet, card_covers, no_cover_word
 from beatneat.ui.home_running import ElidedLabel
 from beatneat.ui.image_decode import decode_image
 from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit
+from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import attach_empty_state
 from beatneat.ui.thread_lifetime import DestructionGuard, release_threads_before_destruction
@@ -706,7 +708,7 @@ class FolderArtworkPanel(ToolPicturePanel):
         accept.clicked.connect(dialog.accept)
         row.addWidget(accept)
         layout.addLayout(row)
-        return dialog.exec() == QDialog.DialogCode.Accepted
+        return accepted(dialog)
 
     # Decisions --------------------------------------------------------------------------------
 
@@ -1138,7 +1140,7 @@ def _effects(review: FolderReview | None) -> tuple[str, ...]:
         folders = sorted({path.parent for path in review.sibling_paths})
         lines.extend(words.FOLDER_ART_SIBLING(folder=folder.name) for folder in folders)
     if not review.keeps_backup:
-        lines.append(words.FOLDER_ART_KEEPS_NONE())
+        lines.append(RUN_HISTORY_UNDO())
     return tuple(lines)
 
 

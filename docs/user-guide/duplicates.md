@@ -677,7 +677,9 @@ order are remembered. The selected group's removal preview reads its exact Plex 
 its files again before asking you to confirm.
 
 For a pattern with copies to remove, **Start with a pilot** previews up to 50 groups by default, adjustable in Settings.
-Clear it to preview the full pattern. The preview lists the files, their destinations and the
+Clear it to preview the full pattern. If you change a tick or choose another copy to keep,
+both previews leave that group and any album decided with it for you to review separately.
+The preview lists the files, their destinations and the
 carries, and checks recovery space. After confirmation, **Pause** and **Cancel** wait for the
 current batch to finish. The window shows **Pausing** until the job confirms it has stopped
 writing, including when Windows asks you to sign out. **Continue** rechecks the batches

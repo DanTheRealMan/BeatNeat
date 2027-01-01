@@ -34,6 +34,7 @@ from beatneat.db.artwork_transaction_repository import (
     artwork_undo_staging_path,
 )
 from beatneat.domain.path_limits import bounded_operation_name
+from beatneat.media_reads import read_slot
 from beatneat.providers.artwork_policy import (
     REVIEWER_FILE_PROVIDER,
     provider_artwork_url_permitted,
@@ -50,6 +51,10 @@ class ArtworkMutationError(RuntimeError):
     def __init__(self, *args: object, recovery_required: bool = False) -> None:
         super().__init__(*args)
         self.recovery_required = recovery_required
+
+
+class ChangedArtworkSource(ArtworkMutationError):
+    """The current song no longer has the bytes the cover transaction wrote."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,8 +97,28 @@ class ArtworkProvenance:
     final_url: str
     payload_sha256: str
     provider_url: str | None = None
+    # Both absent on historical snapshots. Keep their canonical serialization unchanged.
+    release_id: str | None = None
+    selection_reason: str | None = None
+
+    def document(self) -> dict[str, object]:
+        values = asdict(self)
+        if self.selection_reason is None:
+            del values["selection_reason"], values["release_id"]
+        return values
 
     def __post_init__(self) -> None:
+        if (self.selection_reason is not None or self.release_id is not None) and (
+            self.selection_reason
+            not in ("manual", "ranked", "missing", "better_quality", "higher_confidence")
+            or not isinstance(self.release_id, str)
+            or not self.release_id.strip()
+            or len(self.release_id) > 1024
+            or not self.release_id.isprintable()
+        ):
+            from beatneat.ui.messages_pages import COVER_CHOOSE
+
+            raise ValueError(COVER_CHOOSE())
         if not all(
             value.strip()
             for value in (
@@ -234,6 +259,19 @@ def receipt_from_committed_event(
     )
 
 
+def undoable_artwork_receipt(
+    store: ArtworkTransactionEventStore, event: ArtworkTransactionEvent
+) -> ArtworkMutationReceipt:
+    """Validate a restart candidate without writing a backup on a read-only visit."""
+    from beatneat.application.review_tag_history import recorded
+
+    receipt = receipt_from_committed_event(event, verify_current_files=False)
+    if not receipt.backup_path.exists() and recorded(store.session_factory, [receipt.operation_id]):
+        ArtworkMutationExecutor.require_undo_source(receipt)
+        return receipt
+    return receipt_from_committed_event(event)
+
+
 class ArtworkMutationExecutor:
     """Promote a verified staged artwork copy only after a verified backup exists."""
 
@@ -354,7 +392,7 @@ class ArtworkMutationExecutor:
             )
             != (before.size_bytes, before.modified_time_ns, before.sha256)
         ):
-            raise ArtworkMutationError("The track changed since the confirmed artwork preview.")
+            raise ChangedArtworkSource("The track changed since the confirmed artwork preview.")
         operation_id = operation_id or uuid4().hex
         if len(operation_id) != 32 or any(char not in "0123456789abcdef" for char in operation_id):
             raise ArtworkMutationError("The artwork operation ID is invalid.")
@@ -720,9 +758,36 @@ class ArtworkMutationExecutor:
             self._event_store.session_factory, (receipt.source_path,), ArtworkMutationError
         )
 
+        from beatneat.application.review_tag_history import recovered_cover
+
+        try:
+            with recovered_cover(self._event_store.session_factory, receipt):
+                return self._undo_cover(receipt, parent)
+        except ChangedArtworkSource:
+            from beatneat.application.external_edits import external_edit
+            from beatneat.db.settings_repository import UserSettingsRepository
+
+            factory = self._event_store.session_factory
+            with factory() as session:
+                settings = UserSettingsRepository(session).load()
+            after = receipt.after
+            external_edit(
+                settings,
+                factory,
+                receipt.source_path,
+                after.size_bytes,
+                after.modified_time_ns,
+                after.sha256,
+            )
+            raise
+        except ValueError as exc:
+            raise ArtworkMutationError(str(exc)) from exc
+
+    def _undo_cover(self, receipt: ArtworkMutationReceipt, parent: ArtworkTransactionEvent) -> str:
         from beatneat.application.companion_creation import CompanionCreationService
         from beatneat.application.companion_files import CompanionFileError
 
+        parent_operation_id = receipt.operation_id
         operation_id = uuid4().hex
         companions = CompanionCreationService(self._event_store.session_factory)
         try:
@@ -750,7 +815,7 @@ class ArtworkMutationExecutor:
         # any byte drift, but do not make mtime/inode normalization block
         # restoration of a hash-bound backup.
         if not _same_content(_identity(receipt.source_path), receipt.after):
-            raise ArtworkMutationError(
+            raise ChangedArtworkSource(
                 "Undo refused because the current source no longer matches the commit."
             )
 
@@ -1142,6 +1207,7 @@ def _identity_from_open_handle(source: Path, descriptor: exact_files.Opened) -> 
         raise ArtworkMutationError("Artwork source handle could not be verified.") from exc
 
 
+@read_slot()
 def _copy_from_open_handle(
     source: Path, descriptor: exact_files.Opened, destination: Path
 ) -> exact_files.Content | None:
@@ -1318,7 +1384,7 @@ def _event_payload(
         "staged_path": str(staged),
         "before": asdict(before),
         "after": None if after is None else asdict(after),
-        "artwork_provenance": None if provenance is None else asdict(provenance),
+        "artwork_provenance": None if provenance is None else provenance.document(),
         "review_decision_id": None if authorization is None else authorization.decision_id,
         "review_candidate_id": None if authorization is None else authorization.review_candidate_id,
         "apply_authorized": None if authorization is None else authorization.apply_authorized,

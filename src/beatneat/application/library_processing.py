@@ -338,6 +338,7 @@ class LibraryProcessingService:
         artwork_factory: Callable[[], ArtworkProcessor] | None = None,
         provider_circuit_status: Callable[[], Sequence[Mapping[str, object]]] | None = None,
         deep_research_policy_version: str | None = None,
+        trusted_tag_folders: Sequence[str] = (),
         written_twins: Callable[[InventoryRecord], WrittenTwin | None] | None = None,
         personal_recordings: Callable[[InventoryRecord], tuple[str, ...]] | None = None,
         deep_research_lanes: int = _MAX_PARALLEL_DEEP_RESEARCH_TRACKS,
@@ -383,6 +384,7 @@ class LibraryProcessingService:
         # 0.7.16: the scoring-policy stamp today's Deep Research writes; with it, a completed Deep
         # Research of the exact current source is not repeated just because it ended ambiguous.
         self._deep_research_policy_version = deep_research_policy_version
+        self._trusted_tag_folders = tuple(trusted_tag_folders)
         # 0.7.36: the qualifying written twin of a record (``written_twin.find_written_twin``).
         # Lightweight unit-test doubles of the session factory have no transaction contract and
         # no transaction history, so they have no twins.
@@ -1654,6 +1656,11 @@ class LibraryProcessingService:
             )
             return any(copy.approved and copy.fingerprint_matches for copy in copies)
 
+        from beatneat.domain.folder_trust import research_version
+
+        version_for_file = research_version(
+            self._deep_research_policy_version, record.path, self._trusted_tag_folders
+        )
         versions = settled_deep_research_resolver_versions(
             getattr(record, "duration_seconds", None),
             getattr(record, "fingerprint_duration_seconds", None),
@@ -1668,7 +1675,7 @@ class LibraryProcessingService:
                 work.current_run_is_settled_research(
                     record.id,
                     resolver_version=version,
-                    scoring_policy_version=self._deep_research_policy_version,
+                    scoring_policy_version=version_for_file,
                 )
                 for version in versions
             )

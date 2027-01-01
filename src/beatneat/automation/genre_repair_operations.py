@@ -14,8 +14,8 @@ and dn).
   reason and source, a sample per source (MusicBrainz rows name their release), the backups'
   size and the recovery folder's capacity.
 * ``library.genres.repair.execute`` writes the bound rows in batches (``batch_size``, 1-256): a
-  file whose size, modification time or genre changed since the preview is skipped
-  (``changed_since_preview``; ``already_repaired`` when it already carries the proposed genre),
+  file whose bytes, size, modification time or genre changed since the preview is skipped
+  (``changed_since_preview``; ``already_repaired`` only with an exact matching repair receipt),
   every other value is the file's own, read again, and only the genre changes, through the
   metadata transaction (one approved ``genre-repair`` decision per file, journal, verified backup
   kept under ``frames_only_backup`` = ``retain``, staged copy, verification, projection, Undo),
@@ -53,6 +53,7 @@ from beatneat.application.bulk_metadata_mutation import (
     BulkMetadataMutationExecutor,
 )
 from beatneat.application.exact_edition import discogs_release_track_position
+from beatneat.application.external_edits import external_edit
 from beatneat.application.field_policies import operation_refusal, refusal_message
 from beatneat.application.file_projection import FileProjectionService
 from beatneat.application.genre_hierarchy_audit import audit_genre_hierarchy, genre_order_hold
@@ -83,6 +84,7 @@ from beatneat.application.over_long_paths import (
     RootIndex,
     classify_current_path,
     containing_root,
+    free_fitting_target,
     kept_write_target,
     naming_metadata,
     over_long_policy,
@@ -99,6 +101,7 @@ from beatneat.application.provider_runtime import (
     create_discogs_release_gateway,
     create_lastfm_top_tags_gateway,
 )
+from beatneat.application.taken_names import FILENAME_PREVIEW_CHANGED, TakenNames
 from beatneat.application.tool_run_activity import record_left_out
 from beatneat.application.write_readiness import (
     planned_path_refusal,
@@ -124,6 +127,7 @@ from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.genre_repair_repository import (
     GENRE_REPAIR_CANDIDATE_PREFIX,
     genre_repair_decision_ids,
+    latest_genre_repair_decision,
     record_genre_repair_decision,
 )
 from beatneat.db.inventory_scope import library_filter, normalize_path
@@ -142,6 +146,7 @@ from beatneat.providers.lastfm_top_tags import (
     lastfm_tags_attribution_ready,
 )
 from beatneat.providers.outgoing import LOOKUPS_OFF
+from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 
 from .serialization import jsonable
 
@@ -157,10 +162,7 @@ SAMPLE_PER_SOURCE: Final = 8
 KEEP_FILES: Final = 6
 STYLE_EVIDENCE_AGE: Final = timedelta(hours=6)
 _FOLDER: Final = "genre-repair"
-UNDO_NOTE: Final = (
-    "Undo restores a genre repair batch from its verified backups. BeatNeat keeps them "
-    "with Keep the backup for Undo or Full file backup."
-)
+UNDO_NOTE: Final = RUN_HISTORY_UNDO.text
 PLEX_NOTE: Final = (
     "After each batch, re-synchronization scans the written files' folders in Plex so "
     "Plex reads the restored genres."
@@ -841,6 +843,12 @@ class GenreRepairOperations:
             for row in rows
             if int(row["record_id"]) not in stale and int(row["record_id"]) not in left_out
         ]
+        # Keep the exact proposed path inside the confirmation, including its number.
+        if renamed_to_fit:
+            targets = {item["record_id"]: item["target_path"] for item in renamed_to_fit}
+            for row in bound:
+                if (planned := targets.get(int(row["record_id"]))) is not None:
+                    row["reviewed_target"] = planned
         hierarchy_held: list[dict[str, Any]] = []
         if hierarchy:
             bound, hierarchy_held = self._bind_hierarchy_rows(
@@ -854,6 +862,24 @@ class GenreRepairOperations:
                     "The selected track changed. Refresh Review before adding this genre."
                 )
             bound = [{**row, "source_identity": jsonable(identity)}]
+        elif bound:
+            # A tag edit can keep both the length and the timestamp. Bind the
+            # bytes here, not when the writer first sees a confirmed row.
+            with closing(
+                ordered_reads(_genre_source, bound, thread_name_prefix="genre-preview")
+            ) as checks:
+                for index, (row, source) in enumerate(zip(bound, checks, strict=True), 1):
+                    if is_cancelled is not None and is_cancelled():
+                        bound = []
+                        break
+                    if source is None:
+                        stale.add(int(row["record_id"]))
+                    else:
+                        row["source_identity"] = jsonable(source)
+                    if progress is not None and (index % 32 == 0 or index == len(bound)):
+                        progress(index, len(bound), Path(row["path"]).name)
+            bound = [row for row in bound if "source_identity" in row]
+            renamed_to_fit = [item for item in renamed_to_fit if item["record_id"] not in stale]
         body = {
             "schema": SCHEMA,
             "plan_id": document["plan_id"],
@@ -888,6 +914,10 @@ class GenreRepairOperations:
             body["room"] = room
             confirmation_id = _digest(body)
         if confirmation_id is not None:
+            # A new preview of a restored file must not revive its discarded plan.
+            if (self._folder() / f"left-out-{confirmation_id}.json.gz").is_file():
+                body["new_preview"] = uuid4().hex
+                confirmation_id = _digest(body)
             self._store(
                 "preview",
                 confirmation_id,
@@ -899,7 +929,11 @@ class GenreRepairOperations:
         for row in bound:
             bucket = samples.setdefault(str(row["source"]), [])
             if every_row or records_only or len(bucket) < SAMPLE_PER_SOURCE:
-                bucket.append(row)
+                bucket.append(
+                    row
+                    if reviewed_edit
+                    else {k: v for k, v in row.items() if k != "source_identity"}
+                )
         return {
             **(
                 {
@@ -945,8 +979,9 @@ class GenreRepairOperations:
                     else REASON_LABELS
                 ),
             },
-            "undo": {"available": keeps_genre_backups(settings), "note": UNDO_NOTE},
-            "plex_note": PLEX_NOTE,
+            "undo": {"available": True, "note": UNDO_NOTE},
+            "plex_note": None if settings.plex_sync_mode == "prepare" else PLEX_NOTE,
+            "plex_sync_mode": settings.plex_sync_mode,
             # 0.8.x (unreleased; over_long_paths): the files whose path is too long to keep,
             # renamed to fit as part of their genre write (shorten) or left out (skip), and the
             # files left out for an unsafe or hidden path; none of them is found mid-run.
@@ -1075,6 +1110,7 @@ class GenreRepairOperations:
         record_ids = [int(row["record_id"]) for row, *_rest in to_fit]
         tags = self._inventory_tags(record_ids)
         shared = self._album_values(record_ids)
+        names = TakenNames(factory, settings)
         for row, root, length, limit in to_fit:
             path = Path(str(row["path"]))
             values = tags.get(int(row["record_id"]), {})
@@ -1097,6 +1133,13 @@ class GenreRepairOperations:
                         date=shared.get(int(row["record_id"]), (None, None))[0],
                         genre=shared.get(int(row["record_id"]), (None, None))[1],
                     ),
+                )
+                target = free_fitting_target(
+                    target,
+                    source=path,
+                    library_root=root,
+                    limits=filename_limits(settings, root),
+                    policy=names,
                 )
             except (KeptPathRefused, NamingError, ValueError) as exc:
                 skipped.append(
@@ -1170,6 +1213,7 @@ class GenreRepairOperations:
             "files": len(rows),
             "backup_bytes_needed": needed,
             "backups_kept": keeps_genre_backups(settings),
+            "undo_available": True,
             "folder": None if root is None else str(root),
             "make_room": (
                 "Preview pruning older backups to see what would be removed for the "
@@ -1262,6 +1306,8 @@ class GenreRepairOperations:
             body["style_edition"] = document["style_edition"]
         if "room" in document:
             body["room"] = document["room"]
+        if "new_preview" in document:
+            body["new_preview"] = document["new_preview"]
         if _digest(body) != str(confirmation_id).strip().lower():
             raise ValueError("The kept preview does not match its confirmation id; preview again.")
         settings = service._settings()
@@ -1298,7 +1344,7 @@ class GenreRepairOperations:
         rows = cast(list[dict[str, Any]], document["rows"])
         if style_addition:
             self._verify_discogs_style_preview(settings, rows, document["style_edition"])
-        reviewed_sources = _reviewed_genre_sources(rows) if reviewed_edit else None
+        reviewed_sources = _reviewed_genre_sources(rows)
         total = len(rows)
         outcomes: Counter[str] = Counter()
         refused: list[dict[str, Any]] = []
@@ -1310,15 +1356,16 @@ class GenreRepairOperations:
         done = 0
         started = time.perf_counter()
         # 0.8.x (unreleased): the files an earlier segment of this run left out, by path. A
-        # Continue does not try them again unless the file changed since (its size or
-        # modification time); each is reported again with its reason (``previously``).
+        # Continue never reopens a source mismatch. Other refusals may be transient.
         left_out = self._load_left_out(str(confirmation_id).strip().lower())
         newly_left_out: list[dict[str, Any]] = []
         renamed_to_fit: list[dict[str, Any]] = []
         # 0.8.x (unreleased; part Y9): batches never cut a folder, and a folder's Plex re-sync
         # waits until every file of it in this run is written or left out (Plex split a folder
         # re-synchronized half-written into several albums, e.g. Kitaro "Dream").
-        plex_sync = synchronize_plex and settings.plex_enabled
+        plex_sync = (
+            synchronize_plex and settings.plex_enabled and settings.plex_sync_mode != "prepare"
+        )
         gate = FolderSyncGate(str(row["path"]) for row in rows)
         synced: list[Path] = []
 
@@ -1374,14 +1421,11 @@ class GenreRepairOperations:
                 progress(done, total, f"batch {index}: writing {len(plans)} files")
             try:
                 writer = self._writer()
-                if reviewed_sources is None:
-                    outcome = writer.write_isolating(plans, backup_root, settings, None)
-                else:
-                    batch_keys = [normalize_path(plan.path) for plan in plans]
-                    reviewed_batch = {key: reviewed_sources[key] for key in batch_keys}
-                    outcome = writer.write_isolating(
-                        plans, backup_root, settings, None, reviewed_sources=reviewed_batch
-                    )
+                batch_keys = [normalize_path(plan.path) for plan in plans]
+                reviewed_batch = {key: reviewed_sources[key] for key in batch_keys}
+                outcome = writer.write_isolating(
+                    plans, backup_root, settings, None, reviewed_sources=reviewed_batch
+                )
             except (MetadataMutationError, BulkMetadataMutationError) as exc:
                 outcome = WriteOutcome(stop=stop_document(exc, recovery_required=False))
             written = outcome.written
@@ -1460,7 +1504,7 @@ class GenreRepairOperations:
             else "partial"
             if written_total
             else "failed"
-            if failed
+            if failed or outcomes["changed_since_preview"] or outcomes["source_changed"]
             else "completed"
         )
         return {
@@ -1496,13 +1540,13 @@ class GenreRepairOperations:
             ),
             "backup_retained": keeps_genre_backups(settings),
             "undo": {
-                "available": bool(written_total) and keeps_genre_backups(settings),
+                "available": bool(written_total),
                 "operation_ids": [
                     batch["undo_operation_id"] for batch in batches if batch["undo_operation_id"]
                 ],
                 "note": UNDO_NOTE,
             },
-            "plex_note": PLEX_NOTE,
+            "plex_note": None if settings.plex_sync_mode == "prepare" else PLEX_NOTE,
             # 0.8.x (unreleased; part Y9).
             "plex_after": plex_after,
         }
@@ -1623,12 +1667,43 @@ class GenreRepairOperations:
 
         plans: list[GenreWritePlan] = []
         skipped: list[dict[str, Any]] = []
-        for outcome in ordered_reads(one, list(rows), thread_name_prefix="genre-repair"):
+        reading = ordered_reads(one, list(rows), thread_name_prefix="genre-repair")
+        for row, outcome in zip(rows, reading, strict=True):
             if isinstance(outcome, GenreWritePlan):
                 plans.append(outcome)
             else:
+                if outcome["reason"] == "changed_since_preview":
+                    outcome.update(
+                        external_edit(
+                            settings,
+                            factory,
+                            Path(row["path"]),
+                            int(row["size_bytes"]),
+                            int(row["modified_time_ns"]),
+                            row["source_identity"]["sha256_hex"],
+                        )
+                    )
                 skipped.append(outcome)
         return plans, skipped
+
+    def _already_repaired(self, row: Mapping[str, Any]) -> bool:
+        """Only our own committed write can count on Continue. Never authorize from history."""
+
+        factory = self._service.session_factory
+        try:
+            with factory() as session:
+                decision = latest_genre_repair_decision(session, int(row["record_id"]))
+            if decision is None:
+                return False
+            event = FileTransactionEventStore(factory).latest_apply_for_decision(decision)
+            if event is None or event.event_type not in {"COMMITTED", "RECOVERED_COMMITTED"}:
+                return False
+            receipt = receipt_from_event(event, verify_current_files=False)
+            return jsonable(receipt.before) == row[
+                "source_identity"
+            ] and receipt.after == capture_source_identity(Path(row["path"]))
+        except (OSError, ValueError, MetadataMutationError):
+            return False
 
     def _plan_file(
         self,
@@ -1669,7 +1744,7 @@ class GenreRepairOperations:
         ):
             if [genre_key(value) for value in metadata.genres] == [
                 genre_key(value) for value in written
-            ]:
+            ] and self._already_repaired(row):
                 return refuse("already_repaired", "The file already carries the proposed genre.")
             return refuse(
                 "changed_since_preview",
@@ -1740,6 +1815,8 @@ class GenreRepairOperations:
         except KeptPathRefused as kept_refusal:
             return kept_refusal.document(path)
         target = library_root.joinpath(*relative.parts)
+        if str(target) != str(row.get("reviewed_target", path)):
+            return refuse("path_changed", FILENAME_PREVIEW_CHANGED)
         if keep_paths and target != path:
             return refuse("path_changed", "This repair keeps the current filename and folder.")
         path_refusal = planned_path_refusal(
@@ -1813,7 +1890,9 @@ class GenreRepairOperations:
         if file_events:
             if file_events[-1].event_type not in {"COMMITTED", "RECOVERED_COMMITTED"}:
                 raise ValueError("Only a committed genre repair write can be undone.")
-            decision_ids = [receipt_from_event(file_events[-1]).manifest.decision_id]
+            decision_ids = [
+                receipt_from_event(file_events[-1], verify_current_files=False).manifest.decision_id
+            ]
             kind = "single"
         else:
             bulk_events = BulkFileTransactionEventStore(factory).load_transaction(operation)
@@ -1823,7 +1902,7 @@ class GenreRepairOperations:
                 event_store=BulkFileTransactionEventStore(factory),
                 file_event_store=FileTransactionEventStore(factory),
                 project=FileProjectionService(session_factory=factory).project,
-            ).receipt_for_operation(operation)
+            ).receipt_for_operation(operation, verify_current_files=False)
             decision_ids = [member.manifest.decision_id for member in receipt.member_receipts]
             kind = "bulk"
         with factory() as session:
@@ -1878,6 +1957,16 @@ _BOUND_FIELDS: Final = (
     "current_genres",
     "values",
 )
+
+
+def _genre_source(row: Mapping[str, Any]) -> SourceIdentity | None:
+    try:
+        source = capture_source_identity(Path(row["path"]))
+    except (MetadataMutationError, OSError, ValueError):
+        return None
+    if (source.size_bytes, source.modified_time_ns) != (row["size_bytes"], row["modified_time_ns"]):
+        return None
+    return source
 
 
 def _capture_reviewed_genres(row: Mapping[str, Any], policy: GenrePolicy) -> SourceIdentity | None:
@@ -2011,7 +2100,7 @@ def _split_left_out(
     rows: Sequence[dict[str, Any]], left_out: Mapping[str, Mapping[str, Any]]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """``rows`` without the files an earlier segment left out and unchanged since, and those
-    files' refusals (``previously``: True). A file that changed since is tried again."""
+    files' refusals (``previously``: True). Source mismatches need a fresh preview."""
 
     kept: list[dict[str, Any]] = []
     earlier: list[dict[str, Any]] = []
@@ -2025,7 +2114,10 @@ def _split_left_out(
             now: tuple[int | None, int | None] = (stat.st_size, stat.st_mtime_ns)
         except OSError:
             now = (None, None)
-        if now != (record.get("size_bytes"), record.get("modified_time_ns")):
+        if record.get("reason") not in {"changed_since_preview", "source_changed"} and now != (
+            record.get("size_bytes"),
+            record.get("modified_time_ns"),
+        ):
             kept.append(row)
             continue
         earlier.append(

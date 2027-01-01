@@ -128,6 +128,8 @@ def sure_words(found: LookAlike) -> str:
 
     if found.sure:
         return msg.LOOK_ALIKES_SURE_WHY()
+    if found.held == "own_copies":
+        return msg.LOOK_ALIKES_OWN_WHY()
     return msg.LOOK_ALIKES_EAR_WHY(reasons="; ".join(doubt_words(doubt) for doubt in found.doubts))
 
 

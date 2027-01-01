@@ -37,6 +37,7 @@ from beatneat.audio.id3_reader import (
 from beatneat.audio.id3_writer import CodecMismatchError, ID3WriteError, ManagedID3Values
 from beatneat.audio.tag_support import format_position, leading_year, position
 from beatneat.domain.genre_values import split_genre_values
+from beatneat.media_reads import read_slot
 
 if TYPE_CHECKING:
     from beatneat.audio.tag_preservation import TagItem, WriteScope
@@ -546,6 +547,7 @@ class _WavBackend(EmbeddedID3Backend):
         if kept:
             raise ID3WriteError(_kept_info_message(kept))
 
+    @read_slot()
     def audio_payload_digest(self, path: Path) -> bytes:
         try:
             digest = hashlib.sha256(b"WAV")

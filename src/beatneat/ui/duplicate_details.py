@@ -145,6 +145,11 @@ def group_details_text(item: Mapping[str, Any]) -> str:
             else "rate unknown"
         )
         lines.append(f"[{mark}] {member.get('path')}")
+        if member.get("own_copy_of"):
+            lines.append(f"    your copy of {member['own_copy_of']}")
+        sound = _mapping(member.get("sound"))
+        if sound.get("changed"):
+            lines.append(f"    {sound.get('description')}")
         lines.append(
             f"    {member.get('format')} · {rate} · "
             f"{member.get('duration_seconds') or 0:.2f} s · integrity {member.get('integrity')}"

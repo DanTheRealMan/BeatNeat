@@ -4,7 +4,7 @@ Après avoir restauré un doublon, vous pouvez rechercher l’un ou l’autre de
 
 Dans **Activité** (`Ctrl+6`), chaque action occupe une ligne. Les plus récentes figurent en tête, sous **Aujourd’hui**, puis **Hier**, puis sous la date correspondante. Les heures sont toutes indiquées en heure locale. Une icône identifie chaque type d’action. Un crayon sur fond ambre signale une modification de fichiers, une coche une décision prise dans Vérification, une flèche circulaire une analyse et deux carrés superposés les doublons. Plex a son chevron, les outils une clé plate et les opérations interrompues qui demandent votre attention un triangle. À côté, une courte phrase indique l’action et le nombre d’éléments concernés (« 3 morceaux modifiés », « 3 propositions approuvées », « Analyse terminée », « Copper Rain · 2 copies retirées », « Noms d’artistes harmonisés : Neon Atlas », « Plex synchronisé »). Une ligne précise les éléments concernés et les vérifications effectuées (« Depuis Vérification · tags écrits dans 3 fichiers, 2 déplacés dans des dossiers d’album · fichiers vérifiés », « Décisions uniquement, aucune écriture »).
 
-La mention **fichiers vérifiés** concerne l’écriture qui vient de se terminer. L’option **Sauvegarde complète du fichier · Recommandé**, sélectionnée par défaut, conserve la sauvegarde pour vous permettre d’annuler la modification. Avec **Historique de la base uniquement**, Appliquer dans Vérification garde les anciens tags pour l’annulation, puis libère la sauvegarde. Certains outils gardent seulement la trace de l’opération.
+La mention **fichiers vérifiés** concerne l’écriture qui vient de se terminer. L’option **Sauvegarde complète du fichier · Recommandé**, sélectionnée par défaut, conserve la sauvegarde pour vous permettre d’annuler la modification. Avec **Historique de la base uniquement**, BeatNeat enregistre les anciens tags et pochettes avant de libérer la sauvegarde. Lors de l’annulation, il compare le fichier reconstitué à l’original.
 
 Si une demande de Vérification adressée au serveur s’arrête avant le début de l’écriture,
 Activité indique **n’a pas démarré** après le nom de l’opération. Si le serveur s’est arrêté
@@ -67,6 +67,19 @@ l’annulation est indisponible. Si la ligne change, rouvrez Activité et vérif
 choisissez **Annuler pour ce morceau…** à côté du morceau voulu. Les autres restent en l’état.
 Si vous avez écrit deux fois le même morceau, la modification la plus récente est proposée en
 premier. Un bouton distinct apparaît ensuite pour la modification précédente.
+
+**Annuler les modifications d’un album.** Ouvrez la ligne et choisissez **Annuler pour cet album…**
+à côté de l’album. Pour les modifications individuelles effectuées depuis Vérification, les morceaux
+doivent avoir le même identifiant de parution enregistré. Deux éditions du même nom restent
+distinctes. Si vous avez renommé une sélection avec des sauvegardes, vous pouvez choisir chaque
+album dont le renommage est terminé. Seules les modifications de cette entrée sont prises en compte.
+Avant de confirmer, vérifiez le nombre de fichiers et le nom de ceux qui resteront inchangés.
+Si aucun fichier ne peut être restauré, il n’y a rien à confirmer.
+
+Chaque outil propose les choix que permet son historique. Les modifications enregistrées en
+une seule opération restent groupées. Si une ligne regroupe plusieurs opérations, vous pouvez
+parfois annuler une partie ou la totalité du lot. Une modification ultérieure ou une sauvegarde
+manquante peut empêcher l’annulation.
 
 **Annuler le retrait de plusieurs morceaux.** Chaque morceau dont la copie de récupération est présente
 revient.

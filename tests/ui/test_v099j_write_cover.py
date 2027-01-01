@@ -568,15 +568,15 @@ def test_without_backups_a_track_waits_for_its_tick(make: Make, qtbot: Any) -> N
     settings = UserSettings(online_lookup_enabled=True, backup_strategy="database_history")
     page, panel, _ = make(settings=settings)
     assert page._view is not None
-    assert page._view.shell.header.touches.touches[-1] == "no_undo"
+    assert page._view.shell.header.touches.touches[-1] == "can_undo"
     pick(qtbot, sources(panel, "Paper Moons"))
     moons = card(panel, "Paper Moons")
-    assert not ticked(page)  # the choice alone writes nothing that can't be undone
-    assert "10 wait for your tick (no Undo)" in moons.counts.text()
+    assert len(ticked(page)) == 10
+    assert "no Undo" not in moons.counts.text()
     moons.show_tracks.click()
-    assert "can't be undone" in moons.tracks.item(0).text()
-    moons.tracks.item(0).setCheckState(Qt.CheckState.Checked)
-    assert ticked(page) == ["01 Cinder.mp3"]
+    assert "can't be undone" not in moons.tracks.item(0).text()
+    moons.tracks.item(0).setCheckState(Qt.CheckState.Unchecked)
+    assert "01 Cinder.mp3" not in ticked(page)
 
 
 def test_a_check_reads_the_backup_setting_again(album: Any, qtbot: Any) -> None:
@@ -585,8 +585,8 @@ def test_a_check_reads_the_backup_setting_again(album: Any, qtbot: Any) -> None:
     album.service.update_settings({"backup_strategy": "database_history"})
     page.audit_button.click()
     idle(qtbot, page, lambda: len(page.rows) == 3)
-    assert page._view.shell.header.touches.touches[-1] == "no_undo"
-    assert not ticked(page)
+    assert page._view.shell.header.touches.touches[-1] == "can_undo"
+    assert len(ticked(page)) == 3
 
 
 def test_with_backups_the_header_promises_undo(make: Make) -> None:
@@ -670,7 +670,10 @@ def test_a_track_that_changed_since_the_check_is_left_out(album: Any, qtbot: Any
 
 
 @pytest.mark.parametrize("size", [300, 500])
-def test_a_cover_nobody_saw_is_never_written_over(album: Any, qtbot: Any, size: int) -> None:
+@pytest.mark.parametrize("rescanned", [False, True])
+def test_a_cover_nobody_saw_is_never_written_over(
+    album: Any, qtbot: Any, size: int, rescanned: bool
+) -> None:
     """Between the check and Apply a track gets another cover, also one of the same size: it
     comes back without its tick, and the next click does not take it."""
 
@@ -683,6 +686,9 @@ def test_a_cover_nobody_saw_is_never_written_over(album: Any, qtbot: Any, size: 
     assert len(ticked(page)) == 3
     unseen = _png("red", size=size)
     _embed(second, unseen)
+    if rescanned:
+        # Even when the Library knows the new bytes, the person has only seen green.
+        album.service.scan(roots=[second.parent])
     apply(qtbot, page)
     assert len(album.specs) == 1 and not ticked(page) and not page.apply_button.isEnabled()
     moons = card(cards_of(page), "Paper Moons")
@@ -699,11 +705,12 @@ def test_a_cover_nobody_saw_is_never_written_over(album: Any, qtbot: Any, size: 
     # A new tick alone cannot authorize a write after an outside edit.
     moons.tracks.item(1).setCheckState(Qt.CheckState.Checked)
     assert ticked(page) == [second.name] and "changed" not in moons.counts.text()
-    before = second.read_bytes()
-    apply(qtbot, page)
-    assert len(album.specs) == 1 and second.read_bytes() == before
-    # Scan the edited file before confirming the exact picture now on it.
-    album.service.scan(selected_files=[second])
+    if not rescanned:
+        before = second.read_bytes()
+        apply(qtbot, page)
+        assert len(album.specs) == 1 and second.read_bytes() == before
+        # Scan the edited file before confirming the exact picture now on it.
+        album.service.scan(selected_files=[second])
     assert ticked(page) == [second.name]
     apply(qtbot, page)
     assert len(album.specs) == 2, page.message_label.text()

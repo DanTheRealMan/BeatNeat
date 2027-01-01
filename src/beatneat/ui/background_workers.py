@@ -26,15 +26,18 @@ from beatneat.application.artwork_service import (
 )
 from beatneat.application.audio_integrity import AudioIntegrityAuditService
 from beatneat.application.exact_duplicate_service import ExactDuplicateAnalysisService
+from beatneat.application.external_edits import collect_external_edits
 from beatneat.application.fingerprint_service import FingerprintAdapter, FingerprintService
 from beatneat.application.home_overview import plural
 from beatneat.application.identification_service import (
     IdentificationOutcome,
     failed_research_outcome,
 )
+from beatneat.application.job_checkpoints import JobCheckpointStore, make_checkpoint
 from beatneat.application.library_processing import LibraryProcessingService
 from beatneat.application.manual_research import manual_research
 from beatneat.application.scan_service import ScanService
+from beatneat.automation.full_auto_recovery import CapacityPause, unwritten
 from beatneat.config import UserSettings
 from beatneat.db.repositories import InventoryRecord
 from beatneat.domain.pipeline import FingerprintState
@@ -676,6 +679,7 @@ class ArtworkMutationWorker(QObject):
     """Commit or undo one verified artwork transaction outside the GUI thread."""
 
     progress = Signal(object)
+    external_edits = Signal(object)
     finished = Signal(object)
     failed = Signal(str)
 
@@ -695,7 +699,16 @@ class ArtworkMutationWorker(QObject):
     def run(self) -> None:
         try:
             check_installation_admission()
-            result = self._action(self.progress.emit) if self._accepts_progress else self._action()
+            with collect_external_edits() as edits:
+                try:
+                    result = (
+                        self._action(self.progress.emit)
+                        if self._accepts_progress
+                        else self._action()
+                    )
+                finally:
+                    if edits:
+                        self.external_edits.emit(edits)
             self.finished.emit(result)
         except Exception as exc:
             self.failed.emit(str(exc) or type(exc).__name__)
@@ -705,6 +718,7 @@ class FileMutationWorker(QObject):
     """Commit or undo one verified managed-tag/path transaction off the GUI thread."""
 
     progress = Signal(int, int, str)
+    external_edits = Signal(object)
     finished = Signal(object)
     failed = Signal(str)
 
@@ -717,13 +731,20 @@ class FileMutationWorker(QObject):
     def run(self) -> None:
         try:
             check_installation_admission()
-            result = (
-                self._action(
-                    lambda completed, total, path: self.progress.emit(completed, total, path)
-                )
-                if self._accepts_progress
-                else self._action()
-            )
+            with collect_external_edits() as edits:
+                try:
+                    result = (
+                        self._action(
+                            lambda completed, total, path: self.progress.emit(
+                                completed, total, path
+                            )
+                        )
+                        if self._accepts_progress
+                        else self._action()
+                    )
+                finally:
+                    if edits:
+                        self.external_edits.emit(edits)
             self.finished.emit(result)
         except Exception as exc:
             self.failed.emit(str(exc) or type(exc).__name__)
@@ -753,6 +774,7 @@ class FullAutoWorker(QObject):
 
     progress = Signal(int, int, str)
     activity_event = Signal(object)
+    external_edits = Signal(object)
     companion_preview = Signal(object)
     finished = Signal(object)
     failed = Signal(str)
@@ -770,6 +792,8 @@ class FullAutoWorker(QObject):
         self._companion_decision = threading.Event()
         self._companions_confirmed = False
         self.confirm_selection = False
+        self.capacity_store: JobCheckpointStore | None = None
+        self.capacity_total: int | None = None
         self.raise_limits = False
         self.change_anyway = False
         self._write_boundary = threading.Lock()
@@ -802,7 +826,7 @@ class FullAutoWorker(QObject):
             )
             alternate_selection = None
             preview = (
-                selection.preview(self._cancellation_token.is_cancelled)
+                selection.preview(self._cancellation_token.is_cancelled, self.activity_event.emit)
                 if selection
                 else self._service.preview_full_auto(list(self._paths))
             )
@@ -828,7 +852,7 @@ class FullAutoWorker(QObject):
                     if selection:
                         alternate_selection = FullAutoSelection(self._service, self._paths)
                         alternate = alternate_selection.preview(
-                            self._cancellation_token.is_cancelled
+                            self._cancellation_token.is_cancelled, self.activity_event.emit
                         )
                         if self._cancellation_token.is_cancelled():
                             self.finished.emit({"count": 0, "cancelled": True})
@@ -843,6 +867,7 @@ class FullAutoWorker(QObject):
                 authority = dict(alternate["preview"])
                 for key in (
                     "companion_moves",
+                    "numbered_names",
                     "album_undo_groups",
                     "folder_image_holds",
                     "folder_rests",
@@ -864,6 +889,8 @@ class FullAutoWorker(QObject):
                 or group.get("lyrics_notes")
             ]
             albums = authority.get("album_undo_groups", [])
+            numbers = authority.get("numbered_names", [])
+            companions.extend({**row, "companions": []} for row in numbers)
             companions.extend(
                 {"path": hold["path"], "path_change_hold": hold["reason"], "companions": []}
                 for hold in authority.get("folder_image_holds", ())
@@ -882,6 +909,7 @@ class FullAutoWorker(QObject):
                 self.confirm_selection
                 or bool(holds)
                 or len(self._paths) > 256
+                or bool(preview.get("recovery_notice"))
                 or bool(space and (space.room or space.conversions))
             )
             if (
@@ -899,6 +927,7 @@ class FullAutoWorker(QObject):
                         "albums": albums,
                         **({"selected_tracks": self._paths} if whole else {}),
                         "space": space,
+                        "recovery_notice": preview.get("recovery_notice"),
                         "alternate_space": alternate.get("space") if alternate else None,
                         **({"album_years": album_years} if album_years else {}),
                         **({"folder_image_notes": image_notes} if image_notes else {}),
@@ -984,15 +1013,57 @@ class FullAutoWorker(QObject):
                     wait_for_permission=self._wait_for_permission,
                     event_callback=self.activity_event.emit,
                 )
-                if selection:
-                    result = selection.execute(raise_limits=self.raise_limits, **callbacks)
-                else:
-                    result = self._service.execute_full_auto(
-                        list(self._paths), confirmation_id=preview["confirmation_id"], **callbacks
-                    )
+                with collect_external_edits() as edits:
+                    try:
+                        if selection:
+                            result = selection.execute(raise_limits=self.raise_limits, **callbacks)
+                        else:
+                            result = self._service.execute_full_auto(
+                                list(self._paths),
+                                confirmation_id=preview["confirmation_id"],
+                                **callbacks,
+                            )
+                    finally:
+                        if edits:
+                            self.external_edits.emit(edits)
+            self.keep_capacity_queue(result)
+            self.finished.emit(result)
+        except CapacityPause as pause:
+            result = dict(
+                count=len(self._paths),
+                cancelled=True,
+                stop_reason="recovery_capacity_blocked",
+                recovery_capacity_block=pause.details,
+                recovery_message=str(pause),
+                cleanup_preview=pause.cleanup,
+            )
+            self.keep_capacity_queue(result)
             self.finished.emit(result)
         except Exception as exc:
             self.failed.emit(str(exc) or type(exc).__name__)
+
+    def keep_capacity_queue(self, result: dict[str, Any]) -> None:
+        """Persist large selections here, before the queued delivery reaches the window."""
+        if not self.capacity_store or result.get("stop_reason") != "recovery_capacity_blocked":
+            return
+        start = int(result.get("capacity_offset", 0))
+        rows = result.get("capacity_items", result.get("items", ()))
+        done = {Path(row["path"]) for row in rows if not unwritten(row)}
+        left = tuple(path for path in self._paths[start:] if path not in done)
+        if not left:
+            return
+        saved = make_checkpoint(
+            "full_auto",
+            left,
+            total=self.capacity_total or len(self._paths),
+            unit="tracks",
+            label="Full Auto",
+        )
+        result["capacity_left"] = left
+        result["capacity_checkpoint"] = saved
+        result["capacity_saved"] = (
+            self.capacity_store.save(saved) or not self.capacity_store.durable
+        )
 
     def _server_control(self) -> str | None:
         # 0.8.61: ending after the current track keeps the tracks left (a Pause, or the window

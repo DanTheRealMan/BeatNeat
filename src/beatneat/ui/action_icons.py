@@ -813,14 +813,21 @@ def _draw_icon(p: QPainter, key: str, s: float) -> None:
         if key == "plex":
             p.setPen(QPen(ink, 1.6))
             p.drawEllipse(r(2, 2, 16, 16))
-    elif key in {"back", "undo", "forward"}:
+    elif key == "undo":
+        path = QPainterPath(q(7, 3))
+        path.lineTo(q(3, 7))
+        path.lineTo(q(7, 11))
+        path.moveTo(q(3, 7))
+        path.lineTo(q(12, 7))
+        path.cubicTo(q(19, 7), q(19, 17), q(12, 17))
+        path.lineTo(q(8, 17))
+        p.drawPath(path)
+    elif key in {"back", "forward"}:
         reverse = key != "forward"
         x1, x2 = (15, 5) if reverse else (5, 15)
         p.drawLine(q(x1, 10), q(x2, 10))
         p.drawLine(q(x2, 10), q(9 if reverse else 11, 5))
         p.drawLine(q(x2, 10), q(9 if reverse else 11, 15))
-        if key == "undo":
-            p.drawArc(r(5, 5, 12, 12), -80 * 16, 210 * 16)
     elif key in {"sync", "history"}:
         p.drawArc(r(3, 3, 14, 14), 35 * 16, 260 * 16)
         p.drawLine(q(15, 3), q(17, 7))

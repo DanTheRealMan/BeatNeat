@@ -182,6 +182,15 @@ def test_the_library_status_counts_current_tracks_albums_and_artists(tmp_path: P
 
     assert (status.tracks, status.albums, status.artists) == (5, 2, 2)
     assert status.last_scan_at == NOW
+    assert not status.identified  # a new library: Home shows its first step
+
+    for name, identified in (("6.mp3", False), ("4.mp3", True)):  # 6.mp3 is not in the library
+        with factory.begin() as session:
+            session.query(InventoryRecordModel).filter_by(filename=name).update(
+                {"identification_state": "identified"}
+            )
+        with factory() as session:
+            assert HomeOverviewRepository(session).library_status().identified is identified
 
 
 def test_the_journal_heads_and_the_overview_read_the_removals(tmp_path: Path) -> None:

@@ -270,7 +270,11 @@ def test_an_execute_pauses_at_the_batch_plex_stopped_answering_for(
 
     result = service.invoke(
         "library.duplicates.remove.batches.execute",
-        {**arguments, "batches": plan["batches"], "confirmation_id": plan["confirmation_id"]},
+        {
+            "synchronize_plex": False,
+            "batches": plan["batches"],
+            "confirmation_id": plan["confirmation_id"],
+        },
     )
 
     assert result["paused"] is True and result["stop_reason"] == "plex_unreachable"

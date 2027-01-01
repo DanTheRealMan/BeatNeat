@@ -34,6 +34,7 @@ from beatneat.automation.playlist_recovery import (
     other_entries,
     undo_created,
 )
+from beatneat.automation.plex_playlist_hold import require_free
 from beatneat.automation.plex_playlist_operations import playlist_writer
 from beatneat.automation.plex_playlist_recipes import (
     PlexPlaylistRecipes,
@@ -375,7 +376,7 @@ class M3uPlaylists:
                     "change_id": change,
                     "tracks": entry.outcome.get("tracks", 0) if entry else 0,
                     "message": "Plex stopped before the playlist was verified. Check the change "
-                    "in Plex playlists before you use Undo.",
+                    "under Build on the Playlists page before you use Undo.",
                 }
 
     def _create(
@@ -555,6 +556,7 @@ class M3uPlaylists:
                 or _identity(client, key) != header
             ):
                 raise ValueError(_CHANGED)
+            require_free(self.service.session_factory, client, key)
             if not begin_write("Removing only the checked playlist."):
                 return _cancelled()
             _require_lease(lease)

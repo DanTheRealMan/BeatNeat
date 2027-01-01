@@ -574,3 +574,24 @@ def test_the_service_refuses_a_bulk_approval_of_unheard_files(unheard: Any) -> N
     for name in ("saved_since", "everything"):
         plan = page.service.invoke("library.changed_files.preview", {"use_filter": name})
         assert plan["use_count"] == 0 and plan["use_present"] is None
+
+
+def test_a_stopped_selection_cannot_claim_an_earlier_result(qtbot, two_folders):
+    page, first, second = two_folders
+    _check(qtbot, page)
+    _check(qtbot, page)
+    page.open_selection((first,))
+    qtbot.waitUntil(page.check_button.isEnabled, timeout=_WAIT)
+    _check(qtbot, page)
+    _cancel_the_latest_run(page)
+    page.open_selection((first, second))
+    qtbot.waitUntil(page.check_button.isEnabled, timeout=_WAIT)
+    assert not page._completed
+    assert "No file changed" not in page.summary.headline_label.text()
+    page.open_selection((second,))
+    qtbot.waitUntil(page.check_button.isEnabled, timeout=_WAIT)
+    assert page._completed
+    page.open_selection((first,))
+    qtbot.waitUntil(page.check_button.isEnabled, timeout=_WAIT)
+    _check(qtbot, page)
+    assert page._completed

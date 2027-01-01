@@ -614,7 +614,9 @@ class ContentClassAuditor:
         if reader is None or not paths:
             return iter(())
         processes = self._read_processes if _crosses_processes(reader) else 1
-        return ordered_map(reader, paths, processes=processes, window=processes, minimum_items=2)
+        return ordered_map(
+            reader, paths, processes=processes, window=processes, minimum_items=2, shared_reads=True
+        )
 
     @staticmethod
     def _wants_signal(record: ContentRecord, classification: cc.Classification) -> bool:

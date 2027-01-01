@@ -12,7 +12,7 @@ from typing import Any, Final
 _FIELDS: Final = ("path", "result", "comparison", "source", "recorded_at", "checked_at")
 
 
-def _cell(value: str | None) -> str:
+def csv_cell(value: str | None) -> str:
     value = value or ""
     if value.startswith(("\t", "\r", "\n")) or value.lstrip().startswith(("=", "+", "-", "@")):
         return "'" + value
@@ -48,7 +48,7 @@ def save_list(target: Path, page: Callable[[str | None], dict[str, Any]]) -> int
             while True:
                 rows = page(after)
                 for row in rows["items"]:
-                    writer.writerow(_cell(row.get(name)) for name in _FIELDS)
+                    writer.writerow(csv_cell(row.get(name)) for name in _FIELDS)
                     count += 1
                 after = rows["next"]
                 if after is None:

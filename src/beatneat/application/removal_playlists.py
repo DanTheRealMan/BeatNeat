@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -426,6 +426,16 @@ def require_no_pending_managed_playlist_edits(
                 raise CompanionFileError(
                     "A selected playlist needs recovery from an earlier removal."
                 )
+
+
+def pending_playlist_removal(paths: Collection[Path], factory: SessionFactory) -> str | None:
+    """0.9.11: the ID of the unfinished removal (or its Undo) that changes one of these
+    playlists. Reads only."""
+
+    for pending in DuplicateRecoveryEventStore(factory).pending_playlist_changes():
+        if any(edit.path in paths for edit in _RemovalProof.from_event(pending).planned):
+            return pending.operation_id
+    return None
 
 
 class RemovalPlaylistBatch:

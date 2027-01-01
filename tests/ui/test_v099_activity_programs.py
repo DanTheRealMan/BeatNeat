@@ -59,7 +59,6 @@ ROWS: dict[str, str | tuple[str, ...]] = {
     "plex.album_duplicates.consolidate.execute": "plex_album_merge_events",
     "plex.various_artists_splits.repair.execute": WORKFLOW,
     "plex.folder_art.repair.execute": WORKFLOW,
-    "plex.playlists.repeats.execute": "plex_playlist_repeat_events",
     "plex.playlists.duplicate_removals.repair.execute": "plex_playlist_repair_events",
     "media_servers.kodi.clean": MESSAGES,
     "media_servers.kodi.covers.refresh": MESSAGES,
@@ -71,10 +70,15 @@ ROWS: dict[str, str | tuple[str, ...]] = {
 # The same for the tools with a page or a dialog of their own.
 SEPARATE: dict[str, dict[str, str]] = {
     "plex_sync": {"plex.sync.execute": WORKFLOW},
-    "plex_playlists": {
+    "playlists": {
+        # A new order of a playlist in Plex uses the journal of the recipes.
+        "library.playlists.arrange.execute": "plex_playlist_recipe_events",
+        "library.playlists.arrange.execute (a playlist file)": "playlist_file_events",
         "plex.playlists.recipes.execute": "plex_playlist_recipe_events",
         "plex.playlists.recipes.execute (a playlist file)": "playlist_file_events",
         "plex.playlists.m3u.execute": "plex_playlist_recipe_events",
+        # A page of its own until 0.9.11. Scripts still call it; earlier removals keep their row.
+        "plex.playlists.repeats.execute": "plex_playlist_repeat_events",
     },
     "plex_sidecars": {"plex.nfo.execute": "plex_nfo_events"},
     "genres": {"library.genres.repair.execute": TAGS},
@@ -85,6 +89,10 @@ SEPARATE: dict[str, dict[str, str]] = {
         "library.leveling.execute": CONVERTED,
     },
     "audio_trim": {"audio.trim.execute": LOSSLESS},
+    "sound_workshop": {
+        "library.sound.execute": CONVERTED,
+        "library.sound.copies.update": CONVERTED,
+    },
     "tempo_key": {"library.tempo_key.batch.execute": TAGS},
     "mood": {"library.mood.execute": TAGS},
     "lossless": {"library.convert_lossless.execute": "lossless_conversion_events"},
@@ -93,7 +101,6 @@ NO_ROW = {
     "media_servers.refresh": "only asks the servers to read their folders again",
     "media_servers.kodi.album_covers.scan": "only asks Kodi to read its folders again",
     "library.artist_names.alphabet_lookup.run": "saves answers of MusicBrainz, changes no name",
-    "plex.playlists.repeats.verify.execute": "tries a playlist of its own and deletes it",
 }
 # Reading, or a step of a change that is named here already.
 _READS = (".preview", ".audit", ".list", ".journal", ".history", ".prepare", ".undo")
@@ -154,7 +161,7 @@ def test_activity_reads_the_journal_of_every_change_a_tool_makes(factory: made.F
 
 
 def test_the_tools_of_these_changes_say_that_activity_has_their_undo() -> None:
-    for key in ("jriver_playlists", "plex_playlist_repeats", "rolled_back_approvals"):
+    for key in ("jriver_playlists", "rolled_back_approvals"):
         assert ADAPTER_TYPES[key].touches[1:] == ("can_undo",), key  # not of files: no backups
 
 
@@ -199,6 +206,7 @@ def _seed(factory: made.Factory, folder: Path, server: _Server) -> dict[str, str
     made.kodi_pictures(factory)
     repair, more = made.jriver_repair(factory, ["Road Songs", "Rain"])
     playlist, imported = made.plex_playlist(factory), made.m3u_playlist(factory)
+    arranged = made.plex_arranged(factory)
     repeats = made.plex_repeats(factory)
     copies, copies_undo = made.removed_copies(factory)
     approvals, approvals_undo = made.given_back(factory, ["M:\\Music\\Neon Atlas\\Rain.mp3"])
@@ -211,6 +219,11 @@ def _seed(factory: made.Factory, folder: Path, server: _Server) -> dict[str, str
         ),
         "plex_playlist": (playlist(), {"status": "undone"}, lambda: playlist(*made.UNDONE)),
         "m3u_playlist": (imported(), {"status": "undone"}, lambda: imported(*made.UNDONE)),
+        "plex_arranged": (
+            arranged(),
+            {"status": "undone", "message": "The old order is back."},
+            lambda: arranged(*made.UNDONE),
+        ),
         "plex_repeats": (
             repeats(),
             {"status": "undone", "restored_count": 3},
@@ -301,6 +314,12 @@ def test_each_change_has_its_row_and_its_undo_says_so(
             "1 changed since and stays as it is",
         ),
         ("m3u_playlist", {"status": "gone"}, "said", "There is nothing left to undo here"),
+        (
+            "plex_arranged",
+            {"status": "refused", "message": "The playlist changed since.", "help": ""},
+            "open",
+            "changed since",
+        ),
         (
             "plex_removed_copies",
             {

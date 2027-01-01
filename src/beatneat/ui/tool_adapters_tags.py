@@ -111,7 +111,7 @@ def reasons_by_file(items: Sequence[Mapping[str, Any]]) -> dict[Path, str]:
 
 def undo_offered(result: Mapping[str, Any]) -> bool:
     """0.9.9: whether a check or a plan says that its repair can be undone. It can't be when the
-    backups go after the write (**Backup strategy**: *Database history only*)."""
+    server explicitly says Undo is unavailable."""
 
     return _mapping(result.get("undo")).get("available") is not False
 
@@ -303,8 +303,15 @@ class RepairTool:
 
         try:
             room = run_capacity.cover_allowance(
-                [{"recovery_capacity": part.context.get("capacity")} for part in parts],
-                run_capacity.limit_mode(service),
+                [
+                    {
+                        "recovery_capacity": part.context.get("capacity"),
+                        "recovery_notice": part.context.get("recovery_notice"),
+                        "backup_directory": part.context.get("backup_directory"),
+                    }
+                    for part in parts
+                ],
+                *run_capacity.saved_limits(service),
             )
         except ValueError as error:
             return PreviewOutcome(None, 0, str(error))
@@ -378,6 +385,8 @@ class RepairTool:
                 lines=lines,
             )
         problems = self._refused_problems(refused)
+        if notice := preview.get("recovery_notice"):
+            problems = (str(notice), *problems)
         if other:
             problems = (words.RELEASE_IDS_OTHER_NOW(n=len(other)), *problems)
         if capacity.get("low_disk_warning"):
@@ -393,7 +402,7 @@ class RepairTool:
         if fitted:
             summary += " " + " ".join(
                 (
-                    words.TOOL_ADAPTER_BACKUP_UNDO() if undo else words.RELEASE_IDS_BACKUP_GOES(),
+                    words.APPLY_RETAINED_ONE() if undo else words.RELEASE_IDS_BACKUP_GOES(),
                     words.TOOL_ADAPTER_FITTED(files_text=_files(fitted)),
                     words.TOOL_ADAPTER_OVER_LENGTH(),
                 )
@@ -445,6 +454,8 @@ class RepairTool:
                 "keys": [row.key for row in rows],
                 "left_out": reasons_by_file(refused),
                 "capacity": capacity,
+                "recovery_notice": preview.get("recovery_notice"),
+                "backup_directory": preview.get("backup_directory"),
                 "raise_limits": preview.get("raise_limits"),
             },
             lines=(

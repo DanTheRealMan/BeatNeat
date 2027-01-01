@@ -701,9 +701,14 @@ and what is left at the end (`save_left`), also after an error. A Cancel does th
 transaction (`discard_send`). `items` and `unfinished_playlists` both count: `clear` is never saved
 while one of them is there, and the hourly retry ends a `waiting` that nothing stands for.
 
-**What the preview left open (0.9.9).** `unreadable_playlists`, `counts.removals_not_mapped`
-(removed copies outside JRiver's mappings: nobody looked for their places) and the action
-`too_many_changes` in `not_changed` (one repair can't take that playlist).
+**What the preview left open.** Check `unreadable_playlists` and `counts.removals_not_mapped`
+for playlists that could not be read and removed copies outside JRiver's mappings.
+
+Long repairs keep all positions under one confirmation. The journal writes a large preview
+in consecutive PREVIEWED events in one transaction. The last event binds the complete
+document by digest. The reader checks the digest before returning the preview. Snapshot
+rows hold up to 200,000 keys each. Further rows are bound to the first snapshot ID, the
+whole order digest and the part number. Each row and the combined order are checked.
 
 The execute is a run (`media_server_send` hooks: Pause, Continue, Cancel; the discard hook keeps
 Undo for what was sent). The desktop route is `ui/jriver_playlists_tool.py` (Tools > Media

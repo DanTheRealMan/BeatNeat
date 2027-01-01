@@ -55,6 +55,7 @@ _RULE_MODULES: Final = (
     "beatneat.application.artwork_recovery",
     "beatneat.application.file_recovery",
     "beatneat.application.format_conversion_transactions",
+    "beatneat.application.kept_playlists",
     "beatneat.application.superseded_apply",
     "beatneat.application.superseded_after_promotion",
     "beatneat.filesystem.path_identity",

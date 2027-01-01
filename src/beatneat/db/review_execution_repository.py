@@ -41,6 +41,10 @@ class ReviewExecutionSnapshotRepository:
     ) -> None:
         """Insert an immutable snapshot, or accept an exact idempotent retry."""
 
+        if manifest.artwork is not None:
+            from beatneat.db.artwork_execution_repository import require_cover_pin
+
+            require_cover_pin(self._session, manifest.source.path, manifest.artwork.payload_sha256)
         document = serialize_mutation_manifest(manifest)
         decision = self._session.scalar(
             select(ReviewDecisionModel).where(ReviewDecisionModel.id == manifest.decision_id)

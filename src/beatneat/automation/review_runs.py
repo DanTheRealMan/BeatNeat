@@ -114,10 +114,144 @@ def _effect(preview: Document) -> str:
     )
 
 
+def independent_tags(preview: Document, rows: Rows) -> Document:
+    """Small tag-only Apply. Keep exact manifest proofs, including the decision and paths."""
+    if any(
+        preview.get(key)
+        for key in (
+            "refused",
+            "write_refusal",
+            "saved_covers",
+            "repair_count",
+            "moves_after_navidrome",
+            "navidrome_unread_moves",
+            "source_removal_confirmation_id",
+            "playlist_exception_confirmation_id",
+            "playlist_edits",
+            "companions",
+            "moving_along",
+            "path_change_holds",
+            "path_change_hold",
+            "skipped_occupied_destination",
+            "skipped_occupied_destinations",
+        )
+    ):
+        return {}
+    if isinstance(repairs := preview.get("repairs"), dict) and repairs.get("steps"):
+        return {}
+    manifests = preview["confirmation_manifests"]
+    if len(manifests) != len(rows):
+        return {}
+    candidates = {_key(row["path"]): row["candidate_id"] for row in rows}
+    proof = {}
+    for manifest in manifests:
+        source = manifest["source"]
+        key = _key(source["path"])
+        if (
+            key not in candidates
+            or key in proof
+            or source["path"] != manifest["target_path"]
+            or manifest.get("requires_source_removal")
+            or manifest.get("artwork")
+            or any(manifest.get(field) for field in _ALONG)
+        ):
+            return {}
+        proof[key] = {
+            "source": dict(source),
+            "candidate": candidates[key],
+            "manifest": digest(manifest),
+            "retain": preview["backup_retained"],
+        }
+    return proof
+
+
 class ReviewRuns:
     def __init__(self, service: AutomationService) -> None:
         self.service = service
         self.store = ReviewRunStore(service.session_factory)
+
+    def unchanged_tags(
+        self,
+        rows: Rows,
+        confirmation: str,
+        prepared: tuple[Document, list[Document]] | None,
+        *,
+        progress: Progress | None,
+        stop: Callable[[], bool] | None,
+        use_history: bool,
+    ) -> tuple[Rows, Document, list[Document], list[Document]] | None:
+        """Prove a strict subset, including the one-song case, before starting any run."""
+        from beatneat.application.external_edits import changed_file
+        from beatneat.application.metadata_mutation import capture_source_identity
+        from beatneat.application.mutation_plan import SourceIdentity
+
+        if prepared is not None:
+            choice, pages = prepared
+            if (
+                len(pages) != 1
+                or digest(choice) != confirmation
+                or choice["pages"] != [digest(pages[0])]
+                or choice["selection"] != digest(rows)
+                or choice["now"]
+                or choice.get("use_history", False) != use_history
+                or choice["planned"] != len(rows)
+                or choice["fits"] < len(rows)
+                or choice.get("room")
+                or self.store.find(confirmation[:32])
+            ):
+                return None
+            proof = pages[0].get("independent_tags")
+        else:
+            with self.service._apply_previews_lock:
+                saved = self.service._independent_tags.get(confirmation)
+            if not saved or saved[0] != digest(rows):
+                return None
+            proof = saved[1]
+        if not proof or len(proof) != len(rows):
+            return None
+        if self.store.narrowed(confirmation):
+            raise ValueError(run_words.RUN_CHECK_LAST())
+        remaining: Rows = []
+        changed = []
+        for index, row in enumerate(rows):
+            if stop and stop():
+                return None
+            source = proof[_key(row["path"])]["source"]
+            expected = SourceIdentity(**{**source, "path": Path(source["path"])})
+            if progress:
+                progress(index, len(rows), expected.path.name)
+            try:
+                current = capture_source_identity(expected.path)
+            except (MetadataMutationError, OSError):
+                # Keep the ordinary unavailable-file and storage outage handling.
+                return None
+            if current == expected:
+                remaining.append(row)
+            else:
+                changed.append(expected)
+        # With no independent song left, let the ordinary confirmation check
+        # explain which recordings changed, just as for a one-song selection.
+        if not changed or (not remaining and prepared is None):
+            return None
+        settings = self.service._settings()
+        refused = [changed_file(settings, self.store.sessions, source) for source in changed]
+        if not remaining:
+            raise ValueError(refused[0]["message"])
+        fresh: list[Document] = []
+        preview = self.preview(
+            remaining, progress=progress, is_cancelled=stop, use_history=use_history, _pages=fresh
+        )
+        kept = {_key(row["path"]): proof[_key(row["path"])] for row in remaining}
+        if any(item["retain"] != preview.get("backup_retained") for item in kept.values()):
+            raise ValueError(run_words.RUN_SETTING_CHANGED())
+        if (
+            len(fresh) != 1
+            or fresh[0].get("independent_tags") != kept
+            or preview.get("raise_limits")
+            or preview.get("cancelled")
+        ):
+            raise ValueError(run_words.RUN_MISMATCH())
+        return remaining, dict(preview["choice"], narrowed_from=confirmation), fresh, refused
 
     def _albums(self, rows: Rows, stop: Callable[[], bool] | None = None) -> dict[str, str]:
         candidate = IdentificationCandidateModel
@@ -346,6 +480,13 @@ class ReviewRuns:
                 cover_paths={item["decision_id"]: item["path"] for item in listed},
                 **planned_parts.accept(preview),
             )
+            if (
+                len(rows) <= PART_SIZE
+                and not out
+                and not navidrome_write_now
+                and (proof := independent_tags(preview, selected))
+            ):
+                page["independent_tags"] = proof
             page_ids.append(digest(page))
             if _pages is not None:
                 _pages.append(page)
@@ -702,6 +843,29 @@ class ReviewRuns:
         chunks = self.store.groups.chunks(run)
         return bool(chunks and chunks[0].provider.startswith("auto/"))
 
+    def changed_after_apply(self, operation: str) -> Document:
+        """Explain a refused Undo using only the committed song, never the backup."""
+        from beatneat.application.external_edits import changed_file
+        from beatneat.application.metadata_mutation import (
+            capture_source_identity,
+            receipt_from_event,
+        )
+        from beatneat.db.file_transaction_repository import FileTransactionEventStore
+
+        try:
+            events = FileTransactionEventStore(self.store.sessions).load_transaction(operation)
+            if not events or events[-1].event_type not in {"COMMITTED", "RECOVERED_COMMITTED"}:
+                return {}
+            receipt = receipt_from_event(events[-1], verify_current_files=False)
+            now = capture_source_identity(receipt.target_path)
+            after = receipt.after
+            if (now.size_bytes, now.sha256_hex) == (after.size_bytes, after.sha256_hex):
+                return {}
+            return changed_file(self.service._settings(), self.store.sessions, after)
+        except Exception:
+            # Comparison is optional. A missing receipt or file never masks the Undo error.
+            return {}
+
     def _undo_auto(self, run: str, **kwargs: Any) -> Document:
         from beatneat.db.full_auto_runs import writes
 
@@ -726,6 +890,7 @@ class ReviewRuns:
             return len(started - outstanding)
 
         blocked: dict[str, str] = {}
+        comparisons: dict[str, Document] = {}
         results: list[Document] = []
         for change in pending:
             if any(path in blocked for path in change.paths):
@@ -755,6 +920,13 @@ class ReviewRuns:
                     )
                 results.append(answer)
             except Exception as error:
+                if change.kind == "file_apply" and len(change.paths) == 1:
+                    comparisons[change.paths[0]] = (
+                        error.refused_target
+                        if isinstance(error, MetadataMutationError)
+                        and error.refused_target is not None
+                        else self.changed_after_apply(op)
+                    )
                 for path in change.paths:
                     blocked[path] = (
                         str(error) or "The file or its recovery copy could not be checked."
@@ -765,7 +937,10 @@ class ReviewRuns:
             undone_count=count,
             restored_count=count,
             status="partial" if blocked else "undone",
-            left_out=[dict(path=path, reason=reason) for path, reason in blocked.items()],
+            left_out=[
+                {**comparisons.get(path, {}), "path": path, "reason": reason}
+                for path, reason in blocked.items()
+            ],
             **playlists_left_in(results),
         )
 

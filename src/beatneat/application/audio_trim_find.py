@@ -542,6 +542,7 @@ class TrimFinder:
                 partial(function, ffmpeg=self._options.ffmpeg),
                 jobs,
                 processes=processes,
+                shared_reads=True,
                 window=processes,
                 minimum_items=2,
                 chunk_size=1,

@@ -351,7 +351,15 @@ def test_restart_uses_the_first_listing_without_permission_to_join(
             run_id="b" * 32 if interrupted and segment > 1 else run,
             segment=segment,
             resumed_from=run if interrupted and segment > 1 else None,
-            hooks=lambda _: {"is_cancelled": lambda: segment < 3 and library.plex.edits >= segment},
+            # A crash must reach the next request. A cooperative stop can
+            # otherwise finish the segment before the interruption fires.
+            hooks=lambda _: {
+                "is_cancelled": lambda: (
+                    not (interrupted and segment == 1)
+                    and segment < 3
+                    and library.plex.edits >= segment
+                )
+            },
         )
         return library.service.invoke("plex.sync.execute", arguments, controls=controls)
 

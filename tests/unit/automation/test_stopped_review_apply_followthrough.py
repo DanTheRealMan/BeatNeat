@@ -228,6 +228,7 @@ def test_desktop_refreshes_kept_targets_and_only_reloads_projected_rows(tmp_path
                 "scan_required": True,
                 "former_paths": (first,),
                 "pending_discovery": (moved,),
+                "apply_ids": {moved: "b" * 32, second: "c" * 32},
                 "projections": (
                     PlexAwaitingProjection(path=second, source=second, operation_id="c" * 32),
                 ),

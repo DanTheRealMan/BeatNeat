@@ -33,6 +33,7 @@ flowchart LR
     A["Resolve exact paths<br/>64-path waves × 8 reads<br/>30-day identity cache"] --> B["Compare fields + perceptual cover hash"]
     B --> C{"plex_sync_mode"}
     C -->|manual| D["Preview table → confirm"]
+    C -->|prepare| P["Changed songs → Home → compare again"] --> D
     C -->|automatic| E["After every committed Apply"]
     D --> F["Update + lock changed fields<br/>≤ 8 adaptive writes"]
     E --> F
@@ -46,7 +47,7 @@ flowchart LR
 | `plex_enabled` | on / off (default off) | Enables comparison and sync |
 | `plex_server_url`, `plex_credential_ref`, `plex_library_key` | URL, `keyring:beatneat/plex`, discovered key | Connection; a sync needs a passed test: **Test & Discover**, or the next **Compare** of Sync to Plex, which tests them first |
 | `plex_windows_root`, `plex_server_root` | paths | Windows ↔ Plex-host path mapping (one unambiguous QNAP alias allowed) |
-| `plex_sync_mode` | `manual` (default) · `automatic` | Automatic runs after each committed Apply, inside Full Auto, and after an Undo of tags, covers or file names in the window: it compares the restored files with Plex and sends what differs. A field that is locked in Plex gets the restored value and stays locked. With `manual`, the Undo offers **Sync to Plex** for exactly these files |
+| `plex_sync_mode` | `manual` (default) · `prepare` · `automatic` | Manual leaves the comparison to you. Prepare compares committed songs, including Undo, and waits for approval in Sync to Plex. Automatic sends differences after Apply and Full Auto. File Undo restores only linked, unchanged Plex fields and keeps earlier locks. |
 | `plex_refresh_metadata` | on (default) · off | On: update and lock changed fields and upload a different cover directly; off: no edit and no cover upload (not even the verification's retry), rely on a Plex scan |
 | `plex_empty_field_policy` | `preserve_plex` (default) · `review_plex` · `clear_plex` | Blank media field: keep Plex value · report it as a suggestion · clear only Album/Date |
 | `plex_playlist_carry` | on (default) · off | A renamed, replaced or removed file's static playlist entries go to its successor's Plex item at the same place ([playlists](#playlist-carry-0745)) |

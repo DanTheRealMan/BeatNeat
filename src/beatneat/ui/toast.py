@@ -35,7 +35,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import Final, Literal
 
-from PySide6.QtCore import QElapsedTimer, QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAccessible,
     QAccessibleAnnouncementEvent,
@@ -219,6 +219,7 @@ class Toast(QFrame):
         self._timer.timeout.connect(self.dismiss)
         self._hovered = False
         self._focused = False
+        self._return_focus: QWidget | None = None
         self._closed = False
         application = QApplication.instance()
         if isinstance(application, QApplication):
@@ -288,7 +289,7 @@ class Toast(QFrame):
         self._resume()
         super().leaveEvent(event)
 
-    def _on_focus_changed(self, _old: QWidget | None, new: QWidget | None) -> None:
+    def _on_focus_changed(self, old: QWidget | None, new: QWidget | None) -> None:
         if self._closed:
             return
         inside = new is not None and (new is self or self.isAncestorOf(new))
@@ -296,6 +297,8 @@ class Toast(QFrame):
             return
         self._focused = inside
         if inside:
+            if old is not None and old.window() is self.window():
+                self._return_focus = old
             self._pause()
         else:
             self._resume()
@@ -303,6 +306,13 @@ class Toast(QFrame):
     # Actions --------------------------------------------------------------------------------
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            button = self.focusWidget()
+            if isinstance(button, QPushButton) and self.isAncestorOf(button):
+                event.accept()
+                if not event.isAutoRepeat():
+                    button.click()
+                return
         if event.key() == Qt.Key.Key_Escape and not self.sample:
             self.dismiss()
             event.accept()
@@ -333,6 +343,11 @@ class Toast(QFrame):
         if isinstance(application, QApplication):
             with suppress(RuntimeError, TypeError):
                 application.focusChanged.disconnect(self._on_focus_changed)
+        if self._focused and self._return_focus is not None:
+            with suppress(RuntimeError):  # The originating page may have closed.
+                if self._return_focus.isVisible() and self._return_focus.isEnabled():
+                    self._return_focus.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._return_focus = None
         self.closed.emit(self)
 
 
@@ -468,6 +483,14 @@ class ToastHost(QWidget):
         width = MESSAGE_WIDTH
         x = max(0, parent.width() - width - _EDGE_MARGIN)
         y = max(0, parent.height() - self._bottom_margin - height - _EDGE_MARGIN)
+        # Keep both Review actions available while a message is on screen.
+        for name in ("approveProposalButton", "reviewSkipButton"):
+            button = parent.findChild(QPushButton, name)
+            if button is None or not button.isVisibleTo(parent):
+                continue
+            action = QRect(button.mapTo(parent, QPoint()), button.size())
+            if action.intersects(QRect(x, y, width, height)):
+                y = max(0, action.top() - height - _EDGE_MARGIN)
         self.setGeometry(x, y, width, height)
         self.raise_()
 

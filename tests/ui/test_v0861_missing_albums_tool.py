@@ -264,6 +264,9 @@ def test_a_library_track_opens_the_tool_for_its_artist(
         assert window.current_workspace() == Workspace.TOOLS
         assert page.adapter is ADAPTERS["missing_albums"]
         assert page.filter_value("artist") == ARTIST
+        assert not page.busy and not page.rows
+        assert "search hint" in page._view.shell.header.description_label.text()
+        page.audit_button.click()
         qtbot.waitUntil(lambda: not page.busy and bool(page.rows), timeout=20_000)
         assert "Ember Tides" in [row.cells[0] for row in page.rows]
 

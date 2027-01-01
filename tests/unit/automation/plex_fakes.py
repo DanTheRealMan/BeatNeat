@@ -26,6 +26,7 @@ class FakeTrack:
     album_key: str
     date: str | None = None
     thumb: str | None = None
+    locks: set[str] = field(default_factory=set)
 
 
 @dataclass(slots=True)
@@ -215,3 +216,36 @@ class FakePlex:
 
     def queries(self, fragment: str) -> list[str]:
         return [request for request in self.requests if fragment in request]
+
+
+class UpdatingPlex(FakePlex):
+    """The fake Plex, also applying the metadata PUTs a sync sends (so it can verify them)."""
+
+    def _track_document(self, track: FakeTrack) -> dict[str, Any]:
+        return super()._track_document(track) | {
+            "librarySectionID": self.library_key,
+            "Field": [{"name": key, "locked": True} for key in sorted(track.locks)],
+        }
+
+    def __call__(self, method: str, url: str, headers: Any, _timeout: float, _size: int) -> bytes:
+        if method == "PUT":
+            query = parse_qs(urlparse(url).query, keep_blank_values=True)
+            key = (query.get("id") or [""])[0]
+            track = self.tracks.get(key)
+            if track is not None:
+                for name, values in query.items():
+                    if name.endswith(".locked"):
+                        change = track.locks.add if values == ["1"] else track.locks.discard
+                        change(name.removesuffix(".locked"))
+                if "title.value" in query:
+                    track.title = query["title.value"][0]
+                if "originalTitle.value" in query:
+                    track.artist = query["originalTitle.value"][0]
+                if "originallyAvailableAt.value" in query:
+                    track.date = query["originallyAvailableAt.value"][0]
+                if "album.title.value" in query:
+                    self.albums[track.album_key].title = query["album.title.value"][0]
+                if "artist.title.value" in query:
+                    album = self.albums[track.album_key]
+                    self.artists[album.artist_key].title = query["artist.title.value"][0]
+        return super().__call__(method, url, headers, _timeout, _size)

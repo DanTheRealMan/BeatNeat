@@ -502,6 +502,22 @@ What leaves the computer:
 
 Costs and caps apply to paid providers. See the [provider setup and price table](../providers.md#ai-evidence-the-research-report-and-cover-reading).
 
+In **Settings > AI providers > AI evidence**, choose **Compare paid services**. The table
+shows recorded spending or holds, the limits in your draft, remaining balances and reset
+periods. **AudD settings** opens the original approval and price controls.
+
+**Combined monthly limit** starts at **No shared limit**. Set it to zero to block paid
+reports, cover readings and AudD lookups, or enter up to $10,000. A request must fit
+the remaining shared balance as well as its own limits. This check uses the AI item cap
+or the AudD quote. The provider can report a higher actual charge after a request.
+The combined balance resets each calendar month in UTC. AudD counts uncertain charges
+in the month reserved and keeps its separate lifetime limit. Each excerpt still needs
+your approval. No budget enables a service, and local models have no charge.
+
+In the terminal, HTTP API and MCP, use `settings.update` with
+`ai_evidence_monthly_ceiling_usd` (a dollar amount or `null`) and read the balances
+with `library.ai_evidence.spend`. The combined limit stays on this computer.
+
 - A track starts only while this run's and this month's remaining budgets each still cover the
   per-track cap (**AI report cap per track**, **budget per run**, **budget per month**). The cover
   reading has its own three caps.

@@ -158,7 +158,7 @@ def test_cli_generic_calls_and_the_capability_catalog(
     assert "outside the saved library roots" in capsys.readouterr().err
 
     assert main(["automation", "call", "library.play", "--input", '{"volume": 3}']) == 2
-    assert "unknown argument: volume" in capsys.readouterr().err
+    assert 'There is no argument "volume"' in capsys.readouterr().err
 
     assert main(["automation", "call", "library.play.pause", "--input", "{}"]) == 2
     assert "Nothing to pause" in capsys.readouterr().err
@@ -194,9 +194,9 @@ def test_generic_invoke_matches_the_typed_call(tmp_path: Path) -> None:
         service.plex_track_links = lambda **kwargs: calls.append(kwargs) or {}  # type: ignore[method-assign]
         service.invoke("library.play", {"rating_key": 275862, "preview_seconds": 30})
         service.invoke("plex.track.links", {"paths": [TRACK], "rating_keys": [7, "8"]})
-        with pytest.raises(ValueError, match="start_seconds must be a number"):
+        with pytest.raises(ValueError, match='"start_seconds" must be a number'):
             service.invoke("library.play", {"path": TRACK, "start_seconds": "10"})
-        with pytest.raises(ValueError, match="paths must be a list"):
+        with pytest.raises(ValueError, match='"paths" must be a list'):
             service.invoke("plex.track.links", {"paths": TRACK})
     finally:
         service.close()

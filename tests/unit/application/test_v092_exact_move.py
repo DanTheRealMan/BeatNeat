@@ -216,8 +216,8 @@ def test_new_arrival_after_link_retirement_is_never_moved_back(
             attempts.append((old, new))
         raise OSError(errno.EINVAL, "unsupported")
 
-    def arrival(*args: Any) -> bool:
-        assert retire(*args)
+    def arrival(*args: Any, **kwargs: Any) -> bool:
+        assert retire(*args, **kwargs)
         target.rename(tmp_path / "saved")
         target.write_bytes(b"a new arrival")
         return True

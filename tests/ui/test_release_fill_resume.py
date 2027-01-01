@@ -120,9 +120,14 @@ def test_interrupted_fill_without_result_continues_once_and_skips_tag_edits(
         service,
         monkeypatch,
         TAG_BATCH_APPLY,
-        {"confirmation_id": edit["confirmation_id"], "_release_fill": True},
+        {"confirmation_id": edit["confirmation_id"]},
         recovered,
     )
+    # Only BeatNeat itself marks a run as a Fill.
+    with pytest.raises(ValueError, match="_release_fill"):
+        service.submit_operation_run(
+            TAG_BATCH_APPLY, {"confirmation_id": edit["confirmation_id"], "_release_fill": True}
+        )
 
     # The server reconciles the stops at startup. The local desktop can discover
     # them earlier, while the stored status is still running.

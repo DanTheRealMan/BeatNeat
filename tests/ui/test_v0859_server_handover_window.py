@@ -251,6 +251,12 @@ class _BackgroundRead:
     def live_run_count(self, *, include_background: bool = True) -> int:
         return int(self.running and include_background)
 
+    def writes_in_flight(self) -> tuple[str, ...]:
+        return ()
+
+    def pause_live_runs(self) -> list[str]:
+        return []
+
 
 def test_hand_writing_pauses_the_window_s_background_tag_read_first(
     setup: _Setup, qtbot: Any

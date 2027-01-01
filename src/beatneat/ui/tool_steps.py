@@ -9,8 +9,8 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from typing import Final
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QPainter, QPaintEvent, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from beatneat.ui import review_messages as labels
@@ -64,6 +64,46 @@ def step_names(*, writes: bool, undo: bool = True) -> tuple[str, ...]:
     return STEP_NAMES if undo else STEP_NAMES[:STEP_UNDO]
 
 
+class _StepCard(QFrame):
+    @property
+    def pending_write(self) -> bool:
+        return self.property("step") == "todo" and bool(self.property("writes"))
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
+        if not self.pending_write:
+            return
+        painter = QPainter(self)
+        try:
+            # Snap in physical coordinates, including fractional widget origins. Map
+            # back before drawing so Qt keeps its clip and backing-store transform.
+            transform = painter.deviceTransform()
+            inverse, ok = transform.inverted()
+            if not ok:
+                return
+            box = transform.mapRect(QRectF(self.rect()))
+            scale = transform.m11()
+            width = max(1, round(scale))
+            inset = width / 2 + 1
+            bounds = QRectF(
+                round(box.left()) + inset,
+                round(box.top()) + inset,
+                round(box.right()) - round(box.left()) - 2 * inset,
+                round(box.bottom()) - round(box.top()) - 2 * inset,
+            )
+            pen = QPen(self.palette().color(QPalette.ColorRole.WindowText))
+            pen.setCosmetic(True)
+            pen.setWidth(width)
+            pen.setDashPattern([4.0, 3.0])
+            pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(pen)
+            radius = max(1.0, 10 - inset / scale)
+            painter.drawRoundedRect(inverse.mapRect(bounds), radius, radius)
+        finally:
+            painter.end()
+
+
 class StepIndicator(QFrame):
     """Show the steps of a workflow with the current step marked."""
 
@@ -103,7 +143,7 @@ class StepIndicator(QFrame):
         self.names = names
         self._cards, self.labels, self.marks = [], [], []
         for name in self.names:
-            card = QFrame()
+            card = _StepCard()
             card.setObjectName("toolRunStepCard")
             card.setProperty("writes", name == write_step)
             self._cards.append(card)
@@ -219,7 +259,7 @@ class StepRail(QFrame):
         self._cards, self.marks, self.labels, self.facts = [], [], [], []
         self._fact_words = {}
         for index in range(len(self.names)):
-            card = QFrame()
+            card = _StepCard()
             card.setObjectName("toolPageStep")
             row = QHBoxLayout(card)
             row.setContentsMargins(8, 5, 8, 5)

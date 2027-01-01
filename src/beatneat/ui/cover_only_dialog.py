@@ -52,6 +52,7 @@ from beatneat.providers.reviewer_artwork import (
 from beatneat.ui import review_messages as words
 from beatneat.ui.image_decode import decode_image
 from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit, credit_links, preview_source
+from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 from beatneat.ui.wrapping_row import WrappingRowLayout
 from beatneat.ui.write_confirmation import ChangeRow, ConfirmationCredit, WriteConfirmationSpec
 
@@ -191,9 +192,7 @@ def cover_backup_note(total: int, retained: int) -> str:
 
     if retained == total:
         return words.TOOL_PAGE_CAN_UNDO_TIP()
-    if not retained:
-        return words.COVERS_PICKER_NO_BACKUP()
-    return words.COVERS_PICKER_PARTIAL(retained=retained, total=total)
+    return RUN_HISTORY_UNDO()
 
 
 def unreadable_cover_notices(preview: Mapping[str, Any]) -> tuple[str, ...]:
@@ -444,6 +443,7 @@ class CoverSourcePicker(QWidget):
         *,
         track: CoverOnlyTrack | None = None,
         require_url_sha256: bool = False,
+        select_recommended: bool = True,
         defer_file_reads: bool = False,
         name: str = "coverSource",
         compact: bool = False,
@@ -454,6 +454,7 @@ class CoverSourcePicker(QWidget):
         self._name = name
         self._compact = compact
         self._sources = tuple(key for key, _label, _text in COVER_SOURCES if key in sources)
+        self._select_recommended = select_recommended
         self._require_url_sha256 = require_url_sha256
         self._defer_file_reads = defer_file_reads
         self._track = track
@@ -920,7 +921,7 @@ class CoverSourcePicker(QWidget):
                 if pixmap is not None:
                     item.setIcon(QIcon(pixmap))
             self.discovered_list.addItem(item)
-        if recommended is not None:
+        if recommended is not None and self._select_recommended:
             self.discovered_list.setCurrentRow(candidates.index(recommended))
         self.discovered_status.setText(text)
         if self._compact:

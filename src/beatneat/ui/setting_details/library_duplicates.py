@@ -788,8 +788,7 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "A carry never renames or moves the kept copy and never runs without its "
             "verified backup and Undo; the removed copy is never deleted permanently. "
-            "Undo duplicate removal undoes a run's carries from their backups (not "
-            "possible with the Database history only backup strategy)."
+            "Undo duplicate removal restores the old tags with either backup setting."
         ),
         example=(
             "If the removed copy has a reviewed artist credit and the kept copy is unreviewed, "
@@ -1230,6 +1229,46 @@ DETAILS: dict[str, SettingDetails] = {
         example=(
             "A stereo mix and a mono mix can be the same recorded take. Choose Another "
             "recording to keep them as separate copies."
+        ),
+    ),
+    "duplicate_copies_sound_workshop": SettingDetails(
+        decides=(
+            "The Sound workshop makes copies on purpose: MP3s for the car, a FLAC of an old MP3, "
+            "a version with an even loudness. This decides whether Duplicates counts them as "
+            "duplicates of the song they were made from. It is read wherever copies are "
+            "suggested or removed: Duplicates, look-alikes, Full Auto and the interfaces."
+        ),
+        options=(
+            choice(
+                "leave_alone",
+                "Leave them alone, but show them",
+                "Your copy is shown beside its song and never ticked for removal by itself. You "
+                "can tick it yourself.",
+            ),
+            choice(
+                "like_any_other",
+                "Treat them like any other duplicate",
+                "The usual rules decide which copy stays. An enhanced copy, or one made from a "
+                "lossy song, never ranks above its original.",
+            ),
+        ),
+        default="Leave them alone, but show them: you made these copies because you want them.",
+        interactions=(
+            "It counts only while the original, or another copy that isn't yours, is still "
+            "there. Which of two copies is better follows Audio quality, as for every other "
+            "duplicate."
+        ),
+        when_to_change=(
+            "Choose the other one when you made copies inside your Library that you no longer "
+            "need and want to clear away together."
+        ),
+        safety=(
+            "Every removal still needs its own preview and confirmation and keeps a backup. A "
+            "copy you remove is not made again by a saved recipe."
+        ),
+        example=(
+            "You made MP3 copies of 200 FLAC albums. By default Duplicates shows them as your "
+            "copies and leaves them; with the other choice they are suggested for removal."
         ),
     ),
     "duplicate_copies_video_tracks": SettingDetails(

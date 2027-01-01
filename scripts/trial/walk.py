@@ -37,7 +37,10 @@ try:
     from beatneat.ui.media_servers_page import SERVERS
 except ImportError:
     SERVERS = ()
-tabs = {"media_servers": [f".{task.key}" for server in SERVERS for task in server.tasks]}
+tabs = {
+    "media_servers": [f".{task.key}" for server in SERVERS for task in server.tasks],
+    "playlists": [".arrange", ".build"],
+}
 for group in TOOL_GROUPS:
     for tool in group.tools:
         print(*(tool.key + tab for tab in tabs.get(tool.key) or [""]))

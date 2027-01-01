@@ -15,7 +15,6 @@ from beatneat.ui import review_messages as words
 from beatneat.ui.audio_trim_words import looked
 from beatneat.ui.backup_compare_tool import BackupCompareTool
 from beatneat.ui.duplicate_refusals import display_reasons
-from beatneat.ui.format_conversion_files import plan_row
 from beatneat.ui.look_alikes_page import LookAlikesPage
 from beatneat.ui.measuring_page import _run_error
 
@@ -51,22 +50,6 @@ def test_only_offer_continue_for_a_failed_run_that_can_resume() -> None:
     run = {"status": "failed", "error": {"message": message}}
     assert "Continue" not in _run_error(run)
     assert "Continue" in _run_error({**run, "controls": {"resume": True}})
-
-
-@pytest.mark.parametrize(
-    "why",
-    [
-        "ffmpeg executable 'reader' was not found; WAV and SHN conversion to FLAC is disabled.",
-        "ffprobe was not found next to reader or on PATH; "
-        "WAV and SHN conversion to FLAC is disabled.",
-    ],
-)
-def test_an_mp3_conversion_never_blames_wav_and_shn(why: str) -> None:
-    item = {"source": "Low tide.mp3", "status": "unavailable", "reason": why}
-    row = plan_row(item)
-    assert row.state == "left" and "WAV and SHN" not in row.why
-    assert "reader" in row.why and "Formats and conversion" in row.why
-    assert plan_row(item | {"reason": why + " More."}).why == why + " More."
 
 
 def test_a_local_removal_can_also_need_a_folder_for_undo() -> None:

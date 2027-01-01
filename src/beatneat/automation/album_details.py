@@ -76,6 +76,9 @@ CONTEXT_PREFIX: Final = "album-details:"
 
 def _write_settings(settings: Any) -> dict[str, Any]:
     return {
+        "artwork_selection": settings.artwork_selection,
+        "artwork_replacement": settings.artwork_replacement,
+        "artwork_scope": settings.artwork_scope,
         "embed_artwork": bool(settings.embed_artwork),
         "backup_directory": str(settings.backup_directory or ""),
         "artwork_max_dimension": int(settings.artwork_max_dimension or 0),
@@ -240,6 +243,10 @@ def preview_album_details(
                 if existing is not None and existing[0] in (data, written):
                     unchanged.append(row)
                     continue
+                from beatneat.db.artwork_execution_repository import require_cover_pin
+
+                with service.session_factory() as session:
+                    require_cover_pin(session, record.path, hashlib.sha256(written).hexdigest())
                 if lock := cover_write_lock(settings.field_policy_cover, record.path, strong=True):
                     raise ValueError(lock)
                 # The write never trims a cut-short last frame: refuse here, as it would.
@@ -256,7 +263,10 @@ def preview_album_details(
                     "modified_time_ns": identity[1],
                 }
             )
+        album_key = json.dumps([current.get("album_artist"), current.get("album")])
         cover = {
+            "release_id": "album:" + hashlib.sha256(album_key.encode()).hexdigest(),
+            "selection_reason": "manual",
             **_facts(data),
             "mime_type": mime,
             "source_path": str(source.path),
@@ -309,6 +319,8 @@ def preview_album_details(
     }
     if cover_rows and picture is not None:
         payload["cover"] = {
+            "selection_reason": "manual",
+            "release_id": cover["release_id"] if cover else "",
             "source": [source.id, str(source.path), source.size_bytes, source.modified_time_ns],
             "sha256": cover["sha256"] if cover else "",
             "album": (current.get("album") or ("",))[0],
@@ -484,6 +496,8 @@ def _write_cover(
         "status": "partly_written" if failed else "written",
         "written": len(receipts),
         "planned": len(targets),
+        "release_id": cover["release_id"],
+        "selection_reason": cover["selection_reason"],
         "written_paths": [str(item.get("source_path")) for item in receipts],
         "failed_paths": failed,
         **({"reason": reason} if reason else {}),
@@ -535,6 +549,8 @@ def _cover_plan(
         provider_name=PROVIDER_NAME,
         candidate_id=str(image_id),
         context_id=context_id,
+        release_id=cover["release_id"],
+        selection_reason=cover["selection_reason"],
         expected_url=url,
         final_url=url,
         payload_sha256=hashlib.sha256(artwork.data).hexdigest(),
@@ -584,6 +600,9 @@ def _cover_plan(
         source_identities=identities,
         keep_artist_list_version=keep_version,
         scope="exact",
+        artwork_selection=settings.artwork_selection,
+        artwork_replacement=settings.artwork_replacement,
+        artwork_scope=settings.artwork_scope,
         cover_only=True,
         strong_cover_evidence=True,
     )

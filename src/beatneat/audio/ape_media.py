@@ -70,6 +70,7 @@ from beatneat.audio.tag_support import (
 )
 from beatneat.domain.genre_values import split_genre_values, stored_genre_values, value_form
 from beatneat.domain.metadata import normalize_position
+from beatneat.media_reads import read_slot
 
 _LABEL = "APE"
 _CHUNK = 1024 * 1024
@@ -191,7 +192,8 @@ def stage_ape_metadata_copy(source: Path, destination: Path, values: ManagedID3V
             ".ape",
             tag_preservation.metadata_scope(values, inspect_ape(source).metadata),
         )
-        shutil.copy2(source, destination)
+        with read_slot():
+            shutil.copy2(source, destination)
         audio = _load(destination)
         if audio.tags is None:
             audio.add_tags()
@@ -300,6 +302,7 @@ def require_ape_writable(path: Path) -> None:
         raise ID3WriteError(f"The Monkey's Audio structure could not be verified: {exc}") from exc
 
 
+@read_slot()
 def ape_audio_payload_digest(path: Path) -> bytes:
     """SHA-256 of every byte from the ``MAC `` descriptor to the APEv2 tag (or ID3v1 trailer)."""
 

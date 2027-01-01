@@ -240,7 +240,8 @@ LASTFM_DESKTOP_CONFIRMATION = (
     "Turn on Last.fm covers once in desktop Settings to review and confirm the API terms."
 )
 
-PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v117"
+PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v118"
+_V117_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v117"
 _V116_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v116"
 _V115_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v115"
 _V114_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v114"
@@ -588,8 +589,23 @@ V0864_PLEX_PLAYS_MACHINE_LOCAL_FIELDS = frozenset({"genres_over_time_plays_accou
 # Permission to risk history belongs to this computer's server mappings only.
 V0869_SERVER_HISTORY_MACHINE_LOCAL_FIELDS = frozenset({"full_auto_media_server_history"})
 V0910_CUE_MACHINE_LOCAL_FIELDS = frozenset({"full_auto_cue_sheets"})
+# 0.9.11: a recipe on new songs writes by itself, with a recipe and a folder of this computer. And
+# no profile may switch on, unseen, that an enhanced song replaces its original.
+# A profile must never remove or raise the ceiling on this computer's paid services.
+V0911_BUDGET_MACHINE_LOCAL_FIELDS = frozenset({"ai_evidence_monthly_ceiling_usd"})
+V0911_SOUND_MACHINE_LOCAL_FIELDS = frozenset(
+    {
+        "sound_enhanced_may_replace",
+        "sound_new_songs",
+        "sound_new_songs_folder",
+        "sound_new_songs_recipe",
+    }
+)
+V0911_FOLDER_TRUST_MACHINE_LOCAL_FIELDS = frozenset({"trusted_tag_folders"})
+V0911_RECOVERY_MACHINE_LOCAL_FIELDS = frozenset({"secondary_recovery_directory"})
 _MACHINE_LOCAL_FIELDS = (
-    _PROFILE_MACHINE_LOCAL_FIELDS
+    V0911_RECOVERY_MACHINE_LOCAL_FIELDS
+    | _PROFILE_MACHINE_LOCAL_FIELDS
     | _LOCAL_DISPLAY_FIELDS
     | V0860_MACHINE_LOCAL_FIELDS
     | V0862_MACHINE_LOCAL_FIELDS
@@ -597,6 +613,9 @@ _MACHINE_LOCAL_FIELDS = (
     | V0864_PLEX_PLAYS_MACHINE_LOCAL_FIELDS
     | V0869_SERVER_HISTORY_MACHINE_LOCAL_FIELDS
     | V0910_CUE_MACHINE_LOCAL_FIELDS
+    | V0911_SOUND_MACHINE_LOCAL_FIELDS
+    | V0911_FOLDER_TRUST_MACHINE_LOCAL_FIELDS
+    | V0911_BUDGET_MACHINE_LOCAL_FIELDS
 )
 # 0.8.37 (part AI): the AI evidence's Ollama models and address are this computer's.
 V0837AI_MACHINE_LOCAL_FIELDS = frozenset(
@@ -1896,9 +1915,38 @@ V0990_ID3V24_PROFILE_FIELDS = frozenset({"song_artists_id3v24"})
 V0990_PROFILE_FIELDS: frozenset[str] = frozenset().union(V0990_ID3V24_PROFILE_FIELDS)
 # 0.9.10, v117: whether to ask Deezer and when to play an alert.
 V09100_PROFILE_FIELDS: frozenset[str] = frozenset({"deezer_enabled", "notification_sounds"})
+# 0.9.11 (v118, the release's one profile version): a topic with new portable fields adds its own
+# V0911_*_PROFILE_FIELDS set here. The Sound workshop: bits of a lossless file made from a lossy
+# song, and what Duplicates does with the workshop's copies.
+V0911_SOUND_PROFILE_FIELDS = frozenset(
+    {"duplicate_copies_sound_workshop", "sound_lossy_source_bits"}
+)
+V0911_RECOVERY_PROFILE_FIELDS = frozenset({"full_auto_recovery_response"})
+V0911_WRITE_PROFILE_FIELDS = frozenset({"write_confirmation_policy"})
+V0911_LIMITS_PROFILE_FIELDS = frozenset({"diagnostics_file_kib"})
+V0911_COVER_PROFILE_FIELDS = frozenset(
+    {"artwork_scope", "artwork_selection", "artwork_replacement"}
+)
+V0911_REVIEW_PROFILE_FIELDS = frozenset({"full_auto_reviewed_metadata"})
+V0911_BATCH_PROFILE_FIELDS = frozenset({"batch_failure_limit"})
+V0911_EXTERNAL_EDIT_PROFILE_FIELDS = frozenset({"external_edit_response"})
+V0911_PROFILE_FIELDS: frozenset[str] = frozenset().union(
+    V0911_SOUND_PROFILE_FIELDS,
+    V0911_LIMITS_PROFILE_FIELDS,
+    V0911_COVER_PROFILE_FIELDS,
+    V0911_RECOVERY_PROFILE_FIELDS,
+    V0911_REVIEW_PROFILE_FIELDS,
+    V0911_WRITE_PROFILE_FIELDS,
+    V0911_BATCH_PROFILE_FIELDS,
+    V0911_EXTERNAL_EDIT_PROFILE_FIELDS,
+)
+# The fields a v117 profile (0.9.10) holds: every v118 field but 0.9.11's.
+_V117_PORTABLE_FIELDS = tuple(
+    field for field in _PORTABLE_FIELDS if field not in V0911_PROFILE_FIELDS
+)
 # The fields a v116 profile (0.9.9) holds: every v117 field but 0.9.10's.
 _V116_PORTABLE_FIELDS = tuple(
-    field for field in _PORTABLE_FIELDS if field not in V09100_PROFILE_FIELDS
+    field for field in _V117_PORTABLE_FIELDS if field not in V09100_PROFILE_FIELDS
 )
 # The fields a v115 profile (0.9.8) holds: every v116 field but 0.9.9's.
 _V115_PORTABLE_FIELDS = tuple(
@@ -2052,6 +2100,11 @@ _V82_PORTABLE_FIELDS = tuple(
     and field not in V0980_PROFILE_FIELDS
     and field not in V0990_PROFILE_FIELDS
     and field not in V09100_PROFILE_FIELDS
+    and field not in V0911_PROFILE_FIELDS
+    and field not in V0911_SOUND_MACHINE_LOCAL_FIELDS
+    and field not in V0911_FOLDER_TRUST_MACHINE_LOCAL_FIELDS
+    and field not in V0911_BUDGET_MACHINE_LOCAL_FIELDS
+    and field not in V0911_RECOVERY_MACHINE_LOCAL_FIELDS
     and field not in V0869_SERVER_HISTORY_MACHINE_LOCAL_FIELDS
     and field not in V0910_CUE_MACHINE_LOCAL_FIELDS
 )
@@ -2699,6 +2752,7 @@ class SettingsProfileService:
         schema = document["schema"]
         if not isinstance(schema, str) or schema not in {
             PROFILE_SCHEMA,
+            _V117_PROFILE_SCHEMA,
             _V116_PROFILE_SCHEMA,
             _V115_PROFILE_SCHEMA,
             _V114_PROFILE_SCHEMA,
@@ -3049,6 +3103,8 @@ class SettingsProfileService:
             if schema == _V115_PROFILE_SCHEMA
             else _V116_PORTABLE_FIELDS
             if schema == _V116_PROFILE_SCHEMA
+            else _V117_PORTABLE_FIELDS
+            if schema == _V117_PROFILE_SCHEMA
             else _PORTABLE_FIELDS
         )
         if not isinstance(values, dict) or set(values) != set(expected_fields):
@@ -3058,6 +3114,7 @@ class SettingsProfileService:
             if schema
             in {
                 PROFILE_SCHEMA,
+                _V117_PROFILE_SCHEMA,
                 _V116_PROFILE_SCHEMA,
                 _V115_PROFILE_SCHEMA,
                 _V114_PROFILE_SCHEMA,
@@ -3153,6 +3210,7 @@ class SettingsProfileService:
         ]
         if schema in {
             PROFILE_SCHEMA,
+            _V117_PROFILE_SCHEMA,
             _V116_PROFILE_SCHEMA,
             _V115_PROFILE_SCHEMA,
             _V114_PROFILE_SCHEMA,
@@ -3175,6 +3233,7 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_PROFILE_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V117_PROFILE_SCHEMA,
             _V116_PROFILE_SCHEMA,
             _V115_PROFILE_SCHEMA,
             _V114_PROFILE_SCHEMA,
@@ -3270,6 +3329,7 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_V25_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V117_PROFILE_SCHEMA,
             _V116_PROFILE_SCHEMA,
             _V115_PROFILE_SCHEMA,
             _V114_PROFILE_SCHEMA,
@@ -3372,6 +3432,7 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_V18_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V117_PROFILE_SCHEMA,
             _V116_PROFILE_SCHEMA,
             _V115_PROFILE_SCHEMA,
             _V114_PROFILE_SCHEMA,

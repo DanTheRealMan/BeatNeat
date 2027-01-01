@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 from beatneat.application.tool_states import ToolState
 from beatneat.ui import review_messages as m
 from beatneat.ui.action_availability import ask_at_click, set_action_blocker
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.tool_catalog import TOOL_GROUPS, TOOLS_BY_KEY, ToolEntry, ToolGroup
 from beatneat.ui.tool_chips import CountChip, CountChips
 from beatneat.ui.tool_read_only import ReadOnlyNotice
@@ -171,7 +172,7 @@ class ToolsListPage(QWidget):
         self.finder.setObjectName("toolsFinder")
         self.finder.setAccessibleName(m.TOOLS_HUB_FIND())
         self.finder.setPlaceholderText(m.TOOLS_LIST_PLACEHOLDER())
-        self.finder.setClearButtonEnabled(True)
+        enable_search_clear(self.finder)
         self.finder.setMinimumWidth(200)
         self.finder.setMaximumWidth(400)
         head.addWidget(self.finder, 2)
@@ -297,7 +298,10 @@ class ToolsListPage(QWidget):
                 self._build_group()
             note = self._plex_setup_note()
             note.hide()
-            self._groups["plex"].add_first(note)
+            panel = self._groups["plex"]
+            panel.add_first(note)
+            if setup := note.findChild(QPushButton):
+                QWidget.setTabOrder(panel.header, setup)
             self._plex_note = note
             self.built.emit(note)
         return note
@@ -396,6 +400,14 @@ class ToolsListPage(QWidget):
             self._rows[entry.key] = row
             row.set_facts(self._row_facts(entry.key))
             panel.add(row)
+        # Lazy rows belong immediately after their group heading in the Tab order.
+        previous: QWidget = panel.header
+        if group.key == "plex" and self._plex_note is not None:
+            previous = self._plex_note.findChild(QPushButton) or previous
+        for entry in entries:
+            current = self._rows[entry.key]
+            QWidget.setTabOrder(previous, current)
+            previous = current
         self.built.emit(panel.body)
 
     # What is known ---------------------------------------------------------------------------

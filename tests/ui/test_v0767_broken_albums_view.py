@@ -5,10 +5,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from tests.ui.legacy_duplicate_tool import DuplicateCopiesTool
 from tests.ui.test_v0766_duplicate_albums_dialog import ALBUM, ARCHIVE, AlbumsService
 from tests.ui.tool_pages import idle, log, open_page, run_menu_action
-
-from beatneat.ui.tool_adapters_duplicates import DuplicateCopiesTool
 
 LOST = "C:/Music/Device Copies/Rush/A Farewell To Kings"
 BACK = "C:/Music/Assorted/Rush/Moving Pictures"

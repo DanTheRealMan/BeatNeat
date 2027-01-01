@@ -93,11 +93,13 @@ def _ffmpeg(ffmpeg: str, *arguments: str) -> None:
 def _codec(stage: Path | None = None, fault: str = "", where: str = "") -> FormatConversionCodec:
     def runner(command: Any, **options: Any) -> Any:
         command = list(command)
-        filtered = "-af" in command and "ebur128" not in command[command.index("-af") + 1]
+        filtered = "-filter_complex" in command
         writes = command[-1] == str(stage)
         if fault and (writes or (where == "filter" and filtered)):
             if filtered:
-                command[command.index("-af") + 1] += "," + fault
+                place = command.index("-filter_complex") + 1
+                assert command[place].endswith("[out]")
+                command[place] = f"{command[place].removesuffix('[out]')},{fault}[out]"
             else:
                 place = command.index("-map") + 2
                 command[place:place] = ["-af", fault]

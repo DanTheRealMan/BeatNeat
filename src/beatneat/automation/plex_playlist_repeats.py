@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
@@ -18,7 +18,7 @@ from beatneat.application.plex_integration import (
     PlexPlaylistItem,
 )
 from beatneat.application.plex_playlist_repeat_writer import (
-    MAX_REPEAT_EDIT_ENTRIES,
+    REPEAT_PAGE_SIZE,
     PlaylistOrder,
     RepeatStep,
 )
@@ -30,12 +30,17 @@ from beatneat.application.plex_playlist_repeats import (
     ordered_occurrences,
     repeat_groups,
 )
-from beatneat.automation.playlist_settlements import PlaylistSettlements
+from beatneat.automation.playlist_settlements import PlaylistSettlements, repeat_backup
+from beatneat.automation.plex_playlist_hold import playlist_hold, require_free
 from beatneat.automation.plex_playlist_operations import playlist_writer
 from beatneat.db.plex_playlist_repeats import PlaylistRepeatRepository, RepeatAction
 from beatneat.db.plex_repair_journal import JournalEntry, NewJournalEvent, validate_hex_id
 from beatneat.db.writer_lease import WriterLease, WriterLeaseUnavailableError
-from beatneat.ui.messages_tools_plex import PLAYLIST_ADD_UNCONFIRMED
+from beatneat.ui.messages_tools_plex import (
+    PLAYLIST_ADD_UNCONFIRMED,
+    PLEX_REPEATS_INCOMPLETE,
+    PLEX_REPEATS_STOPPED,
+)
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -134,7 +139,7 @@ def _confirmation(nonce: str, plan_id: str) -> str:
 
 
 def _saved_order(value: object) -> PlaylistOrder:
-    if not isinstance(value, list) or len(value) > MAX_REPEAT_EDIT_ENTRIES:
+    if not isinstance(value, list):
         raise ValueError("The saved Plex playlist order is invalid.")
     order: list[tuple[int, str]] = []
     ids: set[int] = set()
@@ -160,6 +165,85 @@ def _saved_step(details: dict[str, Any]) -> RepeatStep:
     ):
         raise ValueError("The saved Plex repeat intent is invalid.")
     return RepeatStep(kind, _saved_order(details.get("before")), index, key)
+
+
+def _compact_step(step: RepeatStep) -> dict[str, Any]:
+    return {
+        "kind": step.kind,
+        "index": step.index,
+        "rating_key": step.rating_key,
+        "before_digest": plan_digest(step.before),
+    }
+
+
+def _undo_selection(removed: list[int], missing: dict[int, str]) -> str:
+    """One bit per approved occurrence in the backup, saved once before restoration."""
+    selected = bytearray((len(removed) + 7) // 8)
+    for index, item in enumerate(removed):
+        if item in missing:
+            selected[index // 8] |= 1 << (index % 8)
+    return selected.hex()
+
+
+def _expand_receipt(repo: PlaylistRepeatRepository, entry: JournalEntry) -> JournalEntry:
+    """Rebuild just the pending step, using only the saved order and confirmed Add IDs."""
+    order, removed = repeat_backup(repo.journal, entry)
+    started = {**entry.started, "before": [list(row) for row in order], "removed": removed}
+    head = dict(entry.outcome)
+    if "backup" in head:
+        # The complete backup committed but no removal intent followed.
+        return replace(entry, started=started, state="STARTED")
+    undo = entry.state in {"UNDO_STARTED", "UNDO_STEP"}
+    count = head.get("removed_count")
+    if type(count) is not int or not 0 <= count <= len(removed):
+        raise ValueError(PLEX_REPEATS_INCOMPLETE.text)
+    gone = set(removed[:count])
+    if undo:
+        events = repo.journal.events(entry.entry_id)
+        start = next((e.details for e in events if e.event_type == "UNDO_STARTED"), None)
+        if start is None or start.get("base_digest") != head.get("base_digest"):
+            raise ValueError(PLEX_REPEATS_INCOMPLETE.text)
+        # Earlier receipts recorded just the count and digest. Keep checking both.
+        if "missing_bits" in start:
+            encoded = start["missing_bits"]
+            if not isinstance(encoded, str) or len(encoded) != 2 * ((len(removed) + 7) // 8):
+                raise ValueError(PLEX_REPEATS_INCOMPLETE.text)
+            bits = bytes.fromhex(encoded)
+            if bits.hex() != encoded:
+                raise ValueError(PLEX_REPEATS_INCOMPLETE.text)
+            gone = {item for i, item in enumerate(removed) if bits[i // 8] & (1 << (i % 8))}
+            if len(gone) != count or sum(byte.bit_count() for byte in bits) != count:
+                raise ValueError(PLEX_REPEATS_INCOMPLETE.text)
+    before = [list(row) for row in order if row[0] not in gone]
+    if undo:
+        if plan_digest(before) != head.get("base_digest"):
+            raise ValueError(PLEX_REPEATS_INCOMPLETE.text)
+        head["base"] = before
+        if entry.state == "UNDO_STEP":
+            aliases = {
+                event.details["origin_id"]: event.details["added_id"]
+                for event in events
+                if event.event_type == "UNDO_STEP" and "added_id" in event.details
+            }
+            origin = head["origin_id"]
+            replacement = aliases.pop(origin, None)
+            head["aliases"] = [list(pair) for pair in aliases.items()]
+            before = [
+                [aliases.get(item, item), song]
+                for item, song in order
+                if item not in gone or item in aliases
+            ]
+            if head["kind"] == "move_tail":
+                before.append([replacement, head["rating_key"]])
+    if entry.state in {"EDIT_STEP", "UNDO_STEP"}:
+        if plan_digest(before) != head.get("before_digest"):
+            raise ValueError(PLEX_REPEATS_INCOMPLETE.text)
+        head["before"] = before
+    elif entry.state == "EDITED":
+        if count != len(removed) or plan_digest(before) != head.get("after_digest"):
+            raise ValueError(PLEX_REPEATS_INCOMPLETE.text)
+        head["after"] = before
+    return replace(entry, started=started, outcome=head)
 
 
 class PlexPlaylistRepeats:
@@ -213,15 +297,11 @@ class PlexPlaylistRepeats:
         server = None
         plan_id = None
         proof = None
+        reason: str | None
         if not removed:
             reason = "This playlist has no repeated Plex tracks."
         elif not settings.plex_playlist_repeat_write_enabled:
             reason = WRITE_DISABLED
-        elif len(entries) > MAX_REPEAT_EDIT_ENTRIES:
-            reason = (
-                f"This playlist has {len(entries)} entries. Repeat removal can safely edit "
-                f"at most {MAX_REPEAT_EDIT_ENTRIES} entries."
-            )
         else:
             reason = UNVERIFIED
             try:
@@ -232,12 +312,18 @@ class PlexPlaylistRepeats:
                 )
             if server is not None:
                 proof = self._repository().verified_receipt(server.scope, server.fingerprint)
-                if proof is not None and playlist_key in PlaylistSettlements(self.service).blocked(
-                    server.machine, client.server_url
-                ):
-                    reason = PLAYLIST_ADD_UNCONFIRMED.text
-                elif proof is not None:
-                    reason = None
+                if proof is not None:
+                    held = playlist_hold(
+                        self.service.session_factory, client, [playlist_key], read_only=True
+                    )
+                    reason = (
+                        f"{held.reason} {held.help}"
+                        if held is not None
+                        else PlaylistSettlements(self.service).blocked_reason(
+                            server.machine, client.server_url, playlist_key
+                        )
+                    )
+                if proof is not None and reason is None:
                     plan_id = plan_digest(
                         (
                             "remove repeats",
@@ -345,6 +431,7 @@ class PlexPlaylistRepeats:
                 },
             )
 
+            paged = len(removal.before) > REPEAT_PAGE_SIZE
             current = removal.before
             completed = 0
             if progress is not None:
@@ -358,10 +445,7 @@ class PlexPlaylistRepeats:
                                 "status": "stopped",
                                 "change_id": nonce,
                                 "removed_count": completed,
-                                "reason": (
-                                    f"Stopped after verifying {completed:,} removals. "
-                                    "Preview again to continue or restore from this receipt."
-                                ),
+                                "reason": PLEX_REPEATS_STOPPED.text,
                             }
                         step = RepeatStep("remove", current, index, rating_key)
                         self._record(
@@ -369,7 +453,9 @@ class PlexPlaylistRepeats:
                             server,
                             "EDIT_STEP",
                             "Remove the exact repeated entry.",
-                            asdict(step),
+                            {**_compact_step(step), "removed_count": completed}
+                            if paged
+                            else asdict(step),
                         )
                         current = self._run_step(client, server, playlist_key, step, lease)
                         completed += 1
@@ -389,7 +475,13 @@ class PlexPlaylistRepeats:
                     "Open this receipt to review Undo.",
                 }
             self._record(
-                nonce, server, "EDITED", "Verified every removed occurrence.", {"after": current}
+                nonce,
+                server,
+                "EDITED",
+                "Verified every removed occurrence.",
+                {"after_digest": plan_digest(current), "removed_count": completed}
+                if paged
+                else {"after": current},
             )
             return {"status": "removed", "change_id": nonce, "removed_count": len(removed)}
 
@@ -649,6 +741,7 @@ class PlexPlaylistRepeats:
             key, title = entry.started.get("playlist_key"), entry.started.get("title")
             if not isinstance(key, str) or not isinstance(title, str):
                 raise ValueError("The receipt is missing its exact playlist identity.")
+            require_free(self.service.session_factory, client, key)
             if entry.outcome.get("manual") or (
                 entry.state == "UNDO_STEP"
                 and (
@@ -660,6 +753,8 @@ class PlexPlaylistRepeats:
                 )
             ):
                 raise ValueError(PLAYLIST_ADD_UNCONFIRMED.text)
+            if entry.started.get("paged"):
+                entry = _expand_receipt(repo, entry)
             original = _saved_order(entry.started.get("before"))
             current = _require_same_playlist(client, key, title)
             if entry.state in {"UNDO_STARTED", "UNDO_STEP"}:
@@ -679,8 +774,12 @@ class PlexPlaylistRepeats:
                     "UNDO_STARTED",
                     "Start restoring exact original positions.",
                     {
-                        "base": base,
-                    },
+                        "base_digest": plan_digest(base),
+                        "removed_count": len(missing),
+                        "missing_bits": _undo_selection(entry.started["removed"], missing),
+                    }
+                    if entry.started.get("paged")
+                    else {"base": base},
                 )
             self._restore(
                 entry, client, server, key, title, original, base, current, missing, lease
@@ -705,9 +804,10 @@ class PlexPlaylistRepeats:
         allowed = entry.started.get("removed")
         if not isinstance(allowed, list) or not all(exact_entry_id(value) for value in allowed):
             raise ValueError("The receipt is missing its exact removal identities.")
+        allowed_ids = set(allowed)
         present = {entry_id for entry_id, _ in current}
         if current != tuple(item for item in original if item[0] in present) or any(
-            entry_id not in present and entry_id not in allowed for entry_id, _ in original
+            entry_id not in present and entry_id not in allowed_ids for entry_id, _ in original
         ):
             raise ValueError("The playlist contains changes outside this repeat removal.")
 
@@ -748,13 +848,25 @@ class PlexPlaylistRepeats:
                 aliases[row[0]] = row[1]
         base_ids = {entry_id for entry_id, _ in base}
 
+        paged = entry.started.get("paged")
+        base_digest = plan_digest(base) if paged else None
+
         def run(step: RepeatStep, origin: int) -> PlaylistOrder:
-            details = {
-                **asdict(step),
-                "base": base,
-                "origin_id": origin,
-                "aliases": list(aliases.items()),
-            }
+            details = (
+                {
+                    **_compact_step(step),
+                    "base_digest": base_digest,
+                    "removed_count": len(missing),
+                    "origin_id": origin,
+                }
+                if paged
+                else {
+                    **asdict(step),
+                    "base": base,
+                    "origin_id": origin,
+                    "aliases": list(aliases.items()),
+                }
+            )
 
             def save() -> None:
                 self._record(
@@ -832,7 +944,9 @@ class PlexPlaylistRepeats:
             server,
             "UNDONE",
             "Verified the restored playlist order.",
-            {
+            {"after_digest": plan_digest(current), "restored_count": len(aliases)}
+            if paged
+            else {
                 "after": current,
                 "replacement_entry_ids": list(aliases.items()),
             },
@@ -866,6 +980,29 @@ class PlexPlaylistRepeats:
         details: dict[str, Any],
     ) -> None:
         nonce = _nonce(confirmation_id)
+        parts: tuple[NewJournalEvent, ...] = ()
+        if kind == "remove" and len(details["before"]) > REPEAT_PAGE_SIZE:
+            before, removed = details.pop("before"), details.pop("removed")
+            details.update(
+                paged=True,
+                before_count=len(before),
+                remove_count=len(removed),
+                backup_digest=plan_digest((before, removed)),
+            )
+            parts = tuple(
+                NewJournalEvent(
+                    nonce,
+                    "EDIT_STEP",
+                    nonce,
+                    server.scope,
+                    "Saving the old playlist order",
+                    {
+                        "backup": before[i : i + REPEAT_PAGE_SIZE],
+                        "removed": removed[i : i + REPEAT_PAGE_SIZE],
+                    },
+                )
+                for i in range(0, len(before), REPEAT_PAGE_SIZE)
+            )
         start = NewJournalEvent(
             nonce,
             "STARTED",
@@ -875,7 +1012,15 @@ class PlexPlaylistRepeats:
             {**details, "kind": kind, "fingerprint": server.fingerprint, "entry_receipts": True},
         )
         try:
-            self._repository().begin_confirmed(kind, playlist_key, confirmation_id, start)
+            repo = self._repository()
+            repo.begin_confirmed(kind, playlist_key, confirmation_id, start, parts)
+            if parts:
+                saved = repo.journal.entry(nonce)
+                if saved is None or repeat_backup(repo.journal, saved) != (
+                    list(before),
+                    list(removed),
+                ):
+                    raise ValueError(PLEX_REPEATS_INCOMPLETE.text)
         except IntegrityError as exc:
             raise ValueError(
                 "Resolve the interrupted repeat removal on this Plex server first."

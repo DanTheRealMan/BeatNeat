@@ -14,6 +14,7 @@ of the same song in the Library; the backups hold the same bytes. Three operatio
   fingerprint engine made, which ``library.fingerprint.missing`` retries first.
 * ``library.unreadable.recycle.preview``: the named files, each ``ready`` or refused with a
   reason: ``not_unreadable``, ``file_missing``, ``no_readable_copy``, ``name_tags_disagree``,
+  ``only_changed_copy`` (0.9.11: the Sound workshop changed the sound of every readable copy),
   ``copy_unavailable``, ``backup_decodes_better`` (a copy in a ``genre_restore_mirror_roots``
   folder decodes better: replace the audio from it instead, ``audio.replace_from_backup``),
   ``backup_check_unavailable`` (mirror folders set but no ffmpeg), and the user-data refusals of
@@ -48,7 +49,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 
-from beatneat.application.audio_origins import AudioOrigins
+from beatneat.application.audio_origins import AudioOrigins, ScannedFile
 from beatneat.application.batch_planning import plan_digest
 from beatneat.application.companion_removal import (
     CompanionRemovalPlan,
@@ -107,6 +108,10 @@ REFUSAL_MESSAGES: Final[Mapping[str, str]] = {
     "name_tags_disagree": (
         "The file name names another song than its tags, so a copy of the tagged song is not "
         "its copy; check the file by hand."
+    ),
+    "only_changed_copy": (
+        "The Sound workshop changed the sound of every readable copy, so none of them is this "
+        "song as it was; choose a copy yourself if it may take its place."
     ),
     "copy_unavailable": "The readable copy is no longer a current Library file; scan again.",
     "copy_not_listed": "The chosen copy is not one of this file's readable copies.",
@@ -233,7 +238,21 @@ class UnreadableOperations:
         agrees, named = name_agreement(str(row.path), row.title)
         duration = row.duration_seconds
 
-        def rank(copy: Any) -> tuple[int, int, int, str]:
+        def changed(copy: Any) -> bool:
+            """0.9.11: a copy whose sound the workshop changed is not the song as it was."""
+
+            sound = origins.sound_of(
+                ScannedFile(
+                    copy.id,
+                    str(copy.path),
+                    copy.size_bytes,
+                    copy.modified_time_ns,
+                    copy.duration_seconds,
+                )
+            )
+            return sound is not None and sound.changed
+
+        def rank(copy: Any) -> tuple[int, int, int, int, str]:
             close = (
                 duration is not None
                 and copy.duration_seconds is not None
@@ -244,6 +263,7 @@ class UnreadableOperations:
             lossless = made is None and lossless_suffix(PureWindowsPath(str(copy.path)).suffix)
             bitrate = copy.bitrate if made is None else (made.bitrate_kbps or 0) * 1000
             return (
+                1 if changed(copy) else 0,
                 0 if close else 1,
                 0 if lossless else 1,
                 -int(bitrate or 0),
@@ -261,16 +281,21 @@ class UnreadableOperations:
                 "duration_seconds": copy.duration_seconds,
                 "format": PureWindowsPath(str(copy.path)).suffix.lstrip(".").upper(),
                 "bitrate": copy.bitrate,
-                "same_length": rank(copy)[0] == 0,
+                "same_length": rank(copy)[1] == 0,
             }
             for copy in ranked
         ]
         kind = str(row.fingerprint_failure_kind)
-        confirmed = listed[0]["path"] if listed and agrees is not False else None
+        only_changed = bool(ranked) and changed(ranked[0])
+        confirmed = (
+            listed[0]["path"] if listed and agrees is not False and not only_changed else None
+        )
         if not listed:
             status = "no_readable_copy"
         elif agrees is False:
             status = "name_tags_disagree"
+        elif only_changed:
+            status = "only_changed_copy"
         else:
             status = "removable"
         return {
@@ -711,6 +736,9 @@ class UnreadableOperations:
             return
         if item["status"] == "name_tags_disagree":
             item.update(status="refused", reason="name_tags_disagree")
+            return
+        if item["status"] == "only_changed_copy" and choice is None:
+            item.update(status="refused", reason="only_changed_copy")
             return
         backup = item.get("backup") or {}
         if backup.get("status") == "backup_better":

@@ -30,6 +30,7 @@ from __future__ import annotations
 import errno as errno_module
 import json
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
@@ -38,6 +39,7 @@ from beatneat.application.apply_failure_text import failure_reason, plain_messag
 from beatneat.domain.path_limits import utf8_length, utf16_length
 
 FAILURE_KEY: Final = "failure"
+_CODE: Final = re.compile(r"\[(?:WinError|Errno) -?\d+\]\s*")
 _MAX_MESSAGE_CHARACTERS: Final = 240
 _MAX_DOCUMENT_CHARACTERS: Final = 8_192
 _MAX_CHAIN: Final = 12
@@ -123,6 +125,12 @@ def os_error_text(exc: OSError) -> str:
     if isinstance(exc.errno, int):
         return f"[Errno {exc.errno}] {message}"
     return message
+
+
+def without_codes(error: object) -> str:
+    """0.9.11: the words of an error without "[WinError 3]", for a reason that a person reads."""
+
+    return _CODE.sub("", str(error)).strip()
 
 
 def describe(detail: Mapping[str, Any] | None) -> str | None:

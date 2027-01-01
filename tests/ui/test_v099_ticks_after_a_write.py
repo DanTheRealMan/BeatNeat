@@ -16,16 +16,16 @@ from PySide6.QtCore import Qt
 from tests.ui import test_v0863_rolled_back_approvals_tool as approvals
 from tests.ui import test_v099b_earlier_writes as written
 from tests.ui import test_v099b_other_format as other_format
-from tests.ui import test_v099e_playlist_repeats as repeats
 from tests.ui import test_v099e_plex_artists as artists
+from tests.ui.test_v099a_tool_page_recheck import _Again, _again, _Service
 from tests.ui.tool_pages import apply, idle, open_page, row_of
 
 from beatneat.automation.isolated_writes import STOPPED_REASON
-from beatneat.ui import messages_tools_plex as msg
 from beatneat.ui.album_duplicates_tool import AlbumDuplicatesTool
 from beatneat.ui.release_ids_tool import ReleaseIdsTool
 from beatneat.ui.tool_adapters_tags import STOPPED
 from beatneat.ui.tool_catalog import CommentFramesTool, CreditsTool
+from beatneat.ui.tool_model import ApplyOutcome
 from beatneat.ui.tool_run import ToolRunPage
 from beatneat.ui.tool_server_service import undo_with_backups
 
@@ -148,38 +148,47 @@ def test_plex_rows_say_the_same_at_the_tick_as_in_the_list(qtbot: Any) -> None:
 
 
 @pytest.mark.parametrize("removed", [0, 1], ids=["before the first", "after one"])
-def test_a_stopped_playlist_keeps_its_tick_only_when_nothing_was_removed(
+def test_a_stopped_single_choice_keeps_its_tick_only_when_nothing_was_removed(
     qtbot: Any, removed: int
 ) -> None:
-    class Service(repeats.Service):
-        def execute_plex_playlist_repeats(self, key: str, *args: Any, **more: Any) -> Any:
-            order = self.orders[key]
-            result = super().execute_plex_playlist_repeats(key, *args, **more)
-            if not removed:
-                self.orders[key], self.receipts = order, []
-                result = {**result, "removed_count": 0}
-            return result
+    first, second = "track 0000", "track 0001"
+    reason = "The list changed before you stopped."
 
-    service = Service()
-    service.result = {"status": "stopped"}
-    page, _specs = repeats.checked(qtbot, service)
-    apply(qtbot, page, ["10"])
-    assert _ticks(page) == ([] if removed else ["10"])
-    assert page.why_unticked("10") == (msg.PLEX_REPEATS_STOPPED() if removed else "")
+    class SingleChoice(_Again):
+        single_choice = True
+
+        def proposal(self, row: Any) -> object:
+            return row.key, row.change
+
+        def apply(self, service: _Service, preview: Any, progress: Any) -> ApplyOutcome:
+            return ApplyOutcome(
+                "Stopped.",
+                "op-1" if removed else None,
+                removed,
+                written=(),
+                cancelled=True,
+                left_out={first: reason} if removed else {},
+                not_reached=() if removed else (first,),
+            )
+
+    page = _again(qtbot, _Service(2), SingleChoice())
+    apply(qtbot, page, [first])
+    assert _ticks(page) == ([] if removed else [first])
+    assert page.why_unticked(first) == (reason if removed else "")
     if removed:
         assert not page.apply_button.isEnabled()
         page._fill_table()
         assert not _ticks(page)
-        page.set_filter_values({"find": "Harbor"})
+        page.set_filter_values({"find": "0000"})
         assert not _ticks(page)
         page.set_filter_values({"find": ""})
         assert not _ticks(page)
-        assert page.select_key("10")
-        assert _ticks(page) == ["10"]
-        page.table.selectRow(1)
-        assert _ticks(page) == ["20"]
-        page.table.selectRow(0)
-        assert _ticks(page) == ["10"]
+        assert page.select_key(first)
+        assert _ticks(page) == [first]
+        page.table.selectRow(row_of(page, second))
+        assert _ticks(page) == [second]
+        page.table.selectRow(row_of(page, first))
+        assert _ticks(page) == [first]
 
 
 # The Undo that is true now ------------------------------------------------------------------------
@@ -200,7 +209,7 @@ def test_a_merge_of_albums_never_offers_an_undo() -> None:
 
 
 @pytest.mark.parametrize("tool", [ReleaseIdsTool, CreditsTool, CommentFramesTool])
-def test_a_file_tool_reads_from_the_backup_setting_whether_it_has_an_undo(
+def test_a_file_tool_offers_undo_with_either_backup_setting(
     qtbot: Any, monkeypatch: pytest.MonkeyPatch, tool: Any
 ) -> None:
     assert tool.read_undo is undo_with_backups
@@ -211,8 +220,10 @@ def test_a_file_tool_reads_from_the_backup_setting_whether_it_has_an_undo(
     service = written._Service([])
     service.session_factory = object()  # type: ignore[attr-defined]
     page, _specs = open_page(qtbot, service, tool())
-    qtbot.waitUntil(lambda: _undo(page) == "No Undo")
+    assert tool.read_undo(service) == "undo"
+    qtbot.waitUntil(lambda: _undo(page) == "Undo keeps backups")
     full[0] = True
     page.hide()
     page.show()
+    assert tool.read_undo(service) == "undo"
     qtbot.waitUntil(lambda: _undo(page) == "Undo keeps backups")

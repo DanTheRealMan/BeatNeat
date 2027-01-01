@@ -102,7 +102,7 @@ class ScalarSettingsEditors:
             if row.terms:
                 set_search_terms(control, *self.search_prefix, *row.terms)
             if row.tooltip:
-                control.setToolTip(row.tooltip)
+                control.setToolTip(choice_caption(row.field, "tooltip", row.tooltip))
             self.controls[row.field] = control
         self.set_values(settings)
 

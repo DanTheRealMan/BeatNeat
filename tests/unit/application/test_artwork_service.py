@@ -30,6 +30,7 @@ from beatneat.providers.coverartarchive import CoverArtImage, CoverArtRelease
 from beatneat.providers.http import (
     HttpRequest,
     HttpResponse,
+    ProviderHttpError,
     ProviderResponseError,
     RateLimiter,
     RedirectPolicy,
@@ -141,6 +142,46 @@ def _policy() -> RedirectPolicy:
         allowed_hosts=frozenset({"coverartarchive.org", "archive.org"}),
         allowed_host_suffixes=(".archive.org",),
     )
+
+
+@pytest.mark.parametrize("status", [403, 429, 503])
+def test_image_wait_holds_for_new_clients_without_exposing_body(status):
+    transport = Transport(HttpResponse(status, {"retry-after": "180"}, b"private response"))
+    cache = ArtworkImageMemoryCache()
+
+    def fetch():
+        return ArtworkImageClient(
+            transport=transport,
+            rate_limiter=RateLimiter(requests_per_second=2),
+            url_policy=_policy(),
+            memory_cache=cache,
+        ).fetch("https://archive.org/download/release/front.png", maximum_bytes=100)
+
+    with pytest.raises(ProviderHttpError) as first:
+        fetch()
+    assert first.value.rate_limited == (status in {403, 429})
+    assert "private response" not in str(first.value)
+    with pytest.raises(ProviderHttpError) as second:
+        fetch()
+    assert second.value.failure_kind == "circuit_breaker"
+    assert len(transport.requests) == 1
+
+
+@pytest.mark.parametrize("status", [403, 200])
+def test_repeated_picture_refusals_pause_even_without_valid_wait(status):
+    transport = Transport(HttpResponse(status, {"retry-after": "nan"}, b"<html>"))
+    for_client = ArtworkImageClient(
+        transport=transport,
+        rate_limiter=RateLimiter(requests_per_second=10000),
+        url_policy=_policy(),
+    )
+    for _ in range(2):
+        with pytest.raises((ProviderResponseError, ProviderHttpError)):
+            for_client.fetch("https://archive.org/download/release/front.png", maximum_bytes=100)
+    with pytest.raises(ProviderHttpError) as stopped:
+        for_client.fetch("https://archive.org/download/release/front.png", maximum_bytes=100)
+    assert stopped.value.failure_kind == "circuit_breaker"
+    assert len(transport.requests) == 2
 
 
 def test_image_client_accepts_bounded_signature_matching_image() -> None:

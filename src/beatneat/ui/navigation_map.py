@@ -303,6 +303,8 @@ class NavigationRail:
         self._collapsed = False
         self._fitter: _RailFitter | None = None
         self.overlays: dict[Workspace, NavItemOverlay] = {}
+        # Duplicates' chip adds the past removals to these; Home has a row for each.
+        self.duplicate_groups = 0
         self._entries = (
             tuple(_display_entry(entry) for entry in NAV_ENTRIES)
             if viewing_draft()
@@ -338,6 +340,7 @@ class NavigationRail:
     def set_duplicate_counts(self, groups: int, past: int) -> None:
         """A change to either group can leave the chip total unchanged."""
 
+        self.duplicate_groups = groups
         self.set_count(Workspace.DUPLICATES, groups + past)
         entry = self.entry(Workspace.DUPLICATES)
         detail = words.NAV_PENDING(groups=words.NAV_COPIES(n=groups), past=words.NAV_PAST(n=past))

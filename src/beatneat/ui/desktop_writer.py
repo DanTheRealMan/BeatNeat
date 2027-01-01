@@ -75,6 +75,7 @@ from beatneat.installation_guard import (
 )
 from beatneat.logging import diagnostic_event
 from beatneat.ui import messages_pages as words
+from beatneat.writing_authority import this_job_changes_files
 
 DESKTOP_WRITER_KIND: Final = "desktop app"
 
@@ -114,7 +115,7 @@ class LeaseHandle(Protocol):
 
     def acquire(self) -> bool: ...
 
-    def stop(self) -> None: ...
+    def stop(self) -> bool | None: ...
 
     def exempt(self) -> AbstractContextManager[None]: ...
 
@@ -142,6 +143,9 @@ class DesktopWriter:
         self._running = False
         self._stopping = False
         self._after_release: Callable[[], None] | None = None
+        # 0.9.11: whether ``stop`` has given writing back, and whether it has ended.
+        self._given_back = False
+        self._stopped = threading.Event()
         self._progress = ""
         self._unclosed: tuple[str, ...] = ()
         # 0.9.2: files this recovery couldn't move after their album.
@@ -216,23 +220,54 @@ class DesktopWriter:
             self._pending = False
         self._dispatch()
 
-    def stop(self, *, after_release: Callable[[], None] | None = None) -> None:
-        """Never tear down a lease or its engine beneath a worker handling a receipt."""
+    def stop(
+        self, *, after_release: Callable[[], None] | None = None, release: bool = True
+    ) -> bool:
+        """Never tear down a lease or its engine beneath a worker handling a receipt.
+
+        0.9.11: whether writing was given back. False: the check for interrupted work still runs
+        and gives it back at its end (``wait_until_stopped``), or a change still runs (``release``
+        False, or a file step that did not end), so this process must end with the role."""
         with self._lock:
             if self._stopping:
-                return
+                return self._given_back
             self._stopping = True
             self._pending = False
             self._listeners.clear()
             if self._running:
                 self._after_release = after_release
-                return
-        self._release(after_release)
+                return False
+        if not release:
+            self.keep_the_role()
+            return False
+        return self._release(after_release)
 
-    def _release(self, after_release: Callable[[], None] | None) -> None:
-        self._lease.stop()
-        if after_release is not None:
+    def _release(self, after_release: Callable[[], None] | None) -> bool:
+        self._given_back = self._lease.stop() is not False
+        if self._given_back and after_release is not None:
             after_release()
+        self._stopped.set()
+        return self._given_back
+
+    def wait_until_stopped(self, wait_seconds: float) -> bool:
+        """After ``stop``: wait for the check for interrupted work. Whether writing was given
+        back."""
+
+        self._stopped.wait(max(0.0, wait_seconds))
+        return self._given_back
+
+    def keep_the_role(self) -> None:
+        """A change of this process still runs: refuse every later one, and leave the role in its
+        name for the end of the process (0.9.11)."""
+
+        if isinstance(self._lease, WriterLease):
+            self._lease.stop(release=False)
+
+    def changes_running(self) -> tuple[str, ...]:
+        """This window's jobs that change files now (``writing_authority``)."""
+
+        lease = self._lease
+        return lease.changes_running() if isinstance(lease, WriterLease) else ()
 
     @property
     def recovery_progress(self) -> str:
@@ -362,7 +397,7 @@ class DesktopWriter:
 
         if self._stopping:
             raise WriterLeaseUnavailableError("This window is closing.")
-        if self._handing_over:
+        if self._handing_over and not this_job_changes_files():
             raise DesktopHandingOverError(HANDING_OVER_MESSAGE)
         state = self._state
         if state == "recovering":
@@ -450,9 +485,10 @@ class DesktopWriter:
     def begin_handover(self) -> str | None:
         """Stop starting changes here before writing is handed to the server.
 
-        From now on every database write here is refused (``DesktopHandingOverError``) and the
-        lease is not taken again by a write or ``check_change``. Returns why the hand-over cannot
-        start (this window does not write now), else ``None``.
+        From now on every database write here is refused (``DesktopHandingOverError``), except
+        those of a change that runs already (0.9.11: ``release_for_handover`` waits for it), and
+        the lease is not taken again by a write or ``check_change``. Returns why the hand-over
+        cannot start (this window does not write now), else ``None``.
         """
 
         with self._lock:
@@ -466,14 +502,14 @@ class DesktopWriter:
         self._notify()
         return None
 
-    def release_for_handover(self) -> None:
-        """Let go of the lease for the server (``begin_handover`` first; a worker thread)."""
+    def release_for_handover(self) -> bool:
+        """Let go of the lease for the server (``begin_handover`` first; a worker thread).
+        0.9.11: False when a change here did not end in time: this window writes still."""
 
         if not self._handing_over:
             raise RuntimeError("release_for_handover needs begin_handover first")
         release = getattr(self._lease, "release", None)
-        if callable(release):
-            release()
+        return not callable(release) or release() is not False
 
     def observe_holder(self) -> LeaseHolder | None:
         """Who holds the lease now, read without writing (a worker thread)."""

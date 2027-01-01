@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -27,7 +28,7 @@ from beatneat.application.playlist_index import (
     _Store,
     folder_key,
 )
-from beatneat.domain.playlist_files import playlist_entry_keys
+from beatneat.domain.playlist_files import PlaylistEntryKeys, playlist_entry_keys
 from beatneat.domain.scope import ScanRoot
 from beatneat.filesystem import path_identity
 from beatneat.filesystem.folder_listing import list_folder, stat_entry
@@ -359,6 +360,7 @@ def test_the_search_reports_folders_checked_against_the_whole_library(tmp_path: 
     _review(roots, changes, PlaylistSearch(index, progress=lambda d, t: first.append((d, t))))
     assert first[0][1] is None  # a first search counts the folders as it goes
     assert first[-1] == (17, 17)
+    assert index_module.folder_progress(17, 17, pending=True) == (17, None)
     warm: list[tuple[int, int | None]] = []
     _review(roots, changes, PlaylistSearch(index, progress=lambda d, t: warm.append((d, t))))
     assert all(total == 17 for _done, total in warm)
@@ -535,3 +537,30 @@ def test_a_completed_scan_does_a_due_full_listing_so_the_next_apply_does_not(
         is None
     )
     forget_playlist_indexes()
+
+
+def test_one_lane_at_a_time_takes_a_playlist_apart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Eight lanes at it together kept the window's thread waiting for its turn for 0.3 to 0.5 s."""
+
+    counted, now, most = threading.Lock(), 0, 0
+
+    def apart(_playlist: Path, _data: bytes) -> PlaylistEntryKeys:
+        nonlocal now, most
+        with counted:
+            now += 1
+            most = max(most, now)
+        time.sleep(0.01)
+        with counted:
+            now -= 1
+        return PlaylistEntryKeys(True)
+
+    monkeypatch.setattr(index_module, "playlist_entry_keys", apart)
+    lists = [tmp_path / f"Mix {number}.m3u8" for number in range(16)]
+    for path in lists:
+        path.write_text("Song.mp3\n", encoding="utf-8")
+    with ThreadPoolExecutor(8) as lanes:
+        answers = list(lanes.map(index_module.read_playlist_keys, map(str, lists)))
+    assert answers == [PlaylistEntryKeys(True)] * 16
+    assert most == 1

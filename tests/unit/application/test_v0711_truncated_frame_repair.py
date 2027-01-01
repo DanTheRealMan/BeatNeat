@@ -258,8 +258,7 @@ def test_source_recovery_review_never_trims_a_frame(tmp_path: Path) -> None:
 
 
 def test_database_history_repairs_are_undone_from_their_trimmed_bytes(tmp_path: Path) -> None:
-    """0.8.37 (part LA): no backup is kept under "Database history only", yet the repair
-    is undoable: its receipt keeps the trimmed bytes (at most one partial frame)."""
+    """Keep both the verified original and the trimmed bytes for Undo."""
 
     service, source = _service_with_truncated_source(tmp_path, "repair", "database_history")
     original = source.read_bytes()
@@ -267,8 +266,7 @@ def test_database_history_repairs_are_undone_from_their_trimmed_bytes(tmp_path: 
         assert service._full_auto_repair_truncated_frame_before_write(source) is not None
         with service.session_factory() as session:
             (receipt,) = AudioRepairRepository(session).list_for_path(source)
-        assert receipt.backup_path is None
-        assert not list((tmp_path / "backups").rglob("*.mp3"))
+        assert receipt.backup_path.read_bytes() == original
         assert receipt.removed_offset == 400 * 417
         assert receipt.removed_data == _FRAME[:150]
         assert receipt.undoable is True
@@ -291,7 +289,10 @@ def test_a_repair_made_before_the_trimmed_bytes_without_a_backup_stays_final(
         assert service._full_auto_repair_truncated_frame_before_write(source) is not None
         with service.session_factory.begin() as session:
             session.execute(
-                text("UPDATE audio_repair_receipts SET removed_offset = NULL, removed_data = NULL")
+                text(
+                    "UPDATE audio_repair_receipts SET removed_offset = NULL, "
+                    "removed_data = NULL, backup_path = NULL"
+                )
             )
         with service.session_factory() as session:
             (receipt,) = AudioRepairRepository(session).list_for_path(source)

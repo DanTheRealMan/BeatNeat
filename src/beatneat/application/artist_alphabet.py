@@ -728,6 +728,19 @@ def describe_alphabet(
     for identity in model.identities.values():
         gui_yield.pause_for_gui()
         identity.alphabet = _account(identity, names, live, evidence)
+        # A personal spelling takes precedence without erasing the proven
+        # alternative. Blocked or ambiguous pairs never enter this lookup.
+        decision = identity.decision
+        if (
+            decision.source == "user_override"
+            and identity.key in model.preferred.alphabet
+            and (pair := names.pair_for(decision.canonical))
+            and decision.canonical == pair.original
+            and pair.name != pair.original
+        ):
+            identity.decision = replace(
+                decision, alternatives={**decision.alternatives, "alphabet": pair.name}
+            )
 
 
 def _account(

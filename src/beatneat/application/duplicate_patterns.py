@@ -45,6 +45,11 @@ PATTERNS: Final[tuple[CopyPattern, ...]] = (
         "format_classes", "Best of each kind", "The best lossless and best lossy copies both stay."
     ),
     CopyPattern(
+        "own_copies",
+        "Your own copies",
+        "You made these copies in the Sound workshop. Your setting leaves them alone.",
+    ),
+    CopyPattern(
         "other_audio", "Other audio evidence", "Open a group to see which audio evidence decides."
     ),
 )

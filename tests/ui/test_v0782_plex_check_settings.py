@@ -51,6 +51,7 @@ def test_every_new_setting_has_a_row_reference_and_details(qtbot: Any, tmp_path:
     # Various Artists albums row to the Plex check group; 0.7.90 (part A) the split-repair scope
     # and the convention albums.
     later = {
+        "batch_failure_limit",
         "plex_various_artists_tag_authority",
         "plex_various_artists_split_repair_scope",
         "plex_various_artists_convention_albums",
@@ -98,6 +99,15 @@ def test_the_rows_load_the_defaults_save_and_reload(qtbot: Any, tmp_path: Path) 
     assert (plex.similarity.minimum(), plex.similarity.maximum()) == (30, 100)
     assert (planned.full_auto.minimum(), planned.full_auto.maximum()) == (1, 256)
     assert planned.failure.currentData() == "stop"
+    assert {planned.failure.itemData(i) for i in range(planned.failure.count())} == {
+        "stop",
+        "continue",
+        "stop_file",
+        "skip",
+        "pause",
+    }
+    assert planned.controls["batch_failure_limit"].value() == 3
+    planned.controls["batch_failure_limit"].setValue(7)
 
     plex.artwork.setChecked(False)
     plex.similarity.setValue(75)
@@ -112,6 +122,7 @@ def test_the_rows_load_the_defaults_save_and_reload(qtbot: Any, tmp_path: Path) 
     assert saved.plex_check_resync_pause_seconds == 0
     assert saved.full_auto_batch_size == 64 and saved.batch_failure_policy == "continue"
     assert saved.batch_skip_standing_refusals is False
+    assert saved.batch_failure_limit == 7
     reloaded = MainWindow(session_factory)
     qtbot.addWidget(reloaded)
     assert reloaded.settings_controls.plex_check_settings.similarity.value() == 75

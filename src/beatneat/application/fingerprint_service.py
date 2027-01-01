@@ -54,6 +54,7 @@ from beatneat.db.repositories import InventoryRecord, InventoryRepository
 from beatneat.domain.chromaprint import SECONDS_PER_ITEM, decompress_fingerprint
 from beatneat.domain.content_class import TOO_SHORT_TO_FINGERPRINT_SECONDS
 from beatneat.domain.pipeline import FingerprintState, MetadataState
+from beatneat.media_reads import read_slot
 
 # 0.8.x (unreleased; part Y): the fingerprint chain's generation, recorded with every attempt
 # (``inventory_records.fingerprint_engine_version``, migration 0090). Bump it whenever the fallback
@@ -249,7 +250,8 @@ class FingerprintService:
             claimed.duration_seconds
         )
         try:
-            result = self._adapter.fingerprint(path)
+            with read_slot():
+                result = self._adapter.fingerprint(path)
         except FingerprintDecodeError as exc:
             return self._fingerprint_undecodable(path, claimed, _safe_reason(str(exc)))
         except FingerprintGenerationError as exc:
@@ -504,6 +506,7 @@ def _safe_reason(reason: str) -> str:
     return (clean or "Fingerprint generation failed without a reason.")[:500]
 
 
+@read_slot()
 def _read_source(path: Path, size: int, *, whole: bool) -> bytes:
     """Read the source once, read-only; otherwise (or when oversized) only probe it (b"")."""
 

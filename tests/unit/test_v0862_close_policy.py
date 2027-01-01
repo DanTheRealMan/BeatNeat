@@ -349,7 +349,7 @@ def test_continue_never_names_a_schedule(manager: Any, tmp_path: Path) -> None:
     assert runs.pause_live(run_id)
     research.gate.set()
     assert runs.wait_live(run_id, 10.0)
-    with pytest.raises(ValueError, match="cannot name a schedule"):
+    with pytest.raises(ValueError, match='There is no argument "_scheduled_by"'):
         runs.resume(run_id, {"_scheduled_by": "overnight_measure"})
     assert runs.document(run_id)["status"] == "paused"
 

@@ -48,9 +48,10 @@ from beatneat.ui.apply_summary import (
 from beatneat.ui.genres_time_style import tokens_of
 from beatneat.ui.messages_tools_shared import TOOL_PAGE_FIND_CHANGE
 from beatneat.ui.page_controls import PageControls
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.style_bars import StyleBars
-from beatneat.ui.wrapping_row import WrappingRowLayout
+from beatneat.ui.tool_choices import ResponsiveChoice
 
 EMPTY_VALUE: Final = "—"
 # The list's page size (the design) and from how many files the charts fold while it is open.
@@ -335,23 +336,23 @@ class ChangeList(QWidget):
         if heading:  # the rows are no tracks
             self.search.setPlaceholderText(TOOL_PAGE_FIND_CHANGE())
             self.search.setAccessibleName(TOOL_PAGE_FIND_CHANGE())
-        self.search.setClearButtonEnabled(True)
+        enable_search_clear(self.search)
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(SEARCH_DELAY_MS)
         self._search_timer.timeout.connect(self._apply_filters)
         self.search.textChanged.connect(lambda _text: self._search_timer.start())
         layout.addWidget(self.search)
-        filters = QWidget()
+        filters = ResponsiveChoice(words.DIR_CHANGE())
         filters.setObjectName("applyKindFilters")
-        filter_row = WrappingRowLayout(filters)
+        filter_row = filters.row_layout
         filter_row.setContentsMargins(0, 0, 0, 0)
         filter_row.setSpacing(6)
         self.filter_group = QButtonGroup(self)
         self.filter_group.setExclusive(True)
-        self.filter_buttons: dict[str, QPushButton] = {}
+        self.filter_buttons = filters.buttons
         for key, label, count in (
-            ("", "All", len(self._all)),
+            ("", words.TOOLS_LIST_ALL(), len(self._all)),
             *((label, label, count) for label, count in kind_counts),
         ):
             button = QPushButton(f"{label} {count:,}")
@@ -409,6 +410,7 @@ class ChangeList(QWidget):
         button = self.filter_buttons.get(label)
         if button is not None and not button.isChecked():
             button.setChecked(True)
+        self.filters.adapt()
         self._apply_filters()
 
     def set_page(self, page: int) -> None:

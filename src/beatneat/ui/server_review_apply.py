@@ -39,6 +39,7 @@ from beatneat.ui.classical_credits import credit_details, credit_summary, has_cr
 from beatneat.ui.conductor import conductor_details, conductor_summary
 from beatneat.ui.disc_titles import disc_title_details, disc_title_summary
 from beatneat.ui.join_status import display_status, left_out
+from beatneat.ui.messages_write_safety import NAMES_QUESTION
 from beatneat.ui.notices import show_notice
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
 from beatneat.ui.playlists_left_words import playlists_left_words
@@ -353,6 +354,10 @@ def _review_confirmation(
     ]
     problems.extend(preview.get("navidrome_unread_moves", ()))
     problems.extend(year_document_note(album) for album in preview.get("album_years") or ())
+    if (preview.get("filename_numbered") or {}).get("ask") or any(
+        change.get("ask") for change in preview.get("numbered_names", ())
+    ):
+        problems.append(NAMES_QUESTION())
     problems.extend(str(folder["message"]) for folder in preview.get("staying_files") or ())
     problems.extend(preview.get("folder_image_notes") or ())
     problems.extend(

@@ -12,6 +12,7 @@ def test_unchecking_one_copy_still_names_the_other_two(tmp_path: Path) -> None:
     controller = SimpleNamespace(
         item=lambda _: item,
         _unchecked={"group": {names[0]}},
+        _own={},
         _choices={},
         _recovery_revision=0,
     )

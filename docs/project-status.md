@@ -1,6 +1,6 @@
 # Project status
 
-This page covers BeatNeat 0.9.10,
+This page covers BeatNeat 0.9.11,
 [known limitations](project-status/known-limitations.md) and the work still planned.
 For installation, see the [quick start](user-guide.md#quick-start). For updates, see
 [Upgrading BeatNeat](beatneat-upgrade.md). For earlier versions, see the
@@ -13,6 +13,7 @@ Back to the [documentation index](README.md).
 ## Contents
 
 - [Overview and status at a glance](#overview-and-status-at-a-glance)
+  - [Changes in 0.9.11](#changes-in-0911)
   - [Changes in 0.9.10](#changes-in-0910)
   - [Changes in 0.9.9](#changes-in-099)
   - [Changes in 0.9.8](#changes-in-098)
@@ -69,17 +70,17 @@ Back to the [documentation index](README.md).
 | Item | Current state |
 |---|---|
 | Latest release | [Available downloads](https://github.com/DanTheRealMan/beatneat/releases) |
-| Current development version | `0.9.10` |
-| Previous tag | `v0.9.9` |
+| Current development version | `0.9.11` |
+| Previous tag | `v0.9.10` |
 | Platform | Windows desktop tested by hand. Linux and macOS have automated checks only. Python wheel and sdist distribution. |
 | Windows installer | The per-user build is unsigned. Get Chromaprint during first run or in Settings. |
 | Guided installer | [Review the installation](user-guide.md#install-with-the-guided-installer), choose external programs and AI apps, and manage add-ons, repairs, updates and rollback. |
 | Python | 3.12 or newer. CI uses 3.12.10. |
-| Schema head | `0203_proven_flac_decodes` (170 Alembic revisions) |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v117` |
+| Schema head | `0206_plex_field_locks` (173 Alembic revisions) |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v118` |
 | Deep Research resolver | `42-identification-fixes` |
 | Integrity audit version | `media-structural-v9` |
-| Automation operations | 630 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
+| Automation operations | 653 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
 | SQLite | Minimum 3.37.2; the bundled pysqlite3 0.6.2 (SQLite 3.54.1) is the default library, Python's own `sqlite3` the self-tested fallback |
 | Version history | [`CHANGELOG.md`](../CHANGELOG.md) |
 
@@ -96,7 +97,7 @@ Back to the [documentation index](README.md).
 | Opt-in Gemini research in Review | A one-time browser view for the selected proposal shows the grounded answer, sources and Google Search Suggestions. Only numeric usage is kept. |
 | Experimental or limited | The Windows installer (unsigned), the speech-recognition add-on, representative and generated covers (reviewed pins only by default), the self-hosted MusicBrainz mirror, the Plex log fallback for database-backup health (inferred patterns), the playback bridge, Linux and macOS (tests run on Linux CI; the application is validated only on Windows) |
 | Opt-in plugins | [Reviewed plugins](plugins.md) run in a sandbox and can offer proposals in Review. They cannot write media. |
-| Not available | Power-tagging scripts, telemetry, cloud accounts, unattended watch-folder writes (Inbox folders are planned for 0.9.13) |
+| Not available | Scripts (planned), telemetry, cloud accounts, unattended watch-folder writes (Inbox folders are planned for 0.9.13) |
 
 **Library · Prepare** counts scanned, fingerprinted and identified tracks and those
 ready for Review. **Review · Decide & Apply** shows how many decisions you have made.
@@ -121,9 +122,82 @@ flowchart LR
 > [!IMPORTANT]
 > A change to file contents takes and checks a backup first. **Full file backup** keeps the
 > original for Undo. **Database history only** can release it after a verified write,
-> leaving a record of the change without a file to restore. A whole-library Rename
+> keeping the old tags and covers to rebuild the exact file for Undo. Audio changes
+> keep the whole original. A whole-library Rename
 > has a separate copy choice. Undo of a move without a copy needs the unchanged song.
 > See [backup retention and cleanup](user-guide/activity-undo-and-recovery.md#backup-retention-and-cleanup).
+
+### Changes in 0.9.11
+
+- Once you agree to close BeatNeat, waiting changes in Sound workshop, Playlists and
+  Settings stay on hold. Write confirmations and automatic Plex sync also wait.
+- A scan checks for unfinished updates to the library records for tags and covers first.
+  BeatNeat checks the file against its saved record before counting the change as its own.
+  If a save is still in progress, the save checks the song again and updates its library
+  record. A scan still records different bytes as an outside change.
+  The scan checks all matching pending entries in batches, checks for cancellation
+  between songs and logs recovery errors so the scan can continue.
+- [Planned runs](user-guide/full-auto.md) can stop on the first failed file, skip isolated
+  failures or pause after a chosen number across batches. Existing batch choices stay in place.
+
+- Plex repeat removal and Navidrome file recipes accept more than 500 entries. JRiver
+  playlist repair saves long plans in parts and verifies the full order for Undo.
+- [Playlists](user-guide/plex.md#the-playlists-page) is one page for playlists in Plex and for
+  playlist files. It removes repeats, shuffles and keeps songs by one artist apart, with a picture
+  of the order before and after, and Undo. History can restore a file replaced by an export.
+  For long Plex playlists, an interrupted Undo remembers which repeats were missing when it began.
+- A playlist goes [into a file](user-guide/plex.md#a-playlist-as-a-file-or-in-kodi-and-navidrome)
+  (M3U8, M3U, PLS, XSPF or CSV) or to Kodi and Navidrome.
+- [Sound workshop](user-guide/tools.md#sound-workshop) changes how songs sound, or saves them in
+  another format, in steps that you choose. It checks each song first, and it has recipes and Undo.
+- [Format conversion](user-guide/review-and-apply.md#format-conversion) takes chapters and more tags
+  along to every format that can hold them.
+- A playlist that another program saved meanwhile no longer keeps a change open for good.
+- Arrange reads long playlists in pages. PLS and XSPF files with local paths can be saved
+  in a new order as M3U8. The originals stay unchanged.
+- Undo protects a later playlist order from an earlier rename. For a restored copy in Plex,
+  Undo leaves tags alone if taking them back would also remove the copy's own tags.
+- Quiet mode checks for glitches without waiting on its own read. Sound workshop checks backup
+  space before confirmation and can verify peaks between samples when limiting the volume.
+- Home and Playlists show unfinished Plex changes. Exports and copies name
+  unavailable files before the person chooses whether to keep their paths.
+- [Prepare and show me](user-guide/plex.md#sync-modes-and-blank-values) compares songs
+  BeatNeat changed and waits for approval in Sync to Plex, including after a restart.
+- Six [Settings overviews](user-guide/settings.md#how-settings-work) connect album, Plex,
+  playlist, schedule, privacy and pause choices to their original controls.
+- [Try rules](user-guide/settings.md#try-rules) compares saved and draft choices on up to 24
+  selected songs, including which copies would rank first in one duplicate group.
+- Pinned settings and the profile comparison open the original editors. Writes links to backup,
+  cleanup and content choices and previews the safety settings of a profile.
+- [Trust tags by folder](user-guide/scanning-and-the-library.md#trust-tags-by-folder) keeps
+  folder rules on this computer. Extra tracks suggested for a cover start unticked.
+- Database history supports Undo for tag and cover edits across tools. Frame repairs keep
+  the original file.
+- **Open in Tool** offers 25 tools for selected songs. **Files that changed by themselves**
+  keeps the selection through Continue and export. **Compare with backup copies** checks
+  the matching names directly. Start a full comparison to investigate moves or preview a restore.
+- Full Auto protects previously reviewed tags by default. If recovery space runs out,
+  it can pause, preview cleanup or check a second folder before using it.
+
+Three migrations bring the schema to `0206_plex_field_locks` (173 revisions).
+
+Compare workloads previews Quiet, Balanced and Fast alongside the current limits.
+Preview a batch compares six tools using recorded times when available. Conversion,
+Audio leveling and Mood offer a separate first group of 50 before Apply. Fingerprints
+and Full decode keep their selected scope.
+Diagnostics log size is adjustable. A read-only preview leaves out names, paths and settings.
+The paid service comparison includes an optional shared monthly limit. AudD keeps
+its cumulative limit and still asks for each excerpt.
+The Tools directory has six groups. Review filters fold independently. Library and Review
+offer keyboard suggestions, and a playlist can use a second sort field. The nine manual tool
+defaults cover the Plex comparison, research follow-up, folder depth, four repair checks,
+listening time and new playlist order.
+There are 653 operations and 875 settings. Settings profile v118 adds Sound workshop choices,
+the diagnostic file size, cover scope and selection, the reason to replace a cover, write
+confirmations, what Full Auto does with reviewed tags and what to do when recovery copies
+no longer fit. Only a preview naming the checked second folder can use it.
+It also carries the failed-file limit for planned runs and how to handle outside edits.
+The shared spending limit and second recovery folder stay on this computer.
 
 ### Changes in 0.9.10
 
@@ -163,7 +237,7 @@ flowchart LR
   Mixed covers keeps ticks across pages. Repair truncated frames can pause and cancel
   when a server does the work.
 
-Two migrations bring the schema to `0203_proven_flac_decodes` (170 revisions).
+Three migrations bring the schema to `0203_proven_flac_decodes` (170 revisions).
 There are 630 operations and 848 settings. Settings profile v117 adds
 [Ask Deezer](user-guide/providers-and-accounts.md), on by default, and
 [Sounds](user-guide/the-desktop-app.md#windows-notifications), set to alert only when needed.
@@ -209,7 +283,7 @@ off by default.
 - Tools open in a read-only window and [ask at the click](user-guide/automation-server.md#when-an-action-needs-writing)
   that writes. Sync to Plex compares only your selection.
 
-Two migrations bring the schema to `0199_cover_facts_matroska_reread` (167 revisions).
+Three migrations bring the schema to `0199_cover_facts_matroska_reread` (167 revisions).
 There are 616 operations and 845 settings. Settings profile v115 adds the orchestra,
 soloist and alphabet choices.
 
@@ -396,7 +470,7 @@ from before the update. See [Going back](beatneat-upgrade.md#going-back).
   [settle a conflict](user-guide/activity-undo-and-recovery.md#settle-a-folder-file)
   involving a local album cover, artist picture or Plex NFO file.
 - **Plex playlists.** [Create a new playlist from an M3U or M3U8 file](user-guide/plex.md#make-a-plex-playlist-from-an-m3u-file)
-  with up to 10,000 distinct songs. Review every skipped line, confirm once and undo
+  with up to 100,000 distinct songs. Review every skipped line, confirm once and undo
   the new playlist. If you added songs, Undo leaves them in the playlist. Keep an unfinished
   playlist from a file or a recipe by confirming closure in Change history.
 - **Navidrome.** On mapped folders, Apply can let Navidrome
@@ -431,6 +505,9 @@ reference](business-logic.md) explains every setting in detail,
 [album-choice-rules.md](album-choice-rules.md) every release rule with examples, and
 [automation.md](automation.md) every operation's arguments.
 
+- [Trust tags by folder](user-guide/scanning-and-the-library.md#trust-tags-by-folder)
+  starts empty. The nearest local rule gives tags and embedded covers priority in research,
+  Review, Full Auto and Sync to Plex. Intake remains separate.
 - [Fix garbled letters](user-guide/review-and-apply.md#fix-garbled-letters) finds songs whose
   saved MusicBrainz spellings prove a repair. It starts off. Review up to 256 songs with a
   choice for each field, a separate confirmation and one Undo. It checks text saved as
@@ -522,14 +599,21 @@ implemented properties:
 - Source media is read-only outside separately confirmed Apply, Rename, artwork, conversion,
   repair and removal operations.
 - Review approval is not execution authority.
+- The Writes preference for outside edits covers independent changes in Review, Full Auto,
+  Rename, artwork, format conversion, Sound, Library removal, genre repair and audio repairs.
+  A later edit can also be compared when Undo refuses a Review song, rename, cover,
+  conversion or Sound write. Tag-only Bulk Apply can continue with one remaining song
+  in a selection of up to 256. Shared effects, larger parts and missing preview evidence
+  can still stop a group without individual comparisons.
 - Independent tag and cover edits keep waiting proposals, decisions and sound measurements.
   An edit to an approved field reopens the approval. A scan compares changed Review songs
   locally when it can and leaves an unchecked recording for another lookup.
 - Execution authority is exact, current, parent-bound and single-use.
 - Durable intent precedes every fallible or irreversible filesystem effect.
 - Backup, staged and promoted bytes and source and path identities are verified.
-- Promotion never overwrites an occupied path; an occupied standardized target is reported and its
-  rename skipped, while the approved metadata stays applicable at the current path.
+- Promotion never overwrites an occupied path. **Taken file names** can skip the rename,
+  preview a number, compare recordings first or ask in the confirmation. Full Auto leaves
+  Ask for manual review. Approved tags can still change at a safe current path.
 - Rename and Review Apply warn when a cover may belong to a different album. Bulk Apply
   moves songs out with their shared images before the next album comes in. It leaves
   folder swaps involving a shared image to Rename. Rename Undo warns about new songs
@@ -570,6 +654,7 @@ tests and documentation.
 
 ### The roadmap at a glance
 
+- **0.9.11.** [Playlists, the Sound workshop and your own safety choices](#changes-in-0911).
 - **0.9.10.** [Large libraries, Sync to Plex and Undo for a whole run](#changes-in-0910).
 - **0.9.9.** [New tool pages, one list of tools, and local playlists that follow artist names](#changes-in-099).
 - **0.9.8.** [Classical credits, artist names in your alphabet, track lists and shared playlists in Rename](#changes-in-098).
@@ -581,9 +666,6 @@ tests and documentation.
 - [Step one](#step-one-file-check-and-tags) is complete, and so is most of
   [step two](#step-two-artists-classical-music-and-names).
 - **Next, in this order**
-  - **0.9.11, in its last tests:** a Playlists page that removes repeats, shuffles and keeps songs by one
-    artist apart, a Sound workshop to convert songs and work on their sound, a Tools page in six
-    groups, choices for what happens when something goes wrong, and Undo for Sync to Plex.
   - **0.9.12:** copies of a playlist for JRiver, copies that renew themselves at night, clearer reasons
     when an Undo or a restore can't go on, a start that works even when one setting can't be read, and
     chapter marks from more files, which also move with the music when silence is cut.
@@ -595,8 +677,10 @@ tests and documentation.
     choose to a playlist.
   - [Audiobooks and podcasts](#step-five-audiobooks-podcasts-and-similar-songs): a shelf in the
     Library first, then a chapter editor.
-  - A simpler Tools page with fewer tools: tools that belong together become one. It is being
-    designed.
+  - A simpler Tools page with fewer tools: tools that belong together become one, in two steps.
+  - Play a selection or a whole playlist in the player you choose.
+  - Functions and conditions in naming patterns, and then scripts, with a builder and an editor. A
+    script is tried out without writing, and it runs only after you approve exactly that version.
   - [Step three](#step-three-jellyfin-emby-navidrome-and-moved-folders): Jellyfin, Emby and Navidrome.
   - [Step four](#step-four-albums-in-one-file-discogs-ratings-and-plays): Discogs links, star ratings
     and plays.
@@ -677,8 +761,8 @@ Three older ideas stay on the list:
 
 #### German, French and Spanish
 
-- All three translations still await approval. BeatNeat 0.9.10 offers English only.
-  The new texts of 0.9.10 have drafts too.
+- All three translations still await approval. BeatNeat 0.9.11 offers English only.
+  The new texts of 0.9.11 have drafts too.
   Developers can try them in the [language trial](developer/language-trial.md).
   The [offline guide preview](developer/guide-website.md#review-a-language) shows which Help
   sections have a current draft and which still appear in English.
@@ -694,7 +778,8 @@ BeatNeat won't do these unless they are designed anew:
 
 - writing from a watched folder without a permission that a person gave for that folder;
 - automatic duplicate deletion (removal stays confirmed and recoverable);
-- arbitrary Python/eval-based templates or action scripts;
+- arbitrary Python/eval-based templates or action scripts (the planned scripts use a small language of
+  their own and run only after you approve exactly that version);
 - provider or plugin bypass of Review and transaction authority;
 - implicit whole-library destructive scope;
 - full-song upload or undisclosed paid recognition;
@@ -707,6 +792,11 @@ BeatNeat won't do these unless they are designed anew:
 ### Released milestones
 
 The [changelog](../CHANGELOG.md) lists all changes.
+
+#### 0.9.11
+
+1 January 2027.
+[Changes in 0.9.11](#changes-in-0911) and [upgrade details](../CHANGELOG.md#0911-2027-01-01).
 
 #### 0.9.10
 
@@ -1265,8 +1355,6 @@ Work under the surface, for contributors.
 - In the BPM, key and mood pilot, **Check visible** checks 100 rows, while the pilot needs
   more than 1,000 checked rows.
 - Put copying folder artwork to other folders behind a setting.
-- Settle an Apply or Undo whose playlist someone else saved after a crash. Today it stays in
-  Recovery attention for good.
 - Remove hidden `.part` copies that a power cut just after a commit leaves behind.
 - Update the playlist lines of songs that BeatNeat 0.9.8 or earlier moved in a group that was only
   settled later. Today the old lines stay.

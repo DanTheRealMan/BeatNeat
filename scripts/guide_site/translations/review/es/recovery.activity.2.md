@@ -87,6 +87,11 @@ Si el registro también indica la copia conservada, puedes buscar su ruta. **Aho
 
 **Deshecho después** indica un cambio que se revirtió más tarde. Aunque canceles **Sincronizar con Plex**, puede que ya se hayan enviado algunos cambios. Comprueba la última respuesta antes de volver a enviar nada.
 
+En las filas de **Sincronizar con Plex**, **Deshacer** restaura los valores verificados y
+quita solo los bloqueos que añadió BeatNeat. Indica qué campos no se pudieron verificar
+o cambiaron después. Si no se guardó información sobre los bloqueos, se conserva la
+sincronización. Las carátulas y los elementos combinados se mantienen tal como están.
+
 **Todo el registro** contiene las entradas más antiguas. Si abres una fila desde Inicio
 o desde la barra de actividad, se muestran todos los tipos de actividad y se abre la
 página de esa fila si aparece en la actividad reciente.

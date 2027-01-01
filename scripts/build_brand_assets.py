@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "src/beatneat/assets"
 PREVIEW = ROOT / "docs/images/beatneat-preview.png"
 PREVIEW_DAYLIGHT = ROOT / "docs/images/beatneat-preview-light.png"
+GUIDE = ROOT / "scripts/guide_site/theme"
 OUTLINES = Path(__file__).with_name("beatneat_outlines.json")
 
 type Shape = dict[str, Any]
@@ -32,7 +33,7 @@ type Point = tuple[float, float]
 
 # palette (from the chosen board)
 TILE = "#0E1020"
-TILE_EDGE = "#2A2F55"
+TILE_EDGE = "#424A88"
 GLOW = "#202660"
 PULSE = "#7C8CF8"
 DOT = "#B7A6FF"
@@ -42,49 +43,74 @@ PULSE_ON_LIGHT = "#4555D8"
 PAGE_DARK = "#111621"
 PAGE_LIGHT = "#FFFFFF"
 
-# the icon, three drawings
-# Large (64 px and up): 256 grid, soft glow under the pulse.
-# Medium (40 and 48 px): 256 grid, no glow, a heavier line and dot, a stronger edge.
-# Small (16 to 32 px): its own 16 grid, snapped for sharp edges.
-PULSE_256 = [(44, 164), (82, 164), (82, 92), (174, 164), (174, 92), (212, 92)]
-PULSE_16 = [(2.5, 11.0), (5.0, 11.0), (5.0, 5.0), (11.0, 11.0), (11.0, 5.0), (13.0, 5.0)]
+# The icon. The tile fills the whole square, and the mark has its own drawing for each small size.
+# The small drawings sit on whole pixels, so nothing is blurred at the size they are made for.
+# The large drawing (64 px and up) adds a glow, which ends inside the tile. Its lines are on
+# whole pixels at 64 and 128 px too.
+# (lead-in x, left stem x, right stem x, lead-out x, top y, bottom y, line width, dot x, y, radius)
+type Pulse = tuple[float, float, float, float, float, float, float, float, float, float]
+PULSES: dict[int, Pulse] = {
+    16: (2, 5, 11, 13, 4, 12, 2, 13, 4, 2),
+    20: (2.5, 6.5, 13.5, 16.5, 4.5, 15.5, 3, 16.5, 4.5, 2.5),
+    24: (3.5, 7.5, 16.5, 20.5, 5.5, 18.5, 3, 20.5, 5.5, 2.5),
+    30: (4, 9, 21, 25, 8, 22, 4, 25, 8, 3),
+    32: (4, 10, 22, 27, 8, 24, 4, 27, 8, 3),
+    36: (4.5, 11.5, 24.5, 30.5, 9.5, 26.5, 5, 30.5, 9.5, 3.5),
+    40: (5.5, 12.5, 27.5, 34.5, 10.5, 29.5, 5, 34.5, 10.5, 3.5),
+    48: (6, 15, 33, 41, 12, 36, 6, 41, 12, 4),
+    256: (34, 82, 174, 218, 62, 194, 28, 218, 62, 18),
+}
+RADII = {16: 3.5, 20: 4.5, 24: 5.5, 30: 6.5, 32: 7, 36: 8, 40: 9, 48: 10.5, 256: 56}
+LARGE = 256
+GLOW_WIDTH = 44
+MASK_SCALE = 0.74
 
 
-def icon_shapes(kind: str) -> tuple[float, list[Shape]]:
-    """Return (grid size, shapes) for one of the three icon drawings."""
-    if kind == "large":
-        return 256.0, [
-            {"t": "rrect", "box": (16, 16, 240, 240), "r": 52, "fill": TILE},
-            {
-                "t": "rrect",
-                "box": (16.5, 16.5, 239.5, 239.5),
-                "r": 51.5,
-                "stroke": TILE_EDGE,
-                "w": 1,
-            },
-            {"t": "line", "pts": PULSE_256, "w": 40, "stroke": GLOW},
-            {"t": "line", "pts": PULSE_256, "w": 20, "stroke": PULSE},
-            {"t": "dot", "c": (212, 92), "r": 13, "fill": DOT},
-        ]
-    if kind == "medium":
-        return 256.0, [
-            {"t": "rrect", "box": (16, 16, 240, 240), "r": 52, "fill": TILE},
-            {"t": "rrect", "box": (16, 16, 240, 240), "r": 52, "stroke": TILE_EDGE, "w": 4},
-            {"t": "line", "pts": PULSE_256, "w": 24, "stroke": PULSE},
-            {"t": "dot", "c": (212, 92), "r": 16, "fill": DOT},
-        ]
-    if kind == "small":
-        return 16.0, [
-            {"t": "rrect", "box": (0.5, 0.5, 15.5, 15.5), "r": 3.5, "fill": TILE},
-            {"t": "rrect", "box": (0.5, 0.5, 15.5, 15.5), "r": 3.5, "stroke": TILE_EDGE, "w": 0.5},
-            {"t": "line", "pts": PULSE_16, "w": 2.0, "stroke": PULSE},
-            {"t": "dot", "c": (13.0, 5.0), "r": 1.5, "fill": DOT},
-        ]
-    raise ValueError(kind)
+def pulse_shapes(grid: int, *, glow: float = 0) -> list[Shape]:
+    x0, x1, x2, x3, top, bottom, width, dot_x, dot_y, radius = PULSES[grid]
+    points = [(x0, bottom), (x1, bottom), (x1, top), (x2, bottom), (x2, top), (x3, top)]
+    halo: list[Shape] = [{"t": "line", "pts": points, "w": glow, "stroke": GLOW}] if glow else []
+    return [
+        *halo,
+        {"t": "line", "pts": points, "w": width, "stroke": PULSE},
+        {"t": "dot", "c": (dot_x, dot_y), "r": radius, "fill": DOT},
+    ]
 
 
-def kind_for(size: int) -> str:
-    return "small" if size <= 32 else "medium" if size <= 48 else "large"
+def icon_shapes(grid: int, size: int = LARGE) -> list[Shape]:
+    """The rounded icon, edge to edge. Its fine outline keeps the tile visible on dark tabs."""
+    # Never thinner than a pixel, or the outline would fade between 64 and 96 px.
+    edge = max(2.0, LARGE / size) if grid == LARGE else 1.0
+    radius = RADII[grid]
+    return [
+        {"t": "rrect", "box": (0, 0, grid, grid), "r": radius, "fill": TILE_EDGE},
+        {
+            "t": "rrect",
+            "box": (edge, edge, grid - edge, grid - edge),
+            "r": radius - edge,
+            "fill": TILE,
+        },
+        *pulse_shapes(grid, glow=GLOW_WIDTH if grid == LARGE else 0),
+    ]
+
+
+def square_shapes(scale: float) -> list[Shape]:
+    """A full square for systems that cut the shape themselves, with a smaller mark if needed."""
+    shapes = pulse_shapes(LARGE, glow=GLOW_WIDTH)
+    _scale(shapes, scale, LARGE * (1 - scale) / 2)
+    return [{"t": "rrect", "box": (0, 0, LARGE, LARGE), "r": 0, "fill": TILE}, *shapes]
+
+
+def _scale(shapes: list[Shape], k: float, offset: float = 0) -> None:
+    for shape in shapes:
+        for key in ("r", "w"):
+            if key in shape:
+                shape[key] *= k
+        for key in ("box", "c"):
+            if key in shape:
+                shape[key] = tuple(value * k + offset for value in shape[key])
+        if "pts" in shape:
+            shape["pts"] = [(x * k + offset, y * k + offset) for x, y in shape["pts"]]
 
 
 # drawing to SVG
@@ -98,15 +124,10 @@ def shapes_svg(shapes: list[Shape], indent: str = "  ") -> str:
     for s in shapes:
         if s["t"] == "rrect":
             x0, y0, x1, y1 = s["box"]
-            paint = (
-                f'fill="{s["fill"]}"'
-                if "fill" in s
-                else f'fill="none" stroke="{s["stroke"]}" stroke-width="{num(s["w"])}"'
-            )
             out.append(
                 f'{indent}<rect x="{num(x0)}" y="{num(y0)}" '
                 f'width="{num(x1 - x0)}" height="{num(y1 - y0)}" '
-                f'rx="{num(s["r"])}" {paint}/>'
+                f'rx="{num(s["r"])}" fill="{s["fill"]}"/>'
             )
         elif s["t"] == "line":
             d = "M" + " L".join(f"{num(x)} {num(y)}" for x, y in s["pts"])
@@ -169,34 +190,10 @@ def render(width: float, height: float, shapes: list[Shape], out_w: int, out_h: 
         mask, draw = layer()
         if s["t"] == "rrect":
             x0, y0, x1, y1 = s["box"]
-            if "fill" in s:
-                draw.rounded_rectangle(
-                    (x0 * sx, y0 * sy, x1 * sx - 1, y1 * sy - 1), radius=s["r"] * sx, fill=255
-                )
-                put(mask, s["fill"])
-            else:
-                half = s["w"] / 2
-                draw.rounded_rectangle(
-                    (
-                        (x0 - half) * sx,
-                        (y0 - half) * sy,
-                        (x1 + half) * sx - 1,
-                        (y1 + half) * sy - 1,
-                    ),
-                    radius=(s["r"] + half) * sx,
-                    fill=255,
-                )
-                draw.rounded_rectangle(
-                    (
-                        (x0 + half) * sx,
-                        (y0 + half) * sy,
-                        (x1 - half) * sx - 1,
-                        (y1 - half) * sy - 1,
-                    ),
-                    radius=max(0.0, (s["r"] - half)) * sx,
-                    fill=0,
-                )
-                put(mask, s["stroke"])
+            draw.rounded_rectangle(
+                (x0 * sx, y0 * sy, x1 * sx - 1, y1 * sy - 1), radius=s["r"] * sx, fill=255
+            )
+            put(mask, s["fill"])
         elif s["t"] == "line":
             pts = [(x * sx, y * sy) for x, y in s["pts"]]
             half = s["w"] * sx / 2
@@ -204,23 +201,39 @@ def render(width: float, height: float, shapes: list[Shape], out_w: int, out_h: 
                 dx, dy = bx - ax, by - ay
                 length = (dx * dx + dy * dy) ** 0.5
                 nx, ny = -dy / length * half, dx / length * half
+                # Pillow counts a shape's last pixel too. Without this, a line on whole
+                # pixels would smear into the next one.
+                if dx == 0 or dy == 0:
+                    draw.rectangle(
+                        (
+                            min(ax, bx) - abs(nx),
+                            min(ay, by) - abs(ny),
+                            max(ax, bx) + abs(nx) - 1,
+                            max(ay, by) + abs(ny) - 1,
+                        ),
+                        fill=255,
+                    )
+                    continue
                 draw.polygon(
                     [
-                        (ax + nx, ay + ny),
-                        (bx + nx, by + ny),
-                        (bx - nx, by - ny),
-                        (ax - nx, ay - ny),
+                        (x - 0.5, y - 0.5)
+                        for x, y in (
+                            (ax + nx, ay + ny),
+                            (bx + nx, by + ny),
+                            (bx - nx, by - ny),
+                            (ax - nx, ay - ny),
+                        )
                     ],
                     fill=255,
                 )
             round_caps = s.get("cap", "round") == "round"
             for index, (cx, cy) in enumerate(pts):
                 if round_caps or 0 < index < len(pts) - 1:
-                    draw.ellipse((cx - half, cy - half, cx + half, cy + half), fill=255)
+                    draw.ellipse((cx - half, cy - half, cx + half - 1, cy + half - 1), fill=255)
             put(mask, s["stroke"])
         elif s["t"] == "dot":
             cx, cy, r = s["c"][0] * sx, s["c"][1] * sy, s["r"] * sx
-            draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
+            draw.ellipse((cx - r, cy - r, cx + r - 1, cy + r - 1), fill=255)
             put(mask, s["fill"])
         elif s["t"] == "glyphs":
             # The letters have overlapping contours. A non-zero winding fill
@@ -253,7 +266,8 @@ def render(width: float, height: float, shapes: list[Shape], out_w: int, out_h: 
                         if x_last >= x_first:
                             draw.rectangle((x_first, row, x_last, row), fill=255)
             put(mask, s["fill"])
-    return image.resize((out_w, out_h), Image.Resampling.LANCZOS)
+    # A box filter is the exact share of each pixel. Sharper filters leave ghost lines.
+    return image.resize((out_w, out_h), Image.Resampling.BOX)
 
 
 # The Manrope letter positions are in units of 1/2000 em.
@@ -326,39 +340,30 @@ def wordmark(ink: str, pulse: str, *, beside_icon: bool) -> list[Shape]:
 
 def lockup(ink: str, pulse: str) -> list[Shape]:
     """Scale the large icon and place it next to the name."""
-    grid, shapes = icon_shapes("large")
-    k = TILE_SIZE / grid
-    for shape in shapes:
-        for key in ("r", "w"):
-            if key in shape:
-                shape[key] *= k
-        for key in ("box", "c"):
-            if key in shape:
-                shape[key] = tuple(value * k for value in shape[key])
-        if "pts" in shape:
-            shape["pts"] = [(x * k, y * k) for x, y in shape["pts"]]
+    shapes = icon_shapes(LARGE)
+    _scale(shapes, TILE_SIZE / LARGE)
     return shapes + wordmark(ink, pulse, beside_icon=True)
 
 
 def icon_image(size: int) -> Image.Image:
-    grid, shapes = icon_shapes(kind_for(size))
-    return render(grid, grid, shapes, size, size)
+    grid = size if size in PULSES else LARGE
+    return render(grid, grid, icon_shapes(grid, size), size, size)
 
 
 def outputs() -> dict[Path, bytes]:
     """Build all files in memory, including individually drawn small icon frames."""
     files: dict[Path, bytes] = {}
-    for kind, suffix in (("large", ""), ("medium", "-medium"), ("small", "-small")):
-        grid, shapes = icon_shapes(kind)
+    for grid, suffix in ((LARGE, ""), (48, "-medium"), (16, "-small")):
         files[ASSETS / f"beatneat-icon{suffix}.svg"] = svg_document(
             grid,
             grid,
-            shapes,
+            icon_shapes(grid),
             "BeatNeat application icon",
             "A pulse line that draws the letter N and ends on a beat dot, on a dark rounded tile.",
             px=(512, 512),
         ).encode()
-    ico_sizes = (16, 20, 24, 32, 40, 48, 64, 128, 256)
+    # Windows shows 16, 24 and 48 px icons, at 100, 125, 150 and 200 % of that size.
+    ico_sizes = (16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 96, 128, 256)
     images = {size: icon_image(size) for size in (*ico_sizes, 512, 1024)}
     ico = BytesIO()
     images[256].save(
@@ -371,6 +376,21 @@ def outputs() -> dict[Path, bytes]:
     icns = BytesIO()
     images[1024].save(icns, format="ICNS", append_images=list(images.values()))
     files[ASSETS / "beatneat.icns"] = icns.getvalue()
+
+    # The guide website. Phones and tablets cut their own shape out of a full square. A mask can
+    # be a circle of 80% of the width, so the mark in that picture is smaller.
+    touch = render(LARGE, LARGE, square_shapes(1), 180, 180)
+    masked = render(LARGE, LARGE, square_shapes(MASK_SCALE), 512, 512)
+    for name, picture in (
+        ("favicon-32.png", images[32]),
+        ("apple-touch-icon.png", touch.convert("RGB")),
+        ("icon-192.png", icon_image(192)),
+        ("icon-512.png", images[512]),
+        ("icon-maskable-512.png", masked.convert("RGB")),
+    ):
+        png = BytesIO()
+        picture.save(png, format="PNG", optimize=True)
+        files[GUIDE / name] = png.getvalue()
 
     for theme, ink, pulse, surface, preview_path in (
         ("dark", INK_ON_DARK, PULSE, PAGE_DARK, PREVIEW),

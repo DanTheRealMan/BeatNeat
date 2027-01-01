@@ -318,7 +318,7 @@ verification and journal.
   and `scope`.
 - **Result:** the `operation_id`, `backup_retained`, written files and confirmed companion images.
 - **Safety:** writes media and database, uses the network and refuses a stale `confirmation_id`.
-  `artwork.undo` reverses it when the confirmation kept the original.
+  `artwork.undo` restores the old cover with either backup setting.
 - **Limits:** a reviewer `image_path` is refused when the file no longer has the SHA-256 its preview
   bound.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
@@ -395,7 +395,7 @@ Tags and names are unchanged.
 - **Result:** the written files, their `operation_id`s, any final frame trims and confirmed album
   images.
 - **Safety:** writes media and database; uses the network to synchronize Plex unless
-  `synchronize_plex` is false. `artwork.undo` reverses writes confirmed with `backup_retained` true.
+  `synchronize_plex` is false. `artwork.undo` restores the old cover with either backup setting.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `artwork_plan_id`.
 - **Interfaces:** MCP `artwork_cover_only_execute` · HTTP `POST /v1/artwork/cover-only/execute` ·
@@ -416,7 +416,7 @@ Tags and names are unchanged.
   between albums, and Continue with the same plans while the originating service holds them. After a
   restart, check Activity and preview the remaining tracks again.
 - **Safety:** accepts each confirmation once, backs up and verifies each file, and reports all
-  artwork receipts. Only writes confirmed with retained backups have Undo.
+  artwork receipts. Both backup settings support Undo.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `artwork_plan_id`.
 - **Interfaces:** MCP `artwork_cover_only_batch_execute` · HTTP `POST

@@ -4,7 +4,7 @@ Después de restaurar un duplicado, puedes buscar cualquiera de los dos nombres 
 
 En **Actividad** (`Ctrl+6`) verás una fila por cada acción que realizaste, de la más reciente a la más antigua. Se agrupan bajo **Hoy**, **Ayer** y, a partir de ahí, por fecha. Todas las horas se muestran en tu horario local. Cada fila lleva un icono según el tipo de acción. Un lápiz sobre fondo ámbar indica un cambio en los archivos, una marca de verificación indica una decisión en Revisión, una flecha circular indica un análisis y dos cuadrados superpuestos indican duplicados. También verás el símbolo de Plex, una llave inglesa para las herramientas y un triángulo si algo se detuvo y requiere atención. Al lado aparece una frase sencilla con la cantidad correspondiente («Se cambiaron 3 canciones», «3 propuestas aprobadas», «Análisis finalizado», «Copper Rain · 2 copias retiradas», «Nombres de artistas unificados: Neon Atlas», «Plex sincronizado») y una línea que indica qué elementos se vieron afectados y qué se verificó («Desde Revisión · 3 archivos etiquetados, 2 movidos a carpetas de álbumes · archivos verificados», «Solo decisiones, no se escribió nada»).
 
-La indicación **archivos verificados** se refiere a la escritura que ya terminó. La opción predeterminada **Copia de seguridad del archivo completo · Recomendado** conserva la copia para que puedas deshacer el cambio. Con **Solo historial de la base de datos**, Aplicar en Revisión guarda las etiquetas anteriores para deshacer y luego libera la copia. Algunas herramientas solo conservan el registro.
+La indicación **archivos verificados** se refiere a la escritura que ya terminó. La opción predeterminada **Copia de seguridad del archivo completo · Recomendado** conserva la copia para que puedas deshacer el cambio. Con **Solo historial de la base de datos**, BeatNeat guarda las etiquetas y carátulas anteriores antes de liberar la copia de seguridad. Al deshacer, compara el archivo reconstruido con el original.
 
 Si una solicitud de Revisión en el servidor se detiene antes de que empiece la escritura,
 Actividad muestra **No se ejecutó** seguido del nombre de la operación. Si el servidor se
@@ -66,6 +66,19 @@ Si la fila cambia, vuelve a abrir Actividad y comprueba la nueva vista previa.
 elige **Deshacer en esta canción…** junto a la canción. Las demás se quedan como están.
 Si escribiste una canción dos veces, primero se deshace el cambio más reciente. Después
 aparece un botón para deshacer el anterior.
+
+**Deshacer los cambios de un álbum.** Abre la fila y elige **Deshacer los cambios de este álbum…**
+junto al álbum. Para los cambios individuales de Revisión, las canciones deben tener el mismo
+identificador de edición guardado. Dos ediciones con el mismo nombre se mantienen separadas.
+Si cambiaste los nombres de una selección con copias de seguridad, puedes elegir cada álbum
+cuyo cambio de nombres haya terminado. Solo se incluyen los cambios de esa entrada.
+Antes de confirmar, comprueba el número de archivos y los nombres de los que quedarán
+sin cambios. Si no se puede restaurar ningún archivo, no hay nada que confirmar.
+
+Cada herramienta ofrece las opciones que permite su historial. Los cambios guardados como
+una sola operación se mantienen juntos. Una fila con varias operaciones puede permitirte
+deshacer una parte o todo el lote. Un cambio posterior o la falta de una copia de seguridad
+pueden impedir que deshagas los cambios.
 
 **Deshacer la retirada de varias canciones.** Vuelven todas las canciones cuya copia de recuperación
 está en su sitio.

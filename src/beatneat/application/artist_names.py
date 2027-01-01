@@ -28,21 +28,33 @@ through the external-id index: 83,000 pairs in seconds instead of minutes on pro
 
 from __future__ import annotations
 
+import json
 import time
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Container,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from os.path import dirname
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, cast
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application import gui_yield
+from beatneat.application.batch_reads import ordered_reads
 from beatneat.application.check_steps import CheckSteps
 from beatneat.application.intake_inbox import is_manual_lane
+from beatneat.application.parallel_work import ordered_map
+from beatneat.application.worker_reads import read_connection, slice_processes, worker_database
 from beatneat.db.artist_name_repository import AuthorityEntry
 from beatneat.db.compressed_text import sql_text
 from beatneat.db.inventory_scope import library_sql
@@ -87,6 +99,8 @@ _UNUSABLE_STATES: Final = ("unavailable", "error")
 _BATCH: Final = 500
 # 0.9.10: a check says how far it is, and sees Cancel, after this many rows of one read.
 _STEP_ROWS: Final = 500
+# 0.9.11: the rows that one of several reads side by side takes at a time.
+_LANE_ROWS: Final = 250
 FIELDS: Final[tuple[ArtistField, ...]] = ("album_artist", "artist")
 
 VARIANT_REASONS: Final[Mapping[str, str]] = {
@@ -153,9 +167,11 @@ def count_library_songs(session_factory: sessionmaker[Session]) -> int:
     """0.9.10: the songs :func:`read_library_spellings` goes through (a check's scale)."""
 
     with session_factory() as session:
+        library, values = library_sql(session, intake=True)
         return int(
             session.scalar(
-                text("SELECT count(*) FROM inventory_records WHERE status <> 'unavailable'")
+                text(f"SELECT count(*) FROM inventory_records WHERE {library}"),  # nosec B608
+                values,
             )
             or 0
         )
@@ -171,6 +187,71 @@ def read_library_spellings(
     """One read of the inventory: every row's artist and album-artist spelling. A file that the
     last scan could not read or reach is counted; one that is gone is no part of the library."""
 
+    with session_factory() as session:
+        left_out = left_out_files(session)
+        library, values = library_sql(session, intake=True)
+        result = session.execute(
+            text(f"{_LIBRARY_COLUMNS} WHERE {library}"),  # nosec B608 # bound values
+            values,
+        )
+
+        def records() -> Iterator[LibraryRecord]:
+            for number, row in enumerate(result):
+                gui_yield.pause_for_gui()
+                if is_cancelled is not None and number % 10_000 == 0 and is_cancelled():
+                    break
+                if steps is not None and number % _STEP_ROWS == 0:
+                    steps.at(number, steps.songs)
+                yield cast(LibraryRecord, tuple(row))
+
+        library_rows = library_spellings(records(), intake_folders=intake_folders)
+    library_rows.left_out = left_out
+    return library_rows
+
+
+# A row of the inventory: ID, path, artist, album artist, current research run, status.
+LibraryRecord = tuple[int, str, str | None, str | None, str | None, str]
+_LIBRARY_COLUMNS: Final = (
+    "SELECT id, path, artist, album_artist, current_identification_run_id, status "
+    "FROM inventory_records"
+)
+
+
+def read_library_records(
+    session_factory: sessionmaker[Session],
+    record_ids: Sequence[int],
+    *,
+    is_cancelled: Callable[[], bool] | None = None,
+) -> list[LibraryRecord]:
+    """The rows of these files that are part of the library (:func:`read_library_spellings`
+    reads every one), several batches at once: on a cold start each row waits for the disk."""
+
+    def read(batch: Sequence[int]) -> list[LibraryRecord]:
+        with session_factory() as session:
+            library, values = library_sql(session, intake=True)
+            found = session.execute(
+                text(
+                    f"{_LIBRARY_COLUMNS} WHERE id IN "  # nosec B608 # bound values
+                    f"(SELECT value FROM json_each(:record_ids)) AND {library}"
+                ),
+                {**values, "record_ids": json.dumps(list(batch))},
+            )
+            return [cast(LibraryRecord, tuple(row)) for row in found]
+
+    ordered = sorted(set(record_ids))
+    batches = [ordered[start : start + _LANE_ROWS] for start in range(0, len(ordered), _LANE_ROWS)]
+    return [record for found in ordered_reads(read, batches, stop=is_cancelled) for record in found]
+
+
+def library_spellings(
+    records: Iterable[LibraryRecord],
+    *,
+    intake_folders: Sequence[str],
+    values: Container[str] | None = None,
+) -> LibrarySpellings:
+    """The artist and album-artist spellings of ``records`` (only ``values``, when given: of the
+    others not every file is there)."""
+
     rows: list[LibraryRow] = []
     counts: dict[ArtistField, Counter[str]] = {"artist": Counter(), "album_artist": Counter()}
     by_value: dict[tuple[ArtistField, str], list[int]] = defaultdict(list)
@@ -180,46 +261,33 @@ def read_library_spellings(
     def in_intake(folder: str) -> bool:
         return is_manual_lane(folder, intake_folders)
 
-    with session_factory() as session:
-        left_out = left_out_files(session)
-        library, values = library_sql(session, intake=True)
-        result = session.execute(
-            text(
-                "SELECT id, path, artist, album_artist, current_identification_run_id, status "
-                f"FROM inventory_records WHERE {library}"  # nosec B608 # bound values
-            ),
-            values,
+    for record_id, path, artist, album_artist, run_id, status in records:
+        if in_intake(dirname(str(path))):
+            manual += 1
+            continue
+        if status == "error" or (status == "pending" and not (artist or album_artist)):
+            unread += 1
+            continue
+        row = LibraryRow(
+            record_id=int(record_id),
+            path=str(path),
+            artist=clean_spelling(artist) or None,
+            album_artist=clean_spelling(album_artist) or None,
+            run_id=None if run_id is None else str(run_id),
         )
-        for record_id, path, artist, album_artist, run_id, status in result:
-            gui_yield.pause_for_gui()
-            if is_cancelled is not None and len(rows) % 10_000 == 0 and is_cancelled():
-                break
-            if steps is not None and len(rows) % _STEP_ROWS == 0:
-                steps.at(len(rows), steps.songs)
-            if in_intake(dirname(str(path))):
-                manual += 1
+        index = len(rows)
+        rows.append(row)
+        multi_files += is_multi_valued(row.artist) or is_multi_valued(row.album_artist)
+        for field_name, value in (("artist", row.artist), ("album_artist", row.album_artist)):
+            if not value:
                 continue
-            if status == "error" or (status == "pending" and not (artist or album_artist)):
-                unread += 1
+            if is_multi_valued(value):
+                multi += 1
                 continue
-            row = LibraryRow(
-                record_id=int(record_id),
-                path=str(path),
-                artist=clean_spelling(artist) or None,
-                album_artist=clean_spelling(album_artist) or None,
-                run_id=None if run_id is None else str(run_id),
-            )
-            index = len(rows)
-            rows.append(row)
-            multi_files += is_multi_valued(row.artist) or is_multi_valued(row.album_artist)
-            for field_name, value in (("artist", row.artist), ("album_artist", row.album_artist)):
-                if not value:
-                    continue
-                if is_multi_valued(value):
-                    multi += 1
-                    continue
-                counts[field_name][value] += 1  # type: ignore[index]
-                by_value[(field_name, value)].append(index)  # type: ignore[index]
+            if values is not None and value not in values:
+                continue
+            counts[field_name][value] += 1  # type: ignore[index]
+            by_value[(field_name, value)].append(index)  # type: ignore[index]
     return LibrarySpellings(
         rows=rows,
         counts=counts,
@@ -228,7 +296,6 @@ def read_library_spellings(
         multi_valued=multi,
         unread=unread,
         multi_valued_files=multi_files,
-        left_out=left_out,
     )
 
 
@@ -249,6 +316,18 @@ class ResearchEvidence:
     other: dict[str, Counter[str]] = field(default_factory=dict)
     # 0.9.8: the artist research gave each file (record ID), under any name.
     row_ids: dict[int, str] = field(default_factory=dict)
+    # 0.9.11: MusicBrainz's name of a spelling's artist in the research of its own files, so the
+    # answer about one artist doesn't depend on the files of the others.
+    named: dict[str, dict[str, Counter[str]]] = field(default_factory=dict)
+
+    def name_of(self, artist_id: str, spellings: Iterable[str]) -> str | None:
+        """MusicBrainz's name of ``artist_id``: the one most files of ``spellings`` have, else
+        the one most files of the library have."""
+
+        own: Counter[str] = Counter()
+        for value in spellings:
+            own.update(self.named.get(value, {}).get(artist_id, {}))
+        return most_common_name(own) or self.names.get(artist_id)
 
 
 @gui_yield.pausing_sql_reads
@@ -266,97 +345,186 @@ def read_research_evidence(
     then agree that this spelling is that MusicBrainz artist.
     """
 
-    evidence = ResearchEvidence()
+    wanted = _with_research(rows)
+    researched: dict[int, ResearchedArtist] = {}
+    done = 0
+    batches = [wanted[start : start + _BATCH] for start in range(0, len(wanted), _BATCH)]
+    for batch, found in zip(
+        batches, _researched_artists(session_factory, batches, len(wanted), steps), strict=False
+    ):
+        researched.update(found)
+        done += len(batch)
+        if steps is not None:
+            steps.at(done, len(wanted))
+    if steps is not None:
+        steps.stop_if_cancelled()
+    return research_evidence(rows, researched)
+
+
+def _with_research(rows: Iterable[LibraryRow]) -> list[LibraryRow]:
     wanted: list[LibraryRow] = []
     for row in rows:
         gui_yield.pause_for_gui()
         if row.run_id and row.artist and not is_multi_valued(row.artist):
             wanted.append(row)
-    evidence.rows_read = len(wanted)
-    by_id = {row.record_id: row for row in wanted}
-    providers = ",".join(f"'{provider}'" for provider in MUSICBRAINZ_CANDIDATE_PROVIDERS)
-    chosen: dict[int, tuple[tuple[int, int], str, str]] = {}
-    with session_factory() as session:
-        # One read of every current MusicBrainz candidate (an IN list of record ids makes the
-        # planner walk the candidates once per batch); rows outside ``by_id`` are skipped.
-        # The two reads of this step take about the same time: the rows, then their artists.
-        candidates = session.execute(
-            text(
-                "SELECT c.inventory_record_id, c.provider_recording_id, "  # nosec B608
-                "c.identification_run_id, c.status, c.rank FROM identification_candidates c "
-                "JOIN inventory_records i ON i.id = c.inventory_record_id AND "
-                "c.identification_run_id = i.current_identification_run_id "
-                f"WHERE c.provider IN ({providers}) AND c.provider_recording_id IS NOT NULL "
-                "AND c.status IN ('applied', 'selected', 'proposed')"
-            )
-        )
-        for number, (record_id, recording_id, run_id, status, rank) in enumerate(candidates):
-            gui_yield.pause_for_gui()
-            if steps is not None and number % _STEP_ROWS == 0:
-                steps.at(len(chosen) // 2, len(by_id))
-            if int(record_id) not in by_id:
-                continue
-            priority = {"applied": 0, "selected": 1}.get(str(status), 2)
-            order = (priority, int(rank or 0))
-            current = chosen.get(int(record_id))
-            if current is None or order < current[0]:
-                chosen[int(record_id)] = (order, str(run_id), str(recording_id))
-        pairs = [(record_id, run, recording) for record_id, (_o, run, recording) in chosen.items()]
-        for start in range(0, len(pairs), _BATCH):
-            if steps is not None:
-                steps.at((len(pairs) + start) // 2, len(pairs))
-            batch_pairs = pairs[start : start + _BATCH]
-            exact = sorted({(run, recording) for _record, run, recording in batch_pairs})
-            # Only the chosen recordings' results, by the (run, provider, kind, external id)
-            # unique index (0.8.35: a join with the wanted pairs; a row-value IN list was answered
-            # through the external-id index, about 1 ms a pair); SQLite extracts the first artist
-            # identity, so the large payloads stay in the database.
-            gui_yield.pause_for_gui()
-            values = ",".join(f"(:run{index}, :recording{index})" for index in range(len(exact)))
-            pair_parameters: dict[str, str] = {}
-            for index, (run, recording) in enumerate(exact):
-                pair_parameters[f"run{index}"] = run
-                pair_parameters[f"recording{index}"] = recording
-            identities: dict[tuple[str, str], tuple[str, str | None, str | None]] = {}
-            for run_id, external_id, artist_id, credited, canonical in session.execute(
-                text(
-                    f"WITH wanted(run, recording) AS (VALUES {values}) "  # nosec B608
-                    "SELECT identification_run_id, external_id, "
-                    f"json_extract({_RESULT_PAYLOAD}, '$.artist_identities[0].artist_id'), "
-                    f"json_extract({_RESULT_PAYLOAD}, '$.artist_identities[0].credited_name'), "
-                    f"json_extract({_RESULT_PAYLOAD}, '$.artist_identities[0].canonical_name') "
-                    "FROM wanted JOIN provider_results AS result "
-                    "ON result.identification_run_id = wanted.run "
-                    "AND result.provider = 'musicbrainz' AND result.result_kind = 'recording' "
-                    "AND result.external_id = wanted.recording "
-                    f"WHERE json_valid({_RESULT_PAYLOAD})"
-                ),
-                pair_parameters,
-            ):
-                gui_yield.pause_for_gui()
-                if isinstance(artist_id, str) and artist_id.strip() and len(artist_id) <= 128:
-                    identities[(str(run_id), str(external_id))] = (
-                        artist_id.strip(),
-                        credited if isinstance(credited, str) else None,
-                        canonical if isinstance(canonical, str) else None,
-                    )
-            for record_id, run, recording in batch_pairs:
-                gui_yield.pause_for_gui()
-                identity = identities.get((run, recording))
-                if identity is None:
-                    continue
-                artist_id, credited, canonical = identity
-                row = by_id[record_id]
-                evidence.row_ids[record_id] = artist_id
-                key = artist_spelling_key(row.artist)
-                if key and key in {artist_spelling_key(credited), artist_spelling_key(canonical)}:
-                    evidence.by_value.setdefault(str(row.artist), Counter())[artist_id] += 1
-                    evidence.rows_with_research += 1
-                    if canonical:
-                        evidence.names[artist_id] = canonical
-                elif key:
-                    evidence.other.setdefault(str(row.artist), Counter())[artist_id] += 1
+    return wanted
+
+
+def read_researched_artists(
+    session_factory: sessionmaker[Session],
+    rows: Iterable[LibraryRow],
+    *,
+    is_cancelled: Callable[[], bool] | None = None,
+) -> dict[int, ResearchedArtist]:
+    """What :func:`read_research_evidence` reads, for a few files (0.9.11)."""
+
+    wanted = _with_research(rows)
+    batches = [wanted[start : start + _LANE_ROWS] for start in range(0, len(wanted), _LANE_ROWS)]
+    found: dict[int, ResearchedArtist] = {}
+    steps = CheckSteps(is_cancelled=is_cancelled)
+    for part in _researched_artists(session_factory, batches, len(wanted), steps):
+        found.update(part)
+    return found
+
+
+def research_evidence(
+    rows: Iterable[LibraryRow], researched: Mapping[int, ResearchedArtist]
+) -> ResearchEvidence:
+    """The evidence for ``rows`` from what their research chose (pure)."""
+
+    evidence = ResearchEvidence()
+    names: dict[str, Counter[str]] = defaultdict(Counter)
+    for row in _with_research(rows):
+        evidence.rows_read += 1
+        identity = researched.get(row.record_id)
+        if identity is None:
+            continue
+        artist_id, credited, canonical = identity
+        value = str(row.artist)
+        evidence.row_ids[row.record_id] = artist_id
+        key = artist_spelling_key(value)
+        if key and key in {artist_spelling_key(credited), artist_spelling_key(canonical)}:
+            evidence.by_value.setdefault(value, Counter())[artist_id] += 1
+            evidence.rows_with_research += 1
+            if canonical:
+                names[artist_id][canonical] += 1
+                own = evidence.named.setdefault(value, {})
+                own.setdefault(artist_id, Counter())[canonical] += 1
+        elif key:
+            evidence.other.setdefault(value, Counter())[artist_id] += 1
+    for artist_id, counts in names.items():
+        gui_yield.pause_for_gui()
+        evidence.names[artist_id] = str(most_common_name(counts))
     return evidence
+
+
+# The first artist of a file's research: MusicBrainz ID, credited name, MusicBrainz's name.
+ResearchedArtist = tuple[str, str | None, str | None]
+
+
+def _researched_artists(
+    session_factory: sessionmaker[Session],
+    batches: Sequence[Sequence[LibraryRow]],
+    files: int,
+    steps: CheckSteps | None,
+) -> Iterator[dict[int, ResearchedArtist]]:
+    """The answers of :func:`_research_of` for each batch, in order, several at once (0.9.11).
+
+    The documents lie all over the database: on a cold start nearly all of the time is waiting
+    for the disk (78,000 of them one after the other: two minutes). The whole library is read
+    in worker processes, a few artists' files on threads of this one."""
+
+    asked = [[(row.record_id, str(row.run_id)) for row in batch] for batch in batches]
+    stop = None if steps is None else steps.is_cancelled
+    database = worker_database(session_factory)
+    processes = slice_processes(files)
+    if database is not None and processes > 1:
+        return ordered_map(
+            partial(_research_in_worker, database),
+            asked,
+            processes=processes,
+            chunk_size=1,
+            pause=gui_yield.pause_for_gui,
+            should_stop=stop,
+        )
+    return ordered_reads(
+        partial(_research_here, session_factory),
+        asked,
+        thread_name_prefix="artist-research",
+        stop=stop,
+    )
+
+
+def _research_in_worker(
+    database: str, files: Sequence[tuple[int, str]]
+) -> dict[int, ResearchedArtist]:
+    with read_connection(database) as connection:
+        return _research_of(connection.execute, files)
+
+
+def _research_here(
+    session_factory: sessionmaker[Session], files: Sequence[tuple[int, str]]
+) -> dict[int, ResearchedArtist]:
+    with session_factory() as session:
+        return _research_of(
+            lambda statement, values: session.execute(text(statement), values), files
+        )
+
+
+def _research_of(
+    execute: Callable[[str, dict[str, str]], Iterable[Any]], files: Sequence[tuple[int, str]]
+) -> dict[int, ResearchedArtist]:
+    """The first artist of the recording that each file's current research chose: record ID ->
+    (MusicBrainz artist ID, credited name, MusicBrainz's name). ``files``: (record ID, run)."""
+
+    providers = ",".join(f"'{provider}'" for provider in MUSICBRAINZ_CANDIDATE_PROVIDERS)
+    chosen: dict[int, tuple[tuple[int, int, int], str, str]] = {}
+    found: dict[tuple[str, str], ResearchedArtist] = {}
+    # CROSS JOIN: from the files to their candidates, never over every candidate.
+    for record_id, run_id, recording_id, status, rank, number in execute(
+        "SELECT c.inventory_record_id, c.identification_run_id, "  # nosec B608
+        "c.provider_recording_id, c.status, c.rank, c.rowid FROM json_each(:files) AS file "
+        "CROSS JOIN identification_candidates AS c "
+        "ON c.inventory_record_id = json_extract(file.value, '$[0]') "
+        "AND c.identification_run_id = json_extract(file.value, '$[1]') "
+        "AND c.status IN ('applied', 'selected', 'proposed') "
+        f"WHERE c.provider IN ({providers}) AND c.provider_recording_id IS NOT NULL",
+        {"files": json.dumps(files)},
+    ):
+        priority = {"applied": 0, "selected": 1}.get(str(status), 2)
+        order = (priority, int(rank or 0), int(number))
+        current = chosen.get(int(record_id))
+        if current is None or order < current[0]:
+            chosen[int(record_id)] = (order, str(run_id), str(recording_id))
+    pairs = sorted({(run, recording) for _order, run, recording in chosen.values()})
+    # The chosen recordings' results, by the (run, provider, kind, external id) unique index;
+    # SQLite extracts the first artist, so the large documents stay in the database.
+    for run_id, external_id, extracted in execute(
+        "SELECT run, recording, json_extract(document, "  # nosec B608
+        "'$.artist_identities[0].artist_id', '$.artist_identities[0].credited_name', "
+        "'$.artist_identities[0].canonical_name') FROM (SELECT "
+        "json_extract(wanted.value, '$[0]') AS run, "
+        "json_extract(wanted.value, '$[1]') AS recording, "
+        f"{_RESULT_PAYLOAD} AS document FROM json_each(:pairs) AS wanted "
+        "CROSS JOIN provider_results AS result "
+        "ON result.identification_run_id = json_extract(wanted.value, '$[0]') "
+        "AND result.provider = 'musicbrainz' AND result.result_kind = 'recording' "
+        "AND result.external_id = json_extract(wanted.value, '$[1]')) "
+        "WHERE json_valid(document)",
+        {"pairs": json.dumps(pairs)},
+    ):
+        artist_id, credited, canonical = json.loads(extracted)
+        if isinstance(artist_id, str) and artist_id.strip() and len(artist_id) <= 128:
+            found[(str(run_id), str(external_id))] = (
+                artist_id.strip(),
+                credited if isinstance(credited, str) else None,
+                canonical if isinstance(canonical, str) else None,
+            )
+    return {
+        record_id: identity
+        for record_id, (_order, run, recording) in chosen.items()
+        if (identity := found.get((run, recording))) is not None
+    }
 
 
 def alias_graph_key(value: str) -> str:
@@ -387,22 +555,24 @@ def read_alias_graph(
 ) -> AliasGraph:
     """Load the alias graph (only the given names' entries when ``names`` is given)."""
 
-    wanted = None if names is None else {alias_graph_key(name) for name in names} - {""}
     found: dict[str, set[str]] = defaultdict(set)
+    statement = (
+        "SELECT provider_artist_id, normalized_alias FROM provider_artist_aliases "
+        "WHERE provider = 'musicbrainz'"
+    )
+    values: dict[str, str] = {}
+    if names is not None:
+        # 0.9.11: these names only, by the index of the names (224,000 rows on production).
+        wanted = sorted({alias_graph_key(name) for name in names} - {""})
+        statement += " AND normalized_alias IN (SELECT value FROM json_each(:names))"
+        values["names"] = json.dumps(wanted)
     with session_factory() as session:
-        entries = session.execute(
-            text(
-                "SELECT provider_artist_id, normalized_alias FROM provider_artist_aliases "
-                "WHERE provider = 'musicbrainz'"
-            )
-        )
-        for number, (artist_id, normalized) in enumerate(entries):
+        for number, (artist_id, normalized) in enumerate(session.execute(text(statement), values)):
             gui_yield.pause_for_gui()
             if steps is not None and number % _STEP_ROWS == 0:
                 steps.stop_if_cancelled()
-            key = str(normalized)
-            if wanted is None or key in wanted:
-                found[key].add(str(artist_id))
+                steps.at(0)  # still going on; how many names there are isn't known
+            found[str(normalized)].add(str(artist_id))
     ids_by_alias: dict[str, frozenset[str]] = {}
     for key, ids in found.items():
         gui_yield.pause_for_gui()  # 224,000 names on production
@@ -1305,11 +1475,11 @@ def _musicbrainz_for(
         ranked = _ranked_ids(evidence)
         if len(ranked) > 1 and ranked[0][1] == ranked[1][1]:
             return [
-                MusicBrainzArtist(mbid=mbid, name=research.names.get(mbid), files=count)
+                MusicBrainzArtist(mbid=mbid, name=research.name_of(mbid, spellings), files=count)
                 for mbid, count in ranked
             ]
         mbid, count = ranked[0]
-        return [MusicBrainzArtist(mbid=mbid, name=research.names.get(mbid), files=count)]
+        return [MusicBrainzArtist(mbid=mbid, name=research.name_of(mbid, spellings), files=count)]
     found = {aliases.unique_artist(value) for value in spellings} - {None}
     recorded = authority.get(key)
     if not found and recorded is not None and recorded.musicbrainz_artist_id:
@@ -1600,19 +1770,25 @@ __all__ = [
     "AliasGraph",
     "ArtistNameModel",
     "IdentityAnalysis",
+    "LibraryRecord",
     "LibraryRow",
     "LibrarySpellings",
     "ResearchEvidence",
+    "ResearchedArtist",
     "VariantPlan",
     "alias_graph_key",
     "build_model",
     "canonical_plex_item",
     "count_library_songs",
+    "library_spellings",
     "most_common_name",
     "plan_file",
     "plex_items_by_key",
     "read_alias_graph",
+    "read_library_records",
     "read_library_spellings",
     "read_research_evidence",
+    "read_researched_artists",
+    "research_evidence",
     "tie_order",
 ]

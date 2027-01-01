@@ -111,3 +111,64 @@ def test_beatneat_rename_and_undo_keep_proven_record(library):
     rename.undo(receipt.operation_id)
     assert check.preview()["whole"] == 1
     assert check.run()["counts"] == {"same": 1}
+
+
+def test_exact_paths_bind_checkpoints_results_and_review(library):
+    a = song(library)
+    b = song(library, "other.mp3")
+    c = song(library, folder="Other")
+    paths = [str(c), str(a)]
+    check = engine(library)
+    assert check.preview(paths=paths)["total"] == 2
+    saved = []
+    check.run(paths=paths, remember=True, is_cancelled=lambda: True, save_checkpoint=saved.append)
+    with pytest.raises(ValueError):
+        check.run(paths=[str(b), str(a)], remember=True, checkpoint=saved[-1])
+    with pytest.raises(ValueError):
+        check.run(remember=True, checkpoint=saved[-1])
+    assert check.run(paths=paths, remember=True, checkpoint=saved[-1])["counts"] == {
+        "remembered": 2
+    }
+    assert check.preview()["uncovered"] == 1
+    check.run(remember=True)
+    assert {item["path"] for item in check.results(paths=paths)["items"]} == set(paths)
+    missing = check.preview(paths=[str(a), str(a.with_name("absent.mp3"))])
+    assert missing["total"] == 1 and missing["out_of_reach_count"] == 1
+    assert not missing["check_complete"]
+
+
+def test_no_bad_selection_can_start_a_wider_check(library):
+    a = song(library)
+    for paths in ([], str(a), ["a.mp3"], [str(a), str(a)], [None]):
+        for action in ("preview", "run", "results"):
+            with pytest.raises(ValueError):
+                library.invoke("library.changed_files." + action, {"paths": paths})
+    with pytest.raises(ValueError):
+        library.invoke("library.changed_files.run", {"paths": [str(a)], "folder": str(a.parent)})
+
+
+def test_long_selection_is_resolved_once_and_reread_in_bounded_pages(library, monkeypatch):
+    from beatneat.db import file_comparisons as db
+    from beatneat.db.repositories import InventoryRepository
+
+    folder = library.paths.data_dir / "Music"
+    names = [folder / f"song{i}.mp3" for i in range(530)]
+    with library.session_factory.begin() as session:
+        repo = InventoryRepository(session)
+        for path in names:
+            repo.upsert_discovered_file(path=path, size_bytes=1, modified_time_ns=1, status="ok")
+    chosen = [str(path) for i, path in enumerate(names) if i % 31]
+    scope = db.Scope.read(library.session_factory, None, chosen)
+    total, _, last = scope.counts(library.session_factory)
+    assert total == len(chosen) > 500
+    sizes = []
+    original = db.Scope.named
+
+    def named(self):
+        sizes.append(len(self.paths))
+        return original(self)
+
+    monkeypatch.setattr(db.Scope, "named", named)
+    batches = db.pages(library.session_factory, scope, after=0, last=last)
+    assert [str(row.path) for batch in batches for row in batch] == chosen
+    assert sum(size > db.PAGE for size in sizes) == 1

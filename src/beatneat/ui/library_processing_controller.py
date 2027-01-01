@@ -16,6 +16,7 @@ too; Cancel asks first, ends there and clears the checkpoint, so the next run st
 from __future__ import annotations
 
 import time
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -53,6 +54,16 @@ from beatneat.ui.write_access_question import SameClick
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
+
+
+_PATHS_PER_TURN = 4096
+
+
+def _release_paths(paths: list[Path]) -> None:
+    """Release only the old snapshot, even if another run has already started."""
+    del paths[-_PATHS_PER_TURN:]
+    if paths:
+        QTimer.singleShot(1, partial(_release_paths, paths))
 
 
 class LibraryProcessingController(JobController):
@@ -113,7 +124,11 @@ class LibraryProcessingController(JobController):
         """0.8.61: Cancel clears the restart checkpoint once nothing runs (a running job's
         end clears it, ``_on_library_processing_finished``)."""
 
-        if self.job.thread is None and not self.preparing_inventory:
+        if (
+            self.job.thread is None
+            and not self.preparing_inventory
+            and self._window._resumable_library_processing_paths
+        ):
             self.discard_checkpoint()
 
     def discard_checkpoint(self) -> None:
@@ -192,10 +207,7 @@ class LibraryProcessingController(JobController):
                     self._window.status_label.setText(
                         f"This batch overlaps {plural(len(overlap), 'active or queued track')}"
                     )
-                    self._window.status_label.setToolTip(
-                        "Select disjoint tracks; each exact path may belong to only one background "
-                        "batch at a time."
-                    )
+                    self._window.status_label.setToolTip(pages.BUSY_SONGS())
                     return
                 if len(self._window._pending_library_processing_batches) >= 8:
                     self._window.status_label.setText("The Process to approval queue is full")
@@ -208,10 +220,7 @@ class LibraryProcessingController(JobController):
                     f"Queued process to approval ({len(selected_paths):,}) · position "
                     f"{len(self._window._pending_library_processing_batches):,}"
                 )
-                self._window.status_label.setToolTip(
-                    "The exact selection is retained and will start automatically in the read/"
-                    "research lane. A disjoint Full Auto batch can run in parallel."
-                )
+                self._window.status_label.setToolTip(pages.WAITING_SONGS())
                 self.update_background_queue_status()
                 self._window.library_actions_controller.update_library_actions()
                 return
@@ -231,10 +240,7 @@ class LibraryProcessingController(JobController):
                 self._window.status_label.setText(
                     f"Process to approval overlaps Full Auto on {plural(len(overlap), 'track')}"
                 )
-                self._window.status_label.setToolTip(
-                    "Choose a disjoint selection; the same file cannot be researched while a "
-                    "verified write batch owns it."
-                )
+                self._window.status_label.setToolTip(pages.RESEARCH_BUSY())
                 return
         elif self._window._reject_start_while_busy():
             return
@@ -330,6 +336,7 @@ class LibraryProcessingController(JobController):
                 settings.featured_artist_join_style,
                 album_choice_policy(settings),
             ),
+            trusted_tag_folders=settings.trusted_tag_folders,
             # 0.7.96 part B, ruling ct: personal recordings stay out of research.
             personal_recordings=personal_recording_reasons(settings),
             # 0.7.96 part C (N3): processing_lanes_deep_research.
@@ -654,8 +661,11 @@ class LibraryProcessingController(JobController):
             operation_id=self._library_processing_operation_id,
         )
         self._library_processing_operation_id = None
-        self._window.inventory_model.reload()
-        self._window.review_queue_controller.reload_review_queue()
+        # Directly opened windows normally read both lists synchronously. Even an early
+        # Cancel must show saved work, without counting the whole library on this thread.
+        background = cancelled and value.requested > _PATHS_PER_TURN
+        self._window.inventory_model.reload(background=background)
+        self._window.review_queue_controller.reload_review_queue(background=background)
         self._window.library_page.refresh_summary()
         self._window.job_surface_controller.refresh_job_drawer()
         if self._window.full_auto_controller.job.thread is None:
@@ -753,6 +763,10 @@ class LibraryProcessingController(JobController):
     @Slot()
     def _on_library_processing_thread_finished(self) -> None:
         close_after_job = self._window._close_after_scan
+        # The frozenset can own the last references to hundreds of thousands of Path
+        # objects. Keep them alive while detaching the scope, then free a few per turn.
+        if len(self._library_processing_paths) > _PATHS_PER_TURN:
+            QTimer.singleShot(1, partial(_release_paths, list(self._library_processing_paths)))
         self.job.release()
         self.preparing_inventory = False
         self._window.home_workspace.set_processing_detail("")
@@ -822,8 +836,5 @@ class LibraryProcessingController(JobController):
         self._window.library_page.background_queue_status.setText(
             f"{active} Active · {queued} Queued"
         )
-        self._window.library_page.background_queue_status.setToolTip(
-            "Up to one read/research batch and one disjoint Full Auto write batch run in "
-            "parallel. Queued read/research selections start automatically."
-        )
+        self._window.library_page.background_queue_status.setToolTip(pages.JOBS_TOGETHER())
         self._window.library_page.background_queue_status.show()

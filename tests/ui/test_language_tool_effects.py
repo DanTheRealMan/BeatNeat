@@ -24,7 +24,6 @@ def test_database_progress_and_approval_heading(language: str) -> None:
             JRiverPlaylistsTool(),
             ADAPTERS["plex_artists"],
             ADAPTERS["album_duplicates"],
-            ADAPTERS["plex_playlist_repeats"],
         ):
             # 0.9.9: a redesigned tool's new texts are English until the release's join.
             if language != "pseudo" and any(f"tools.{adapter.key}." in name for name in waiting()):

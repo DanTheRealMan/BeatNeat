@@ -1,9 +1,37 @@
 """Settings > Plex: synchronization and music sidecar preferences."""
 
+from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel
+
+from beatneat.ui import messages_pages as words
+from beatneat.ui.settings_captions import field_caption
 from beatneat.ui.settings_editor_rows import ScalarSettingRow, ScalarSettingsEditors
 
 
 class PlexPolicySettingsGroup(ScalarSettingsEditors):
+    def add_rows(self, form: QFormLayout) -> None:
+        for row in self._rows:
+            control = self.controls[row.field]
+            form.addRow(field_caption(row.field, row.label), control)
+            if row.field == "plex_sync_mode" and isinstance(control, QComboBox):
+                self._add_prepare_note(form, control)
+
+    @staticmethod
+    def _add_prepare_note(form: QFormLayout, mode: QComboBox) -> None:
+        note = QLabel(words.CONTENT_PREPARE_NOTE())
+        note.setWordWrap(True)
+        note.setObjectName("plexPrepareNote")
+        note.setAccessibleName(note.text())
+        mode.setAccessibleName(words.CONTENT_PLEX())
+        form.addRow(note)
+
+        def refresh() -> None:
+            chosen = mode.currentData() == "prepare"
+            note.setVisible(chosen)
+            mode.setAccessibleDescription(note.text() if chosen else "")
+
+        mode.currentIndexChanged.connect(refresh)
+        refresh()
+
     rows = (
         ScalarSettingRow(
             "plex_music_nfo_enabled",
@@ -22,7 +50,9 @@ class PlexPolicySettingsGroup(ScalarSettingsEditors):
             (
                 ("Manual · Recommended while testing", "manual"),
                 ("Automatic after a committed Apply", "automatic"),
+                ("Prepare and show me", "prepare"),
             ),
+            terms=("preview each change", "prepare", "approval"),
         ),
         ScalarSettingRow(
             "plex_refresh_metadata",

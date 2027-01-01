@@ -77,12 +77,26 @@ def test_every_interface_reads_and_writes_the_new_settings(service: AutomationSe
         )
         assert patched.status_code == 200, patched.text
         assert patched.json()["title_repeat_suffix"] == "off"
+        for policy in ("number", "compare", "ask", "skip"):
+            result = client.patch(
+                "/v1/settings",
+                json={"changes": {"tranche_filename_collisions": policy}},
+                headers=HEADERS,
+            )
+            assert result.json()["tranche_filename_collisions"] == policy
         invalid = client.patch(
             "/v1/settings", json={"changes": {"approval_conflict_seconds": 0}}, headers=HEADERS
         )
         assert invalid.status_code == 400
 
     server = create_mcp_server(service)
+    for policy in ("number", "compare", "ask", "skip"):
+        saved = _mcp(
+            server, "settings_update", {"changes": {"tranche_filename_collisions": policy}}
+        )
+        assert (
+            not saved.is_error and service.get_settings()["tranche_filename_collisions"] == policy
+        )
     updated = _mcp(server, "settings_update", {"changes": {"frames_only_backup": "retain"}})
     assert not updated.is_error, updated
     read = _mcp(server, "settings_get", {})
@@ -144,7 +158,15 @@ def test_the_terminal_reads_and_writes_the_new_settings(
     monkeypatch.setattr(AppPaths, "from_platform", classmethod(lambda cls: paths))
     request = tmp_path / "update.json"
     request.write_text(
-        json.dumps({"changes": {"write_display_only_spelling": "never"}}), encoding="utf-8"
+        json.dumps(
+            {
+                "changes": {
+                    "write_display_only_spelling": "never",
+                    "tranche_filename_collisions": "ask",
+                }
+            }
+        ),
+        encoding="utf-8",
     )
 
     assert main(["automation", "call", "settings.update", "--input-file", str(request)]) == 0
@@ -152,6 +174,7 @@ def test_the_terminal_reads_and_writes_the_new_settings(
     assert main(["automation", "call", "settings.get"]) == 0
     current = json.loads(capsys.readouterr().out)
     assert current["write_display_only_spelling"] == "never"
+    assert current["tranche_filename_collisions"] == "ask"
     assert current["tranche_source_checks"] == "run_missing"
     assert main(["automation", "call", "library.title_repeats.audit"]) == 0
     assert json.loads(capsys.readouterr().out)["albums_total"] == 0

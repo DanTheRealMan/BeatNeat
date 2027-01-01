@@ -1,8 +1,8 @@
 """What the write of a measuring tool did to each file, read from the journal (0.9.10).
 
-Audio leveling, BPM and key, and Mood write as an operation run. A run that ends early (it failed,
-it was cancelled, its server went away) keeps no list of what it wrote; the journal does. These
-functions only read, so a window that may not write can ask as well.
+Audio leveling, the Sound workshop, BPM and key, and Mood write as an operation run. A run that
+ends early (it failed, it was cancelled, its server went away) keeps no list of what it wrote; the
+journal does. These functions only read, so a window that may not write can ask as well.
 """
 
 from __future__ import annotations
@@ -27,9 +27,13 @@ from beatneat.db.engine import SessionFactory
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.plex_repair_journal import JournalEntry
 from beatneat.db.repositories import ProviderCacheRepository
+from beatneat.db.sound_check_repository import SoundCheckStore
 from beatneat.domain.format_conversion import left_as_changed
 
 LEVELING_EXECUTE: Final = "library.leveling.execute"
+SOUND_EXECUTE: Final = "library.sound.execute"
+# These keep what they wrote in the journal of format conversions, not in that of tags.
+_NEW_FILES: Final = frozenset({LEVELING_EXECUTE, SOUND_EXECUTE})
 # Where a tag batch keeps what was confirmed.
 _TAG_PLANS: Final[Mapping[str, str]] = {
     TEMPO_KEY_BATCH_EXECUTE: TempoKeyBatchWrite._plans,
@@ -65,6 +69,8 @@ def writing_run(sessions: SessionFactory, operation: str, confirmation_id: str) 
 
     if operation == LEVELING_EXECUTE:
         return FormatConversionTransactions(sessions).album_store.claimed_by(confirmation_id)
+    if operation == SOUND_EXECUTE:
+        return SoundCheckStore(sessions).writer(confirmation_id)
     plan = _tag_plan(sessions, operation, confirmation_id)
     owner = plan.get("run_id") if plan else None
     return str(owner) if owner else None
@@ -80,8 +86,8 @@ def written_files(
     the order of the plan."""
 
     found = (
-        _leveled(sessions, confirmation_id, paths)
-        if operation == LEVELING_EXECUTE
+        _made(sessions, operation, confirmation_id, paths)
+        if operation in _NEW_FILES
         else _tagged(sessions, operation, confirmation_id, paths)
     )
     return tuple(found)
@@ -91,7 +97,7 @@ def is_undone(sessions: SessionFactory, operation: str, operation_id: str) -> bo
     """Whether the change with this Undo is undone: the file holds what it held before. A leveling
     write that had stopped in the middle ends as ``FAILED`` then."""
 
-    if operation == LEVELING_EXECUTE:
+    if operation in _NEW_FILES:
         entry = FormatConversionTransactions(sessions).journal.entry(operation_id)
         return (
             entry is not None
@@ -105,17 +111,17 @@ def is_over(sessions: SessionFactory, operation: str, operation_id: str) -> bool
     """0.9.10: whether a leveling write that had stopped in the middle has ended, so that there is
     nothing left to undo, also when another program's file stays at the song's place."""
 
-    return operation == LEVELING_EXECUTE and _leveling_state(sessions, operation_id) == "failed"
+    return operation == LEVELING_EXECUTE and _made_state(sessions, operation_id) == "failed"
 
 
 def is_in_doubt(sessions: SessionFactory, operation: str, operation_id: str) -> bool:
-    """Whether a leveling write, or its Undo, stopped in the middle. The Undo of a tag batch says
-    this itself."""
+    """Whether the write of a new file, or its Undo, stopped in the middle. The Undo of a tag
+    batch says this itself."""
 
-    return operation == LEVELING_EXECUTE and _leveling_state(sessions, operation_id) == "unfinished"
+    return operation in _NEW_FILES and _made_state(sessions, operation_id) == "unfinished"
 
 
-def _leveling_state(sessions: SessionFactory, operation_id: str) -> WriteState | None:
+def _made_state(sessions: SessionFactory, operation_id: str) -> WriteState | None:
     entry = FormatConversionTransactions(sessions).journal.entry(operation_id)
     return None if entry is None else _state_of(entry)
 
@@ -135,11 +141,14 @@ def _undone(journal: FileTransactionEventStore, operation_id: str) -> bool:
     return any(head.event_type in _FILE_IS_BACK for head in journal.undo_heads(operation_id))
 
 
-def _leveled(
-    sessions: SessionFactory, confirmation_id: str, paths: Collection[str] | None
+def _made(
+    sessions: SessionFactory,
+    operation: str,
+    confirmation_id: str,
+    paths: Collection[str] | None,
 ) -> Iterator[FileWrite]:
     transactions = FormatConversionTransactions(sessions)
-    run_id = transactions.album_store.claimed_by(confirmation_id)
+    run_id = writing_run(sessions, operation, confirmation_id)
     if run_id is None:
         return
     # An album is written whole or not at all: until it is settled its tracks may go back.
@@ -148,7 +157,9 @@ def _leveled(
         for album in transactions.album_store.pending_albums()
         for operation_id in album.operation_ids
     }
-    for entry in transactions.journal.run_entries(run_id):
+    # A song that was put back when its write went on has a second entry, which counts.
+    entries = {entry.scope: entry for entry in transactions.journal.run_entries(run_id)}
+    for entry in entries.values():
         if paths is not None and entry.scope not in paths:
             continue
         state, operation_id, message = _state_of(entry), entry.entry_id, entry.message
@@ -200,6 +211,7 @@ def _tag_plan(
 
 __all__ = [
     "LEVELING_EXECUTE",
+    "SOUND_EXECUTE",
     "FileWrite",
     "WriteState",
     "is_in_doubt",

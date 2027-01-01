@@ -28,6 +28,17 @@ from scripts.guide_site.render import (
 from scripts.guide_site.sections import english_pages
 
 THEME = ROOT / "scripts/guide_site/theme"
+# The browser tab and the page header.
+BRAND_ICONS = ("beatneat-icon-small.svg", "beatneat-icon-medium.svg")
+# Drawn by scripts/build_brand_assets.py. The manifest names the pictures for a home screen.
+WEB_ICONS = (
+    "favicon-32.png",
+    "apple-touch-icon.png",
+    "icon-192.png",
+    "icon-512.png",
+    "icon-maskable-512.png",
+    "site.webmanifest",
+)
 TITLE = re.compile(r'<h[1-6](?: id="[^"]*")?>(.*?)</h[1-6]>', re.S)
 SECTION = re.compile(
     r'(?:<a id="([\w-]+)"></a>(?:</p>)?\s*(?:<details>\s*)?)?'
@@ -98,6 +109,12 @@ def verify_assets(output: Path, pages: dict[str, str]) -> None:
     for font in re.findall(r"url\(([^)]+)\)", css):
         if not re.fullmatch(r"[\w-]+\.ttf", font) or not (static / font).is_file():
             raise ValueError(f"Missing local font {font}")
+    for name in WEB_ICONS:
+        if (THEME / name).read_bytes() != (static / name).read_bytes():
+            raise ValueError(f"Stale guide icon {name}")
+    for icon in json.loads((static / "site.webmanifest").read_text("utf8"))["icons"]:
+        if icon["src"] not in WEB_ICONS:
+            raise ValueError(f"Missing home screen icon {icon['src']}")
 
 
 def generate(workspace: Path, python: Path) -> None:
@@ -123,8 +140,10 @@ def export(workspace: Path, brand: Path) -> Path:
     static.mkdir()
     for file in (THEME / "guide.js", THEME / "guide.css", workspace / "search.js"):
         shutil.copyfile(file, static / file.name)
-    icon = "beatneat-icon-small.svg"
-    shutil.copyfile(brand / icon, static / icon)
+    for icon in BRAND_ICONS:
+        shutil.copyfile(brand / icon, static / icon)
+    for name in WEB_ICONS:
+        shutil.copyfile(THEME / name, static / name)
     for pattern in ("*.ttf", "*-OFL.txt"):
         for file in (ASSETS / "fonts").glob(pattern):
             shutil.copyfile(file, static / file.name.replace("[wdth,wght]", ""))
@@ -146,9 +165,7 @@ def main() -> None:
         default=Path(sys.executable),
         help="Optional separate Zensical venv interpreter",
     )
-    parser.add_argument(
-        "--brand", type=Path, default=ASSETS, help="Folder with the small brand SVG"
-    )
+    parser.add_argument("--brand", type=Path, default=ASSETS, help="Folder with the brand SVGs")
     parser.add_argument("--output", type=Path, required=True, help="A new folder outside the tree")
     parser.add_argument("--check", action="store_true", help="Verify a previous build in place")
     mode = parser.add_mutually_exclusive_group()

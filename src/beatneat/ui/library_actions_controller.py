@@ -103,6 +103,25 @@ class _SelectionSummary:
         return self._paths
 
 
+@dataclass(frozen=True, slots=True)
+class FilteredPaths:
+    """A menu's immutable view of Select all. Only the exclusions need copying."""
+
+    selection: FilterSelection
+    excluded: frozenset[int]
+
+    @property
+    def count(self) -> int:
+        return len(self.selection.ids) - len(self.excluded)
+
+    def paths(self) -> tuple[Path, ...]:
+        return tuple(
+            Path(path)
+            for record_id, path in zip(self.selection.ids, self.selection.paths, strict=True)
+            if record_id not in self.excluded
+        )
+
+
 class LibraryActionsController(WindowController):
     """Enables Library's and the scope's actions and answers what is selected.
 
@@ -144,6 +163,12 @@ class LibraryActionsController(WindowController):
             include_unavailable=False,
         )
 
+    def large_selection(self) -> FilteredPaths | None:
+        selection = self._select_all
+        if selection is None or len(selection.ids) - len(self._select_all_excluded) <= 500:
+            return None
+        return FilteredPaths(selection, frozenset(self._select_all_excluded))
+
     def selected_inventory_paths(self) -> tuple[Path, ...]:
         """Return the exact currently selected Inventory path snapshot in visible row order.
 
@@ -152,12 +177,7 @@ class LibraryActionsController(WindowController):
 
         selection = self._select_all
         if selection is not None:
-            excluded = self._select_all_excluded
-            return tuple(
-                Path(path)
-                for record_id, path in zip(selection.ids, selection.paths, strict=True)
-                if record_id not in excluded
-            )
+            return FilteredPaths(selection, frozenset(self._select_all_excluded)).paths()
         model = self._window.inventory_model
         return tuple(model.record_at(row).path for row in self._selected_table_rows())
 

@@ -39,6 +39,12 @@ _EXACT = {
     for item in (
         REVIEW_LOOKING_UP,
         words.JOINSTATUS_REJECTED,
+        words.JRIVER_NO_CHANGE,
+        words.KODI_NO_CHANGE,
+        words.CONVERSION_RECOVERY,
+        words.CONVERSION_RECOVERY_CHANGED,
+        words.CONVERSION_OUTSIDE,
+        words.CONVERSION_PATH_OUTSIDE,
         words.JOINSTATUS_UNREADABLE,
         words.JOINSTATUS_ALBUM_FILE,
         words.JOINSTATUS_ALBUM_MEMBERS,

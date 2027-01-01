@@ -6,6 +6,49 @@
 `application/settings_profile.py` exports and imports portable profiles;
 `application/rule_conflicts.py` reports rules that contradict each other.
 
+[Trust tags by folder](../user-guide/scanning-and-the-library.md#trust-tags-by-folder)
+uses the machine-local `trusted_tag_folders` list. The v118 profile keeps the receiving
+computer's paths. `domain/folder_trust.py` matches scanned path components without disk
+access. It stamps only affected songs for Deep Research. Review projects the current rule
+when reading proposals, including saved research. The same approval warning protects bulk
+approval and Full Auto. A manual decision keeps its existing authority. Plex comparison
+binds the rule to the preview and suppresses clearing, and conflicting trusted covers
+wait for a person. [Automation example](../automation/plex.md#plex-comparison-and-synchronization).
+
+The Writes panel uses `application.settings_presets.write_safety_changes` with the validated
+Settings draft. The read-only `settings.presets` operation uses the same function with saved
+values. Only protective changes on its allowlist may be suggested. Keep the profile key,
+permissions, credentials, pinned decisions, recovery location and unrelated edits intact.
+The panel checks the draft again before staging, updates only the affected editor groups
+and uses normal Save validation. A stale preview refreshes without staging.
+
+`ui.write_safety_panel` reads the change tracker's draft and the existing recovery proposal.
+It calculates active caps through `effective_recovery_limits` without measuring the disk
+or reading the library. The links open the original fields, including deferred editors.
+The safety preview adds no stored field to profile v118.
+
+Profile v118 carries `write_confirmation_policy`. Earlier profiles preserve the local choice.
+`ui.write_questions` handles optional desktop questions. With `current`, the three existing
+switches still govern Apply and Rename, cover writes and Full Auto resumes. Other modes ask
+for all three except for in-place Review edits with a retained copy and no warnings.
+`significant` permits only a single song. `approved` also permits an explicit selection.
+The worker compares each manual decision ID before renewal with the one on its manifest.
+A changed value or a bound execution snapshot forces renewal and a new question.
+Review resolves the file selection before asking. A numbered destination or low recovery
+space forces the final confirmation even with immediate Apply. Cover writes show the
+space warning for the chosen tracks in their confirmation.
+`always` makes no exceptions. Server previews and execution authority remain mandatory.
+
+Full Auto's recovery response (`full_auto_recovery_response`) travels with v118.
+Older profiles preserve it. `secondary_recovery_directory` stays on the writing computer.
+The default `current` preserves the desktop's one-run ceiling offer. The other responses use
+`automation.full_auto_recovery` with the complete selection's estimate, including companions.
+Only an explicit `secondary` choice can rebuild the plan under another root. Its directory
+identity, path and primary location enter the confirmation. The scoped settings expire on exit.
+Execution rechecks capacity and still uses the normal reservations, verified copies and journal.
+The desktop retains the pending paths across a pause and opens cleanup only after worker release.
+Automation callers preview the pending paths again and request any cleanup preview separately.
+
 <details>
 <summary><strong>Lossless conversion settings</strong></summary>
 

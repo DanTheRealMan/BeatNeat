@@ -20,6 +20,7 @@ import importlib
 import json
 import shutil
 import uuid
+from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 from types import ModuleType
@@ -46,10 +47,11 @@ from beatneat.db import compressed_text
 from beatneat.db.activity_repository import ActivityRepository
 from beatneat.db.artwork_execution_repository import (
     ArtworkAuthorizationRepository,
-    ArtworkExecutionSnapshotRepository,
+    serialize_artwork_execution_snapshot,
 )
 from beatneat.db.engine import create_database, create_session_factory, refresh_statistics
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
+from beatneat.db.models import ArtworkExecutionSnapshotModel
 from beatneat.db.written_twin_repository import WrittenTwinRepository
 
 
@@ -227,10 +229,22 @@ def _seed_artwork_journal(engine: Any, tmp_path: Path) -> dict[str, str]:
             authorization = ArtworkAuthorizationRepository(session).authorize(
                 source=source, candidate_id=str(payload["review_candidate_id"])
             )
-            ArtworkExecutionSnapshotRepository(session).bind(
+            # The old schema predates the inventory fields used to check a current
+            # cover pin. Seed its immutable snapshot directly with the original authority.
+            document = serialize_artwork_execution_snapshot(
                 source=source,
                 provenance=ArtworkProvenance(**provenance),
                 authorization=authorization,
+            )
+            session.add(
+                ArtworkExecutionSnapshotModel(
+                    decision_id=authorization.decision_id,
+                    candidate_id=authorization.review_candidate_id,
+                    source_path=str(source),
+                    snapshot_document=document,
+                    apply_authorized=True,
+                    created_at=datetime.now(UTC),
+                )
             )
         payload["review_decision_id"] = authorization.decision_id
         documents[name] = json.dumps(payload, sort_keys=True, separators=(",", ":"))

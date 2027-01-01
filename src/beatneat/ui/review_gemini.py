@@ -14,6 +14,7 @@ from beatneat.application.gemini_grounded_research import request_grounded_resul
 from beatneat.application.gemini_result_page import OneTimeGeminiPage
 from beatneat.domain.assistant import AssistantError
 from beatneat.domain.gemini_grounding import GroundedResult
+from beatneat.ui import messages_pages as words
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.service_task import Progress, TaskRunner
 
@@ -120,7 +121,7 @@ class ReviewGeminiController(QObject):
             self._result = response
             message = "Ready to view once in your browser."
         elif isinstance(response, str):
-            message = response
+            message = response.replace(words.PAID_REFUSAL.text, words.PAID_REFUSAL())
         else:
             message = "Gemini did not return an answer with sources and Google Search Suggestions."
         self._panel.gemini_status.setText(message)

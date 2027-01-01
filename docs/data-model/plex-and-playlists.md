@@ -10,7 +10,7 @@ Every change on the Plex server is journaled like a file write: an entry starts 
 
 JRiver Media Center and Kodi have their own journal, `media_server_follow_up_events`, built the same way, and a daily read-only copy of their ratings and plays (`media_server_history_copies` and `media_server_history_entries`).
 
-This page describes 21 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
+This page describes 24 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
 
 ## Contents
 
@@ -28,6 +28,7 @@ This page describes 21 tables. Each column's type, whether it is required, its a
 - [`plex_m3u_previews`](#plex_m3u_previews)
 - [`plex_playlist_previews`](#plex_playlist_previews)
 - [`playlist_file_events`](#playlist_file_events)
+- [`playlist_versions_kept`](#playlist_versions_kept)
 - [`plex_playlist_recipe_events`](#plex_playlist_recipe_events)
 - [`plex_playlist_repeat_confirmations`](#plex_playlist_repeat_confirmations)
 - [`plex_playlist_repeat_events`](#plex_playlist_repeat_events)
@@ -36,6 +37,8 @@ This page describes 21 tables. Each column's type, whether it is required, its a
 - [`media_server_history_copies`](#media_server_history_copies)
 - [`media_server_history_entries`](#media_server_history_entries)
 - [`media_server_playlist_snapshots`](#media_server_playlist_snapshots)
+- [`plex_field_locks`](#plex_field_locks)
+- [`plex_field_lock_checks`](#plex_field_lock_checks)
 
 ## How the tables relate
 
@@ -43,6 +46,7 @@ This page describes 21 tables. Each column's type, whether it is required, its a
 erDiagram
     plex_playlist_recipes ||--o| plex_playlist_previews : "recipe_id"
     media_server_history_copies ||--o{ media_server_history_entries : "copy_id"
+    plex_field_locks ||--o{ plex_field_lock_checks : "id"
     inventory_records ||..o{ plex_playlist_carry_events : "moved file"
     inventory_records ||..o{ plex_various_artists_split_events : "track path"
     inventory_records ||..o{ plex_nfo_events : "owner track"
@@ -54,7 +58,7 @@ erDiagram
 
 A solid line is a foreign key, labelled with its column; a dashed line is a link the code keeps without one (a path, an operation or a run). The ends say how many rows meet: a bar is one, a circle allows none, and a crow's foot allows many.
 
-Not drawn, because they stand alone: [`plex_agent_match_events`](#plex_agent_match_events), [`plex_album_merge_events`](#plex_album_merge_events), [`plex_artist_repair_events`](#plex_artist_repair_events), [`plex_poster_repair_events`](#plex_poster_repair_events), [`plex_regroup_events`](#plex_regroup_events), [`plex_m3u_previews`](#plex_m3u_previews), [`navidrome_scan_state`](#navidrome_scan_state), [`media_server_follow_up_events`](#media_server_follow_up_events), [`media_server_playlist_snapshots`](#media_server_playlist_snapshots).
+Not drawn, because they stand alone: [`plex_agent_match_events`](#plex_agent_match_events), [`plex_album_merge_events`](#plex_album_merge_events), [`plex_artist_repair_events`](#plex_artist_repair_events), [`plex_poster_repair_events`](#plex_poster_repair_events), [`plex_regroup_events`](#plex_regroup_events), [`plex_m3u_previews`](#plex_m3u_previews), [`playlist_versions_kept`](#playlist_versions_kept), [`navidrome_scan_state`](#navidrome_scan_state), [`media_server_follow_up_events`](#media_server_follow_up_events), [`media_server_playlist_snapshots`](#media_server_playlist_snapshots).
 
 ## `plex_agent_match_events`
 
@@ -564,12 +568,13 @@ Saved playlist recipes. A recipe is a named definition of a static Plex playlist
 | `rule.decade` | The decade, for example `1980`. |
 | `rule.bpm_min` | The lowest tempo, in beats per minute. |
 | `rule.bpm_max` | The highest tempo, in beats per minute. |
+| `rule.bpm_variants` | When true, also test half and double tempo against the same limits. |
 | `rule.musical_key` | The musical key. |
 | `rule.mood` | The mood. |
 | `rule.energy` | The energy band; `rule.energy_range` gives a range of measured scores instead. |
 | `rule.recently_fixed` | Only tracks BeatNeat fixed in the last `rule.fixed_days` days. |
 | `rule.order` | `as_listed`, or `key_and_energy` to order the tracks by key and energy. |
-| `track_ids` | The ordered Library tracks, by their inventory row ids, at most 500; empty when the recipe uses rules. |
+| `track_ids` | Ordered Library track IDs, up to 1,000,000. Long consecutive selections can use `track_runs` instead. Empty for rules. |
 | `playlist_key` | The Plex rating key of the playlist the recipe last built or refreshed; empty before its first apply. |
 | `file_path` | Optional absolute M3U destination within the mapped Navidrome library. Omitted in Plex recipes. |
 
@@ -654,6 +659,7 @@ Append-only evidence for writing an M3U file from a saved playlist rule.
 - The latest exact preview allows one write within 20 minutes.
 - Apply verifies any original backup and the staged and published bytes. Undo verifies the exact published file and its retained backup before changing the destination.
 - Recipe deletion leaves the playlist and its journal available.
+- When another program saves the file before a change or its Undo has ended, the entry closes as `ABORTED` or `UNDO_ABORTED` with `other_version` in its details. That version of the file stays. Since 0204, an entry that an earlier version left in `RECOVERY_REQUIRED` for this reason closes the same way at the next start.
 
 | | |
 |---|---|
@@ -671,7 +677,7 @@ Append-only evidence for writing an M3U file from a saved playlist rule.
 | `event_index` | `INTEGER` | yes | The event number within the operation, starting at one. |
 | `phase` | `VARCHAR(24)` | yes | The exact preview, staging, publication, recovery or Undo step recorded by this row. *Allowed: `PREVIEWED`, `INTENT_RECORDED`, `PREPARED`, `COMMITTED`, `ABORTED`, `UNDO_INTENT`, `UNDO_PREPARED`, `UNDO_ABORTED`, `UNDONE`, `RECOVERY_REQUIRED`.* |
 | `plan_document` | `TEXT` (JSON) | yes | Canonical JSON with the recipe hash, file paths, prior identity and proposed file hash and size. |
-| `details_document` | `TEXT` (JSON) | yes | Stage and Undo file evidence for the current event, as JSON. |
+| `details_document` | `TEXT` (JSON) | yes | Stage and Undo file evidence for the current event, as JSON. A change that ended because another program saved the file has `other_version` (true) and `old_version`, the path of BeatNeat's copy of the version before it, or null. |
 | `occurred_at` | `INTEGER` | yes | When the event was written, in whole UTC epoch seconds. |
 
 **JSON fields of `plan_document`**
@@ -694,13 +700,44 @@ Append-only evidence for writing an M3U file from a saved playlist rule.
 - Unique constraint on `operation_id, event_index`.
 - Triggers (3): `playlist_file_events_delete_guard`, `playlist_file_events_insert_guard`, `playlist_file_events_update_guard`.
 
+## `playlist_versions_kept`
+
+The playlists that a change of songs left as another program had saved them. A Rename, a tag change or a conversion also writes the playlists that name its songs. When a player saves one of them before the change has ended, the change ends for its songs and its other playlists, and that version stays. Activity names it with BeatNeat's copy of the old version.
+
+- One row for each playlist of a change. Triggers refuse a second one, an edit and a removal.
+- The change's own journal closes as usual: done, or rolled back.
+
+| | |
+|---|---|
+| **Written by** | [Apply](how-data-is-used.md#apply), [Renames and moves](how-data-is-used.md#renames-and-moves), [Conversions](how-data-is-used.md#conversions), [Undo](how-data-is-used.md#undo), [Startup recovery](how-data-is-used.md#startup-recovery) |
+| **Read by** | [History and Activity](how-data-is-used.md#history-and-activity) |
+| **Kept** | Kept for good. Downgrade past 0204 is refused while a row is there. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `sequence` | `INTEGER` | yes | The number of the row, in the order they were written. *Primary key.* |
+| `operation_id` | `TEXT` | yes | The 32-character hexadecimal ID of the change in its own journal. |
+| `path` | `TEXT` | yes | The playlist that stays as another program saved it. |
+| `backup_path` | `TEXT` | no | BeatNeat's copy of the version from before the change. Empty when the change had made none yet. |
+| `kept_at_ns` | `INTEGER` | yes | When the change ended, in UTC epoch nanoseconds. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `sequence`.
+- Index `ix_playlist_versions_kept` on `operation_id`.
+- Triggers (3): `playlist_versions_kept_delete_guard`, `playlist_versions_kept_insert_guard`, `playlist_versions_kept_update_guard`.
+
 ## `plex_playlist_recipe_events`
 
-The journal of Plex playlist changes from recipes and M3U files. Each entry records a single confirmed change on one server. Undo restores the previous order or removes the new playlist if it is still unchanged.
+The journal of Plex playlist changes from recipes, M3U files and the Playlists page. Each entry records a single confirmed change on one server. Undo restores the previous order or removes the new playlist if it is still unchanged.
 
 - An entry starts with `STARTED` (the order before and the planned order), then `CREATED` for a new playlist, `EDIT_STEP` for each change and `EDITED` when done, or `ABANDONED`.
 - An M3U import records the plan digest, every skipped line, the intended pages and the last verified playlist identity and order. Each event stays below the 65,536-byte limit.
 - An Undo adds `UNDO_STARTED`, `UNDO_STEP` and `UNDONE`.
+- A change from the Playlists page has the source `arrange`. Its first events hold the old and the new order; every command that changes the playlist has an `EDIT_STEP` with its `phase` first. Copies and trials on playlists of BeatNeat's own are steps of the same entry.
+- When a change ended while Plex could still change the playlist, BeatNeat looks at the playlist once more later. What it found is an entry of its own with the source `arrange_look`. A wait that began on another computer or before a restart is noted in the same way.
 - Rows are only ever added: triggers refuse an update, a delete, a gap in `event_index` or a transition the journal does not allow.
 
 | | |
@@ -728,7 +765,30 @@ The journal of Plex playlist changes from recipes and M3U files. Each entry reco
 |---|---|
 | `message` | A one-line account of the event, at most 4,096 characters. |
 | `details.recipe_id` | The recipe applied. |
-| `details.source` | The value m3u for a playlist created from a file. |
+| `details.source` | `m3u` for a playlist created from a file, `arrange` for a change from the Playlists page, `arrange_look` for a later look at its playlist. |
+| `details.phase` | What a change from the Playlists page does next, or has just checked, for example `copy`, `empty` or `fill`. `waits` narrows the announced steps to the one that Plex did not answer; `held` keeps the playlist as it was at the end. |
+| `details.before` | A part of the old order: each entry's number, its song's rating key, and its title and artist. |
+| `details.after` | A part of the new order, as places in the old one. |
+| `details.facts` | How a change from the Playlists page stands after this event: the last step, the checked copy, an emptying or a step that Plex did not finish and since when, and what a trial showed. |
+| `details.since` | When a playlist of BeatNeat's own was announced: the time, how many seconds the computer had been running, and a digest of the computer's name. Its number in Plex follows in the next step. |
+| `details.late` | For a change that ended while Plex could still change the playlist: whether it may be the emptying (`empty`) or a single step (`step`), since when, and the copies that must stay until then. |
+| `details.held` | A part of the playlist when a change ended while a step could still arrive: each entry's number and its song's rating key. A later look compares the playlist with it. |
+| `details.sent` | What an announced command does: the pages of songs that go to the end, and the entries that move or leave. |
+| `details.again` | The closed change whose old order this change puts back. |
+| `details.deleted` | Whether somebody had deleted the playlist when a person closed the change. |
+| `details.of` | The change whose playlist this later look belongs to. In a step: how many songs or steps there are in all. |
+| `details.event` | How many events that change had at the time of the look. An Undo adds more, and then has a look of its own. |
+| `details.changed` | Whether the look found the playlist changed since the end of the change. |
+| `details.found` | A part of the playlist as a later look found it, in an entry of its own: each entry's number and its song's rating key. `put_back` only works while the playlist is still like that. |
+| `details.first` | Whether this is the first part of a list that needs more than one event. |
+| `details.off` | Whether songs are missing or stand in another place, so that the old order can be put back. |
+| `details.wait` | From which running time of a computer on a wait counts there, when it began on another computer or before a restart. |
+| `details.added` | Songs that somebody added in between, with their titles. They stay at the end of the playlist. |
+| `details.gone` | Rating keys of songs that Plex no longer has. |
+| `details.refused` | Rating keys of songs that Plex did not add, as a person was told. |
+| `details.tried` | Rating keys of songs that Plex just did not add, before a person was told. |
+| `details.base` | A part of the playlist as it was before single steps, when it was not the old order. |
+| `details.told` | What a person must still know after the end, such as the names of BeatNeat's own playlists that stayed in Plex. |
 | `details.omissions` | Skipped file lines with their paths, outcomes and reasons, in bounded groups. |
 | `details.adding` | The Plex song keys in the next page, recorded before sending it. |
 | `details.stable` | Digest of playlist identity fields that stay unchanged during additions. |
@@ -1007,6 +1067,70 @@ The full order of a JRiver static playlist just before BeatNeat changes it (0.8.
 - Primary key: `snapshot_id`.
 - Index `ix_media_server_playlist_snapshots_follow_up` on `follow_up_id, playlist_id`.
 - Triggers (2): `media_server_playlist_snapshots_delete_guard`, `media_server_playlist_snapshots_update_guard`.
+
+## `plex_field_locks`
+
+A copy of a field and its lock on one Plex item before an approved write, with the exact value and lock requested.
+
+| | |
+|---|---|
+| **Written by** | [Plex sync](how-data-is-used.md#plex-sync), [Plex repairs](how-data-is-used.md#plex-repairs) |
+| **Read by** | [Plex sync](how-data-is-used.md#plex-sync), [Plex repairs](how-data-is-used.md#plex-repairs) |
+| **Kept** | Kept permanently. A downgrade cannot discard the journal. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `id` | `INTEGER` | yes | The order of edits. A later edit supersedes an earlier one even if the values match. *Primary key.* |
+| `operation_id` | `TEXT` | yes | The sync, repair or carry that requested this edit. |
+| `owner` | `TEXT` | yes | The associated file Apply when known, otherwise empty. *Default: ``.* |
+| `server` | `TEXT` | yes | The server's machine identifier. |
+| `library` | `TEXT` | yes | The library section key. |
+| `kind` | `TEXT` | yes | The kind of Plex item. *Allowed: `track`, `artist`, `album`.* |
+| `item` | `TEXT` | yes | The item's rating key. |
+| `identity` | `TEXT` | yes | The exact media paths or the item's Plex identifier. |
+| `field` | `TEXT` | yes | The Plex field name. *Allowed: `title`, `originalTitle`, `originallyAvailableAt`, `album.title`, `artist.title`, `collection`, `label`, `genre`, `mood`, `titleSort`.* |
+| `before_value` | `TEXT` | yes | The previous value, including a blank override. |
+| `before_lock` | `INTEGER` | yes | Whether the field was locked beforehand. |
+| `wanted_value` | `TEXT` | yes | The confirmed value sent to Plex. |
+| `wanted_lock` | `INTEGER` | yes | Whether the request leaves the field locked. |
+| `created` | `INTEGER` | yes | When the copy was made, in seconds since the Unix epoch. *Default: `CAST(strftime('%s','now') AS INTEGER)`.* |
+
+**Keys, indexes and triggers**
+
+- Primary key: `id`.
+- Index `plex_fields_latest` on `server,library,kind,item,field,id`.
+- Index `plex_fields_operation` on `operation_id`.
+- Index `plex_fields_owner` on `owner` where `owner<>''`.
+- Referred to by [`plex_field_lock_checks`](plex-and-playlists.md#plex_field_lock_checks).`id` (on delete: no action).
+- Triggers (3): `plex_field_locks_delete_guard`, `plex_field_locks_insert_guard`, `plex_field_locks_update_guard`.
+
+## `plex_field_lock_checks`
+
+The values and locks read back after a Plex edit, just before Undo and after Undo.
+
+| | |
+|---|---|
+| **Written by** | [Plex sync](how-data-is-used.md#plex-sync), [Plex repairs](how-data-is-used.md#plex-repairs) |
+| **Read by** | [Plex sync](how-data-is-used.md#plex-sync), [Plex repairs](how-data-is-used.md#plex-repairs) |
+| **Kept** | Kept permanently alongside the saved fields. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `id` | `INTEGER` | yes | The saved field this observation belongs to. *Primary key. Refers to [`plex_field_locks`](plex-and-playlists.md#plex_field_locks).`id`.* |
+| `phase` | `TEXT` | yes | Read after the edit, checked and claimed for Undo, or read after restoration. *Primary key. Allowed: `read`, `undo`, `restored`.* |
+| `value` | `TEXT` | yes | The exact value Plex returned. |
+| `locked` | `INTEGER` | yes | Whether Plex reported a lock. |
+| `observed` | `INTEGER` | yes | When the check was recorded, in seconds since the Unix epoch. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `id`, `phase`.
+- Foreign key `id` to [`plex_field_locks`](plex-and-playlists.md#plex_field_locks) (on delete: no action).
+- Triggers (3): `plex_field_lock_checks_delete_guard`, `plex_field_lock_checks_insert_guard`, `plex_field_lock_checks_update_guard`.
 
 ---
 

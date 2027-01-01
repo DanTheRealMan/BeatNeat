@@ -87,6 +87,11 @@ Si la copie conservée est aussi enregistrée, vous pouvez rechercher son chemin
 
 **Annulé plus tard** indique une modification qui a été annulée par la suite. Même si vous interrompez **Synchroniser avec Plex**, certaines modifications peuvent déjà avoir été envoyées. Vérifiez la dernière réponse avant tout nouvel envoi.
 
+Sur les lignes **Synchroniser avec Plex**, **Annuler** rétablit les valeurs vérifiées et
+retire uniquement les verrous ajoutés par BeatNeat. BeatNeat indique les champs qu’il
+ne peut pas vérifier ou qui ont changé depuis. Sans informations sur les verrous, la
+synchronisation reste en place. Les pochettes et les éléments fusionnés restent inchangés.
+
 **Tout le journal** contient les entrées plus anciennes. Si vous ouvrez une ligne depuis Accueil
 ou la barre d’activité, Activité affiche tout et ouvre la page de cette ligne si elle figure
 dans l’activité récente.

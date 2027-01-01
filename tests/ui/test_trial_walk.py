@@ -274,6 +274,15 @@ def test_a_song_is_chosen_by_its_name(page: QWidget) -> None:
     assert not walk_window.Walk.choose_row(walked, "04 AAC")
 
 
+def test_the_two_views_of_playlists_are_stops_and_have_their_old_names() -> None:
+    stops = [s for s in walk.tools_of(Path(sys.executable)) if walk.is_wanted(s, ["playlists"])]
+    assert stops == ["playlists.arrange", "playlists.build"]
+    assert walk_window.OLD_NAMES["Plex playlists"] == "playlists.build"
+    assert walk_window.OLD_NAMES["Plex playlist repeats"] == "playlists.arrange"
+    names = [walk_window.Walk.tool_name(create_autospec(walk_window.Walk), s) for s in stops]
+    assert names == ["Playlists · Arrange", "Playlists · Build"]
+
+
 def test_every_tab_of_media_servers_is_a_stop_and_has_an_old_name() -> None:
     stops = walk.tools_of(Path(sys.executable))
     tabs = [stop for stop in stops if walk.is_wanted(stop, ["media_servers"])]
@@ -281,7 +290,7 @@ def test_every_tab_of_media_servers_is_a_stop_and_has_an_old_name() -> None:
     assert "media_servers" not in stops
     assert walk.is_wanted("lossless+replace", ["lossless"])
     assert not walk.is_wanted("lossless", ["lossless+replace"])
-    assert set(walk_window.OLD_NAMES.values()) <= set(tabs)
+    assert set(walk_window.OLD_NAMES.values()) <= set(stops)
     names = {walk_window.Walk.tool_name(create_autospec(walk_window.Walk), tab) for tab in tabs}
     assert "Media servers · Kodi · Clean library" in names
 
@@ -300,7 +309,7 @@ def test_an_old_name_has_to_lead_to_its_tab(
     monkeypatch.setattr(walk_window, "OLD_NAMES", {"Kodi library": "media_servers.kodi_clean"})
     walked = create_autospec(walk_window.Walk, instance=True, seconds=1, tools=MagicMock())
     walked.tools.list_page.results.matches = [SimpleNamespace(key=finds)]
-    walked.page.return_value.adapter.task = opens
+    walked.task_shown.return_value = opens
     list(walk_window.Walk.old_names(walked))
     said = [text for call in walked.shoot.call_args_list for _weight, text in call.args[1]]
     assert said == ([f"“Kodi library” in the Tools search {noted}"] if noted else [])

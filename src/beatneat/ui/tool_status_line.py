@@ -206,6 +206,10 @@ class CheckSummary(QFrame):
         self.stale_label.hide()
         words.addWidget(self.stale_label)
         row.addLayout(words, 1)
+        # Leads to the setting that a check waits for.
+        self.settings_button = _button("toolPageSettingsButton", labels.LISTS_OPEN_SETTINGS())
+        self.settings_button.hide()
+        row.addWidget(self.settings_button, 0, Qt.AlignmentFlag.AlignVCenter)
         # Lists only what the check left open, and all results again.
         self.open_button = _button("toolPageOpenButton", labels.TOOL_PAGE_OPEN_SHOW())
         self.open_button.hide()

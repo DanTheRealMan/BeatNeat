@@ -400,3 +400,28 @@ def test_saved_view_preview_remembers_size_without_changing_the_saved_view(
     table = reopened.findChild(QTableView, "savedViewRows")
     assert table.horizontalHeader().logicalIndex(0) == 1
     assert table.columnWidth(0) == 254
+
+
+def test_narrow_saved_view_keeps_page_number_and_size_visible(qtbot, qapp):
+    from unittest.mock import patch
+
+    from PySide6.QtWidgets import QLabel
+
+    from beatneat.ui.service_task import TaskRunner
+
+    with patch.object(TaskRunner, "start", return_value=False):
+        dialog = SavedViewsDialog(
+            None,
+            TrackViewLayout(columns=("title", "audio_integrity")),
+            invoke=lambda *_: {},
+            apply=lambda _: None,
+            writable=True,
+        )
+        qtbot.addWidget(dialog)
+        dialog.resize(620, 590)
+        dialog.show()
+        dialog._pager.set_state(8, 100, 4600)
+        qapp.processEvents()
+        for label in dialog._pager.findChildren(QLabel):
+            assert label.width() >= label.minimumSizeHint().width()
+        assert dialog._pager._sizes.width() >= dialog._pager._sizes.minimumSizeHint().width()

@@ -49,6 +49,14 @@ class RecordedEntries:
         run(client.move_playlist_item, key, entry, after_item_id=after)
 
 
+class SongsNotAdded(PlexIntegrationError):
+    """A confirmed reply omitted songs. It grants no authority over any entry."""
+
+    def __init__(self, missing: tuple[str, ...]) -> None:
+        super().__init__(PLAYLIST_ADD_UNCONFIRMED.text)
+        self.missing = missing
+
+
 def append_verified(
     client: PlexClient,
     key: str,
@@ -74,15 +82,18 @@ def append_verified(
     else:
         run(client.add_playlist_item, key, songs[0], machine_identifier=machine)
     if page and isinstance(client, PlexClient):
-        rows = client.read_after_playlist_page(key)
+        rows = client.read_after_playlist_page(key, expected=len(previous) + len(songs))
     else:
         rows = client.list_playlist_items(key)
     actual = identities(rows)
     RecordedEntries(actual)
-    if (
-        actual[: len(previous)] != previous
-        or tuple(song for _, song in actual[len(previous) :]) != songs
-    ):
+    if actual[: len(previous)] != previous:
+        raise PlexIntegrationError(PLAYLIST_ADD_UNCONFIRMED.text)
+    added = tuple(song for _, song in actual[len(previous) :])
+    if added != songs:
+        present = set(added)
+        if page and added == tuple(song for song in songs if song in present):
+            raise SongsNotAdded(tuple(song for song in songs if song not in present))
         raise PlexIntegrationError(PLAYLIST_ADD_UNCONFIRMED.text)
     record(rows)
     return rows

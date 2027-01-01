@@ -51,6 +51,7 @@ from beatneat.ui.action_availability import (
     waits_for,
 )
 from beatneat.ui.checkup_job import CheckupJob
+from beatneat.ui.closing import accepted
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.home_running import eta_words
 from beatneat.ui.service_task import TaskRunner
@@ -852,7 +853,7 @@ class LibraryCheckup(QWidget):
         # A question closed before it was counted leaves its count to the next one.
         self._planner.start("deep check", lambda _progress: job.deep_plan())
         try:
-            return dialog.exec() == QDialog.DialogCode.Accepted
+            return accepted(dialog)
         finally:
             self._planner.succeeded.disconnect(counted)
             self._planner.failed.disconnect(failed)

@@ -392,7 +392,11 @@ def fit_name_in_folders(
 
 
 def numbered_fitting_name(
-    path: PureWindowsPath, number: int, limits: FilenameLimits = DEFAULT_FILENAME_LIMITS
+    path: PureWindowsPath,
+    number: int,
+    limits: FilenameLimits = DEFAULT_FILENAME_LIMITS,
+    *,
+    fit_filename: bool = False,
 ) -> PureWindowsPath:
     """``path`` named "<stem> (<number>)<suffix>", its stem cut at a word break to fit."""
 
@@ -401,8 +405,18 @@ def numbered_fitting_name(
     marker = f" ({number})"
     stem = path.stem
     candidate = path.with_name(f"{stem}{marker}{path.suffix}")
-    while utf16_length(str(candidate)) > limits.relative_path_characters and len(stem) > 1:
-        excess = utf16_length(str(candidate)) - limits.relative_path_characters
+    while len(stem) > 1:
+        excess = max(
+            utf16_length(str(candidate)) - limits.relative_path_characters,
+            len(candidate.name) - limits.filename_characters if fit_filename else 0,
+        )
+        if excess <= 0:
+            if not fit_filename or (
+                utf8_length(candidate.name) <= limits.filename_utf8_bytes
+                and name_within_limits(candidate.name)
+            ):
+                break
+            excess = 1
         stem = _shorten_text(stem, max(1, len(stem) - excess))
         candidate = path.with_name(_sanitize_segment(f"{stem}{marker}") + path.suffix)
     _validate_relative_mp3_path(candidate, limits)

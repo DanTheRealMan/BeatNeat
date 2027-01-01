@@ -1,4 +1,4 @@
-"""Explanation of the cover facts rows (Settings > Library and scanning > Folders and scanning).
+"""Explanation of the cover facts rows (Settings > Covers and art > Cover checks).
 
 The cover facts (``application/cover_fact_reader.py``, the ``cover_facts`` table) say what each
 track's embedded picture is, for the Albums view's Small cover and Mixed covers: how many files

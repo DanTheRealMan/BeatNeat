@@ -90,7 +90,9 @@ def main(argv: Sequence[str] | None = None, *, early_window: bool | None = None)
                 if not proceed:
                     # 0.8.64: the person closed the wait for an update (a clean exit).
                     return 0
-                if frozen and sys.platform == "win32":
+                if sys.platform == "win32" and (
+                    frozen or all(arg == "--safe-mode" for arg in arguments)
+                ):
                     from beatneat.installer.native_backup import prepare_native_launch
 
                     result = prepare_native_launch(arguments)

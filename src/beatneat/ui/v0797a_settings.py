@@ -25,6 +25,7 @@ from typing import Final
 
 from PySide6.QtWidgets import QFormLayout
 
+from beatneat.ui import messages_write_safety as safety
 from beatneat.ui.settings_captions import field_caption
 from beatneat.ui.settings_editor_rows import ScalarSettingRow, ScalarSettingsEditors
 
@@ -74,9 +75,8 @@ CHOICES: Final[dict[str, tuple[tuple[str, str], ...]]] = {
         ("With replacement copies · Recommended", "with_candidates"),
         ("The damaged files only", "list_only"),
     ),
-    "tranche_filename_collisions": (
-        ("Duplicates lane or a numbered name · Recommended", "report_duplicates"),
-        ("Attention only", "attention_only"),
+    "tranche_filename_collisions": tuple(
+        (msg.text, value) for value, msg in safety.NAME_CHOICES.items()
     ),
     "frames_only_backup": (
         ("Keep the backup for Undo · Recommended", "retain"),
@@ -169,7 +169,16 @@ _CONTROLS: Final[dict[str, tuple[str, str, tuple[str, ...]]]] = {
     "tranche_filename_collisions": (
         "trancheFilenameCollisionsComboBox",
         "What a write does when its standardized file name is taken",
-        ("collision", "duplicate", "numbered name", "same audio"),
+        (
+            "collision",
+            "duplicate",
+            "numbered name",
+            "same audio",
+            "attention only",
+            "duplicates lane",
+            "skip",
+            "ask",
+        ),
     ),
     "approval_conflict_seconds": (
         "approvalConflictSecondsSpinBox",

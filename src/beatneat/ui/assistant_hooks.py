@@ -446,8 +446,12 @@ class AssistantHooks(WindowController):
         chosen = tuple(paths)
         if not chosen:
             return
-        # 0.8.10: the search, State and Format filters show none of their own.
+        # 0.8.10: the search, State and Format filters show none of their own. 0.9.11: nor does
+        # an Analytics bar, which would list its own songs again at the next filter; and the
+        # songs are listed under Tracks, also when Library last showed the albums.
+        self._window.library_page.set_library_analytics_slice(None, apply=False)
         self._window.library_page.reset_inventory_filter_controls()
+        self._window.library_workspace.show_library_view("tracks")
         self._window._assistant_library_paths = chosen
         self._window.inventory_model.set_filter(
             InventoryFilter(

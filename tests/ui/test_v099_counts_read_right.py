@@ -27,7 +27,6 @@ _OPEN = re.compile(r"\w\((?:s|es)\)")
 # Not a count beside a name: a rule's code, the words of stored measurements and of the settings'
 # conflict check (their readers match them), and a setting's help.
 _OTHERS = {
-    "duplicate_explanations.py",
     "integrity_recheck_dialog.py",
     "documentation_workspace.py",
     "genres_mood_map.py",

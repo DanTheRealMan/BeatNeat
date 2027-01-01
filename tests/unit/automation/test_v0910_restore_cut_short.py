@@ -256,4 +256,6 @@ def test_the_pages_say_it_in_the_readers_language(
             controller = MagicMock()
             LibraryDeleteController._confirm_restore(controller, answer | {"playlists_waiting": []})
             (said,) = controller._end_restore.call_args.args
-            assert said == f"Nothing restored · the removal is already restored · {sentence}"
+            from beatneat.ui.messages_removal import REMOVAL_ALREADY
+
+            assert said == f"{REMOVAL_ALREADY()} · {sentence}"

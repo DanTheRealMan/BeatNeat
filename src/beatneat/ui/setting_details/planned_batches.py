@@ -8,6 +8,7 @@ duplicates removal handles a component larger than one batch.
 
 from __future__ import annotations
 
+from beatneat.ui import messages_write_safety as safety
 from beatneat.ui.setting_details.model import SettingDetails, choice, level, off, on
 
 _BINDING = (
@@ -227,39 +228,38 @@ DETAILS: dict[str, SettingDetails] = {
         example="With 30 days of memory, a refusal last seen 31 days ago is planned again.",
     ),
     "batch_failure_policy": SettingDetails(
-        decides=(
-            "What a planned run does after a batch fails with an error (a share that went "
-            "away, a provider outage), as opposed to a refusal or a batch skipped because it "
-            "changed since the preview."
-        ),
+        decides="What happens after an error in planned Full Auto, duplicate removal, "
+        "restore, Plex re-sync or Various Artists repair.",
         options=(
             choice(
-                "stop",
-                "Pause the run",
-                "The run pauses and lists the remaining batches (`not_run`); running the plan "
-                "again skips the batches that ran (they changed since the preview) and runs the "
-                "rest (a bulk restore is previewed again).",
+                "stop", safety.STOP.text, "Finish the current batch and stop if the batch failed."
             ),
             choice(
                 "continue",
-                "Record it and run the next batch",
-                "The failure is recorded on its batch and the next batch runs.",
+                safety.WRITES_CONTINUE.text,
+                "Record a failed batch and try the next one.",
             ),
+            choice("stop_file", safety.FILE_STOP.text, "Leave the rest of the files untouched."),
+            choice("skip", safety.FILE_SKIP.text, "Record the failure and try the next file."),
+            choice("pause", safety.FILE_PAUSE.text, safety.FILE_RULE.text),
         ),
-        default=(
-            "Pause the run: a failure often has a systemic cause (a share that went away, a "
-            "provider outage), and pausing keeps it from repeating batch after batch."
+        default="Pause the run after a failed batch, as before.",
+        interactions="The failure limit applies only to the last choice.",
+        when_to_change="Choose a file limit to catch repeated errors across folders.",
+        safety=safety.FILE_SAFETY.text,
+        example="If the first file fails, stopping at once leaves the second file for another run.",
+    ),
+    "batch_failure_limit": SettingDetails(
+        decides="How many errors a run can meet before waiting for you to check the files.",
+        options=(
+            level("1", "Pause at the first failed file if work remains."),
+            level("2-10,000", "Pause when the number of failures reaches this limit."),
         ),
-        interactions=(
-            "Read by the planned Full Auto run, the planned duplicates removal, the bulk restore "
-            "and the Plex check's re-sync. A lost writer lease always stops."
-        ),
-        when_to_change="Choose continue for unattended runs over independent folders.",
-        safety=_BINDING,
-        example=(
-            "A storage share disappears during batch two. Pause the run leaves batch three to "
-            "continue after the share returns."
-        ),
+        default="3 failed files, so a single bad file does not pause the run.",
+        interactions="Only used with Pause at the failure limit. Skipped files do not count.",
+        when_to_change="Choose one to check each failure before continuing.",
+        safety=safety.FILE_SAFETY.text,
+        example="Two failures in one batch and one in the next reach a limit of three.",
     ),
     # 0.7.87: a component larger than one batch.
     "duplicates_batch_oversized": SettingDetails(

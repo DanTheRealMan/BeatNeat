@@ -53,16 +53,21 @@ def _song(name: str) -> str:
     return stem if dot and known else folded
 
 
-def _file_names(data: bytes) -> frozenset[str]:
+def _decoded(data: bytes) -> tuple[str, str]:
+    """A sheet's text and the encoding that writes it back."""
+
     if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        text = data.decode("utf-16")
-    elif data.startswith(codecs.BOM_UTF8):
-        text = data.decode("utf-8-sig")
-    else:
-        try:
-            text = data.decode("utf-8")
-        except UnicodeDecodeError:
-            text = data.decode("cp1252")
+        return data.decode("utf-16"), "utf-16"
+    if data.startswith(codecs.BOM_UTF8):
+        return data.decode("utf-8-sig"), "utf-8-sig"
+    try:
+        return data.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        return data.decode("cp1252"), "cp1252"
+
+
+def _file_names(data: bytes) -> frozenset[str]:
+    text, _encoding = _decoded(data)
     if "\x00" in text:
         raise ValueError("Unexpected null in cue sheet.")
     names = set()
@@ -95,14 +100,25 @@ def _stamp(info: os.stat_result) -> _Stamp:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def _read_sheet(path: Path, stamp: _Stamp) -> frozenset[str]:
+def _read_bytes(path: Path, stamp: _Stamp) -> bytes:
     with _open_snapshot(path) as (stream, before):
         if _stamp(before) != stamp:
             raise ValueError("The cue sheet changed before opening.")
         data = stream.read(_MAX_BYTES)
     if len(data) != stamp[2]:
         raise ValueError("The cue sheet changed while reading.")
-    return _file_names(data)
+    return data
+
+
+def _read_sheet(path: Path, stamp: _Stamp) -> frozenset[str]:
+    return _file_names(_read_bytes(path, stamp))
+
+
+def sheet_bytes(path: Path) -> bytes:
+    """A cue sheet's content, read like the names above. ``ValueError`` or ``OSError``: no."""
+
+    _assert_no_reparse_components(path)
+    return _read_bytes(path, _stamp(path.lstat()))
 
 
 @dataclass(frozen=True, slots=True)

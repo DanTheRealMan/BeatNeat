@@ -83,6 +83,7 @@ from beatneat.messages import display_date, display_number, viewing_draft
 from beatneat.providers.lastfm_top_tags import lastfm_tags_attribution_ready
 from beatneat.ui import messages_review as run_words
 from beatneat.ui import review_messages as review_text
+from beatneat.ui import write_questions
 from beatneat.ui.action_availability import set_action_blocker, waits_for
 from beatneat.ui.desktop_writer import review_status_words
 from beatneat.ui.join_status import display_cue
@@ -1183,6 +1184,19 @@ class ReviewSelectionController(WindowController):
             strict=True,
         ):
             page.review_candidate_combo.addItem(label, candidate.id)
+            release = candidate.provider_release_id or candidate.release_group_id or candidate.id
+            details = (
+                candidate.album or candidate.title,
+                candidate.original_release_date or candidate.release_date,
+                candidate.edition,
+                candidate.provider,
+                release,
+            )
+            page.review_candidate_combo.setItemData(
+                page.review_candidate_combo.count() - 1,
+                " · ".join(part for part in details if part),
+                page.review_candidate_combo.detail_role,
+            )
             page.review_candidate_combo.setItemData(
                 page.review_candidate_combo.count() - 1,
                 tooltip,
@@ -1703,10 +1717,17 @@ class ReviewSelectionController(WindowController):
         """Explain the next safe Review step without competing with operation status."""
 
         spans = self.selection_spans()
+        can_confirm = write_questions.click_can_confirm_tags(
+            self._window._user_settings, bulk=bool(spans and spans.count > 1)
+        )
         if not spans or spans.first is None:
             message = (
-                "Select a proposal. Approve records your decision and writes nothing; the "
-                "approved changes are written from the bar below, after one confirmation."
+                run_words.APPLY_MAY_WRITE()
+                if can_confirm
+                else (
+                    "Select a proposal. Approve records your decision and writes nothing; the "
+                    "approved changes are written from the bar below, after one confirmation."
+                )
             )
         elif spans.count > 1:
             approved = self.approved_count(spans)
@@ -1714,6 +1735,8 @@ class ReviewSelectionController(WindowController):
                 f"{spans.count} selected · {approved} approved. Approve records them; the bar "
                 "below writes every approved change."
             )
+            if can_confirm and approved == spans.count:
+                message = f"{message} {run_words.APPLY_MAY_WRITE()}"
         else:
             item = self._window.review_queue_controller.review_item_at_row(spans.first)
             if hint := _written_proposal_hint(item):
@@ -1729,7 +1752,9 @@ class ReviewSelectionController(WindowController):
                     if item.effective_change_state == "no_changes"
                     else "Approved · Apply in the bar below writes at once, with verified backup "
                     "and Undo."
-                    if self._window._user_settings.apply_changes_immediately
+                    if write_questions.immediate_apply(self._window._user_settings)
+                    else run_words.APPLY_MAY_WRITE()
+                    if can_confirm
                     else review_text.APPROVED_HINT()
                 )
                 if item.review_state == ReviewState.APPROVED.value
@@ -1842,7 +1867,7 @@ class ReviewSelectionController(WindowController):
         )
         queueable_apply = bool(
             self._window._file_mutation_thread is not None
-            and self._window._user_settings.apply_changes_immediately
+            and write_questions.immediate_apply(self._window._user_settings)
             and selection_count == 1
             and not conflict
         )
@@ -1885,6 +1910,11 @@ class ReviewSelectionController(WindowController):
                 else (
                     "Queue this approved file behind the active write and continue reviewing."
                     if queueable_apply
+                    else run_words.APPLY_MAY_WRITE()
+                    if approved_selection
+                    and write_questions.click_can_confirm_tags(
+                        self._window._user_settings, bulk=selection_count > 1
+                    )
                     else "Apply the complete selection when every selected proposal is approved."
                 )
             )

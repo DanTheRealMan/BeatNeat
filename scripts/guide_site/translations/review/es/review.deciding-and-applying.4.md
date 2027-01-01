@@ -15,8 +15,7 @@ Las decisiones y los controles de edición de esa pista esperan hasta que termin
 tanto, puedes revisar otra fila). Verás **Cancel… (Cancelar…)** durante las comprobaciones previas a
 la escritura. Como estas comprobaciones no cambian nada, si cancelas, el archivo queda como estaba
 y la aprobación sigue vigente. La escritura en sí nunca se interrumpe. Se completan la copia de
-seguridad, la verificación y el registro de la operación. Si se conserva la copia de seguridad,
-puedes revertir la escritura con Deshacer.
+seguridad, la verificación y el registro de la operación. Puedes deshacer el cambio con cualquiera de las dos estrategias de copia de seguridad.
 
 | Otro control | Qué hace |
 |---|---|

@@ -8,7 +8,6 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -17,7 +16,15 @@ from PIL import Image
 from PySide6.QtCore import QEvent, QRect, Qt
 from PySide6.QtGui import QImage, QStandardItemModel
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QToolButton, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 from scripts import (
     guide_album_picture,
     guide_collection,
@@ -42,7 +49,6 @@ from beatneat.providers.artwork import ArtworkImageBytes
 from beatneat.ui import duplicates_controller, tempo_key_workbench
 from beatneat.ui.appearance import apply_appearance
 from beatneat.ui.fonts import register_bundled_fonts
-from beatneat.ui.format_conversion_page import FormatConversionPage
 from beatneat.ui.leveling_workbench import LevelingWorkbench
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.measuring_page import MeasureRows, MeasuringPage
@@ -334,6 +340,8 @@ def _measured[Page: MeasuringPage](
             return MeasureRows(rows, len(rows), {name: counts[name] for name in chips}, extra=())
 
     service = FakeRuns(total=total)
+    # No earlier change stands that the page could take back.
+    service.answers["library.tempo_key.batch.writes"] = lambda _request: {"writes": []}
     service.runs["guide"] = {
         "run_id": "guide",
         "operation": page_type.measure_operation,
@@ -348,36 +356,6 @@ def _measured[Page: MeasuringPage](
     _wait(lambda: page.stage == "review" and bool(page.model.rows))
     page.table.selectRow(0)
     return page
-
-
-def _conversion_replies() -> SimpleNamespace:
-    """Format conversion's count and plan of two invented WAV files, from their names alone."""
-
-    items = [
-        {
-            "source": str(path.with_suffix(".wav")),
-            "target": str(path),
-            "status": "ready",
-            "retire_source": True,
-            "audio": {"verification": "identical_pcm"},
-            "tag_note": "Copies title, artist, album and front cover.",
-            "source_identity": {"size_bytes": size},
-        }
-        for path, size in zip(_TRACKS, (43_800_000, 38_100_000), strict=False)
-    ]
-    replies = {
-        "library.convert_formats.plan": {"total": 1_204, "extensions": {".flac": 1_202, ".wav": 2}},
-        "library.convert_formats.preview": {
-            "confirmation_id": "guide-only",
-            "location": "replace",
-            "total": len(items),
-            "items": items,
-        },
-    }
-    return SimpleNamespace(
-        derived_writes_allowed=lambda: True,
-        invoke=lambda operation, _arguments, controls=None: replies[operation],
-    )
 
 
 def _tools(save: Callable[[QWidget, str], None]) -> None:
@@ -401,7 +379,6 @@ def _tools(save: Callable[[QWidget, str], None]) -> None:
     ]
     scope = {"paths": [str(path) for path in _TRACKS]}
     leveling = _measured(LevelingWorkbench, gains, 2, {"scope": scope})
-    conversion = FormatConversionPage(_conversion_replies)
     reading = TempoKeyReading(
         1,
         str(_TRACKS[0]),
@@ -417,22 +394,21 @@ def _tools(save: Callable[[QWidget, str], None]) -> None:
     )
     listed = [tempo_key_workbench._row(reading, "suggested", TempoKeyChoice())]
     tempo = _measured(TempoKeyWorkbench, listed, 1, {"scope": {"paths": [str(_TRACKS[0])]}})
+    windows: list[QMainWindow] = []
     try:
-        conversion.open_selection((), UserSettings())
-        _wait(conversion.plan_button.isEnabled)
-        conversion.plan_button.click()
-        _wait(conversion.write_button.isEnabled)
-        for name, page in (
-            ("audio-leveling-preview", leveling),
-            ("format-conversion-preview", conversion),
-            ("bpm-key-preview", tempo),
-        ):
-            _show(page, 1240, 860 if page is conversion else 560)
-            save(page, name)
+        for name, page in (("audio-leveling-preview", leveling), ("bpm-key-preview", tempo)):
+            # The window behind a page gives it its color and its edges.
+            window = QMainWindow()
+            window.setCentralWidget(QWidget())
+            QVBoxLayout(window.centralWidget()).addWidget(page)
+            windows.append(window)
+            _show(window, 1240, 620)
+            save(window, name)
     finally:
-        for page in (leveling, conversion, tempo):
+        for page in (leveling, tempo):
             page.shutdown()
-            _close(page)
+        for window in windows:
+            _close(window)
 
 
 def _dialogs(save: Callable[[QWidget, str], None]) -> None:
@@ -482,7 +458,7 @@ _BUILDERS: tuple[tuple[tuple[str, ...], Builder], ...] = (
     (("review", "help-panel", "duplicates", "library"), _workspaces),
     (("media-servers-folders", "apply-changes"), lambda _root, _settings, save: _dialogs(save)),
     (
-        ("audio-leveling-preview", "bpm-key-preview", "format-conversion-preview"),
+        ("audio-leveling-preview", "bpm-key-preview"),
         lambda _root, _settings, save: _tools(save),
     ),
     (("status-icon",), lambda root, _settings, save: guide_status_icon.capture(root, save)),

@@ -1,7 +1,11 @@
-"""The two BeatNeat status drawings, on a 16-unit grid. Only static paths enter Qt SVG."""
+"""The BeatNeat status drawings. The tile and the N fill the space the taskbar gives them.
+
+The state marks are on a 16-unit grid. Only static paths enter Qt SVG.
+"""
 
 from __future__ import annotations
 
+import math
 import sys
 from dataclasses import dataclass
 from functools import lru_cache
@@ -12,14 +16,24 @@ from PySide6.QtSvg import QSvgRenderer
 
 from beatneat.application.service_control import State, View
 
-_TILE = (
-    "M4 .5H12A3.5 3.5 0 0 1 15.5 4V12A3.5 3.5 0 0 1 12 15.5H4"
-    "A3.5 3.5 0 0 1 .5 12V4A3.5 3.5 0 0 1 4 .5Z"
-)
-_N = "M2.5 11L5 11L5 5L11 11L11 5L13 5"
-_RAISED_N = "M2.5 9L5 9L5 3L11 9L11 3L13 3"
-
 type Stroke = tuple[str, float]
+# Lead-in, left stem, right stem, lead-out, top, bottom, line width, then the dot's x, y, radius.
+type Pulse = tuple[float, float, float, float, float, float, float, float, float, float]
+
+# The application icon's drawings (scripts/build_brand_assets.py), and three of the same kind
+# for sizes that only a menu bar or a panel asks for. The lines are on whole pixels.
+PULSES: dict[int, Pulse] = {
+    16: (2, 5, 11, 13, 4, 12, 2, 13, 4, 2),
+    18: (2, 6, 12, 15, 5, 13, 2, 15, 5, 2),
+    20: (2.5, 6.5, 13.5, 16.5, 4.5, 15.5, 3, 16.5, 4.5, 2.5),
+    22: (2.5, 6.5, 15.5, 18.5, 5.5, 16.5, 3, 18.5, 5.5, 2.5),
+    24: (3.5, 7.5, 16.5, 20.5, 5.5, 18.5, 3, 20.5, 5.5, 2.5),
+    32: (4, 10, 22, 27, 8, 24, 4, 27, 8, 3),
+    36: (4.5, 11.5, 24.5, 30.5, 9.5, 26.5, 5, 30.5, 9.5, 3.5),
+    40: (5.5, 12.5, 27.5, 34.5, 10.5, 29.5, 5, 34.5, 10.5, 3.5),
+    48: (6, 15, 33, 41, 12, 36, 6, 41, 12, 4),
+    64: (8, 20, 44, 54, 16, 48, 8, 54, 16, 6),
+}
 
 
 @dataclass(frozen=True)
@@ -102,6 +116,16 @@ def icon_state(view: View) -> tuple[State, int]:
     return state, 0
 
 
+def _pulse(size: int, *, raised: bool) -> tuple[str, float, float, float, float]:
+    """The N's path with its line width, then the dot. Work lifts both above the progress bar."""
+    x0, x1, x2, x3, top, bottom, width, dot_x, dot_y, radius = PULSES[size]
+    # A quarter of the height belongs to the bar and the gap above it.
+    lift = math.ceil(bottom + width / 2 - size * 0.75) if raised else 0
+    top, bottom, dot_y = top - lift, bottom - lift, dot_y - lift
+    path = f"M{x0} {bottom}H{x1}V{top}L{x2} {bottom}V{top}H{x3}"
+    return path, width, dot_x, dot_y, radius
+
+
 def _paint(state: State, size: int, dark: bool, mono: bool, step: int) -> QPixmap:
     drawing = _SMALL if size == 16 else _LARGE
     stopped = state == "stopped"
@@ -110,7 +134,7 @@ def _paint(state: State, size: int, dark: bool, mono: bool, step: int) -> QPixma
     on = "#0A0C11" if dark else "#FFFFFF"
     ink = "#7C8CF8"
     tile = "#0E1020"
-    outline = "#2A2F55"
+    outline = "#424A88"
     if stopped:
         tile = "#232938" if dark else "#FFFFFF"
         outline = "#6A7691" if dark else "#7A8396"
@@ -121,8 +145,9 @@ def _paint(state: State, size: int, dark: bool, mono: bool, step: int) -> QPixma
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-    def render(source: str, *, erase: bool = False) -> None:
-        svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">{source}</svg>'
+    def render(source: str, *, erase: bool = False, grid: int = 16) -> None:
+        box = f"0 0 {grid} {grid}"
+        svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{box}">{source}</svg>'
         painter.save()
         if erase:
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
@@ -130,13 +155,22 @@ def _paint(state: State, size: int, dark: bool, mono: bool, step: int) -> QPixma
         painter.restore()
 
     if not mono:
-        render(f'<path d="{_TILE}" fill="{tile}" stroke="{outline}" stroke-width=".6"/>')
+        edge = max(1, size // 24)
+        inner, corner = size - 2 * edge, size * 0.22
+        render(
+            f'<rect width="{size}" height="{size}" rx="{corner}" fill="{outline}"/>'
+            f'<rect x="{edge}" y="{edge}" width="{inner}" height="{inner}" '
+            f'rx="{corner - edge}" fill="{tile}"/>',
+            grid=size,
+        )
     dot = plain if mono else "none" if stopped else "#B7A6FF"
+    path, width, dot_x, dot_y, radius = _pulse(size, raised=working)
     render(
         f'<g opacity="{0.5 if mono and stopped else 1}">'
-        f'<path d="{_RAISED_N if working else _N}" stroke="{plain if mono else ink}" '
-        'fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
-        f'<circle cx="13" cy="{3 if working else 5}" r="1.5" fill="{dot}"/></g>'
+        f'<path d="{path}" stroke="{plain if mono else ink}" fill="none" '
+        f'stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round"/>'
+        f'<circle cx="{dot_x}" cy="{dot_y}" r="{radius}" fill="{dot}"/></g>',
+        grid=size,
     )
     if state != "ready":
         square = state in ("stopped", "stopping", "down")
@@ -194,7 +228,7 @@ def badge(
 ) -> QIcon:
     """Writing is announced in words. Its progress uses the same mark as other work."""
     icon = QIcon()
-    for size in (16, 18, 20, 22, 24, 32, 36, 40, 48, 64):
+    for size in PULSES:
         icon.addPixmap(_paint(state, size, dark, monochrome, step))
     icon.setIsMask(monochrome)
     return icon

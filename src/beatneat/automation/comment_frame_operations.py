@@ -97,6 +97,7 @@ from beatneat.db.left_out_files import LeftOut
 from beatneat.db.repositories import RootRepository, normalize_path
 from beatneat.domain.genre_policy import genre_write_fields
 from beatneat.domain.naming import with_visible_filename
+from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 
 from .serialization import jsonable
 
@@ -108,11 +109,7 @@ DEFAULT_AUDIT_LIMIT: Final = 200
 MAX_REPAIR_FILES: Final = 256
 REPORT_CHUNK: Final = 256
 _PREVIEW_ACTION: Final = "library.comment_frames.repair.preview"
-UNDO_NOTE: Final = (
-    "Undo comment-frame repair restores the files from the repair's verified backups. "
-    "With Database history only, those backups were released and the repair cannot be "
-    "undone."
-)
+UNDO_NOTE: Final = RUN_HISTORY_UNDO.text
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,7 +267,7 @@ class CommentFrameOperations:
                 text="Comment frames compared.",
                 left_out=left_out,
             )
-            return {**checked, "undo": {"available": undo_kept(self._settings())}}
+            return {**checked, "undo": {"available": True}}
         journal_seconds = time.monotonic() - started
         report_document: dict[str, Any] | None = None
         cancelled = False
@@ -595,7 +592,7 @@ class CommentFrameOperations:
             "path_changes": [],
             "recovery_capacity": jsonable(capacity),
             "undo": {
-                "available": undo_kept(cast(UserSettings, planned["settings"])),
+                "available": True,
                 "note": UNDO_NOTE,
             },
         }
@@ -662,7 +659,7 @@ class CommentFrameOperations:
             "skipped_count": len(planned["skipped"]),
             "backup_retained": undo_kept(settings),
             "undo": {
-                "available": bool(written["files"]) and undo_kept(settings),
+                "available": bool(written["files"]),
                 "operation_id": undo_id,
                 "kind": "bulk" if bulk_id else "single" if file_ids else None,
                 "note": UNDO_NOTE,
@@ -719,7 +716,7 @@ class CommentFrameOperations:
                 event_store=BulkFileTransactionEventStore(factory),
                 file_event_store=FileTransactionEventStore(factory),
                 project=FileProjectionService(session_factory=factory).project,
-            ).receipt_for_operation(operation)
+            ).receipt_for_operation(operation, verify_current_files=False)
             decision_ids = [member.manifest.decision_id for member in receipt.member_receipts]
             kind = "bulk"
         with factory() as session:

@@ -493,7 +493,8 @@ def test_audio_tools_from_the_track_menu_use_the_exact_selection(
     assert window.current_workspace() == Workspace.TOOLS
     page = window.tools_workspace.pages.currentWidget()
     assert isinstance(page, LevelingWorkbench | TempoKeyWorkbench)
-    assert page.key == tool
+    # 0.9.11: Audio leveling is a page of the Sound workshop.
+    assert page.key == {"audio_leveling": "sound_leveling"}.get(tool, tool)
     assert page.tracks.value == "paths"
     assert page.tracks.selected == selected
 
@@ -510,6 +511,8 @@ def test_review_menu_offers_every_action_of_the_decision_row_approve_and_more(
         )
         page.review_table.selectRow(0)
         menu, spec = _open(window, "review")
+        assert len([a for a in menu.actions() if not a.isSeparator()]) <= 16
+        assert menu_action(menu, "open_in_tool").menu() is not None
         mirrored = _sources(spec)
         assert (id(page.acoustid_contribution_action) in mirrored) is acoustid_enabled
         names = {id(obj): obj.objectName() for obj in (page.reject_button,)}
@@ -590,7 +593,10 @@ def test_review_menu_offers_every_action_of_the_decision_row_approve_and_more(
 
 
 def _read_only(window: MainWindow) -> None:
-    window.writer_lease_controller._database_writer = SimpleNamespace(state="read_only")
+    window.writer_lease_controller._database_writer = SimpleNamespace(
+        state="read_only",
+        changes_running=lambda: (),  # closing the window asks for it
+    )
 
 
 def _assert_writes_ask(menu: QMenu) -> int:
@@ -1147,7 +1153,8 @@ def test_paid_recognition_menu_offers_only_one_unidentified_track_in_writable_de
     assert menu_action(menu, "recognition") is None
 
 
-def test_open_in_tool_covers_catalog_and_snapshots_library(window, qtbot):
+def test_open_in_tool_covers_catalog_and_snapshots_library(window, qtbot, monkeypatch):
+    from beatneat.ui import tools_open_audio
     from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 
     table = window.library_page.inventory_table
@@ -1157,14 +1164,17 @@ def test_open_in_tool_covers_catalog_and_snapshots_library(window, qtbot):
     action = menu_action(menu, "open_in_tool")
     assert action is not None and action.menu() is not None
     assert action.text() == "Open in Tool"
+    assert sum(item.text() == action.text() for item in menu.actions()) == 1
     tools = action.menu()
     assert len([a for a in menu.actions() if not a.isSeparator()]) <= 16
     from beatneat.ui.selection_tools import EXCEPTIONS, SONG_TOOLS
 
+    assert {"changed_files", "backup_compare"} <= SONG_TOOLS
     assert SONG_TOOLS.isdisjoint(EXCEPTIONS)
     assert SONG_TOOLS | EXCEPTIONS.keys() == TOOLS_BY_KEY.keys()
     assert all(EXCEPTIONS.values())
-    assert {a.data() for a in tools.actions() if a.data()} >= SONG_TOOLS
+    listed = [item.data() for item in tools.actions() if item.data()]
+    assert sorted(listed) == sorted(SONG_TOOLS)
     assert all(a.menu() is None for a in tools.actions())
     menu.popup(QPoint(10, 10))
     menu.setActiveAction(action)
@@ -1175,6 +1185,18 @@ def test_open_in_tool_covers_catalog_and_snapshots_library(window, qtbot):
     sidecar = next(a for a in tools.actions() if a.data() == "plex_sidecars")
     assert not sidecar.isEnabled() and sidecar.toolTip()
     table.selectRow(1)
+    opened = []
+    monkeypatch.setattr(
+        window.tools_wiring, "open_plex_playlists", lambda *, paths: opened.append(paths)
+    )
+    monkeypatch.setattr(
+        tools_open_audio,
+        "open_sound_workshop",
+        lambda wiring, origin, *, named: opened.append(named),
+    )
+    for key in ("playlists", "sound_workshop"):
+        next(a for a in tools.actions() if a.data() == key).trigger()
+        assert opened.pop() == paths
     next(a for a in tools.actions() if a.data() == "decode_verify").trigger()
     page = window.shell._decode_page
     assert page.mode.value() == "selected" and page._selection == paths
@@ -1246,7 +1268,9 @@ def test_song_tools_reach_other_menus_and_keep_album_paths(window, monkeypatch):
     assert calls[-1] == ("integrity", paths)
 
 
-@pytest.mark.parametrize("key", ["release_ids", "credits", "comment_frames", "content_mismatch"])
+@pytest.mark.parametrize(
+    "key", ["release_ids", "credits", "comment_frames", "content_mismatch", "backup_compare"]
+)
 def test_file_audits_request_only_named_paths_and_never_save_partial_as_whole(key):
     from beatneat.ui import selection_tools
     from beatneat.ui.tool_catalog import ADAPTERS
@@ -1366,3 +1390,148 @@ def test_scoped_adapters_open_with_the_snapshot_both_from_tools_and_from_library
         assert page.adapter.selected_files == paths
         assert page.filter_value("target") == "selected"
         assert not page.busy
+
+
+def test_changed_files_takes_a_new_snapshot_without_starting(window, qtbot):
+    table = window.library_page.inventory_table
+    table.selectAll()
+    paths = window.library_actions_controller.selected_inventory_paths()
+    window.tools_wiring.open_for_files("changed_files", paths[:2])
+    page = window._changed_files_page
+    assert page is not None
+    qtbot.waitUntil(lambda: not page.reading_results())
+    assert page.folder.currentText() == "Selected in Library (2)"
+    assert page._scope_arguments() == {"paths": list(map(str, paths[:2]))}
+    assert not page.job.active
+    table.selectRow(2)
+    window.tools_workspace._open_from_list("changed_files")
+    qtbot.waitUntil(lambda: not page.reading_results())
+    assert page.folder.currentText() == "Selected in Library (1)"
+    assert page._scope_arguments() == {"paths": [str(paths[2])]}
+    page.folder.setCurrentIndex(0)
+    assert page._scope_arguments() == {"folder": None}
+    qtbot.waitUntil(lambda: not page.reading_results())
+
+
+def test_selected_backup_has_no_library_wide_actions_or_claims():
+    from beatneat.ui.selection_tools import for_tracks
+    from beatneat.ui.tool_catalog import ADAPTERS
+
+    paths = (Path("First/Song.mp3"), Path("Last/Song.mp3"))
+    adapter = for_tracks(ADAPTERS["backup_compare"], paths)
+    assert not adapter.actions and not adapter.options
+    query = {"target": "selected"}
+    assert adapter.scope_text(query) == "Selected in Library (2)"
+
+    class Service:
+        def backup_compare_audit(self, **options):
+            assert tuple(options["paths"]) == paths
+            assert not options.get("manifest_check")
+            return dict(selected_count=2, listed=2, mirrors=[{"files": 2, "matched": 2}], rows=[])
+
+    result = adapter.audit(Service(), lambda *_: None, lambda: False, query=query)
+    assert not result.unread
+    assert "selected" in result.headline.lower()
+    assert ADAPTERS["backup_compare"].actions and ADAPTERS["backup_compare"].options
+
+
+def test_library_shortcuts_distinguish_hints_from_only_these_files(window):
+    window.library_page.inventory_table.selectAll()
+    named = window.library_actions_controller.selected_inventory_paths()
+    wiring = window.tools_wiring
+    wiring.open_tool("release_ids")
+    page = window.tools_workspace.run_page
+    assert page.adapter.selected_files == named
+    assert page.filter_value("target") == "selected"
+    for key in ("artist_names", "album_duplicates"):
+        wiring.open_tool(key)
+        assert "search hint" in page._view.shell.header.description_label.text()
+        assert not page.busy
+    wiring.open_folder_art()
+    assert "search hint" in page._view.shell.header.description_label.text()
+    assert not page.busy and not page.rows
+
+
+def test_look_alikes_explains_the_limits_before_starting(window):
+    window.library_page.inventory_table.selectAll()
+    named = window.library_actions_controller.selected_inventory_paths()
+    window.tools_wiring.open_for_files("look_alikes", named[::2])
+    controller = window.look_alikes_controller
+    page = controller.page
+    assert controller._scope().paths == named[::2]
+    assert "for comparison only" in page.cards.cards["selected"].choice.note
+    assert not page.checked and not page.run.kind
+
+
+def test_look_alike_outside_selection_is_context_only(qtbot, tmp_path):
+    factory = create_session_factory(create_database(tmp_path / "look.sqlite3"))
+    a = tmp_path / "Music" / "chosen.mp3"
+    b = tmp_path / "Music" / "other.mp3"
+    seed_look_alikes(factory, [[a, b]])
+    window = MainWindow(factory)
+    qtbot.addWidget(window)
+    window.tools_wiring.open_for_files("look_alikes", (a,))
+    page = window.look_alikes_controller.page
+    page.summary.check_button.click()
+    qtbot.waitUntil(lambda: page.checked and not page.run.kind, timeout=15000)
+    page.open_group(page.model.listed()[0])
+    other = next(card for card in page.group.cards if card.path == b)
+    assert not other.choice.isEnabled()
+    assert not page.choose(b, keep=False)
+    assert not page.marked_copies()
+    menu = other.findChild(TrackMenuInstaller).build()
+    assert menu_action(menu, "open_in_tool") is None
+    assert menu_action(menu, "mark_remove") is None
+    page.cards.set_value("all")
+    assert not page.checked
+    assert not page.model.listed()
+
+
+def test_large_menu_and_open_use_one_ordered_snapshot_off_the_window(window, qtbot, monkeypatch):
+    from threading import get_ident
+    from time import perf_counter
+    from types import SimpleNamespace
+
+    gui = get_ident()
+    reads = []
+    opened = []
+
+    class Names(tuple):
+        def __iter__(self):
+            reads.append(get_ident())
+            return super().__iter__()
+
+    actions = window.library_actions_controller
+    actions._select_all = SimpleNamespace(
+        ids=tuple(range(300_000)), paths=Names(f"Album/{i}.mp3" for i in range(300_000))
+    )
+    actions._select_all_excluded = {2, 50}
+
+    def open_files(key, paths):
+        start = perf_counter()
+        unique = tuple(dict.fromkeys(paths))  # Full decode checks the selection on opening.
+        opened.append((get_ident(), key, unique, perf_counter() - start))
+
+    monkeypatch.setattr(window.tools_wiring, "open_for_files", open_files)
+    start = perf_counter()
+    menu = window.track_menu_controller.library_menu()
+    elapsed = perf_counter() - start
+    assert elapsed < 0.25
+    assert menu.count == 299_998
+    tools = next(item for item in menu.shown_items() if item.key == "open_in_tool")
+    action = next(item for item in tools.children if item.tool_key == "decode_verify")
+    assert not next(item for item in tools.children if item.tool_key == "plex_sidecars").enabled
+    actions._select_all_excluded.add(3)
+    actions._select_all = None
+    start = perf_counter()
+    action.trigger()
+    assert perf_counter() - start < 0.25
+    qtbot.waitUntil(lambda: bool(opened), timeout=30000)
+    assert len(reads) == 1 and gui not in reads
+    [(thread, key, paths, check_time)] = opened
+    assert check_time < 0.25
+    assert (thread, key, len(paths)) == (gui, "decode_verify", 299_998)
+    assert all(
+        path.name == f"{index}.mp3"
+        for path, index in zip(paths, (i for i in range(300_000) if i not in {2, 50}), strict=True)
+    )

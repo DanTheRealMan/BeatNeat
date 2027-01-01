@@ -136,6 +136,7 @@ class MixedCoverRules:
     # 0.8.19 (``mixed_covers_ties``): a tie is offered for the user's pick (ask) or left
     # out (leave).
     ties: TieChoice = DEFAULT_TIES
+    require_choice: bool = False
 
     @classmethod
     def from_settings(cls, settings: Any) -> MixedCoverRules:
@@ -149,6 +150,7 @@ class MixedCoverRules:
                 getattr(settings, "albums_small_cover_min_pixels", DEFAULT_SMALL_COVER_MIN_PIXELS)
             ),
             ties="leave" if ties == "leave" else "ask",
+            require_choice=getattr(settings, "artwork_selection", "ranked") != "ranked",
         )
 
     def document(self) -> dict[str, Any]:
@@ -157,6 +159,7 @@ class MixedCoverRules:
             "compilations": self.compilations,
             "small_cover_min_pixels": self.small_cover_min_pixels,
             "ties": self.ties,
+            **({"require_choice": True} if self.require_choice else {}),
         }
 
 
@@ -260,7 +263,15 @@ class OddTrack:
     def folder(self) -> str:
         return folder_of(self.path)
 
+    @property
+    def pinned(self) -> bool:
+        return self.protection in {"kept", "reviewed", "waiting"}
+
     def why(self) -> str:
+        if self.pinned:
+            from beatneat.ui.messages_pages import COVER_PINNED
+
+            return COVER_PINNED()
         if self.reason == "no_picture":
             text_ = "It has no cover."
         elif self.reason == "unreadable_picture":
@@ -285,6 +296,7 @@ class OddTrack:
             "reason": self.reason,
             "picture": None if self.picture is None else self.picture.document(),
             "protection": self.protection,
+            "pinned": self.pinned,
             "checked": self.checked,
             "why": self.why(),
         }
@@ -467,14 +479,14 @@ class _Marks:
     kept: frozenset[int] = frozenset()
 
     def protection(self, record_id: int) -> str | None:
-        if record_id in self.stand_in:
-            return "stand_in"
         if record_id in self.waiting:
             return "waiting"
         if record_id in self.kept:
             return "kept"
         if record_id in self.reviewed:
             return "reviewed"
+        if record_id in self.stand_in:
+            return "stand_in"
         return None
 
 
@@ -712,6 +724,12 @@ def plan_album(
 
     if len(candidates) == 1:
         plan = finish(candidates[0])
+        if rules.require_choice and choice is None and plan.offered:
+            from beatneat.ui.messages_pages import COVER_PICK_MAIN
+
+            return replace(
+                base, candidates=(CoverCandidate.from_plan(plan),), detail=COVER_PICK_MAIN()
+            )
         if choice is not None and chosen_group(candidates) is None:
             return replace(
                 base,

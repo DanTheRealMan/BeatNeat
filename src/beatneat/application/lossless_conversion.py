@@ -59,8 +59,12 @@ from beatneat.application.duplicate_recycle import (
     _stable_identity,
 )
 from beatneat.application.filename_rename import _remove_verified_source
-from beatneat.application.filesystem_safety import remove_verified_file_by_handle
+from beatneat.application.filesystem_safety import (
+    remove_verified_file_by_handle,
+    visibility_at,
+)
 from beatneat.application.interrupted_stage import set_aside_interrupted_stage
+from beatneat.application.kept_playlists import settle_or_keep
 from beatneat.application.metadata_mutation import (
     capture_file_identity,
     checked_source_status,
@@ -77,7 +81,6 @@ from beatneat.application.playlist_file_transactions import (
     prepare_undo_again,
     require_own_lines_stage,
     require_prepared_playlist_swap,
-    settle_review_playlist_swaps,
 )
 from beatneat.application.playlist_file_updates import (
     PlaylistReview,
@@ -907,6 +910,7 @@ class LosslessConversionService:
         flac_size = int(verification["flac_size_bytes"])
         try:
             _promote_without_replace(staging, target, (flac_size, flac_sha256))
+            exact_files.keep_visibility(target, visibility_at(source))
         except FileExistsError:
             collision = _collision_report(source, target)
             message = _collision_message(target, collision)
@@ -1203,7 +1207,9 @@ class LosslessConversionService:
                 raise LosslessConversionError(_unfinished(source, target, copy)) from exc
             if source_sha256 is not None and (
                 not _can_be_read(source)
-                or not settle_review_playlist_swaps(prepared, operation_id, commit=False)
+                or not _settle_playlists(
+                    self._store, prepared, operation_id, recovery_directory, commit=False
+                )
             ):
                 raise LosslessConversionError(
                     f"The original and its playlist need recovery. "
@@ -1231,8 +1237,8 @@ class LosslessConversionService:
             },
         )
         if prepared:
-            if not _same_sha256(target, flac_sha256) or not settle_review_playlist_swaps(
-                prepared, operation_id, commit=True
+            if not _same_sha256(target, flac_sha256) or not _settle_playlists(
+                self._store, prepared, operation_id, recovery_directory, commit=True
             ):
                 raise LosslessConversionError("The verified conversion playlist needs recovery.")
             playlist_batch.committed(prepared)
@@ -1427,6 +1433,7 @@ class LosslessConversionService:
         ):
             prepared = PlaylistSwaps()
             swaps = prepared
+            absent = False
             if original and "playlist_source_sha256" in started:
                 forward = self._store.playlist_swaps(operation_id, started=started, source=source)
                 if not forward or recovery_path is None:
@@ -1457,8 +1464,12 @@ class LosslessConversionService:
                         source=source,
                         undo=True,
                     )
-                    if not earlier.edits and not flac_present:
-                        raise ValueError("The converted audio is missing before Undo.")
+                    # A missing output on the first try is different from one we moved
+                    # ourselves. A retry must still prove any earlier recovery copy.
+                    absent = not flac_present and (
+                        not earlier.edits
+                        or _details(events, "UNDO_STARTED").get("flac_absent") is True
+                    )
                     discard_prepared_playlist_swaps(forward, operation_id)
                     note_undo_copies(self._store.session_factory, operation_id)
                     # 0.9.10: what something else changed since stays as it is. What BeatNeat
@@ -1471,8 +1482,8 @@ class LosslessConversionService:
                         shared_lines=partial(self._store.require_newest, operation_id),
                         own_lines=(target, source),
                     )
-                    if flac_present:
-                        for swap in swaps:
+                    if flac_present or absent:
+                        for swap in leave_changed_playlists(swaps):
                             require_prepared_playlist_swap(swap)
                 except _PLAYLIST_ERRORS as error:
                     raise ValueError(f"Conversion playlist Undo refused. {error}") from error
@@ -1481,6 +1492,7 @@ class LosslessConversionService:
                 event_type="UNDO_STARTED",
                 source_path=source,
                 message="Undo of the lossless conversion started.",
+                details={"flac_absent": True} if absent else None,
                 playlist_checkpoint=prepared if prepared.edits else None,
             )
         restored = False
@@ -1496,6 +1508,8 @@ class LosslessConversionService:
                     aside=recovery_directory,
                 )
                 restored = True
+                if flac_present:  # It took the song's place, and is hidden if the song was.
+                    exact_files.keep_visibility(source, visibility_at(target))
                 self._store.append(
                     operation_id=operation_id,
                     event_type="ORIGINAL_RESTORED",
@@ -1527,7 +1541,7 @@ class LosslessConversionService:
                         target,
                         "Moved to the recovery folder by Undo of a lossless conversion.",
                     )
-            if prepared.edits and flac_recovery is None:
+            if prepared.edits and flac_recovery is None and not absent:
                 flac_recovery = _playlist_undo_output(recovery_directory, operation_id, target)
                 if not _same_sha256(flac_recovery, flac_sha256):
                     raise ValueError("Undo cannot prove the converted audio's recovery copy.")
@@ -1558,7 +1572,9 @@ class LosslessConversionService:
             for event in events
         )
         swaps = leave_changed_playlists(prepared)
-        if not settle_review_playlist_swaps(swaps, operation_id, commit=True):
+        if swaps and not _settle_playlists(
+            self._store, swaps, operation_id, recovery_directory, commit=True
+        ):
             raise ValueError("The conversion playlist needs recovery before Undo can finish.")
         # The original's recovery copy goes last, and only in the Undo that put the original back.
         # A later try says where the copy is: that the original was back says nothing by then.
@@ -1994,9 +2010,9 @@ class _InterruptedConversionRecovery:
         intent = _details(events, "ORIGINAL_RECOVERY_INTENT")
         original_sha = str(started["playlist_source_sha256"])
         output_sha = str(_details(events, "PROMOTED").get("flac_sha256", ""))
-        backup = (
-            Path(started["recovery_directory"]) / RECOVERY_NAMESPACE / operation_id / source.name
-        )
+        recorded = Path(started["recovery_directory"])
+        backup = recorded / RECOVERY_NAMESPACE / operation_id / source.name
+        root = platform_paths.managed_path(recorded)
         swaps = self._store.playlist_swaps(operation_id, started=started, source=source)
         if not (
             swaps
@@ -2012,7 +2028,7 @@ class _InterruptedConversionRecovery:
         if standing and not _can_be_read(source):
             return "recovery_required"
         if standing and _same_sha256(source, original_sha):
-            if not settle_review_playlist_swaps(swaps, operation_id, commit=False):
+            if not _settle_playlists(self._store, swaps, operation_id, root, commit=False):
                 return "recovery_required"
             kept = _interrupted(source, _expected(started))
             self._complete_recovered(operation_id, source, target, kept)
@@ -2031,7 +2047,7 @@ class _InterruptedConversionRecovery:
                         "recovered": True,
                     },
                 )
-            if not settle_review_playlist_swaps(swaps, operation_id, commit=True):
+            if not _settle_playlists(self._store, swaps, operation_id, root, commit=True):
                 return "recovery_required"
             self._complete_recovered(
                 operation_id,
@@ -2066,7 +2082,12 @@ class _InterruptedConversionRecovery:
         backup = _playlist_undo_output(root, operation_id, target)
         if _exists(target):
             return None if head.event_type != "FLAC_RECOVERED" else "recovery_required"
-        if not _same_sha256(source, str(started["playlist_source_sha256"])) or not _same_sha256(
+        absent = _details(events, "UNDO_STARTED").get("flac_absent") is True
+        if absent and head.event_type == "UNDO_STARTED" and not _exists(source):
+            return None  # the original still needs restoring, offer a retry
+        if not _same_sha256(source, str(started["playlist_source_sha256"])):
+            return "recovery_required"
+        if not absent and not _same_sha256(
             backup, str(_details(events, "PROMOTED").get("flac_sha256", ""))
         ):
             return "recovery_required"
@@ -2075,8 +2096,10 @@ class _InterruptedConversionRecovery:
                 operation_id=operation_id,
                 event_type="FLAC_RECOVERED",
                 source_path=source,
-                message="Recovery found the exact converted audio in managed recovery.",
-                details={"recovery_path": str(backup)},
+                message=_FLAC_MISSED
+                if absent
+                else "Recovery found the exact converted audio in managed recovery.",
+                details={"recovery_path": None if absent else str(backup)},
             )
         swaps = leave_changed_playlists(prepared)
         try:
@@ -2090,7 +2113,7 @@ class _InterruptedConversionRecovery:
                 )
         except _PLAYLIST_ERRORS:
             return "recovery_required"
-        if not settle_review_playlist_swaps(swaps, operation_id, commit=True):
+        if not _settle_playlists(self._store, swaps, operation_id, root, commit=True):
             return "recovery_required"
         self._note(
             operation_id=operation_id,
@@ -2103,6 +2126,7 @@ class _InterruptedConversionRecovery:
                         "Conversion recovery restored the original audio and playlist."
                         if swaps
                         else "Conversion recovery restored the original audio.",
+                        _FLAC_MISSED if absent else "",
                         _recorded_copy_notice(source, events),
                         playlists_left_sentences(swaps.named),
                     ),
@@ -2137,6 +2161,18 @@ class _InterruptedConversionRecovery:
                 "recovered": True,
             },
         )
+
+
+def _settle_playlists(
+    store: LosslessConversionEventStore,
+    swaps: PlaylistSwaps,
+    operation_id: str,
+    recovery_directory: Path,
+    *,
+    commit: bool,
+) -> bool:
+    copies = recovery_directory / RECOVERY_NAMESPACE / operation_id
+    return settle_or_keep(store.session_factory, swaps, operation_id, backups=copies, commit=commit)
 
 
 def _original_copy(recovery_directory: Path, operation_id: str, source: Path) -> Path:

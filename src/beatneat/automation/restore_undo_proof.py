@@ -41,6 +41,7 @@ from beatneat.domain.chromaprint import (
     decompress_fingerprint,
     fingerprint_bit_error_rate,
 )
+from beatneat.media_reads import read_slot
 
 if TYPE_CHECKING:
     from beatneat.application.duplicate_copies import FileReader
@@ -96,6 +97,7 @@ def audio_digests(path: Path) -> frozenset[str]:
     return frozenset({digest} if bare is None else {digest, bare})
 
 
+@read_slot()
 def _bare_mp3_digest(path: Path) -> str | None:
     """The digest of an MP3's audio without the tags behind it; None when it has none."""
 

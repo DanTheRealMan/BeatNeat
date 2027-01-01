@@ -120,6 +120,8 @@ def test_settings_presets_on_every_interface(service: AutomationService) -> None
     ) == {"backup_retention_days"}
     assert [item["key"] for item in generic["presets"]] == list(PRESETS_BY_KEY)
     assert generic["presets"][0]["values"] == {}
+    careful = next(item for item in generic["presets"] if item["key"] == "careful")
+    assert expected_change in careful["write_safety"]
 
     with TestClient(create_api_app(service, api_token=TOKEN)) as client:
         response = client.get("/v1/settings/presets", headers=HEADERS)
@@ -155,6 +157,10 @@ def test_the_terminal_reads_and_writes_the_settings(
     assert main(["automation", "call", "settings.presets"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["chosen"] == "hands_off"
+    careful = next(item for item in report["presets"] if item["key"] == "careful")
+    assert {"setting": "backup_retention_days", "value": 30, "profile_value": 90} in careful[
+        "write_safety"
+    ]
     # Hands-off's values were not taken: each one differs from the profile.
     assert {item["setting"] for item in report["changed_from_profile"]} >= set(
         PRESETS_BY_KEY["hands_off"].values

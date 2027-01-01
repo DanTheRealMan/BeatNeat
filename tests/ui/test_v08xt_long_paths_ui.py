@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThread
 from PySide6.QtWidgets import QPushButton
 
 from beatneat.application.uat_seed import seed_synthetic_uat
@@ -203,9 +203,13 @@ def test_shorten_names_from_home_opens_the_confirmation_in_the_wired_window(
         assert long_file.is_file()
 
         # A refusal (another task is running) is said in the activity strip, on Home.
-        monkeypatch.setattr(window, "_has_active_job", lambda **_kwargs: True)
-        qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
-        assert window.status_label.text() == "Rename is waiting for the active task to finish"
+        window.scan_controller.job.thread = QThread(window)
+        try:
+            qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+        finally:
+            window.scan_controller.job.thread = None
+        assert "Scanning" in window.status_label.text()
+        assert "Click again" in window.status_label.text()
         assert window.status_label.isVisible()
         assert len(confirmations) == 1
     finally:

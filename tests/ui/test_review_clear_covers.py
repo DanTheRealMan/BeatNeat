@@ -141,7 +141,7 @@ def test_history_only_keeps_the_cover_and_tag_backups_of_each_covered_track(
         assert tags.keys() == set(songs) and covers.keys() == set(covered)
         if not both_covered:
             assert not tags[second].backup_path.exists()
-            assert "2 backups" in summary and "history" in summary
+            assert "2 backups" in summary and "Undo restores the old tags and covers" in summary
         for song in covered:
             tag, cover = tags[song], covers[song]
             assert tag.manifest.managed_values.cleared == tuple(fields[song])

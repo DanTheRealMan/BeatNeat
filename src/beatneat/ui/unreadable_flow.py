@@ -31,6 +31,7 @@ STATES: Final[dict[str, str]] = {
     "removable": "Has a readable copy",
     "no_readable_copy": "No readable copy",
     "name_tags_disagree": "Name and tags disagree",
+    "only_changed_copy": "Only copies with changed sound",
     "backup_better": "A backup decodes better",
 }
 # Why a file was left out of a removal, in plain words.
@@ -39,6 +40,7 @@ REASONS: Final[dict[str, str]] = {
     "file_missing": "it is no longer where the Library has it",
     "no_readable_copy": "no other file of the song has a fingerprint",
     "name_tags_disagree": "its name names another song than its tags",
+    "only_changed_copy": "the Sound workshop changed the sound of its only readable copies",
     "copy_unavailable": "its readable copy is gone",
     "copy_not_listed": "the chosen copy is not one of its copies",
     "backup_decodes_better": "a backup copy decodes better: replace its audio instead",

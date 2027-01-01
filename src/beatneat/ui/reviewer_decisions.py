@@ -64,6 +64,7 @@ from beatneat.messages import viewing_draft
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import set_action_blocker, waits_for
 from beatneat.ui.approve_values_dialog import ApproveValuesDialog
+from beatneat.ui.closing import accepted
 from beatneat.ui.cover_only_dialog import CoverOnlyTrack, CoverPrefill, CoverSourcePicker
 from beatneat.ui.job_controls import tool_job, track_progress
 from beatneat.ui.join_status import display_status
@@ -655,7 +656,7 @@ class ReviewerDecisionPanel(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 2, 0, 4)
         layout.setSpacing(4)
-        row = WrappingRowLayout() if viewing_draft() else QHBoxLayout()
+        row = WrappingRowLayout()
         row.setSpacing(8)
         self.title = QLabel(words.STANDING_TITLE())
         self.title.setObjectName("reviewerDecisionTitle")
@@ -739,7 +740,6 @@ class ReviewerDecisionPanel(QFrame):
         self.show_all_button.setMinimumSize(24, 28)
         self.show_all_button.clicked.connect(self.show_all_requested)
         row.addWidget(self.show_all_button)
-        # Left-aligned beside the title: the inspector scrolls sideways when it is narrow.
         row.addStretch(1)
         layout.addLayout(row)
         self.status = QLabel(words.STANDING_SELECT())
@@ -943,7 +943,7 @@ class ReviewerDecisionPanel(QFrame):
             cover=selection.cover if kind == "cover" else None,
             parent=self.window(),
         )
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        if not accepted(dialog):
             return
         note = dialog.note()
         cover = dialog.cover()
@@ -1012,7 +1012,7 @@ class ReviewerDecisionPanel(QFrame):
             return
         kind = str(prepared.arguments["kind"])
         dialog = RecordDecisionDialog(kind, prepared.planned, parent=self.window())
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        if not accepted(dialog):
             self.refresh()
             return
         if self._selection_provider() != prepared.selection:
@@ -1047,7 +1047,7 @@ class ReviewerDecisionPanel(QFrame):
         dialog = ValuesDecisionDialog(
             track.current, filename=track.path.name, release=release, parent=self.window()
         )
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        if not accepted(dialog):
             return
         arguments: dict[str, Any] = {
             "kind": "values",
@@ -1113,7 +1113,7 @@ class ReviewerDecisionPanel(QFrame):
             return
         factory = self._capture_record_service()
         dialog = RevokeDecisionDialog(self._open, parent=self.window())
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        if not accepted(dialog):
             return
         decision_id, reason = dialog.decision_id(), dialog.reason()
         if self._paths_provider() != paths:
@@ -1709,7 +1709,7 @@ class ReviewerDecisionsView(QWidget):
             self.status_label.setText("Select one decision to revoke.")
             return
         dialog = RevokeDecisionDialog(selected, parent=self.window())
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        if not accepted(dialog):
             return
         decision_id, reason = dialog.decision_id(), dialog.reason()
 

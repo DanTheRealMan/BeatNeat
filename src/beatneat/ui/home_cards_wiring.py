@@ -74,9 +74,15 @@ class HomeCardsWiring(QObject):
         window = self._window
         if getattr(window, "_safe_mode", False):
             return "Media writes are disabled in Safe Mode.", ""
-        active = getattr(window, "_has_active_job", None)
-        if callable(active) and active(ignore_identification=True, ignore_library_processing=True):
-            return "Apply waits for the running task to finish.", ""
+        active = getattr(window, "_blocking_job_key", None)
+        if callable(active) and (
+            blocker := active(
+                ignore_identification=True,
+                ignore_library_processing=True,
+                ignore_cover_discovery=True,
+            )
+        ):
+            return window._retry_after_job(blocker), ""
         lease = getattr(window, "writer_lease_controller", None)
         return "", review_apply_hint(lease) if lease is not None else ""
 

@@ -96,53 +96,6 @@ def test_audio_progress_uses_home_counts_without_changing_the_english_line() -> 
         assert run_line(12, None, unit="tracks", running=False) == ""
 
 
-@pytest.mark.parametrize("replace", [False, True])
-def test_conversions_use_the_reviewed_location_even_when_the_labels_collide(
-    qtbot: QtBot, replace: bool
-) -> None:
-    from beatneat.ui.format_conversion_files import plan_row, why
-    from beatneat.ui.format_conversion_page import FormatConversionPage
-
-    confirmations = []
-    with using_catalog(load_catalog("fr")):
-        page = FormatConversionPage(
-            lambda: None, confirm=lambda _, spec: confirmations.append(spec) or False
-        )
-        qtbot.addWidget(page)
-        try:
-            assert page.location.itemText(0) == "À côté de l\u2019original"
-            for index in range(page.location.count()):
-                page.location.setItemText(index, "Exemple")
-            page.location.setCurrentIndex(page.location.findData("beside"))
-            source, target = "Disque/{album}.wav", "Disque/{album}.flac"
-            item = {
-                "source": source,
-                "target": target,
-                "status": "ready",
-                "retire_source": replace,
-                "sidecars": ["Info.txt"],
-                "notice": "Keep {album}",
-            }
-            page._rows, page._plan_key = (plan_row(item, ("Cover.jpg",)),), page._key()
-            page._plan_result = {
-                "confirmation_id": "a" * 64,
-                "location": "replace" if replace else "beside",
-                "items": [item],
-            }
-            page._write()
-            (spec,) = confirmations
-            assert "1 morceau" in spec.summary
-            assert ("dossier de récupération" in spec.summary) == replace
-            assert spec.rows[0].before == (source if replace else None)
-            assert spec.rows[0].after == target
-            if not replace:
-                assert source in spec.rows[0].tooltip
-            facts = [value for _name, value in why(page._rows[0]).facts]
-            assert {"Keep {album}", "Info.txt", "Cover.jpg"} <= set(facts)
-        finally:
-            page.shutdown()
-
-
 def test_trim_edges_have_local_spoken_controls_and_stable_positions(
     qtbot: QtBot, tmp_path: Path
 ) -> None:

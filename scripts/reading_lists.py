@@ -30,7 +30,7 @@ type Part = tuple[Block, ...]
 
 # The page owning a shared message counts it once. Keep context families together.
 PAGES = {
-    "home work": ("Start", "Accueil", "Inicio"),
+    "home work startup": ("Start", "Accueil", "Inicio"),
     (
         "review apply confirm decision detail joinalbum joinstatus "
         "keys research standing why wikidata"
@@ -39,12 +39,17 @@ PAGES = {
         "Vérification",
         "Revisión",
     ),
-    "library albums release_fill local_lyrics": ("Bibliothek", "Bibliothèque", "Biblioteca"),
+    "library albums release_fill local_lyrics processing removal": (
+        "Bibliothek",
+        "Bibliothèque",
+        "Biblioteca",
+    ),
     "duplicates look recover": ("Duplikate", "Doublons", "Duplicados"),
-    "activity undo": ("Aktivität", "Activité", "Actividad"),
+    "activity undo jobs": ("Aktivität", "Activité", "Actividad"),
     (
-        "tools decode decode_result effect integrity_recheck changed_files "
-        "m3u playlists recipe recheck scope sync_dialog"
+        "tools tools_tags tools_audio tools_plex decode decode_result "
+        "effect integrity_recheck changed_files "
+        "m3u playlists recipe recheck rename scope sync_dialog"
     ): (
         "Werkzeuge",
         "Outils",
@@ -57,9 +62,9 @@ PAGES = {
     ),
     "claudeplay nameerror naming settings": ("Einstellungen", "Paramètres", "Ajustes"),
     "setup installer": ("Einrichtung", "Installation", "Configuración inicial"),
-    "full_auto": ("Vollautomatik", "Mode automatique", "Modo automático"),
+    "full_auto auto": ("Vollautomatik", "Mode automatique", "Modo automático"),
     "intake": ("Eingang", "Arrivée", "Entrada"),
-    "alerts assistant dialog help nav tray window": (
+    "alerts assistant dialog help nav tray window guide search": (
         "Menüs, Dialoge und Hilfe",
         "Menus, fenêtres et aide",
         "Menús, diálogos y ayuda",

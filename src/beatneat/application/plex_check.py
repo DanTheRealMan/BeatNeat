@@ -39,6 +39,7 @@ from difflib import SequenceMatcher
 from pathlib import PurePath
 from typing import Any, Final
 
+from beatneat.application.home_overview import plural
 from beatneat.application.plex_integration import (
     normalize_plex_path,
     plex_artist_names_same_identity,
@@ -624,7 +625,7 @@ def folder_suggestions(evidence: FolderEvidence) -> list[dict[str, Any]]:
         add(
             "name_characters",
             "A folder or file name is spelled so that Plex on the NAS may read another name or "
-            "skip it; rename it without the character(s): "
+            "skip it. Rename it without the characters listed here. "
             + "; ".join(
                 f"{issue['name']} ({', '.join(issue['issues'])})"
                 for issue in evidence.folder_name_issues[:5]
@@ -650,14 +651,15 @@ def folder_suggestions(evidence: FolderEvidence) -> list[dict[str, Any]]:
     if evidence.damaged_files:
         add(
             "damaged_audio",
-            f"{len(evidence.damaged_files)} file(s) failed the Library's integrity audit; Plex "
+            f"{plural(len(evidence.damaged_files), 'file')}"
+            " failed the Library's integrity audit; Plex "
             "skips audio it cannot read.",
             paths=list(evidence.damaged_files[:20]),
         )
     if evidence.held_as_parts_elsewhere:
         add(
             "held_as_parts_elsewhere",
-            "Plex holds the folder's file(s) as an extra part of item(s) filed elsewhere, so it "
+            "Plex treats files in this folder as parts of other items, so it "
             "adds no item of their own: split those items in Plex (Plex Web: ... > Split "
             "Apart), or refresh them.",
             rating_keys=sorted(
@@ -667,7 +669,7 @@ def folder_suggestions(evidence: FolderEvidence) -> list[dict[str, Any]]:
     if evidence.same_title_elsewhere:
         add(
             "same_title_elsewhere",
-            "Plex has item(s) with the same titles under other paths (for example the names "
+            "Plex has items with the same titles under other paths (for example the names "
             "before a rename); if those files are gone, empty the library's trash in Plex so "
             "the old items are removed, then scan the folder again.",
             rating_keys=sorted(
@@ -731,10 +733,12 @@ def folder_summary(evidence: FolderEvidence) -> str:
     siblings = (
         ""
         if evidence.sibling_folders_in_plex is None
-        else f"; {evidence.sibling_folders_in_plex} sibling folder(s) have tracks in Plex"
+        else " and tracks from "
+        f"{plural(evidence.sibling_folders_in_plex, 'sibling folder')} in Plex"
     )
     return (
-        f"{present} audio file(s) present ({evidence.inventory_count} in the Library); Plex "
+        f"{plural(present, 'audio file')}"
+        f" present ({evidence.inventory_count} in the Library); Plex "
         f"holds {evidence.plex_files_found} of them by exact path and lists "
-        f"{evidence.plex_tracks_in_folder} item(s) with a part in the folder{siblings}."
+        f"{plural(evidence.plex_tracks_in_folder, 'item')} with a part in the folder{siblings}."
     )

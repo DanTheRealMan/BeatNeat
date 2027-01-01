@@ -199,7 +199,7 @@ def test_given_back_approvals_name_their_files(library: Factory) -> None:
 def test_a_playlist_file_is_a_file_change(library: Factory, tmp_path: Path) -> None:
     change, undo = made.playlist_file(library, tmp_path)
     row = _row(library)
-    assert row.title == "Plex playlists · Road Songs.m3u"
+    assert row.title == "Playlists · Road Songs.m3u"
     assert row.detail == "Playlist file written · Music / Playlists"
     assert row.writes_files and row.undo_operation_id == change
     assert [entry.key for entry in _rows(library, "file_changes")] == [row.key]
@@ -217,7 +217,7 @@ def test_the_journals_are_read_again_only_after_a_new_event(library: Factory) ->
     event.listen(engine, "before_cursor_execute", lambda *args: said.append(args[2]))
 
     assert read_program_changes(library, limit=200) == first
-    assert len(said) == 6 and all("max(sequence)" in text for text in said)
+    assert len(said) == 7 and all("max(sequence)" in text for text in said)
     said.clear()
     made.kodi_clean(library, device="Kitchen")
     said.clear()
@@ -227,4 +227,4 @@ def test_the_journals_are_read_again_only_after_a_new_event(library: Factory) ->
     said.clear()
     clear_fact_cache()
     read_program_changes(library, limit=200)
-    assert len(said) > 6
+    assert len(said) > 7

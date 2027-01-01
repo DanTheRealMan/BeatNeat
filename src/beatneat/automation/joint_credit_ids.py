@@ -104,6 +104,7 @@ from beatneat.domain.joint_credit_ids import (
     whole_credit_artist,
 )
 from beatneat.domain.plex_agent_mismatch import musicbrainz_id
+from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -175,11 +176,7 @@ SINGLE_ARTIST_CHECKS: Final = (
     "unavailable",
     "off",
 )
-UNDO_NOTE: Final = (
-    "Undo the joint-credit ID rewrite using its receipt to restore files from verified "
-    "backups. With Database history only, those backups were released and the repair "
-    "cannot be undone."
-)
+UNDO_NOTE: Final = RUN_HISTORY_UNDO.text
 _UNUSABLE: Final = ("unavailable", "error")
 # 0.8.0: the MusicBrainz entities whose artist credit is read, in order (after the
 # research store's recording payload).
@@ -1025,7 +1022,7 @@ class JointCreditIdsOperations:
             "skipped_count": len(planned["skipped"]),
             "backup_retained": settings.backup_strategy == "full_file",
             "undo": {
-                "available": bool(written["files"]) and settings.backup_strategy == "full_file",
+                "available": bool(written["files"]),
                 "operation": UNDO_OPERATION,
                 "operation_id": undo_id,
                 "kind": "bulk" if bulk_id else "single" if file_ids else None,

@@ -13,11 +13,11 @@ import pytest
 from sqlalchemy import delete, insert, update
 from tests.ui.plex_http_library import plex_library
 
-from beatneat.application.playlist_recipe_query import order_stays, random_playlist_order
 from beatneat.application.plex_playlist_selection import select_playlist_tracks
 from beatneat.automation.service import AutomationService
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import InventoryRecordModel
+from beatneat.domain.playlist_arrange import order_stays, random_playlist_order
 from beatneat.domain.plex_playlist_recipe import PlaylistRecipeInput
 
 

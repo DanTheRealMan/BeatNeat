@@ -33,6 +33,7 @@ from beatneat.application.mutation_plan import (
 )
 from beatneat.application.path_readiness import settings_backup_root, settings_max_path
 from beatneat.application.provider_runtime import TransactionalProviderCache
+from beatneat.application.review_tag_history import finish_tag_writes
 from beatneat.application.source_revision import read_source, source_revision
 from beatneat.application.tempo_key_comparison import proposed_musical_tags
 from beatneat.application.write_readiness import (
@@ -250,6 +251,7 @@ class TempoKeyOperations:
             "manifest": serialize_mutation_manifest(manifest),
             "inventory_id": record.id,
             "policies": self._policies(settings),
+            "backup_strategy": settings.backup_strategy,
             "current": comparison["current"],
         }
 
@@ -330,6 +332,7 @@ class TempoKeyOperations:
         if (
             payload.get("inventory_id") != record.id
             or payload.get("policies") != self._policies(settings)
+            or payload.get("backup_strategy", "full_file") != settings.backup_strategy
             or not isinstance(raw := payload.get("manifest"), str)
         ):
             raise ValueError(self._stale)
@@ -369,6 +372,11 @@ class TempoKeyOperations:
         ).apply(manifest=manifest, authorization=authorization)
         FileProjectionService(session_factory=self.service.session_factory).project(
             receipt.operation_id
+        )
+        finish_tag_writes(
+            self.service.session_factory,
+            [receipt],
+            history=settings.backup_strategy == "database_history",
         )
         return {
             "status": "written",
@@ -412,6 +420,7 @@ class TempoKeyOperations:
                 or manifest.managed_values.keep_artist_list_version
                 != keep_artist_list_version(record.path, settings)
                 or settings.backup_directory != expected_settings.backup_directory
+                or settings.backup_strategy != expected_settings.backup_strategy
                 or settings_max_path(settings) != settings_max_path(expected_settings)
             ):
                 raise ValueError(self._stale)

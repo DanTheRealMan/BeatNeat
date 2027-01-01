@@ -99,7 +99,7 @@ class AlbumArtworkCohortService:
                 path.expanduser().resolve(strict=False) for path in fast_inventory_matches
             )
 
-            # SQLite NOCASE is intentionally a fast ASCII prefilter. Preserve the previous
+            # The tag lookup folds case and canonical accents. Keep the broader
             # Unicode/control-character tolerant behavior when the known source itself proves
             # the prefilter could not represent this album identity.
             source_owner = (

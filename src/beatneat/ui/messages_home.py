@@ -1,4 +1,4 @@
-"""Home's action above the library figures."""
+"""Home's texts: a new library's first steps, its shares and its notes."""
 
 from beatneat.messages import Message
 
@@ -62,23 +62,6 @@ PERMISSION = Message(
     "Choose whether to send fingerprints and tags to AcoustID and MusicBrainz. "
     "Then return here to identify your songs.",
     "No audio sent.",
-)
-REVIEW = Message(
-    "home.review_next",
-    "Take your time comparing the changes. Approve the ones you want, then use Apply.",
-    "Decisions only.",
-)
-EMPTY = Message("home.no_proposals", "No proposals waiting", "No claim of full coverage.")
-AGAIN = Message(
-    "home.scan_again",
-    "Scan for new or changed files. The time depends on the folder size. "
-    "Check the results in Library.",
-    "Rescan.",
-)
-FOLLOW = Message("home.follow_job", "Show progress", "Running work.")
-AFTER_SCAN = Message("home.after_scan", "Next you can identify your songs.", "After reading tags.")
-AFTER_LOOKUP = Message(
-    "home.after_lookup", "Next you can review any suggestions.", "After identification."
 )
 TOTAL = Message(
     "home.current_share",

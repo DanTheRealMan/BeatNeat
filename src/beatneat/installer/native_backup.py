@@ -16,7 +16,7 @@ from beatneat.platform_paths import AppPaths, DataFolderStartupError
 @cache
 def packaged_revision() -> str:
     """Keep normal launches cheap. The installer tests compare this with Alembic."""
-    return "0203_proven_flac_decodes"
+    return "0206_plex_field_locks"
 
 
 def _prompt(destination: Path) -> str:
@@ -87,9 +87,21 @@ def upgrade_waits() -> bool:
     return database.is_file() and _older(_stored_revision(database))
 
 
+# Only a verified copy from this launch can be named in a later failure notice.
+_launch_backup: tuple[Path, Path] | None = None
+
+
+def launch_backup(database: Path) -> Path | None:
+    if _launch_backup is None or _launch_backup[0] != database:
+        return None
+    return _launch_backup[1]
+
+
 def prepare_backup(
-    root: Path, paths: AppPaths, options: Sequence[str], *, ask: Callable[[Path], str]
+    root: Path | None, paths: AppPaths, options: Sequence[str], *, ask: Callable[[Path], str]
 ) -> bool:
+    global _launch_backup
+    _launch_backup = None
     if options and (
         options[0] in {"doctor", "database-backup", "--native-uninstall-check"}
         or (tuple(options[:3]) == ("plugin", "sandbox", "remove") and "--uninstall" in options)
@@ -99,7 +111,7 @@ def prepare_backup(
         return True
     # Setup leaves this record only when it replaced MP3 Cleaner. Until 0.9.2 BeatNeat asked only
     # then, so an update from 0.9.0 to 0.9.1 upgraded the library without offering a backup.
-    replaced = (root / ".beatneat-previous.json").exists()
+    replaced = root is not None and (root / ".beatneat-previous.json").exists()
     if not replaced and not _older(_stored_revision(paths.database_path)):
         return True
 
@@ -112,7 +124,7 @@ def prepare_backup(
         )
     if revision == packaged_revision():
         return True
-    if replaced and NativeReceipt.read(root) is None:
+    if root is not None and replaced and NativeReceipt.read(root) is None:
         raise DataFolderStartupError("The native upgrade receipt disappeared. Reopen setup.")
     if options:
         raise DataFolderStartupError(OPEN_DESKTOP)
@@ -138,16 +150,17 @@ def prepare_backup(
         raise DataFolderStartupError(
             f"Could not verify the backup at {destination}. {exc}"
         ) from exc
+    _launch_backup = paths.database_path, destination
     return True
 
 
 def prepare_native_backup(options: Sequence[str]) -> bool:
-    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+    installed = getattr(sys, "frozen", False)
+    if sys.platform != "win32" or (not installed and options):
         return True
     try:
-        return prepare_backup(
-            Path(sys.executable).parent, AppPaths.from_platform(), options, ask=_prompt
-        )
+        root = Path(sys.executable).parent if installed else None
+        return prepare_backup(root, AppPaths.from_platform(), options, ask=_prompt)
     except (DataFolderStartupError, OSError, ValueError) as exc:
         from ctypes import windll
 

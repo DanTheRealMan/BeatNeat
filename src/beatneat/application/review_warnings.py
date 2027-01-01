@@ -81,6 +81,10 @@ def approval_warnings(item: ReviewQueueItem) -> tuple[str, ...]:
         )
     if titles_disagree(item.provider, item.current_title, item.proposed_title):
         warnings = (TITLE_WARNING, *warnings)
+    if item.trusted_tag_folder and item.approval_origin != "manual":
+        from beatneat.ui.messages_folder_trust import FOLDER_TRUST_REVIEW
+
+        warnings = (FOLDER_TRUST_REVIEW(), *warnings)
     if item.reason.startswith(RESEARCH_CHANGED):
         warnings = (RESEARCH_CHANGED, *warnings)
     if item.duration_phrase and item.duration_kind != "header":

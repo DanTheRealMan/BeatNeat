@@ -143,7 +143,7 @@ def test_cover_preview_and_undo_keep_path_and_backup_scope_exact() -> None:
         assert "1200 \u00d7 1000" in spec.summary and "600 \u00d7 500" in spec.summary
         assert path in spec.rows[0].tooltip
         assert "Custom {n}" in spec.plain_text()
-        assert "no se pueden deshacer" in spec.reversibility
+        assert "Deshacer recupera las etiquetas y las portadas" in spec.reversibility
         assert any("MP3" in item and path in item for item in spec.problems)
         assert "2 archivos" in cover_undo_spec(2).title
         assert data["cohort_paths"] == [path] and not data["backup_retained"]

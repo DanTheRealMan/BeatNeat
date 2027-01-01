@@ -40,7 +40,7 @@ from beatneat.application.release_policy import (
     official_date_unverified_groups,
     original_album_display_title,
     original_album_rank_bonus,
-    rank_release_contexts,
+    proposal_release_contexts,
     release_date_order,
     various_artists_release_credit,
     with_official_first_release_dates,
@@ -1067,20 +1067,12 @@ class IdentificationService:
                 if score < self._minimum_candidate_score:
                     continue
                 ranked_releases: tuple[RankedReleaseContext | None, ...] = (
-                    tuple(
-                        ranked
-                        for ranked in rank_release_contexts(
-                            recording.releases,
-                            policy=self._original_album_policy,
-                            current_album=inventory.album,
-                            recording_artist=recording.artist_credit,
-                        )
-                        if original_album_rank_bonus(
-                            ranked.release,
-                            recording_artist=recording.artist_credit,
-                        )
-                        >= 0.10
-                    )[:3]
+                    proposal_release_contexts(
+                        recording.releases,
+                        policy=self._original_album_policy,
+                        current_album=inventory.album,
+                        recording_artist=recording.artist_credit,
+                    )
                     if recording.releases
                     else (None,)
                 )

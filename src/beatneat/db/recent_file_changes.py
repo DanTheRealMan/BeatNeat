@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from itertools import batched
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final, cast
 
 from sqlalchemy import exists, func, literal, or_, select, text
 from sqlalchemy.orm import aliased, sessionmaker
@@ -19,6 +22,7 @@ from beatneat.db.models import (
     FileTransactionEventModel,
     IdentificationCandidateModel,
     InventoryRecordModel,
+    PendingFileRecoveryModel,
     ReviewDecisionModel,
 )
 from beatneat.db.proposal_continuity import current_candidate
@@ -30,6 +34,74 @@ if TYPE_CHECKING:
 
 
 type FormatExportProofs = dict[tuple[str, int], list[tuple[int | None, str]]]
+
+
+# A write takes seconds for a step, a long song on a slow share takes minutes. One that has stood
+# still for longer does not run any more.
+_STILL_RUNNING: Final = timedelta(hours=1)
+_WRITTEN_STEPS: Final = frozenset(
+    {
+        "PROMOTION_INTENT",
+        "TARGET_PROMOTED",
+        "SOURCE_REMOVAL_INTENT",
+        "FILESYSTEM_COMMITTED",
+        "PROJECTION_INTENT",
+    }
+)
+
+
+def pending_write_proofs(session: Session, *, refused: Collection[str] = ()) -> FormatExportProofs:
+    """The songs that a running write has just put in place: by path and size, the digest.
+
+    Only open promotion heads, never old receipts for the same path. A write that waits for its
+    drive, that stands still or that the scan could not finish (``refused``) protects nothing.
+    Its song is read like any other, so no entry keeps a song out of the Library."""
+    pending = PendingFileRecoveryModel
+    rows = session.execute(
+        select(pending.family, pending.operation_id, pending.event_sequence, pending.volume).where(
+            pending.family.in_(("file", "artwork"))
+        )
+    ).all()
+    waiting = {(row.family, row.operation_id) for row in rows if row.volume}
+    now = datetime.now(UTC)
+    proofs: FormatExportProofs = {}
+    for family, model in (
+        ("file", FileTransactionEventModel),
+        ("artwork", ArtworkTransactionEventModel),
+    ):
+        heads = [
+            row.event_sequence
+            for row in rows
+            if row.family == family
+            and (family, row.operation_id) not in waiting
+            and row.operation_id not in refused
+        ]
+        found = (
+            row
+            for some in batched(heads, 500)
+            for row in session.scalars(select(model).where(model.sequence.in_(some)))
+        )
+        for row in found:
+            head = cast("FileTransactionEventModel | ArtworkTransactionEventModel", row)
+            at = head.occurred_at
+            since = now - (at if at.tzinfo else at.replace(tzinfo=UTC))
+            if head.event_type not in _WRITTEN_STEPS or abs(since) > _STILL_RUNNING:
+                continue
+            try:
+                payload = json.loads(head.payload_document)
+                after = payload["after"]
+                path = payload[
+                    {"file_apply": "target", "file_undo": "source"}.get(
+                        head.transaction_kind, "source_path"
+                    )
+                ]
+                size = after["size_bytes"]
+                digest = after["sha256_hex" if family == "file" else "sha256"]
+                if isinstance(path, str) and type(size) is int and isinstance(digest, str):
+                    proofs.setdefault((normalize_path(Path(path)), size), []).append((None, digest))
+            except Exception:
+                logging.getLogger(__name__).exception("Could not read a pending write during scan.")
+    return proofs
 
 
 def format_export_journal_tip(session: Session) -> int | None:

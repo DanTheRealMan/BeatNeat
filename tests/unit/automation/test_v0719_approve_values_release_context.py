@@ -170,7 +170,7 @@ def test_release_candidate_is_reachable_through_invoke_api_mcp_and_cli(
             "review.approve_values"
         ]
         assert "release_candidate_id" in capability["summary"]
-        with pytest.raises(ValueError, match="release_candidate_id must be a non-empty string"):
+        with pytest.raises(ValueError, match='"release_candidate_id" must be text'):
             service.invoke(
                 "review.approve_values",
                 {

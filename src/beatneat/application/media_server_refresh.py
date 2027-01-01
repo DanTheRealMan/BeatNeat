@@ -110,7 +110,7 @@ def navidrome_sidecar(change: MediaChange) -> bool:
     """The artist-image and M3U journals project these files for Navidrome scans."""
     path = absolute_media_server_path(change[0])
     return path is not None and (
-        path.suffix.casefold() == ".m3u"
+        path.suffix.casefold() in {".m3u", ".m3u8"}
         or path.name.casefold() in {"artist.jpg", "artist.jpeg", "artist.png"}
     )
 

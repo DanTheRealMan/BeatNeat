@@ -152,7 +152,13 @@ def test_loudness_does_not_wait(group, tmp_path):
 def test_genre_does_not_wait(group, monkeypatch):
     service, files = group
     repair = genre.GenreRepairOperations(service)
-    rows = [{"path": str(file.path)} for file in files]
+    rows = [
+        {
+            "path": str(file.path),
+            "source_identity": genre.jsonable(genre.capture_source_identity(file.path)),
+        }
+        for file in files
+    ]
     plan = {"schema": 1, "plan_id": "current", "settings": {}, "rows": rows}
     repair._load = Mock(return_value=plan)
     repair._load_left_out = Mock(return_value={})
@@ -178,6 +184,7 @@ def _duplicate_carry(service, metadata, rating):
     copies._plan = Mock(
         return_value={
             "confirmation_id": "confirmed",
+            "authority": {"synchronize_plex": False},
             "local_playlists": local,
             "removal_refusal": None,
             "removable": [
@@ -209,9 +216,11 @@ def test_batch_lyrics_do_not_wait(group):
     preview = SimpleNamespace(expires_at=expires, payload={"run_id": "scan", "batch": 1})
     operations.lyrics.cache = Mock()
     operations.lyrics.cache.get.return_value = preview
-    settings = SimpleNamespace(lyrics_write_lrc=False)
+    settings = SimpleNamespace(lyrics_write_lrc=False, backup_strategy="full_file")
     operations._review = Mock(return_value=(settings, {}, writes))
-    confirmation = lyrics_batch._confirmation("scan", 1, expires, False, writes)
+    confirmation = lyrics_batch._confirmation(
+        "scan", 1, expires, False, writes, settings.backup_strategy
+    )
     with pytest.raises(ReachedWriteStage):
         operations.execute("scan", 1, confirmation)
 
@@ -229,10 +238,12 @@ def test_single_lyrics_do_not_wait(group):
     expires = datetime.now(UTC)
     operation.cache = Mock()
     operation.cache.get.return_value = SimpleNamespace(expires_at=expires, payload={})
-    operation.write_settings = Mock(return_value=SimpleNamespace(lyrics_write_lrc=False))
+    operation.write_settings = Mock(
+        return_value=SimpleNamespace(lyrics_write_lrc=False, backup_strategy="full_file")
+    )
     operation.validate_write = Mock(return_value=_lyrics_write(path, 1))
     confirmation = lyrics_operations._confirmation(
-        "1", 1, 1, expires, sidecar=None, write_lrc=False
+        "1", 1, 1, expires, sidecar=None, write_lrc=False, strategy="full_file"
     )
     with pytest.raises(ReachedWriteStage):
         operation.execute(path, confirmation)

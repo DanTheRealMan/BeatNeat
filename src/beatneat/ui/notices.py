@@ -12,7 +12,9 @@ import time
 from typing import Any, Literal, cast, overload
 
 from PySide6.QtCore import QObject, Qt
-from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
+from PySide6.QtWidgets import QAbstractButton, QApplication, QMessageBox, QSystemTrayIcon
+
+from beatneat.ui.closing import ClosingBox, window_closing
 
 _Kind = Literal["question", "information", "warning", "critical"]
 _ICONS = {
@@ -62,23 +64,31 @@ def show_notice(
             tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, 10_000)
         return None
     if kind == "box":
-        box = QMessageBox(*args, **kwargs)
-        box.setOption(QMessageBox.Option.DontUseNativeDialog)
-        _record("custom", box, "box", "visual only")
-        return box
+        custom = ClosingBox(*args, **kwargs)
+        custom.setOption(QMessageBox.Option.DontUseNativeDialog)
+        _record("custom", custom, "box", "visual only")
+        return custom
+    standard = QMessageBox.StandardButton
+    # A closing window still says what it has to say. It asks nothing any more.
+    if kind == "question" and window_closing(args[0]):
+        return standard.NoButton
     # Keep the application's existing question/answer adapters (see write_dialog).
     method = getattr(QMessageBox, kind)
     if method is not _QT_METHODS[kind]:
-        return cast(QMessageBox.StandardButton, method(*args, **kwargs))
+        answer = cast(QMessageBox.StandardButton, method(*args, **kwargs))
+        return standard.NoButton if kind == "question" and window_closing(args[0]) else answer
     parent, title, text, *buttons = args
-    standard = QMessageBox.StandardButton
     choices = standard.Yes | standard.No if kind == "question" else standard.Ok
     box = show_notice("box", _ICONS[kind], title, text, buttons[0] if buttons else choices, parent)
     if len(buttons) > 1:
         box.setDefaultButton(buttons[1])
     try:
-        box.exec()
-        clicked = box.clickedButton()
+        if kind == "question":
+            box.exec()
+            clicked: QAbstractButton | None = box.clickedButton()
+        else:
+            QMessageBox.exec(box)
+            clicked = QMessageBox.clickedButton(box)
         return box.standardButton(clicked) if clicked is not None else standard.NoButton
     finally:
         box.deleteLater()

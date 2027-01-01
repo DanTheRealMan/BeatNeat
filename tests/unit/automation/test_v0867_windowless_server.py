@@ -26,6 +26,7 @@ class _Configured(Exception):
 
 def _api_config(tmp_path, patch):
     service = Mock()
+    service.activity = service.writer_readiness = None
     service._settings.return_value = SimpleNamespace(browser_review_mode="off")
     patch.setattr(AppPaths, "from_platform", lambda: AppPaths.from_base(tmp_path))
     patch.setattr(update_bootstrap, "check_replacement_startup", Mock())

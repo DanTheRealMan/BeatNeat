@@ -264,7 +264,7 @@ def test_every_interface_takes_the_choice(library: _Library) -> None:
     assert http["confirmation_id"] == direct["confirmation_id"]
     assert refused.status_code == 400
     assert str(direct["confirmation_id"]) in json.dumps(mcp.structured_content or {}, default=str)
-    with pytest.raises(ValueError, match="keep must map"):
+    with pytest.raises(ValueError, match='"keep" must be an object'):
         service.invoke("library.duplicates.remove.preview", {"paths": paths, "keep": ["x"]})
     catalog = {item["name"]: item for item in service.capabilities()["operations"]}
     assert "`keep`" in catalog["library.duplicates.remove.preview"]["summary"]

@@ -139,6 +139,8 @@ from typing import TYPE_CHECKING, Any, Final
 
 from beatneat.audio.media import is_library_directory_name
 from beatneat.domain.playlist_files import (
+    IMPORT_SUFFIXES,
+    OTHER_PLAYLISTS,
     PLAYLIST_SUFFIXES,
     PlaylistEntryKeys,
     playlist_change_keys,
@@ -175,10 +177,13 @@ _MAX_HISTORY_PAGES: Final = 8
 # The rules the entry keys follow: a different value makes every playlist read again.
 _RULES_VERSION: Final = 1
 _FORMAT_VERSION: Final = 2
-_PLAYLIST_ENDINGS: Final = tuple(PLAYLIST_SUFFIXES)
+_PLAYLIST_ENDINGS: Final = tuple(PLAYLIST_SUFFIXES | IMPORT_SUFFIXES | OTHER_PLAYLISTS)
 _POLL_SECONDS: Final = 0.1
 _PROGRESS_SECONDS: Final = 0.1
 _NS: Final = 1_000_000_000
+# Taking a playlist's lines apart is Python's own work, without the disk: eight lanes at it together
+# end no sooner, and the window's thread waited 0.3 to 0.5 s among them for its turn.
+_ONE_TAKES_LINES_APART = threading.Lock()
 # What a paused search says (the desktop tells a pause from a failure by it).
 PAUSED_MESSAGE: Final = "The playlist search was paused."
 
@@ -314,6 +319,11 @@ def folder_key(path: str) -> str:
     return os.path.normcase(os.path.normpath(drive_spelling(path)))
 
 
+def folder_progress(done: int, total: int | None, *, pending: bool) -> tuple[int, int | None]:
+    """Folder enumeration may end before the last playlist was checked."""
+    return done, None if pending and total is not None and done >= total else total
+
+
 def progress_words(done: int, total: int | None) -> str:
     """A search's progress in plain words: "1,234 of 25,263 folders checked · 5 %"
     ("Counting… 1,234 folders so far" while the first search counts them)."""
@@ -347,7 +357,7 @@ def _is_playlist(entry: ListedEntry) -> bool:
         entry.is_file
         and not entry.is_link
         and name.casefold().endswith(_PLAYLIST_ENDINGS)
-        and Path(name).suffix.casefold() in PLAYLIST_SUFFIXES
+        and Path(name).suffix.casefold() in _PLAYLIST_ENDINGS
     )
 
 
@@ -372,7 +382,8 @@ def read_playlist_keys(path: str) -> PlaylistEntryKeys | None:
         _snapshot, data = read_sidecar_file(Path(path), maximum_bytes=MAX_PLAYLIST_BYTES)
     except (CompanionFileError, MetadataMutationError, OSError):
         return PlaylistEntryKeys(readable=False)
-    return playlist_entry_keys(Path(path), data)
+    with _ONE_TAKES_LINES_APART:
+        return playlist_entry_keys(Path(path), data)
 
 
 # -- the lanes -----------------------------------------------------------------------------------
@@ -434,7 +445,12 @@ class _Lanes:
             if task is None or self._stopped.is_set():
                 return
             try:
-                outcome: object = self._work(task)
+                from beatneat.application.parallel_work import read_slot
+
+                with read_slot():
+                    if self._stopped.is_set():
+                        return
+                    outcome: object = self._work(task)
             except Exception as exc:
                 outcome = exc
             if self._stopped.is_set():
@@ -615,8 +631,12 @@ class _Check:
             stamp = own.stamp
             if not task.full and task.trusted and task.known == stamp:
                 return _PlaylistAnswer(stamp, unchanged=True)
-        if not self.read_playlists:
+        # Keep other formats visible without feeding them into M3U repair or rewrite plans.
+        if not self.read_playlists or Path(task.path).suffix.casefold() not in PLAYLIST_SUFFIXES:
             return _PlaylistAnswer(stamp)
+        report_file = getattr(self.progress, "checking_file", None)
+        if report_file is not None:
+            report_file(Path(task.path).name)
         return _PlaylistAnswer(stamp, self.reader(task.path))
 
     # -- the answers -------------------------------------------------------------------------------
@@ -792,7 +812,9 @@ class _Check:
         total = None if self._planned is None else max(self._planned, known)
         if not self._outstanding:
             total = self.folders_checked
-        self.progress(self.folders_checked, total)
+        self.progress(
+            *folder_progress(self.folders_checked, total, pending=bool(self._outstanding))
+        )
 
     # -- the result ----------------------------------------------------------------------------
     def merged(self, *, complete: bool) -> _State:
@@ -1003,6 +1025,29 @@ class PlaylistIndex:
             )
         finally:
             self._lock.release()
+
+    def listed_playlists(self) -> tuple[int | None, tuple[tuple[str, bool], ...]]:
+        """0.9.11: when the last check of every folder began (None: none has finished yet), and
+        every playlist file known since then: its path, and whether it could be read. Looks at no
+        folder. While a search holds the index, this is what this process last loaded."""
+
+        locked = self._lock.acquire(blocking=False)
+        try:
+            if locked:
+                self._load()
+            state = self._state
+            return max(
+                (ns for ns in (state.whole_check_ns, state.full_listing_ns) if ns is not None),
+                default=None,
+            ), tuple(
+                sorted(
+                    (record.path, record.keys is not None and record.keys.readable)
+                    for record in state.playlists.values()
+                )
+            )
+        finally:
+            if locked:
+                self._lock.release()
 
     def catch_up(self) -> tuple[tuple[str, CatchUpRecord], ...]:
         """0.8.64: the playlists that still name a moved file's old place (key, record)."""
@@ -2171,6 +2216,10 @@ class _Store:
             raise
 
     # -- 0.9.10: BeatNeat's own changes (see the module) ---------------------------------------
+    @property
+    def _pending(self) -> Path:
+        return self.path.with_suffix(".pending.sqlite3")
+
     def note_written(self, key: str, mark: str) -> None:
         """For the other processes. Through a connection of its own: a check can hold the other
         one for a long time."""
@@ -2179,30 +2228,50 @@ class _Store:
 
         if not self.path.exists():
             return
-        try:
-            with contextlib.closing(
-                sqlite_library.connect(os.fspath(self.path), timeout=2.0)
-            ) as connection:
-                connection.execute(_WRITTEN_TABLE)
-                connection.execute("INSERT OR REPLACE INTO written VALUES (?, ?)", (key, mark))
-                connection.commit()
-        except Exception as exc:
-            _LOGGER.warning("A changed playlist could not be noted for the index: %s", exc)
+        # A long index update must not stall each song's write. Once needed, keep
+        # using the small independent cache, even after the main lock clears.
+        pending = self._pending
+        for path in (pending,) if pending.exists() else (self.path, pending):
+            try:
+                with contextlib.closing(sqlite_library.connect(path, timeout=0.05)) as connection:
+                    connection.execute(_WRITTEN_TABLE)
+                    connection.execute("INSERT OR REPLACE INTO written VALUES (?, ?)", (key, mark))
+                    connection.commit()
+                return
+            except Exception as exc:  # a cache failure cannot interrupt publication
+                if path == pending:
+                    _LOGGER.warning("A changed playlist could not be noted for the index: %s", exc)
 
     def written(self) -> dict[str, str]:
+        from beatneat.db import sqlite_library
+
         if not self.path.exists():
             return {}
+        found: dict[str, str] = {}
         try:
-            return dict(self._connected().execute("SELECT key, mark FROM written").fetchall())
+            found.update(self._connected().execute("SELECT key, mark FROM written"))
         except Exception as exc:
             _LOGGER.warning("The changed playlists could not be read: %s", exc)
-            return {}
+        if self._pending.exists():
+            try:
+                with contextlib.closing(sqlite_library.connect(self._pending)) as pending:
+                    found.update(pending.execute("SELECT key, mark FROM written"))
+            except sqlite_library.error_types(OSError) as exc:
+                _LOGGER.warning("Pending playlist changes could not be read: %s", exc)
+        return found
 
     def forget_written(self, read: Mapping[str, str]) -> None:
+        from beatneat.db import sqlite_library
+
         connection = self._connected()
+        forget = "DELETE FROM written WHERE key = ? AND mark = ?"
         try:
-            connection.executemany("DELETE FROM written WHERE key = ? AND mark = ?", read.items())
+            connection.executemany(forget, read.items())
             connection.commit()
+            if self._pending.exists():
+                with contextlib.closing(sqlite_library.connect(self._pending)) as pending:
+                    pending.executemany(forget, read.items())
+                    pending.commit()
         except Exception as exc:  # they are read once more
             if connection.in_transaction:
                 connection.rollback()
@@ -2546,11 +2615,14 @@ def _inventory_folder_count(session_factory: SessionFactory) -> int | None:
     """How many folders hold the Library's tracks, with the folders above them: the first
     search's estimate of how many folders it will list."""
 
-    from sqlalchemy import text
+    from sqlalchemy import select
+
+    from beatneat.db.inventory_scope import library_files
+    from beatneat.db.models import InventoryRecordModel
 
     folders: set[str] = set()
     with session_factory() as session:
-        rows = session.execute(text("SELECT path FROM inventory_records")).scalars()
+        rows = session.scalars(select(InventoryRecordModel.path).where(*library_files(session)))
         for path in rows:
             folder = os.path.dirname(str(path))
             while folder and folder not in folders:

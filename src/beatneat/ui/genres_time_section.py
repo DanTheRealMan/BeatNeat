@@ -180,6 +180,7 @@ from beatneat.ui.genres_time_style import (
 )
 from beatneat.ui.genres_years import YearRangeBar
 from beatneat.ui.gui_thread_priority import long_lived_build
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.style_bars import StyleBars
 from beatneat.ui.table_widgets import (
@@ -1056,7 +1057,7 @@ class LifecycleView(QWidget):
         self.search.setObjectName("genresLifecycleSearch")
         self.search.setPlaceholderText(msg.GTIME_SEARCH())
         self.search.setAccessibleName(msg.GTIME_DRAW())
-        self.search.setClearButtonEnabled(True)
+        enable_search_clear(self.search)
         self.search.textChanged.connect(self._filter)
         side.addWidget(self.search)
         self.picker = QListWidget()

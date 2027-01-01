@@ -173,7 +173,8 @@ def format_bytes(value: float) -> str:
         amount /= 1000
         if abs(amount) < 1000 or unit == "PB":
             digits = 2 if abs(amount) < 10 else 1 if abs(amount) < 100 else 0
-            return f"{display_number(amount, decimals=digits)} {unit}"
+            label = words.SOUND_MB() if unit == "MB" else unit
+            return f"{display_number(amount, decimals=digits)} {label}"
     raise AssertionError("unreachable")
 
 

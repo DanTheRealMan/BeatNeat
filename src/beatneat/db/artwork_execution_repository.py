@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -47,7 +46,7 @@ def serialize_artwork_execution_snapshot(
         "review_decision_id": authorization.decision_id,
         "review_candidate_id": authorization.review_candidate_id,
         "apply_authorized": authorization.apply_authorized,
-        "artwork_provenance": asdict(provenance),
+        "artwork_provenance": provenance.document(),
     }
     document = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     validate_artwork_execution_snapshot(document)
@@ -145,6 +144,29 @@ class ArtworkAuthorizationRepository:
         return authorization
 
 
+def cover_is_pinned(session: Session, source: Path, digest: str | None = None) -> bool:
+    """An active or stale choice is never permission to write a different cover."""
+
+    from beatneat.db.repositories import InventoryRepository
+    from beatneat.db.reviewer_decision_repository import ReviewerDecisionRepository
+
+    record = InventoryRepository(session).get_by_path(source)
+    if record is None:
+        return False
+    decision = ReviewerDecisionRepository(session).track(int(record.id)).cover
+    if decision is None:
+        return False
+    choice = decision.document.get("cover") or {}
+    return bool(choice.get("keep_current") or not digest or choice.get("sha256") != digest)
+
+
+def require_cover_pin(session: Session, source: Path, digest: str) -> None:
+    if cover_is_pinned(session, source, digest):
+        from beatneat.ui.messages_pages import COVER_PINNED
+
+        raise ValueError(COVER_PINNED())
+
+
 class ArtworkExecutionSnapshotRepository:
     """Bind one artwork-only approval to exact selected bytes and provenance."""
 
@@ -158,6 +180,7 @@ class ArtworkExecutionSnapshotRepository:
         provenance: ArtworkProvenance,
         authorization: ArtworkMutationAuthorization,
     ) -> None:
+        require_cover_pin(self._session, source, provenance.payload_sha256)
         document = serialize_artwork_execution_snapshot(
             source=source,
             provenance=provenance,

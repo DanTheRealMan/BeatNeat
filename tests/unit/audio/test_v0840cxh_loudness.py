@@ -1,10 +1,18 @@
 """Synthetic ReplayGain regressions."""
 
+import math
+import struct
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from beatneat.audio.loudness import LoudnessMeasurement, combine_loudness, measure_loudness
+from beatneat.audio.loudness import (
+    LoudnessMeasurement,
+    R128Meter,
+    combine_loudness,
+    measure_loudness,
+)
 from beatneat.audio.quality_analysis import resolve_ffmpeg
 from beatneat.domain.loudness import LoudnessTags
 
@@ -24,8 +32,6 @@ def test_album_loudness_apply_gate_to_member_blocks() -> None:
 
 
 def test_measure_real_tone_without_mutating_file(tmp_path: Path) -> None:
-    import math
-    import struct
     import wave
 
     ffmpeg = resolve_ffmpeg(None)
@@ -49,6 +55,65 @@ def test_measure_real_tone_without_mutating_file(tmp_path: Path) -> None:
     assert sample.peak == pytest.approx(10000 / 32768, abs=0.0001)
     assert true.peak == pytest.approx(sample.peak, abs=0.004)
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("proven", [True, False])
+def test_silence_that_ffmpeg_reads_as_no_number_has_no_loudness(proven: bool) -> None:
+    """In digital silence after music, its sum can end a rounding below zero: ``nan``."""
+
+    said = ["-70.0", "-20.0", "-20.0", "-20.0", "-20.0", "nan", "nan", "-inf"]
+    meter = R128Meter(False)
+    for number, reading in enumerate(said):
+        meter.feed(f"frame:{number} pts:{number * 4800}\nlavfi.r128.M={reading}\n".encode())
+        # Break only the last window in the negative case. Both NaNs still have
+        # four independently silent intervals.
+        rms = "-20" if number < 2 or (number == 7 and not proven) else "-inf"
+        meter.feed(f"lavfi.astats.Overall.RMS_level={rms}\n".encode())
+    run = SimpleNamespace(
+        cancelled=False, timed_out=False, returncode=0, errors=0, tail=["Peak level dB: -17.0"]
+    )
+    if proven:
+        assert meter.result(run).blocks == ((-20_000, 2),)  # type: ignore[arg-type]
+    else:
+        with pytest.raises(ValueError, match="invalid loudness"):
+            meter.result(run)  # type: ignore[arg-type]
+
+
+def test_reported_nan_samples_explain_an_invalid_measurement() -> None:
+    meter = R128Meter(False)
+    meter.feed(b"frame:0 pts:0\nlavfi.r128.M=nan\nlavfi.astats.Overall.RMS_level=nan\n")
+    run = SimpleNamespace(
+        cancelled=False, timed_out=False, returncode=0, errors=0, tail=["Number of NaNs: 12"]
+    )
+    with pytest.raises(ValueError, match="samples of this song are not numbers"):
+        meter.result(run)  # type: ignore[arg-type]
+
+
+def test_a_song_with_samples_that_are_no_numbers_is_refused(tmp_path: Path) -> None:
+    ffmpeg = resolve_ffmpeg(None)
+    if ffmpeg is None:
+        pytest.skip("ffmpeg is required for the synthetic tone")
+    rate = 48_000
+    sound = [0.3 * math.sin(2 * math.pi * 440 * n / rate) for n in range(2 * rate)]
+    for name, broken in (("whole", 0), ("broken", 1)):
+        samples = [*sound[:rate], *[math.nan] * broken, *sound[rate:]]
+        data = struct.pack(f"<{len(samples)}f", *samples)
+        head = struct.pack("<HHIIHH", 3, 1, rate, rate * 4, 4, 32)
+        (tmp_path / f"{name}.wav").write_bytes(
+            b"RIFF"
+            + struct.pack("<I", 36 + len(data))
+            + b"WAVEfmt "
+            + struct.pack("<I", len(head))
+            + head
+            + b"data"
+            + struct.pack("<I", len(data))
+            + data
+        )
+    measured = measure_loudness(tmp_path / "whole.wav", ffmpeg=ffmpeg, true_peak=False)
+    assert measured.integrated_lufs == pytest.approx(-13.5, abs=1)
+    for true_peak in (False, True):
+        with pytest.raises(ValueError, match="not numbers"):
+            measure_loudness(tmp_path / "broken.wav", ffmpeg=ffmpeg, true_peak=true_peak)
 
 
 @pytest.mark.parametrize(

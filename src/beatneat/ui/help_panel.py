@@ -126,6 +126,7 @@ from beatneat.ui.layout_items import layout_widgets
 from beatneat.ui.related_settings import RelatedSetting
 from beatneat.ui.related_settings_widgets import RelatedSettings
 from beatneat.ui.review_keys import REVIEW_KEYS, ReviewKey
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.setting_details.render import choices_summary, location
 from beatneat.ui.setting_info import SettingScriptNameButton
@@ -342,7 +343,7 @@ class HelpPanel(QFrame):
         self.search_box.setObjectName("helpSearchEdit")
         self.search_box.setAccessibleName(words.HELP_SEARCH())
         self.search_box.setPlaceholderText(words.HELP_HINT())
-        self.search_box.setClearButtonEnabled(True)
+        enable_search_clear(self.search_box)
         self.search_box.setToolTip(
             "Search every Help topic, setting and key by its words. Up and Down move through "
             "the results; Enter opens one."

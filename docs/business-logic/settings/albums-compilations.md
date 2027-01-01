@@ -992,7 +992,7 @@ Deep Research reads it when it ranks a recording's releases (Process To Approval
 
 **What never changes.** Changing the album or disc can remove its old title, including one you entered. The preview shows a verified replacement or an empty field. Older tags and conflicting titles stay.
 
-Fill only adds missing titles. Undo needs a retained original. With Database history only, you cannot undo this change.
+Fill only adds missing titles. Undo works with either backup setting.
 
 *Settings → Albums and releases → Editions and dates → Advanced → Disc titles · exported and imported with settings profiles.*
 

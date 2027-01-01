@@ -151,15 +151,13 @@ def test_a_stale_bulk_confirmation_names_the_files_that_changed(
         path.write_bytes(path.read_bytes() + b"\x00")
     changed = [Path(selection["path"]).read_bytes() for selection in selections]
 
-    with pytest.raises(ValueError, match="Nothing was written") as refused:
-        _execute(service, selections, str(preview["confirmation_id"]))
-
-    message = str(refused.value)
-    assert message.startswith(f"Nothing was written: {names[0]} and 3 more changed")
-    assert "Scan it, then check it again." in message
-    assert not any(name in message for name in names[1:])
-    assert [Path(selection["path"]).read_bytes() for selection in selections] == changed
-    assert changed[4:] == before[4:]
+    result = _execute(service, selections, str(preview["confirmation_id"]))
+    assert [Path(row["path"]).name for row in result["refused"]] == names[:4]
+    assert all(row["reason"] == "source_changed" for row in result["refused"])
+    assert all("leaves the changed file alone" in row["message"] for row in result["refused"])
+    after = [Path(selection["path"]).read_bytes() for selection in selections]
+    assert after[:4] == changed[:4]
+    assert all(old != new for old, new in zip(before[4:], after[4:], strict=True))
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Only Windows refuses to open a file another holds.")

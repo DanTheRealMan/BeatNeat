@@ -33,6 +33,7 @@ from beatneat.application.format_conversion_preview import (
 from beatneat.application.format_conversion_transactions import (
     NEW_STAYS,
     ConversionStage,
+    ConversionWork,
     FormatConversionTransactions,
     new_file_left,
     taken_back,
@@ -44,6 +45,7 @@ from beatneat.application.library_boundaries import available_mutation_roots
 from beatneat.application.metadata_mutation import _assert_no_reparse_components
 from beatneat.application.move_warnings import preview_moves
 from beatneat.application.original_names import lists_beside
+from beatneat.application.parallel_work import read_slot
 from beatneat.application.path_readiness import settings_max_path
 from beatneat.application.playlist_file_transactions import PlaylistSwap, PlaylistUpdateBatch
 from beatneat.application.playlist_file_updates import (
@@ -98,7 +100,8 @@ CONVERSION_PILOT_LOCATIONS: Final = frozenset(
 _PREVIEW_TTL: Final = timedelta(hours=1)
 _NOT_REACHED: Final = "The conversion stopped before this file."
 # An older scan never listed these: a Library choice of them also looks in the folders.
-_WALKED_SUFFIXES: Final = frozenset({".wav", ".wave", ".shn"})
+WALKED_SUFFIXES: Final = frozenset({".wav", ".wave", ".shn"})
+_PATHS_AT_ONCE: Final = 400
 _AUDIO_SUFFIXES: Final = frozenset({*SUPPORTED_MEDIA_SUFFIXES, *UNSUPPORTED_AUDIO})
 
 
@@ -345,31 +348,15 @@ class FormatConversionOperations:
         safe_items = tuple(_outside_reserved_folders(item, root, roots) for item in preview.items)
         ready = tuple(item for item in safe_items if item.status == "ready")
         if ready and root is None:
-            raise ValueError("Choose managed recovery in Settings before converting files.")
-        moving = _playlist_successors(ready)
-        playlists = (
-            review_library_playlist_review(self._sessions, moving)
-            if settings.playlist_files_follow_changes
-            else PlaylistReview()
-        )
+            raise ValueError("Choose a recovery folder in Settings before converting files.")
+        playlists, capacity = self._review(ready, root, settings)
         edits = playlists.edits
-        require_playlist_recovery_root(edits, root)
-        playlist_sizes = playlist_recovery_sizes(edits, moving)
-        room = None
-        blocked_capacity = preview.recovery_assessment
-        if ready and root is not None:
-            blocked_capacity = self._capacity(
-                root,
-                len(ready) + len(playlist_sizes),
-                sum(
-                    item.source_identity.size_bytes
-                    for item in ready
-                    if item.source_identity is not None
-                )
-                + sum(playlist_sizes),
-                reserve=False,  # 0.8.64: a preview reserves nothing
-            )
-            room = run_capacity.proposal(root, blocked_capacity)
+        blocked_capacity = capacity or preview.recovery_assessment
+        room = (
+            run_capacity.proposal(root, capacity)
+            if root is not None and capacity is not None
+            else None
+        )
         rows = [_item_document(item) for item in safe_items]
         _name_sidecars(safe_items, rows)
         _name_lists(safe_items, rows)
@@ -423,6 +410,39 @@ class FormatConversionOperations:
         if pilot is not None:
             document["pilot"] = pilot
         return document
+
+    def _review(
+        self,
+        ready: tuple[ConversionPreviewItem, ...],
+        root: Path | None,
+        settings: UserSettings,
+        *,
+        kept: Sequence[ConversionPreviewItem] | None = None,
+    ) -> tuple[PlaylistReview, RecoveryCapacityAssessment | None]:
+        """The playlists that follow the new files, and whether every original can be kept.
+        ``kept``: only these originals are copied to recovery (0.9.11)."""
+
+        moving = _playlist_successors(ready)
+        playlists = (
+            review_library_playlist_review(self._sessions, moving)
+            if settings.playlist_files_follow_changes
+            else PlaylistReview()
+        )
+        require_playlist_recovery_root(playlists.edits, root)
+        if not ready or root is None:
+            return playlists, None
+        sizes = playlist_recovery_sizes(playlists.edits, moving)
+        kept = ready if kept is None else kept
+        capacity = self._capacity(
+            root,
+            len(kept) + len(sizes),
+            sum(
+                item.source_identity.size_bytes for item in kept if item.source_identity is not None
+            )
+            + sum(sizes),
+            reserve=False,  # 0.8.64: a preview reserves nothing
+        )
+        return playlists, capacity
 
     def arguments_for_submit(
         self, confirmation: str, playlist_exception_confirmation_id: str | None = None
@@ -488,6 +508,12 @@ class FormatConversionOperations:
         def stage_tags(source: Path, stage: Path, audio: ConversionAudioPlan) -> None:
             self._stage_tags(source, stage, audio, binding)
 
+        def stage_song(work: ConversionWork) -> ConversionStage:
+            with read_slot():
+                return transaction.stage(
+                    work, options=binding.options, codec=codec, apply_tags=stage_tags
+                )
+
         with (
             self._service._plex_playlists().scope(
                 list(moved),
@@ -537,14 +563,8 @@ class FormatConversionOperations:
                                 (item, transaction.discard_prepared(refused, SONG_IN_USE))
                             )
                             continue
-                        lane = share if _network_stage(item, binding.recovery_root) else local
-                        future = lane.submit(
-                            transaction.stage,
-                            work,
-                            options=binding.options,
-                            codec=codec,
-                            apply_tags=stage_tags,
-                        )
+                        pool = share if _network_stage(item, binding.recovery_root) else local
+                        future = pool.submit(stage_song, work)
                         ordered.append((item, future))
                     while ordered:
                         item, work_result = ordered.pop(0)
@@ -561,7 +581,9 @@ class FormatConversionOperations:
                         else:
                             outcome = work_result
                         turns.done(item.source)
-                        results.append(_result_document(outcome, item))
+                        row = _result_document(outcome, item)
+                        compare_failed_conversion(settings, self._sessions, transaction, row)
+                        results.append(row)
                         controls.position_progress(len(results), len(items), str(item.source))
                 except Exception:
                     _put_away(transaction, ordered)
@@ -598,7 +620,7 @@ class FormatConversionOperations:
         """Which setting no longer fits the confirmed plan of these files; "" when all do."""
 
         if self._recovery_root(settings) != binding.recovery_root:
-            return "The managed recovery folder changed."
+            return "The recovery folder changed."
         roots = self._roots(settings)
         if not all(any(item.source.is_relative_to(root) for root in roots) for item in items):
             return "A source folder is no longer available in the Library."
@@ -691,6 +713,8 @@ class FormatConversionOperations:
                     if replace_original and target != source:
                         plex.moved(target, source)
         found = _document(result) | new_file_left(result)
+        if result.state == "UNDO_FAILED":
+            compare_failed_conversion(self._service._settings(), self._sessions, transaction, found)
         if result.state == "UNDONE":
             playlists = transaction.playlists.swaps(result, undo=True, required=False).edits
             found |= playlists_result(
@@ -799,7 +823,7 @@ class FormatConversionOperations:
             root = request.output_root
             recovery_root = self._recovery_root(settings)
             if recovery_root is not None and root.is_relative_to(recovery_root):
-                raise ValueError("Choose an output folder outside managed recovery.")
+                raise ValueError("Choose an output folder outside the recovery folder.")
             if location is ConversionLocation.EXPORT_ONLY and any(
                 root.is_relative_to(library) for library in self._roots(settings)
             ):
@@ -856,7 +880,7 @@ class FormatConversionOperations:
         scope whose files are looked for."""
 
         suffixes = {f".{item.removeprefix('.').casefold()}" for item in request.scope.suffixes}
-        if not request.scope.library or request.legacy_wav_shn or suffixes & _WALKED_SUFFIXES:
+        if not request.scope.library or request.legacy_wav_shn or suffixes & WALKED_SUFFIXES:
             return None
         counts: Counter[str] = Counter()
         roots = tuple(normalize_path(root).rstrip("\\/") + os.sep for root in self._roots(settings))
@@ -890,8 +914,9 @@ class FormatConversionOperations:
         roots = self._roots(settings)
         suffixes = {f".{suffix.removeprefix('.').casefold()}" for suffix in scope.suffixes}
         if request.legacy_wav_shn:
-            suffixes = set(_WALKED_SUFFIXES)
+            suffixes = set(WALKED_SUFFIXES)
         seen: set[str] = set()
+        inventory = InventoryRecordModel
 
         def candidate(
             path: Path,
@@ -957,7 +982,6 @@ class FormatConversionOperations:
                         yield item
             return
 
-        inventory = InventoryRecordModel
         query = select(inventory.path, inventory.album_artist, inventory.artist, inventory.album)
         if scope.album:
             query = query.where(func.lower(inventory.album) == scope.album.lower())
@@ -989,7 +1013,7 @@ class FormatConversionOperations:
                 item = candidate(path, album_artist, artist, album)
                 if item:
                     yield item
-        if scope.library and suffixes & _WALKED_SUFFIXES:
+        if scope.library and suffixes & WALKED_SUFFIXES:
             # The original WAV/SHN preset works even for formats an older scan never inventoried.
             for library in roots:
                 for path in _walk_paths(library, is_cancelled):
@@ -1021,7 +1045,7 @@ class FormatConversionOperations:
         value = settings.backup_directory
         return Path(value).expanduser().absolute() if value else None
 
-    def _retain(self, binding: _BoundConversion) -> str:
+    def _retain(self, binding: BaseModel) -> str:
         document = binding.model_dump_json()
         confirmation = sha256(document.encode()).hexdigest()
         now = int(datetime.now(UTC).timestamp())
@@ -1176,6 +1200,7 @@ class _Earlier:
             place: transaction.settle_before_going_on(entry)
             for place, entry in _last_entries(self._entries).items()
         }
+        transaction.clear_hidden(self._entries)
 
     def _entry(self, item: ConversionPreviewItem) -> JournalEntry | None:
         return self._last.get(_place(item.source))
@@ -1310,7 +1335,7 @@ def _name_sidecars(items: Sequence[ConversionPreviewItem], rows: list[dict[str, 
 
     by_folder: dict[Path, list[str]] = {}
     for item, row in zip(items, rows, strict=True):
-        if item.status != "ready" or item.source.suffix.casefold() not in _WALKED_SUFFIXES:
+        if item.status != "ready" or item.source.suffix.casefold() not in WALKED_SUFFIXES:
             continue
         if item.source.parent not in by_folder:
             by_folder[item.source.parent] = lossless_sidecars(item.source)
@@ -1338,6 +1363,30 @@ def _document(entry: JournalEntry) -> dict[str, Any]:
         "message": what_it_says(entry),
         "size_bytes": entry.outcome.get("size"),
     }
+
+
+def compare_failed_conversion(
+    settings: UserSettings,
+    sessions: SessionFactory,
+    transaction: FormatConversionTransactions,
+    row: dict[str, Any],
+) -> None:
+    """Only explain a refused file. Recovery and the journal's reason always take priority."""
+    from beatneat.application.external_edits import changed_file
+
+    operation = str(row.get("operation_id") or row.get("id"))
+    if row.get("state") == "UNDO_FAILED":
+        expected = transaction.changed_outputs.get(operation)
+    elif row.get("state") == "FAILED":
+        expected = transaction.changed_sources.get(operation)
+    else:
+        return
+    if expected is not None:
+        report = changed_file(settings, sessions, expected)
+        if row.get("path", report["path"]) != report["path"]:
+            row["changed_path"] = report["path"]
+        for key, value in report.items():
+            row.setdefault(key, value)
 
 
 def _result_document(entry: JournalEntry, item: ConversionPreviewItem) -> dict[str, Any]:
@@ -1425,7 +1474,7 @@ def _outside_reserved_folders(
     if item.status == "ready" and target is not None:
         if recovery is not None and target.is_relative_to(recovery):
             return replace(
-                item, status="unsupported", reason="Choose a path outside managed recovery."
+                item, status="unsupported", reason="Choose a path outside the recovery folder."
             )
         if any(target.is_relative_to(root) for root in export_library_roots):
             return replace(

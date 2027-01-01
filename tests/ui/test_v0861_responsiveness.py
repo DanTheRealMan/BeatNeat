@@ -304,12 +304,14 @@ def test_the_same_next_step_draws_nothing_in_running_and_next(qtbot: Any) -> Non
         original(now)
 
     panel._render_jobs = counted  # type: ignore[method-assign]
-    step = NextStep("review", "Review proposals", "1,288 wait", "Start review")
+    step = NextStep("add_folder", "Add your music folder", "Then scan it.", "Add folder")
     panel.set_next_step(step)
-    panel.set_next_step(NextStep("review", "Review proposals", "1,288 wait", "Start review"))
+    panel.set_next_step(
+        NextStep("add_folder", "Add your music folder", "Then scan it.", "Add folder")
+    )
     panel.set_next_step(step)
     assert renders == [1]
-    panel.set_next_step(NextStep("apply", "Apply 4 changes", "4 approved", "Apply…"))
+    panel.set_next_step(NextStep("scan", "Scan your library", "It only reads.", "Scan now"))
     assert renders == [1, 1]
 
 

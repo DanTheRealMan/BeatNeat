@@ -73,12 +73,14 @@ from beatneat.application.library_analytics import (
 )
 from beatneat.domain.analytics import FIRST_YEAR, LAST_YEAR, AnalyticsFilters
 from beatneat.messages import display_number, display_time, viewing_draft
+from beatneat.ui import messages_settings
 from beatneat.ui import review_messages as words
 from beatneat.ui.accuracy_report_panel import ACCURACY_TAB
 from beatneat.ui.analytics_filter_text import year_range_text
 from beatneat.ui.analytics_labels import tab_labels
 from beatneat.ui.charts import SELECT_MODIFIER, ChartCard, StatRow, csv_rows
 from beatneat.ui.deferred_layout import deferred_layout_timer
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
@@ -385,7 +387,7 @@ class _ChoiceList(QWidget):
         self.search = QLineEdit()
         self.search.setPlaceholderText(search)
         self.search.setAccessibleName(search)
-        self.search.setClearButtonEnabled(True)
+        enable_search_clear(self.search)
         self.search.textChanged.connect(self._filter)
         layout.addWidget(self.search)
         self.list = QListWidget()
@@ -407,6 +409,7 @@ class _ChoiceList(QWidget):
             )
             item.setToolTip(label)
             self.list.addItem(item)
+        self._filter(self.search.text())
 
     def chosen(self) -> list[str]:
         values: list[str] = []
@@ -429,6 +432,7 @@ class AnalyticsWorkspace(QWidget):
     # (drill, filters): the window opens Library, History or a workspace.
     drill_requested = Signal(object, object)
     audio_origin_requested = Signal()
+    settings_requested = Signal()
 
     def __init__(
         self,
@@ -458,6 +462,8 @@ class AnalyticsWorkspace(QWidget):
         self._tab_generation = 0
         self._cache: dict[tuple[str, AnalyticsFilters], _TabRead] = {}
         self._wanted: tuple[str, AnalyticsFilters] | None = None
+        # 0.9.11: the filters of the figures each tab shows, until newer ones are read.
+        self._drawn: dict[str, AnalyticsFilters] = {}
         self._closed = False
         self.last_read_seconds: dict[str, float] = {}
         self._runner = TaskRunner(self)
@@ -478,7 +484,7 @@ class AnalyticsWorkspace(QWidget):
         title_row.addWidget(caption, 1, Qt.AlignmentFlag.AlignBaseline)
         outer.addLayout(title_row)
 
-        filters = WrappingRowLayout() if viewing_draft() else QHBoxLayout()
+        filters = WrappingRowLayout()
         filters.setSpacing(8)
         self.folders_button = self._menu_button(
             "analyticsFoldersButton", words.ANALYTICS_FOLDERS_ALL()
@@ -525,6 +531,13 @@ class AnalyticsWorkspace(QWidget):
         export_menu.addAction(words.ANALYTICS_EXPORT_CSV(), lambda: self.export_tab_csv())
         export_menu.addAction(words.ANALYTICS_EXPORT_PNG(), lambda: self.export_tab_png())
         self.export_button.setMenu(export_menu)
+        self.settings_button = QPushButton(messages_settings.CHART_LINK())
+        self.settings_button.setObjectName("analyticsSettingsButton")
+        self.settings_button.setAccessibleName(self.settings_button.text())
+        self.settings_button.setMinimumHeight(24)
+        self.settings_button.setProperty("kind", "quiet")
+        self.settings_button.clicked.connect(self.settings_requested)
+        filters.addWidget(self.settings_button)
         filters.addWidget(self.export_button)
         outer.addLayout(filters)
         self._build_filter_menus()
@@ -1018,6 +1031,7 @@ class AnalyticsWorkspace(QWidget):
         self.error_banner.hide()
         page = self._pages[read.tab]
         page.show_result(read.result)
+        self._drawn[read.tab] = read.filters
         page.set_loading(False)
         when = (
             display_time(datetime.now(UTC))
@@ -1037,7 +1051,10 @@ class AnalyticsWorkspace(QWidget):
         self.error_banner.show()
 
     def _drill(self, drill: Drill, chart: str) -> None:
-        self.drill_requested.emit({**drill, "chart": chart}, self._filters.for_library())
+        # 0.9.11: the filters its number was counted with. While newer figures are read (or
+        # after that read failed), the ones on screen are still the earlier filters'.
+        shown = self._drawn.get(self.current_tab(), self._filters.for_library())
+        self.drill_requested.emit({**drill, "chart": chart}, shown)
 
     # -- export ----------------------------------------------------------------------------
     def _ask_save_path(self, suggested: str, file_filter: str) -> Path | None:

@@ -44,6 +44,7 @@ class _CoverBatch:
     done_tracks: int = 0
     receipts: list[dict[str, Any]] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    refused: list[dict[str, Any]] = field(default_factory=list)
     # 0.9.9: what each written album's update in Plex came to, with Plex's reason.
     posters: list[tuple[PosterState, str]] = field(default_factory=list)
 
@@ -189,10 +190,15 @@ class CoverOnlyRuns:
         )
         doubt = result.get("recovery_paths", ())
         bundle.problems.extend(_in_doubt(doubt))
+        changed = {row["path"]: row for row in result.get("refused", ())}
+        bundle.refused.extend(changed.values())
+        bundle.problems.extend(
+            f"{Path(path).name}  {row['message']}" for path, row in changed.items()
+        )
         bundle.problems.extend(
             f"{Path(path).name} could not be written."
             for path in result.get("failed_paths", ())
-            if path not in doubt
+            if path not in doubt and path not in changed
         )
         if note := result.get("warning"):
             bundle.problems.append(str(note))
@@ -304,14 +310,13 @@ def _posters(bundle: _CoverBatch) -> dict[str, Any]:
 def _result(bundle: _CoverBatch, total: int, *, stopped: bool) -> dict[str, Any]:
     # Each album has its own confirmation. A trim can require a backup even when
     # ordinary covers in the same run were confirmed with database history only.
-    reversible = [
-        str(receipt["operation_id"]) for receipt in bundle.receipts if receipt["backup_retained"]
-    ]
+    reversible = [str(receipt["operation_id"]) for receipt in bundle.receipts]
     return {
         "written": len(bundle.receipts),
         "receipts": list(bundle.receipts),
-        "backup_retained": len(reversible) == len(bundle.receipts),
+        "backup_retained": all(receipt["backup_retained"] for receipt in bundle.receipts),
         "problems": list(bundle.problems),
+        **({"refused": list(bundle.refused)} if bundle.refused else {}),
         "completed_count": bundle.done_tracks,
         "total": total,
         "stopped": stopped,

@@ -414,6 +414,11 @@ class LibraryPage(WindowController):
     _total_wanted: tuple[InventoryFilter, int] | None = None
     _total_key: tuple[InventoryFilter, int] | None = None
     _total: LibraryTrackViewCounts | None = None
+    # 0.9.11: the same counts within the filters that are on (a view keeps them).
+    _views_runner: TaskRunner | None = None
+    _views_wanted: tuple[InventoryFilter, int] | None = None
+    _views_key: tuple[InventoryFilter, int] | None = None
+    _views: LibraryTrackViewCounts | None = None
     # 0.8.61: the albums or artists among an album or artist chart's drill-down (the count
     # line's "· N albums"), read on a worker in the desktop application like the total.
     _level_runner: TaskRunner | None = None
@@ -747,6 +752,10 @@ class LibraryPage(WindowController):
         self.inventory_header.toggled_all.connect(self._forget_inventory_selection)
         self._window.inventory_model.modelAboutToBeReset.connect(self._remember_inventory_selection)
         self._window.inventory_model.modelReset.connect(self._restore_inventory_selection)
+        from beatneat.ui.local_suggestions import inventory_picker
+
+        inventory_picker(workspace.inventory_genre_filter, "genre")
+        inventory_picker(self.inventory_search_box, "search")
         self.inventory_search_box.textChanged.connect(self._inventory_search_typed)
         self.inventory_pipeline_filter.currentIndexChanged.connect(self.apply_inventory_filters)
         self.inventory_format_filter.currentIndexChanged.connect(self.apply_inventory_filters)
@@ -1505,25 +1514,17 @@ class LibraryPage(WindowController):
         elif action == "open_applied":
             self.handle_pipeline_stage(6)
         elif action in {"filter_not_fingerprinted", "filter_ready_to_identify"}:
-            pipeline_filter = action.removeprefix("filter_")
-            index = self.inventory_pipeline_filter.findData(pipeline_filter)
-            if index >= 0:
-                self.inventory_pipeline_filter.setCurrentIndex(index)
+            self.show_library_state(action.removeprefix("filter_"))
 
     @Slot(int)
     def handle_pipeline_stage(self, stage: int) -> None:
         """Open the workspace associated with one explicit pipeline stage."""
 
-        if stage in {1, 2, 3}:
+        if stage in {2, 3}:
+            self.show_library_state("not_fingerprinted" if stage == 2 else "ready_to_identify")
+            return
+        if stage == 1:
             self._window.navigation.setCurrentRow(Workspace.LIBRARY)
-            if stage == 2:
-                index = self.inventory_pipeline_filter.findData("not_fingerprinted")
-                if index >= 0:
-                    self.inventory_pipeline_filter.setCurrentIndex(index)
-            elif stage == 3:
-                index = self.inventory_pipeline_filter.findData("ready_to_identify")
-                if index >= 0:
-                    self.inventory_pipeline_filter.setCurrentIndex(index)
             self.inventory_table.setFocus()
             return
         if stage in {4, 5, 6}:
@@ -1610,11 +1611,22 @@ class LibraryPage(WindowController):
             )
         if self._window._inventory_select_all_pending:
             self._window.library_actions_controller.stop_select_all()
+        self._keep_selection_on_reset = "filter"
+        self._window.inventory_model.set_filter(self._chosen_filter())
+        if not (self._window.inventory_model.reloading or self.inventory_table.isEnabled()):
+            self.refresh_inventory_filter_count()  # the rows are here, and it still says Reading
+        # 0.8.34: in the desktop application the rows arrive from a worker; the rows on screen
+        # stay until then, and these steps run on the newest filter's rows.
+        self._window.inventory_model.when_reloaded(self._after_filter_reload)
+
+    def _chosen_filter(self) -> InventoryFilter:
+        """What the Library's search, filters, view and Analytics bar list together."""
+
         scope_roots = tuple(self._window.scan_controller.roots_from_model())
         scope_files = tuple(self._window.scan_controller._selected_scope_files)
-        inventory_filter = InventoryFilter(
+        return InventoryFilter(
             text=self.inventory_search_box.text(),
-            pipeline=cast(PipelineFilter, pipeline_value),
+            pipeline=cast(PipelineFilter, self.inventory_pipeline_filter.currentData()),
             scope_roots=scope_roots,
             scope_files=scope_files,
             scope_required=bool(scope_roots or scope_files),
@@ -1623,13 +1635,6 @@ class LibraryPage(WindowController):
             formats=self._inventory_formats(),
             browse=self._track_browse(),
         )
-        self._keep_selection_on_reset = "filter"
-        self._window.inventory_model.set_filter(inventory_filter)
-        if not (self._window.inventory_model.reloading or self.inventory_table.isEnabled()):
-            self.refresh_inventory_filter_count()  # the rows are here, and it still says Reading
-        # 0.8.34: in the desktop application the rows arrive from a worker; the rows on screen
-        # stay until then, and these steps run on the newest filter's rows.
-        self._window.inventory_model.when_reloaded(self._after_filter_reload)
 
     def _track_browse(self) -> LibraryBrowse:
         workspace = self._window.library_workspace
@@ -1864,7 +1869,7 @@ class LibraryPage(WindowController):
     def _complete_total(self, unfiltered_scope: InventoryFilter) -> LibraryTrackViewCounts | None:
         """Read all track view counts once per shown scope on the desktop worker."""
 
-        if not self._window._defer_startup_work:
+        if not (self._window._defer_startup_work or self._window.inventory_model.background_reload):
             return self._read_complete_total(self._window._session_factory, unfiltered_scope)
         key = (unfiltered_scope, self._window.inventory_model.inventory_revision)
         if self._total_key == key and self._total is not None:
@@ -1911,6 +1916,55 @@ class LibraryPage(WindowController):
         self._total_key, self._total = key, total
         if key == self._total_wanted:
             self.refresh_inventory_filter_count()
+
+    @classmethod
+    def _read_view_counts(
+        cls, factory: SessionFactory, within: InventoryFilter
+    ) -> LibraryTrackViewCounts | None:
+        try:
+            return cls._read_complete_total(factory, within)
+        except PlexPlaysUnreadable:
+            return None  # the table says why nothing is listed
+
+    def _view_counts(
+        self, unfiltered_scope: InventoryFilter, counted: LibraryTrackViewCounts | None
+    ) -> LibraryTrackViewCounts | None:
+        """0.9.11: what each view would list now: the search, the filters and the Analytics bar
+        stay on when a view is chosen. ``counted``: the whole scope's. None until a desktop
+        worker has read them."""
+
+        chosen = self._chosen_filter()
+        within = replace(chosen, browse=replace(chosen.browse, view="all"))
+        if within == unfiltered_scope:
+            return counted
+        window = self._window
+        if not (window._defer_startup_work or window.inventory_model.background_reload):
+            return self._read_view_counts(window._session_factory, within)
+        key = (within, window.inventory_model.inventory_revision)
+        if self._views_key == key:
+            return self._views
+        runner = self._views_runner
+        if runner is None:
+            runner = TaskRunner(window)
+            runner.succeeded.connect(self._on_view_counts_read)
+            self._views_runner = runner
+        self._views_wanted = key
+        if not runner.busy:
+            factory = window._session_factory
+            runner.start(
+                "library_view_counts",
+                lambda _progress: (key, self._read_view_counts(factory, within)),
+            )
+        return None
+
+    @Slot(str, object)
+    def _on_view_counts_read(self, _phase: str, result: object) -> None:
+        if not isinstance(result, tuple) or len(result) != 2:
+            return
+        self._views_key, self._views = result
+        if self._views_wanted is not None:
+            # These, or those of a newer filter chosen while they were read.
+            QTimer.singleShot(0, self.refresh_inventory_filter_count)
 
     @staticmethod
     def _read_level_count(
@@ -2002,7 +2056,9 @@ class LibraryPage(WindowController):
             self._window.library_workspace.inventory_paging_hint.clear()
             return
         counted = self._complete_total(unfiltered_scope)
-        self._window.library_workspace.set_track_view_counts(counted)
+        self._window.library_workspace.set_track_view_counts(
+            self._view_counts(unfiltered_scope, counted)
+        )
         complete_total = (
             words.LIBRARY_TOTAL_UNKNOWN()
             if counted is None
@@ -2066,13 +2122,7 @@ class LibraryPage(WindowController):
                 )
             )
         elif kind == "library_pipeline":
-            self.set_library_analytics_slice(None, apply=False)
-            index = self.inventory_pipeline_filter.findData(drill.get("pipeline"))
-            self._window.navigation.setCurrentRow(Workspace.LIBRARY)
-            self._window.library_workspace.show_library_view("tracks")
-            if index >= 0:
-                self.inventory_pipeline_filter.setCurrentIndex(index)
-            self.apply_inventory_filters()
+            self.show_library_state(str(drill.get("pipeline", "")))
         elif kind == "history":
             self._window.shell.open_history(str(drill.get("tab", "")))
         elif kind == "workspace":
@@ -2230,15 +2280,31 @@ class LibraryPage(WindowController):
         """Open what a header count stands for: Library filtered to it, or Review."""
 
         if key == "to_review":
+            # 0.9.11: the proposals it counted, not every state under an earlier search.
             self.handle_pipeline_stage(4)
+            self._window.review_queue_controller.show_whole_state("decide")
             return
-        pipeline = {"scanned": "all", "fingerprinted": "fingerprinted"}.get(key, key)
-        index = self.inventory_pipeline_filter.findData(pipeline)
+        self.show_library_state("all" if key == "scanned" else key)
+
+    def show_library_state(self, state: str, *, text: str = "") -> None:
+        """0.9.11: list every song of one State (``text``: and of this search). A number of the
+        whole Library, or one of its songs, led here, so a search, filter, view or Analytics bar
+        chosen earlier would list fewer than it said, or not the song."""
+
+        index = self.inventory_pipeline_filter.findData(state)
         if index < 0:
             return
+        self.set_library_analytics_slice(None, apply=False)
+        self.reset_inventory_filter_controls()
+        self.inventory_pipeline_filter.blockSignals(True)
+        self.inventory_pipeline_filter.setCurrentIndex(index)
+        self.inventory_pipeline_filter.blockSignals(False)
+        self.inventory_search_box.blockSignals(True)
+        self.inventory_search_box.setText(text)
+        self.inventory_search_box.blockSignals(False)
         self._window.navigation.setCurrentRow(Workspace.LIBRARY)
-        if self.inventory_pipeline_filter.currentIndex() != index:
-            self.inventory_pipeline_filter.setCurrentIndex(index)
+        self._window.library_workspace.show_library_view("tracks")
+        self.apply_inventory_filters()
         self.inventory_table.setFocus()
 
     @Slot()
@@ -2259,17 +2325,7 @@ class LibraryPage(WindowController):
         """0.8.61: open Library on the files with a video track (State: With a video track),
         the files Duplicates leaves out; the other filters are cleared first."""
 
-        index = self.inventory_pipeline_filter.findData("video_track")
-        if index < 0:
-            return
-        self.set_library_analytics_slice(None, apply=False)
-        self.reset_inventory_filter_controls()
-        self.inventory_pipeline_filter.blockSignals(True)
-        self.inventory_pipeline_filter.setCurrentIndex(index)
-        self.inventory_pipeline_filter.blockSignals(False)
-        self.apply_inventory_filters()
-        self._window.navigation.setCurrentRow(Workspace.LIBRARY)
-        self.inventory_table.setFocus()
+        self.show_library_state("video_track")
 
     @Slot()
     def show_selected_in_review(self) -> None:
@@ -3178,7 +3234,7 @@ class LibraryPage(WindowController):
         )
         self.show_matroska_names_note(read.matroska_names)
         self.approve_all_proposals_button.setEnabled(
-            awaiting_review > 0 and not self._window._has_active_job()
+            awaiting_review > 0 and not self._window._has_active_job(ignore_cover_discovery=True)
         )
         self.approve_all_proposals_button.setText(
             words.LIBRARY_APPROVE_COUNT(n=awaiting_review)
@@ -3205,7 +3261,7 @@ class LibraryPage(WindowController):
         self._window.library_workspace.update_pipeline_counts(counts)
         # 0.8.58: Review's Identify more… names the tracks ready for provider lookup.
         self._window.review_workspace.set_identify_count(counts.ready_to_identify)
-        # 0.8.4 (part B): Home's next step and the rail's Review count share these counts.
+        # 0.8.4 (part B): Home and the rail's Review count share these counts.
         self._window.home_workspace.set_lookup_ready(self._window._provider_settings_ready())
         self._window.home_workspace.set_pipeline_counts(
             replace(counts, approved=self._window.review_queue_controller.apply_count)

@@ -129,6 +129,7 @@ from beatneat.ui.apply_summary_view import (
     fit_table_height,
 )
 from beatneat.ui.change_names import file_names
+from beatneat.ui.closing import accepted, window_closing
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.filename_path_table import fill_paths
 from beatneat.ui.help_panel import KeyHint
@@ -822,6 +823,7 @@ class WriteConfirmationPanel(QFrame):
             outer.setSpacing(12)
             scroll = _BodyScroll(self)
             scroll.setObjectName("writeConfirmationBodyScroll")
+            scroll.setAccessibleName(spec.title)
             scroll.setFrameShape(QFrame.Shape.NoFrame)
             scroll.setWidgetResizable(True)
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -874,6 +876,20 @@ class WriteConfirmationPanel(QFrame):
         header.addWidget(self.estimate_box, 0, Qt.AlignmentFlag.AlignVCenter)
         outer.addLayout(header)
         self.estimate_box.hide()
+        owner = parent
+        while owner is not None and not hasattr(owner, "_user_settings"):
+            owner = owner.parentWidget()
+        saved = getattr(owner, "_user_settings", None)
+        response = getattr(saved, "full_auto_recovery_response", "current")
+        if response != "current" and spec.kind in ("write", "remove"):
+            from beatneat.ui import messages_write_safety as safety
+
+            note = {
+                "secondary": safety.ROOM_NOTICE,
+                "pause": safety.ROOM_RETRY,
+                "cleanup": safety.ROOM_CLEANUP,
+            }[response]
+            outer.addWidget(_label(note(), "recoveryResponse", "caption"))
         if spec.scope:
             scope = _label(spec.scope, "writeConfirmationScope", "caption")
             scope.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -2055,6 +2071,8 @@ def confirm_write(
     ``on_preview_again`` gets the keys of those that are ticked, and the caller shows a new
     preview."""
 
+    if window_closing(parent):
+        return False
     structured = spec_from_legacy(spec) if isinstance(spec, WriteDialogSpec) else spec
     if not structured.required_acknowledgement and QMessageBox.question is not _ORIGINAL_QUESTION:
         # Lightweight test adapters answer for the dialog.
@@ -2069,16 +2087,16 @@ def confirm_write(
         return answer == QMessageBox.StandardButton.Yes
     dialog = StructuredWriteDialog(structured, parent)
     try:
-        accepted = dialog.exec() == QDialog.DialogCode.Accepted
-        if accepted and dialog.panel.wants_new_preview:
+        confirmed = accepted(dialog)
+        if confirmed and dialog.panel.wants_new_preview:
             if on_preview_again is not None:
                 boxes = dialog.panel.preview_boxes
                 on_preview_again(frozenset(key for key, box in boxes.items() if box.isChecked()))
             return False
         option = dialog.panel.option_box
-        if accepted and on_choice is not None and option is not None:
+        if confirmed and on_choice is not None and option is not None:
             on_choice(option.isChecked())
-        return accepted
+        return confirmed
     finally:
         # 0.8.65: the dialog goes once answered (before, each stayed hidden under its parent,
         # with its rows, until the window closed).
@@ -2105,7 +2123,7 @@ def confirm_cover_picks(parent: QWidget, spec: WriteConfirmationSpec) -> CoverDe
             return None
         return CoverDecision(spec.default_keys())
     dialog = StructuredWriteDialog(spec, parent)
-    if dialog.exec() != QDialog.DialogCode.Accepted:
+    if not accepted(dialog):
         return None
     return CoverDecision(dialog.panel.chosen_keys(), dialog.panel.chosen_picks())
 
@@ -2126,7 +2144,7 @@ def confirm_cover_choices(parent: QWidget, spec: WriteConfirmationSpec) -> froze
         )
         return spec.default_keys() if answer == QMessageBox.StandardButton.Yes else None
     dialog = StructuredWriteDialog(spec, parent)
-    if dialog.exec() != QDialog.DialogCode.Accepted:
+    if not accepted(dialog):
         return None
     return dialog.panel.chosen_keys()
 

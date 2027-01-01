@@ -130,6 +130,10 @@ def test_the_sync_finds_every_renamed_file_in_the_new_item_listing(tmp_path: Pat
         "not_in_plex": 0,
     }
     assert result["status"] == old["status"] == "accepted"
+    assert all(
+        plex.tracks[item["rating_key"]]["locks"]["originallyAvailableAt"] == 1
+        for item in result["verification"]["items"]
+    )
     # The same files end on the same Plex items, with the files' values.
     assert [item["rating_key"] for item in result["verification"]["items"]] == [
         item["rating_key"] for item in old["verification"]["items"]

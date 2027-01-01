@@ -176,6 +176,9 @@ def test_an_exact_reviewed_source_is_required_before_recording_a_decision(
         before = path.read_bytes()
         if case == "same_size_and_time":
             before = _replace_bytes_keep_stat(path)
+            planned["settings"] = planned["settings"].model_copy(
+                update={"external_edit_response": "rescan"}
+            )
         elif case == "missing":
             del reviewed[key]
         elif case == "empty":
@@ -215,6 +218,9 @@ def test_an_exact_reviewed_source_is_required_before_recording_a_decision(
             (str(source), "changed_since_preview") for source in refused
         ]
         assert path.read_bytes() == before
+        if case == "same_size_and_time":
+            report = outcome.failed_files[0]["external_edit"]
+            assert report["requires_preview"] and report["differences"]["contents"] == "changed"
     finally:
         service.close()
 
@@ -257,7 +263,7 @@ def test_reviewed_sources_keep_the_same_bytes_check_on_a_compensated_retry(
         outcome = operations._writer().write_isolating(
             planned["files"],
             planned["backup_root"],
-            planned["settings"],
+            planned["settings"].model_copy(update={"external_edit_response": "ask"}),
             None,
             reviewed_sources=reviewed,
         )
@@ -268,6 +274,10 @@ def test_reviewed_sources_keep_the_same_bytes_check_on_a_compensated_retry(
             str(changed.path),
         ]
         assert outcome.failed_files[1]["reason"] == "source_changed"
+        assert outcome.failed_files[1]["external_edit"] == {
+            "response": "ask",
+            "requires_preview": True,
+        }
         assert replacement is not None and changed.path.read_bytes() == replacement
         assert outcome.stop is None
     finally:

@@ -107,6 +107,7 @@ class SyncRowsModel(QAbstractTableModel):
         super().__init__(parent)
         self.review = SyncReview()
         self.chosen: set[int] = set()
+        self._start_empty = False
         self.off: set[tuple[int, str]] = set()
         self._counts: Counter[int] = Counter()
         self._merge_heads: set[int] = set()
@@ -128,11 +129,12 @@ class SyncRowsModel(QAbstractTableModel):
 
     # What is listed -------------------------------------------------------------------------
 
-    def set_review(self, review: SyncReview, chip: str = ALL) -> None:
-        """Start with every change ticked except the merge of a split album."""
+    def set_review(self, review: SyncReview, chip: str = ALL, *, start_empty: bool = False) -> None:
+        """Prepared comparisons wait for explicit choices, including on later pages."""
 
         self.review = review
-        self._reset_ticks()
+        self._start_empty = start_empty
+        self._reset_ticks(False if start_empty else None)
         self.left = {}
         self._chip, self._words = chip, ""
         self._list()
@@ -143,7 +145,7 @@ class SyncRowsModel(QAbstractTableModel):
 
         first = len(self.review.sent)
         self.review = review
-        self._add_ticks(review.sent[first:])
+        self._add_ticks(review.sent[first:], False if self._start_empty else None)
         shown, places = self._shown, review.places(self._chip)
         if self._words or self._sort[0] >= 0 or self._chip == UNREAD:
             self._list()
@@ -607,11 +609,13 @@ class SyncTable(QTableView):
             fit_table(self, _FIT, default_widths=_WIDTHS)
             self.setColumnWidth(TICK, _WIDTHS[TICK])
 
-    def show_review(self, review: SyncReview, chip: str = ALL) -> None:
+    def show_review(
+        self, review: SyncReview, chip: str = ALL, *, start_empty: bool = False
+    ) -> None:
         """List a comparison, its songs, or what an update left: then only the track and the
         reason."""
 
-        self.rows.set_review(review, chip)
+        self.rows.set_review(review, chip, start_empty=start_empty)
         self.show_columns()
         if self.rows.rowCount():
             self.selectRow(0)

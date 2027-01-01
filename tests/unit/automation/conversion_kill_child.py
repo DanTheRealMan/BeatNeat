@@ -42,7 +42,8 @@ def _always(*_arguments: Any, **_options: Any) -> bool:
 _COPY = "_copy_from_stable_handle"
 # Each step of one file: where its function is, its name, whether BeatNeat ends before it (else
 # right after it), and for which calls.
-STEPS: dict[str, tuple[Any, str, bool, Callable[..., bool]]] = {
+type Steps = dict[str, tuple[Any, str, bool, Callable[..., bool]]]
+STEPS: Steps = {
     "before its start is noted": (RepairJournal, "append", True, _journals("STARTED")),
     "its start is noted": (RepairJournal, "append", False, _journals("STARTED")),
     "the original is half copied": (transactions, _COPY, True, _named("original")),
@@ -65,8 +66,10 @@ STEPS: dict[str, tuple[Any, str, bool, Callable[..., bool]]] = {
 }
 
 
-def end_at(step: str, nth: int) -> None:
-    where, name, before, when = STEPS[step]
+def end_at(
+    step: str, nth: int, steps: dict[str, tuple[Any, str, bool, Callable[..., bool]]]
+) -> None:
+    where, name, before, when = steps[step]
     real, seen = getattr(where, name), []
 
     def hook(*arguments: Any, **options: Any) -> Any:
@@ -87,7 +90,7 @@ def end_at(step: str, nth: int) -> None:
 
 
 def _die() -> NoReturn:
-    print(REACHED, flush=True)
+    print(REACHED, file=sys.__stdout__, flush=True)  # also while a command's output is caught
     # Windows ends the process at once for this signal too: no handler and no finally block runs.
     os.kill(os.getpid(), getattr(signal, "SIGKILL", signal.SIGTERM))
     raise SystemExit("unreachable")
@@ -95,7 +98,7 @@ def _die() -> NoReturn:
 
 def main(folder: str, step: str, nth: str, operation: str, name: str, value: str) -> None:
     service = AutomationService.open(AppPaths.from_base(Path(folder)))
-    end_at(step, int(nth))
+    end_at(step, int(nth), STEPS)
     if operation == "continue":
         service.resume_operation_run(value)
     else:

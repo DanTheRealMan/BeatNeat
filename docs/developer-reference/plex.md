@@ -1,5 +1,16 @@
 # Plex
 
+## Preparing a comparison after writes
+
+The portable v118 value `plex_sync_mode=prepare` starts a journal cursor when saved.
+`db/plex_preparation.py` follows verified song events from the shared media receipt reader,
+including individual commits in stopped batches. It reconciles moves and Undo with inventory.
+`automation/plex_preparation.py` requests display-only comparisons in parts. The outer write
+handler and the desktop worker share the cursor. A checkpoint holds path reminders and file
+facts, never a confirmation. Home opens a fresh exact track comparison. Prepared changes
+start unticked, including changes found in later parts. Sync to Plex checks the chosen
+rows again before asking and only verified matches leave the list.
+
 **[Developer reference](../developer-reference.md)** · Previous: [Duplicates](duplicates.md) · Next: [Library audits](library-audits.md)
 
 `application/plex_integration.py` and the `automation/plex_*` modules compare, synchronize, check,
@@ -32,6 +43,209 @@ jump to choose the next track. Original position breaks ties. Missing inputs ret
 tail order. The Plex preview includes all proposed tracks and a separate skipped list. The
 existing confirmation and journal bind the resulting proposal and restore the prior Plex order.
 
+## Arranging a playlist
+
+`domain/playlist_arrange.py` holds the rules to remove repeats, shuffle and spread a playlist of any
+program. It is pure and names songs by their place in the list, so a repeated song stays two
+entries. `arrange_playlist` returns the new order, the places that leave, the fewest moves and
+the spacing before and after.
+
+- **Repeats:** the first place of a song stays, or the last one. A pinned place never leaves.
+- **Shuffle:** `random_playlist_order` draws each song's place from the seed and its Library
+  number. Saved recipes use the same function, so songs that come or go leave the other songs in order.
+- **Spread:** with *n* songs and *c* groups of the largest size *m*, the largest distance is
+  `(n - c) // (m - 1)`. Each place takes the free group that has waited longest. The rule on
+  tight levels in `_Line.fill` keeps the end of the list possible, so without pins the wanted
+  distance is always reached.
+- **A group with more than half of the songs:** the others part it into the shortest runs. Around
+  pins as few of its songs as possible stand side by side.
+- **An order that is good already stays,** for every seed. That is one with the wanted distance, or
+  with the shortest runs when one group holds more than half of the songs.
+- **Pins:** they can make the distance impossible. The distances the slider can want are tried
+  from the wanted one down, so more strength never reaches less of what it wants. Then
+  exchanges of two songs part the closest ones that are left. `after` reports what the order
+  reached. The very best order can be a little better.
+- **Guests:** a song moves away from another with the same guest when the groups stay as far apart.
+- **Cost:** the work grows about like *n log n*, and `_LOOKS` limits the exchanges. The review's
+  lists of 10,000 songs took under half a second each.
+
+`fewest_moves` keeps the longest run that is in order already. The same input and seed must give
+the same order on every computer: `tests/unit/domain/test_playlist_arrange.py` holds one written
+down.
+
+### Sources, writers and answers
+
+`application/playlist_contract.py` holds what the parts agree on, and
+`application/playlist_arranger.py` stands between them. A source reads the playlists of one
+program, a writer changes them, and the page sees only the JSON documents.
+
+- **Entries, not songs:** pins, orders, repeats, the picture and Undo name an entry of one
+  reading. Its `digest` says whether the entry IDs still hold. After a change,
+  `WriteResult.entries` lists the new ones in the same order.
+- **Blocks:** `BLOCKS` holds why a playlist can't change now, what helps, and whether an ordinary
+  copy can be arranged instead.
+- **One answer per playlist:** each has its own preview, single-use confirmation, change and
+  result. An error or Stop in one leaves the others alone. After an error the writer's journal
+  decides whether anything was written.
+- **The confirmed order is written:** Apply reads the playlist again and compares its digest and
+  the writer's plan. It never calculates a new order.
+
+### The page
+
+`PlaylistsPage` (`ui/playlists_page.py`) is **Playlists** in Tools: Arrange, Build and History.
+
+- **It calculates only the picture.** One `read` gives every song and what it can be spread by.
+  Each switch then runs `arrange_playlist` in this window, off its thread
+  (`ui/playlist_arrange_model.py`). The preview is asked before Apply. When its counts differ from
+  the picture, the page shows the new order and asks for another click.
+- **It writes nothing itself.** `PlaylistClient` (`ui/playlist_arrange_client.py`) calls
+  `library.playlists.arrange.*` and `.export.*`, in a read-only window as jobs of the server.
+- **Words of the writer:** a result shows `message` and `help` as they come, and only the `choices`
+  that are given. The page says "Nothing was changed" only for a row without open choices.
+- **`steps` is not shown:** for a refill it counts songs.
+- **An unfinished change comes first:** on opening the page reads `arrange.history` before it reads
+  the list, so a slow Plex doesn't hide it. A decision doesn't wait for the list.
+- **A refill** (`method` is `refill`) adds the request to leave the playlist alone.
+- **Build** is `PlexPlaylistsDialog`, made when it is first shown (`PlaylistsPage.build`).
+- **Old names:** `TOOL_ALIASES` opens `plex_playlists` on Build and `plex_playlist_repeats` on Arrange
+  with **Remove repeats** turned on.
+- Tests: `tests/ui/test_v0911_playlists_page.py`, `..._playlist_picture.py`, `..._playlist_copies.py`
+  and `..._playlists_wiring.py`, against `tests/fake_playlists.py`.
+
+Around them:
+
+- `application/playlist_sources.py` reads Plex and the playlist files, and looks up genre, decade
+  and mood. The list of files is that of the last check for playlist files.
+- `automation/playlist_arrange_operations.py` holds the operations. `playlist_writers` names the
+  writer of each program: Plex and the playlist files.
+- `db/m3u_previews.SavedArrangements` keeps the confirmations for an hour. A writer uses one up
+  with `claim(session)` in the transaction of the change's first record.
+- The arranger takes the right to write for one playlist at a time (`playlist_writer`), so other
+  playlist work gets its turn in between.
+
+`application/playlist_file_writer.py` writes playlist files. It uses the journal of the saved
+rules' files (`PlaylistFileTransactions`), where `purpose` tells them apart:
+
+- **Order:** `domain/playlist_files.reorder_playlist` moves each entry with its comment lines. The
+  line numbers are the entry IDs.
+- **One change at a time:** `open_playlist_file_change` asks every journal that can hold a playlist
+  file. A Rename, conversion, removal, catch-up or Kodi repair that isn't finished blocks ours, and
+  ours blocks theirs.
+- **Older Undos wait:** they find their lines by number. After a new order they refuse. Undoing the
+  order puts the exact bytes back, and they work again.
+- **After a crash** the start-up recovery ends with the old file or the new one. A file that
+  another program saved in the middle of a change stays as it is. The change ends as `ABORTED` (an
+  Undo as `UNDO_ABORTED`) with `other_version` in its details, so the file is free again.
+
+`tests/fake_playlists.py` has a source, a writer and a server in memory. `sample_server()` shows
+every kind of playlist and block.
+
+### The Plex writer
+
+At every moment one playlist in Plex, which the journal names, holds all songs. A copy goes only when
+the playlist was read back and holds everything that belongs in it. Six modules share the work:
+
+- `application/plex_playlist_refill.py` sends the commands. Each one that changes the playlist is
+  announced to the journal first. An answer that got lost is settled by reading the playlist again.
+  Anything unexpected ends with `PlaylistDiffers`.
+- `db/plex_arrange_journal.py` keeps a change in `plex_playlist_recipe_events`, with the source
+  `arrange`. The first transaction holds the old and the new order. An event only goes in behind the
+  last one this program saw, so two programs can't work on one change.
+- `automation/plex_arrange_state.py` puts the events of a change together. Every event carries the
+  facts that hold from there on, so the newest one alone gives the sentence in the history.
+- `automation/plex_playlist_arrange.py` chooses the way and decides what may happen after a stop.
+- `automation/plex_playlist_hold.py` says whether a playlist may be written now. Everything that
+  writes one asks it right before: rules, M3U imports, repeats, the repair after removed duplicates,
+  the songs of moved files, and every Undo. A new writer must ask it too.
+- `automation/plex_arrange_look.py` says what became of a playlist when a command could still come
+  after its change had ended.
+
+What a stop leaves:
+
+| It stopped | Plex holds | Continue | Put back |
+|---|---|---|---|
+| Before the first command | The old order | Starts the change | Closes the change |
+| While copying | The old order, part of a copy | Makes another copy | Removes the copies it knows |
+| At the emptying, before Plex finished it | The old order or a part of it, and the copy | Refused for 30 minutes, then empties again | Refused for 30 minutes, then as below |
+| After emptying, or while filling | The first songs of the new order, and the copy | Adds the rest | Empties and fills from the old order |
+| Between single steps | Every song, partly moved | Goes on from there | Moves them back |
+| Before the copy was removed | The new order, and the copy | Removes the copy | Brings the old order back |
+
+- **At a start** only changes that never announced a command are closed. That needs no Plex.
+- **Unchanged** means that no command to the playlist was announced, or that every old entry stands in
+  its place and no emptying is on its way (`Run.on_its_way`, `LATE`).
+- **Its own playlists:** a copy or trial is removed only by its number, with the same name and songs
+  as BeatNeat left it. A new copy is complete before an older one goes. When the number never
+  arrived, the message names the playlist instead.
+- **The trial** belongs to the change that needs it. Only an answer of Plex decides, for that server
+  and version. "I can't do that" (`says_no`: most 4xx answers and 501) is a no. Other errors and
+  timeouts decide nothing, also when they hit the songs that the trial adds (`_no_trouble`).
+- **How long a late command may come** (`LATE`) is measured by the time the computer has been
+  running and awake (`uptime`, `wait_until`). The clock is only for the text. After a restart, the
+  time since then counts. On another computer, the time since its first look. Both are noted in the
+  journal (`counted`), so many short calls get to the end too.
+- **When only the time ended the wait,** nobody saw the end of the emptying. A change that closes as
+  unchanged then leaves its copy and names it.
+- **A step without an answer** is noted with what it does: the pages of songs and the single
+  entries (`facts.sent`, after a new start `facts.late`). When the change ends before the step is
+  seen or its time is over, its last event has `late`, and the phase `held` before it has the rows
+  of the playlist at that moment.
+- **The hold** then keeps every writer from this playlist until a look has compared it with those
+  rows. A look comes when the time is over, or when the playlist shows exactly the only open step
+  (`arrived`). A song that somebody else added is no sign of that.
+- **The look** is an entry of its own with the source `arrange_look`, because nothing may follow the
+  last event of a closed change. `event` says which end of the change it belongs to.
+- **Putting it right:** Undo takes a playlist that only a late step changed (`came_late`). For a
+  change that was put back or kept, `put_back` begins a new change with the same old order (`_anew`).
+  It only does so while the playlist is as the look found it (`_newer`).
+- **A late page** adds songs that are there already. BeatNeat knows it as its own when the songs stand
+  there as it sent them (`Run.too_much`), and takes them out on the way back. One song alone may be
+  somebody else's, so it stays until a look has told of it.
+- **Songs that Plex refuses** are kept for each way (`Run.known`), so Put back tries again what
+  Continue had to leave out. Those that a trial finds never leave the playlist (`Run.fixed`).
+- **Continue** compares the playlist with what BeatNeat's own steps can have left. For single steps
+  these are the orders between the last checked step and the last announced one.
+- **The server** is known by its machine identifier, not by its address.
+- **Older tools:** a recipe or repeat Undo compares the entry numbers. After a refill it refuses and
+  sends nothing.
+
+The tests use the real client with `tests/fake_plex_server.py`, which breaks off before, at and after
+every request, loses or delays answers, and changes the playlist in between:
+
+- `test_plex_playlist_arrange.py`: every request of every way.
+- `test_plex_playlist_arrange_faults.py` and `test_plex_playlist_arrange_late.py`: one test for each
+  fault a review found.
+- `test_plex_playlist_arrange_look.py`: what a late step did, and the way on.
+- `test_plex_playlist_hold.py`: every other writer waits.
+- `test_plex_playlist_arrange_rounds.py`: 300 random rounds with a fixed seed, often with a second
+  change while a step is open. After a change to the writer, run other seeds too.
+
+## Playlist files for other programs
+
+`application/playlist_export.py` turns a playlist into M3U8, M3U, PLS, XSPF or CSV bytes, and
+`reads_in_order` checks them. `application/playlist_copies.py` writes them:
+
+- **An export** has no journal. It is written beside its place and gets its name in one step.
+- **A copy for Kodi or Navidrome** goes through the journal, so it has an Undo and stands in
+  `library.playlists.arrange.changes`. Its owner is the program, the device and the playlist.
+
+A spelling names each file as the other program does: `mapped_paths` for Kodi's folder mappings,
+`beside_the_playlist` for a file inside the music folder.
+
+A song the file can't name is left out and listed with its place and reason. M3U uses the
+Windows-1252 letters that older players expect. For Navidrome, write the M3U8 bytes to the file,
+also when its name ends in `.m3u`.
+
+Some names mean two things. These rules keep them apart:
+
+- **M3U:** players try UTF-8 first. When the whole file also makes sense as UTF-8, the names with
+  other letters are left out (`encoding`).
+- **PLS:** programs drop the spaces at the end of a line, so a name that ends in one is left out.
+- **XSPF:** a web address keeps its escapes. A file, also behind `smb://` or `nfs://`, gets them.
+- **Kodi's `smb://` lines** hold the plain name. Kodi escapes it when it opens the file, so an
+  escape written there would name another file.
+- **Windows folders** are compared as Windows does: `ß` and `ss` are two folders.
+
 ## Confirming a Review playlist
 
 Execute reads the Review selection in one SQLite snapshot outside the shared Plex lock. It takes
@@ -57,11 +271,22 @@ listing. A confirmation covers both the single matches and each omitted path and
 still consult `plex_playlist_refresh_existing` for playlists outside BeatNeat.
 
 When either order has over 500 entries, the writer saves the old keys in the same transaction
-as STARTED and checks the stored digest before changing Plex. It keeps the common prefix,
-removes reviewed IDs from the tail and appends at most 250 songs per request. EDIT_STEP or
+as STARTED and checks the stored digests of the keys and entry IDs before changing Plex.
+For small edits, `single_steps` finds the longest subsequence that can stay in place. The
+writer removes specific entries, appends new tracks and moves only displaced entries.
+For a larger rewrite the recipe keeps the common prefix, removes reviewed IDs from the
+tail and appends at most 250 songs per request. EDIT_STEP or
 UNDO_STEP records the exact permitted prefixes before each part. Checked pages bind the new
 entry IDs. A full read verifies the final list. Undo after a stop requires a matching prefix
 and the original backup. It refuses unrelated edits.
+
+Repeat removal saves the original entry IDs, song keys and approved removals in the
+same transaction as confirmation consumption. Above 500 entries, the writer reads back
+the parts before sending a removal. Step receipts store counts and order digests. Undo
+reconstructs each pending step from the original order and confirmed Add receipts.
+A missing receipt never gives authority over a fresh entry. Short, older receipts
+continue to use their inline orders. File recipes use the same selection size as Plex
+and the playlist file journal still checks the 8 MB byte limit.
 
 ## Saved playlist recipe deletion
 
@@ -227,28 +452,20 @@ Tests: `tests/unit/domain/test_v0744_plex_album_duplicate_rules.py`,
 <details>
 <summary><strong>Repeated tracks in a playlist, on the desktop</strong></summary>
 
-`PlexPlaylistRepeatsTool` (`ui/plex_playlist_repeats_tool.py`) runs
-`plex.playlists.repeats.*` (`automation/plex_playlist_repeats.py`) on the redesigned page.
-
-- The check lists the playlists, then calls `.preview` for each one. That reads the order and
-  plans the repeats; it changes nothing. A playlist Plex does not return is one `unread` row, in
-  neither chip.
-- A row keeps the counts and at most 12 repeated tracks, not the full order.
-- The service's reasons for "not available" become the page's own words (`_blocked`).
-- `recent_undo` comes from `.history`. The current repeat count alone decides the filter.
-  Select the clean row under **No repeats** to restore. The first removal question includes
-  the temporary playlist test. After the test, compare the server, playlist, entries and
-  keep choice again before preparing the single-use removal.
-- The bar has one Undo. Every other playlist with an open receipt (`_open_receipts`: the newest of
-  each playlist) has the More action `restore`.
-- `recheck` reads the changed playlist and the journal, never the other playlists. A changed
-  playlist always comes back, because its Restore needs the row.
-- Test: `tests/ui/test_v099e_playlist_repeats.py`.
+Since 0.9.11 [the Playlists page](#the-page) does this. The operations
+`plex.playlists.repeats.*` (`automation/plex_playlist_repeats.py`) stay for the terminal, HTTP and
+MCP, and Activity undoes earlier removals with them.
 
 </details>
 
 <details>
 <summary><strong>The automatic follow-up's notes and kept artists</strong></summary>
+
+In **Prepare and show me**, `db/plex_preparation.py` watches the inventory generation alongside
+the media journals and the saved comparison timestamp. A rescan can change a waiting song
+without adding a write to a journal. Keep the path through an incomplete read and compare
+the current file again when available. `automation/plex_preparation.py` only previews. A
+matching song leaves the list unless its own album or artist still needs review.
 
 `AutomationService._plex_attention_items` gives each attention item a plain `message` and
 `steps` (`application/plex_attention`: `artist_mismatch`, `artist_reason`,
@@ -1015,7 +1232,10 @@ folders as operation runs, and gives their plans and the Undo of repairs fifteen
   - `preview_resync` / `execute_resync` (`plex.check.resync.preview` / `.execute`): the
     confirmation is a digest of the paths, the fields and the re-sync settings, with no re-check
     at execute; both run on the engine `resync_paths`, which the bulk restore's Plex re-sync also
-    uses;
+    uses. `application/plex_sync_reply.py` checks the reply against the requested paths.
+    Repeated failures for one song count once. `remaining_batches` lists failed, unconfirmed
+    and unstarted paths. Only the other paths contribute to `synchronized_paths_count` and
+    the optional follow-up check. A wholly failed reply follows the batch failure policy.
   - `misfiled_audit`: `list_artists`, `list_artist_membership`, `list_track_membership`,
     `PlexClient.list_artists_added_since`; `read_inventory_index` for tags and Various Artists
     originals;

@@ -342,6 +342,12 @@ _PLAY_FIELDS = (
 def run_tool(client: PlaybackApiClient, name: str, arguments: dict[str, Any]) -> Any:
     """Forward one tool call; raises ``BridgeError`` or ``ValueError``."""
 
+    known = next(
+        (tool["inputSchema"]["properties"] for tool in TOOLS if tool["name"] == name), None
+    )
+    unknown = sorted(set(arguments) - set(known)) if known is not None else []
+    if unknown:
+        raise ValueError(f'{name}: There is no argument "{unknown[0]}". Nothing was started.')
     if name == "library_play":
         body = {key: arguments[key] for key in _PLAY_FIELDS if key in arguments}
         return client.call("POST", "/v1/library/play", body)
@@ -351,7 +357,7 @@ def run_tool(client: PlaybackApiClient, name: str, arguments: dict[str, Any]) ->
         return client.call("GET", "/v1/library/play/status")
     if name == "plex_track_links":
         body = {
-            key: list(arguments[key])
+            key: arguments[key]
             for key in ("paths", "rating_keys")
             if arguments.get(key) is not None
         }

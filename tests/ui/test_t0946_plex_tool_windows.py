@@ -13,6 +13,7 @@ from tests.ui.test_t0946_tool_windows import _focus
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
+from beatneat.ui.playlists_page import PlaylistsPage
 from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
 from beatneat.ui.plex_sync_controller import _SyncService
 from beatneat.ui.tool_catalog import TOOLS_BY_KEY
@@ -39,11 +40,13 @@ def test_plex_playlist_recipe_opens_inside_tools(
 
     assert not modal
     assert window.navigation.currentRow() == Workspace.TOOLS
-    body = page = window.tools_workspace.pages.currentWidget()
+    page = window.tools_workspace.pages.currentWidget()
+    assert isinstance(page, PlaylistsPage)
+    body = page.builder  # 0.9.11: Build on the Playlists page
     assert isinstance(body, PlexPlaylistsDialog) and not body.isWindow()
     assert body._paths == (tmp_path / "sample.mp3",)
     assert body._from_selection
-    assert len(page.steps.labels) == 5
+    assert len(body.steps.labels) == 5 and body.steps.isVisible() and not page.steps.isVisible()
     back = page.header.back_button
     assert back.text() == "Back to Library" and back.isEnabled()
     _focus(qtbot, back)
@@ -51,7 +54,7 @@ def test_plex_playlist_recipe_opens_inside_tools(
     assert page.header.help_button.hasFocus()
     qtbot.keyClick(page.header.help_button, Qt.Key.Key_Escape)
     assert window.navigation.currentRow() == Workspace.LIBRARY
-    assert TOOLS_BY_KEY["plex_playlists"].opens == "run"
+    assert TOOLS_BY_KEY["playlists"].opens == "run"
 
 
 def test_plex_sync_reviews_changes_in_tools_before_confirmed_apply(
@@ -211,7 +214,8 @@ def test_window_waits_for_the_confirmed_plex_playlist_write(
     monkeypatch.setattr(window, "_create_ui_automation_service", lambda: service)
     window.tools_wiring.open_plex_playlists()
     page = window.tools_workspace.pages.currentWidget()
-    body = page
+    assert isinstance(page, PlaylistsPage)
+    body = page.builder
     assert isinstance(body, PlexPlaylistsDialog)
     qtbot.waitUntil(
         lambda: not body._runner.busy and body.recipe.findData(recipe["recipe_id"]) >= 0

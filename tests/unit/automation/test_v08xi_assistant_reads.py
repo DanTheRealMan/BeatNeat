@@ -126,10 +126,11 @@ def test_inventory_views_facets_and_needs_use_the_same_contract(service: Automat
     assert generic["total"] == 1
     assert generic["items"][0]["title"] == "No cover track"
     assert generic["items"][0]["needs"] == ["no_cover"]
-    assert generic["view_counts"]["all"] == 3
+    # A view counts within the filters that are on: both songs of this genre and year.
+    assert generic["view_counts"]["all"] == 2
     assert generic["recent_changes_days"] == 30
     assert generic["recent_changes_include_outside"] is False
-    with pytest.raises(ValueError, match="whole year"):
+    with pytest.raises(ValueError, match='"year" must be a whole number'):
         service.invoke("library.inventory.list", {"year": True})
 
     with TestClient(create_api_app(service, api_token=TOKEN)) as client:

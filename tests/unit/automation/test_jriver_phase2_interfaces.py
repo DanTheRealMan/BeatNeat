@@ -218,7 +218,7 @@ def test_the_repair_routes_reach_the_service(service: Any) -> None:
         headers=headers,
         json={"operation_id": "e" * 32},
     )
-    assert undo.status_code == 400 and "No JRiver playlist repair" in undo.text
+    assert undo.status_code == 400 and "This repair is not listed here" in undo.text
     assert service.invoke("media_servers.jriver.playlists.journal", {})["count"] == 0
 
 

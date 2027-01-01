@@ -174,9 +174,22 @@ Windows, which is what a person who chose System asked for: to match Windows.
 
 ### 2.5 Accent rationale
 
-The application icon (`src/beatneat/assets/beatneat-icon.svg`: vinyl, pulse and sparkle) is
-unchanged. The interface accent is indigo, not the icon's teal, because green must mean *written
+The interface accent is indigo, like the pulse in the application icon. Green must mean *written
 and verified* everywhere and cannot also be the brand and button colour.
+
+### 2.6 Application icon
+
+The icon (`src/beatneat/assets/beatneat-icon.svg`) is a pulse line that draws an N and ends on a
+beat dot, on a dark rounded tile. `scripts/build_brand_assets.py` draws every file.
+
+- **The tile** fills the whole square. The outline and the glow stay inside it.
+- **The N** takes at least 58% of the height and 80% of the width.
+- **Small sizes** (16, 20, 24, 30, 32, 36, 40 and 48 px) have their own drawings on whole pixels.
+- **The status icon** (`ui/tray_icon.py`) uses the same drawings under its state marks.
+- **Phones and tablets** cut their own shape, so the guide gives them full squares. One has a
+  smaller N that a round mask can't cut.
+- **macOS** has no app bundle to show `beatneat.icns`. The Claude extension takes its picture
+  from that file, so the tile fills it too.
 
 ---
 
@@ -719,9 +732,11 @@ the GUI thread. From top to bottom:
   need.
 - **Last 7 days** or **Last 30 days** sets the period for library figure trends and the
   changes-written total. It starts at seven days.
-- **Next step**: one card in `accent-soft` with the pipeline's next best action
-  (`next_pipeline_action`, from Library's pipeline counts) and one primary button
-  (`homeNextStepButton`) that opens the place to do it; it never writes by itself.
+- **A new library's first step** (0.9.11, no card above the figures any more): **Running and next**
+  comes first with one card in `accent-soft` (`homeRunStepCard`: add a folder, scan, set up
+  lookup or identify) and one primary button (`homeRunNextStepButton`) that opens the place to do
+  it; it never writes by itself. After the first lookup the figures lead again, and **Your
+  decisions** has Start review and Apply.
 - **Recent activity**: the journals, newest first, one row per applied batch. Single-file
   writes of one kind within ten minutes fold into one row; an Undo is a row of its own and marks the
   change it reversed **Undone**. **View** opens the change in Activity, which has the eligible
@@ -973,7 +988,25 @@ line of the activity strip and in Help.
     (`ui/review_facets.py`: one bit set per facet, so a count costs milliseconds at 300,000 rows).
   - Filters combine: OR within a group, AND across groups. A chip above the list
     (`reviewFilterChipRow`) mirrors each choice; its ✕ removes it.
-  - **+ Save these filters…** is a disabled placeholder until saved views arrive.
+  - Each group is one box (`reviewRailMembers`: `raised`, a `line` border, a hairline between two
+    entries) under a quiet heading in capitals (`label` type, `text-2`) that folds it. An entry is
+    26 px high at Medium text: name left, count right in the `text` face.
+  - A chosen entry has a check mark, an `accent` outline and `accent-soft` behind it. An entry with
+    0 beside the other filters is `muted` and keeps its place.
+  - An entry with nothing in the whole list of the chosen state (without the other filters and the
+    search) is left out, and a group without entries with its heading; without any group one quiet
+    line says so. A chosen entry and the entries of a saved filter always stay. An entry shown that
+    falls to 0 leaves only when Review is opened again or the state changes.
+  - The tick **Show all filters** (`reviewAllFiltersCheckBox`) under Evidence, without a box, its
+    words in line with the entries' names, shows them all; it names how many are left out and is
+    not there when none is. It is remembered.
+  - Nothing moves when a count changes: the check mark, the longest count of an entry and the
+    scroll bar have their own room (the boxes are 204 px wide, wider only where Large text needs
+    it for a long word beside a long count). The folded groups and the entries last shown are
+    remembered with the room of their counts (`ui-review-rail-v1`): the list opens as it was left,
+    before the first count is known.
+  - In a page under 740 px the **Filters** button opens the rail alone, 360 px wide, on the left.
+  - **+ Save these filters…** in its own box after Evidence names the choices or opens saved ones.
   - **Other lists** opens **Damaged files**, **Your decisions** and the **Intake inbox** in the
     list's place, under a header with **← Proposals** (`reviewListHeader`).
 - **Split**: the rail keeps its width; the list takes two thirds of the width it shares with the
@@ -1551,7 +1584,7 @@ offer it again. Closing the dialog or its window cancels the test and clears typ
   **What each state badge means** (the Legend, generated from `STATE_VOCABULARY`), **Take the tour
   again**, **Set up MP3 Cleaner** and **Open the full guide**. Search finds topics, then settings.
   F1 on a setting opens its explanation here. `Esc` closes it and returns the focus.
-- **The tour** runs the stops of `ui/tour_steps.py` (navigation rail, Home, Home's next step,
+- **The tour** runs the stops of `ui/tour_steps.py` (navigation rail, Home, Your decisions,
   Library, Approve in Review, Review's apply bar, the write confirmation, the completion messages,
   Undo in Activity (an example row), Activity's filters, the Tools list and a tool's five steps,
   the Settings search, the Settings group index, the profile card's changes from the profile,

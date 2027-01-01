@@ -258,7 +258,7 @@ def test_a_failed_post_write_sync_names_its_files_and_its_exact_retry(tmp_path: 
         calls.clear()
         # The retry runs exactly the same sync again, for exactly the same files.
         retry = sync["retry"]
-        service.invoke(retry["operation"], retry["arguments"])
+        service.invoke(retry["operation"], retry["preview_arguments"])
         service.execute_plex_sync = lambda paths, **kwargs: (  # type: ignore[method-assign,assignment,misc]
             calls.append(("execute", [str(path) for path in paths], kwargs))
             or {"status": "accepted"}
@@ -279,6 +279,7 @@ def test_a_failed_post_write_sync_names_its_files_and_its_exact_retry(tmp_path: 
     assert sync["retry"]["then"] == "plex.sync.execute"
     arguments = sync["retry"]["arguments"]
     assert sorted(arguments["paths"]) == targets
+    assert retry["preview_arguments"] == {k: v for k, v in arguments.items() if k != "fields"}
     # 0.7.59: every Plex field by default (artist_unify_plex_sync_all_fields).
     assert arguments["fields"] == ["album", "album_artist", "artist", "artwork", "date", "title"]
     assert arguments["scan_required"] is original["scan_required"]

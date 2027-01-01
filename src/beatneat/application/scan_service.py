@@ -21,7 +21,12 @@ from beatneat.application.cover_fact_reader import facts_from_inspection
 from beatneat.application.gui_yield import pause_for_gui
 from beatneat.application.library_coverage import record_completed_scan
 from beatneat.application.metadata_mutation import MetadataMutationError, capture_file_identity
-from beatneat.application.parallel_work import file_read_processes, ordered_map, read_lanes
+from beatneat.application.parallel_work import (
+    file_read_processes,
+    ordered_map,
+    read_lanes,
+    read_slot,
+)
 from beatneat.application.playlist_audio_facts import inspect_with_playlist_tags
 from beatneat.application.volume_reachability import (
     unreachable_failure,
@@ -38,6 +43,7 @@ from beatneat.db.recent_file_changes import (
     FormatExportProofs,
     format_export_journal_tip,
     format_export_proofs,
+    pending_write_proofs,
 )
 from beatneat.db.repositories import (
     InventoryRecord,
@@ -233,7 +239,8 @@ def _stat_outcome(path: Path) -> os.stat_result | OSError:
     """``path.stat()``, or its error (a lane's read of the share)."""
 
     try:
-        return path.stat()
+        with read_slot():
+            return path.stat()
     except OSError as error:
         return error
 
@@ -552,6 +559,46 @@ class ScanService:
             self._mark_job_failed_safely(job_id, str(exc))
             raise
 
+    def _recover_before_scan(
+        self,
+        scope: OperationScope,
+        token: CancellationToken | None = None,
+        *,
+        only: frozenset[str] | None = None,
+    ) -> frozenset[str]:
+        """Project verified writes before comparing their new size and time to inventory.
+
+        Returns the changes that could not be recorded: the scan reads their songs itself, then
+        looks at ``only`` these once more, because the Library now shows what they hold."""
+        from beatneat.application.artwork_projection import ArtworkProjectionService
+        from beatneat.application.file_projection import FileProjectionService
+
+        selected = set(scope.selected_files)
+
+        def includes(value: object) -> bool:
+            if not isinstance(value, str):
+                return False
+            path = Path(value)
+            return path in selected or any(
+                path.parent == root.path or (root.recursive and path.is_relative_to(root.path))
+                for root in scope.roots
+            )
+
+        # These services verify the current bytes against the receipt. A different
+        # file still goes through ordinary outside-change detection.
+        refused: frozenset[str] = frozenset()
+        for service in (FileProjectionService, ArtworkProjectionService):
+            try:
+                summary = service(session_factory=self._session_factory).recover_pending(
+                    includes=includes,
+                    cancelled=token.is_cancelled if token is not None else None,
+                    only=only,
+                )
+                refused |= summary.refused
+            except Exception:
+                _LOGGER.exception("Scan recovery failed for %s", service.__name__)
+        return refused
+
     def _execute_job(
         self,
         scope: OperationScope,
@@ -564,6 +611,9 @@ class ScanService:
         initial_errors: int = 0,
         initial_last_error: str | None = None,
     ) -> ScanResult:
+        refused: frozenset[str] = frozenset()
+        if cancellation_token is None or not cancellation_token.is_cancelled():
+            refused = self._recover_before_scan(scope, cancellation_token) or refused
         files_seen = initial_files_seen
         errors = initial_errors
         files_completed = initial_files_completed
@@ -703,7 +753,9 @@ class ScanService:
             )
             # 0.8.35 (part QD): each file's stat, unchanged check and inspection, prepared in
             # order (ahead, in thread lanes and worker processes, for a scan with them).
-            for prepared in self._prepared(discovered, session, before_block=record_pending):
+            for prepared in self._prepared(
+                discovered, session, before_block=record_pending, refused=refused
+            ):
                 path = prepared.path
                 if cancellation_token is not None and cancellation_token.is_cancelled():
                     return finish_cancelled()
@@ -942,6 +994,8 @@ class ScanService:
                 last_error=last_file_error,
             )
 
+        if refused:
+            self._recover_before_scan(scope, cancellation_token, only=refused)
         if self._playlist_index_days is not None and not scope.selected_files:
             self._refresh_playlist_index(
                 progress_callback, cancellation_token, files_seen=files_seen
@@ -1263,6 +1317,7 @@ class ScanService:
         session: Session,
         *,
         before_block: Callable[[], None] | None = None,
+        refused: frozenset[str] = frozenset(),
     ) -> Iterator[_Prepared]:
         """Each discovered file with its stat, whether it is unchanged and its inspection, in
         the discovery's order.
@@ -1300,12 +1355,12 @@ class ScanService:
             if len(block) >= READ_AHEAD:
                 if before_block is not None:
                     before_block()
-                yield from self._prepare_block(block, session, load_exports)
+                yield from self._prepare_block(block, session, load_exports, refused)
                 block = []
         if block:
             if before_block is not None:
                 before_block()
-            yield from self._prepare_block(block, session, load_exports)
+            yield from self._prepare_block(block, session, load_exports, refused)
 
     def _stats(self, paths: Sequence[Path]) -> list[os.stat_result | OSError]:
         if self._read_lanes > 1 and len(paths) > 1:
@@ -1321,6 +1376,7 @@ class ScanService:
         entries: Sequence[tuple[Path, os.stat_result | None]],
         session: Session,
         load_exports: Callable[[], FormatExportProofs],
+        refused: frozenset[str] = frozenset(),
     ) -> Iterator[_Prepared]:
         block = [path for path, _listed in entries]
         keys = [normalize_path(path) for path in block]
@@ -1344,6 +1400,23 @@ class ScanService:
             unchanged[index] = isinstance(asked, os.stat_result) and _unchanged_by(
                 stored.get(keys[index]), block[index], asked.st_size, asked.st_mtime_ns
             )
+        # The initial recovery pass may have run before this write started. Leave
+        # only its exact published bytes to projection, which opens and inspects
+        # the song again before updating the library and consuming the approval. A change that
+        # pass could not record (``refused``) protects nothing.
+        if not all(unchanged):
+            try:
+                with self._session_factory() as reader:
+                    pending = pending_write_proofs(reader, refused=refused)
+            except Exception:
+                _LOGGER.exception("Scan recovery could not check pending writes.")
+                pending = {}
+            if pending:
+                for index, found in enumerate(stats):
+                    if not unchanged[index] and isinstance(found, os.stat_result):
+                        unchanged[index] = _matches_export(
+                            block[index], keys[index], found, pending
+                        )
         changed = [
             path
             for path, found, same in zip(block, stats, unchanged, strict=True)
@@ -1373,6 +1446,7 @@ class ScanService:
             changed,
             processes=processes,
             window=processes,
+            shared_reads=True,
             chunk_size=1,
             minimum_items=2,
             pause=pause_for_gui,

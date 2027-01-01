@@ -744,7 +744,9 @@ class PluginRun:
                 rows.append(row)
             if truncated or not finished.page.more:
                 break
-        assert last is not None and last.admitted is not None  # nosec B101: one page at least
+        if last is None or last.admitted is None:
+            broker.discard_store()
+            raise PluginRunRefused(CHANGED_DURING_BATCH)
         admitted = last.admitted
         counts: dict[str, Any] = {"done": True}
         if failure is not None:

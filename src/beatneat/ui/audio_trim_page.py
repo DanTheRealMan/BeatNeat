@@ -1171,7 +1171,9 @@ class AudioTrimPage(AudioToolPage):
             arguments["again"] = True
         self._look(arguments)
 
-    def _look(self, arguments: Document) -> None:
+    def _look(self, arguments: Document | Callable[[ToolService], Document]) -> None:
+        """Start a look. ``arguments`` may be asked of the service first."""
+
         paused = ""
         if self._run.get("status") in _RESUMABLE and not self._trimming:
             choice = run_start_choice(self, _LOOKING(), self._run, unit="files")
@@ -1184,7 +1186,8 @@ class AudioTrimPage(AudioToolPage):
         def submit(service: ToolService) -> Document:
             if paused:
                 stop_run(service, paused, "cancel")
-            return start_run(service, FIND, arguments)
+            given = arguments(service) if callable(arguments) else arguments
+            return start_run(service, FIND, given)
 
         self.say("")
         self._task("look", submit, doing=words.AUDIO_TRIM_STARTING_RUN())

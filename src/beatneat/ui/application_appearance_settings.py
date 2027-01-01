@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QFormLayout
+from collections.abc import Callable
+
+from PySide6.QtWidgets import QFormLayout, QPushButton
 
 from beatneat.config import UserSettings
+from beatneat.ui import messages_settings as batches
 from beatneat.ui.appearance import ROW_HEIGHT_CHOICES, TEXT_SIZE_CHOICES
 from beatneat.ui.documentation_workspace import DOCUMENTATION_WIDTH_CHOICES
 from beatneat.ui.motion import motion_status_text
@@ -79,13 +82,6 @@ class ApplicationAppearanceSettingsGroup(ScalarSettingsEditors):
             "Show Duplicates in the menu",
             "choice",
             (("Only when there's something to decide", "when_needed"), ("Always", "always")),
-        ),
-        ScalarSettingRow(
-            "tools_write_pilot_first",
-            "Write a pilot first",
-            "toolsWritePilotFirstCheckBox",
-            "Write a pilot first",
-            "checkbox",
         ),
         # 0.8.61: what the top bar's Back and Forward step through.
         ScalarSettingRow(
@@ -162,3 +158,30 @@ class ApplicationAppearanceSettingsGroup(ScalarSettingsEditors):
 
     def show_motion_status(self, reduced: bool) -> None:
         self.motion_status.setText(motion_status_text(reduced))
+
+
+class BatchPreviewSettingsGroup(ScalarSettingsEditors):
+    """The initial preview belongs with the batch choices in Automation."""
+
+    rows = (
+        ScalarSettingRow(
+            "tools_write_pilot_first",
+            "Preview the first 50",
+            "toolsWritePilotFirstCheckBox",
+            "Preview the first 50",
+            "checkbox",
+        ),
+    )
+
+    def __init__(self, settings: UserSettings, preview: Callable[[], None] | None = None) -> None:
+        super().__init__(settings)
+        self.preview = QPushButton(batches.BATCH_TITLE())
+        self.preview.setAccessibleName(self.preview.text())
+        self.preview.setObjectName("batchPreview")
+        self.preview.setMinimumHeight(28)
+        if preview is not None:
+            self.preview.clicked.connect(preview)
+
+    def add_rows(self, form: QFormLayout) -> None:
+        super().add_rows(form)
+        form.addRow(self.preview)

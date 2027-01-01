@@ -90,6 +90,7 @@ class PlaylistRepeatRepository:
         playlist_key: str,
         confirmation_id: str,
         start: NewJournalEvent,
+        backup: tuple[NewJournalEvent, ...] = (),
     ) -> None:
         now = datetime.now(UTC)
         with self._factory.begin() as session:
@@ -111,6 +112,15 @@ class PlaylistRepeatRepository:
             if confirmation is None:
                 raise ValueError("That confirmation was replaced, expired or already used.")
             self.journal._append(session, start, now)
+            for part in backup:
+                if (part.entry_id, part.run_id, part.scope, part.event_type) != (
+                    start.entry_id,
+                    start.run_id,
+                    start.scope,
+                    "EDIT_STEP",
+                ):
+                    raise ValueError("The saved Plex playlist order is invalid.")
+                self.journal._append(session, part, now)
 
     def verified_receipt(self, scope: str, fingerprint: str) -> str | None:
         """Only the latest attempt for this server and verification method can qualify."""

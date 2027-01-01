@@ -14,24 +14,39 @@ key is remembered; a search asks Python only for the few texts with a letter out
 
 from __future__ import annotations
 
+import unicodedata
 from functools import lru_cache
 from typing import Any, Final
 
-from sqlalchemy import LargeBinary, and_, cast, func, or_
+from sqlalchemy import LargeBinary, SQLColumnExpression, case, cast, func
 from sqlalchemy.sql.elements import ColumnElement
 
 NAME_SEPARATOR: Final = "\x1f"
 _NAME_KEY: Final = "mp3_cleaner_name_key"
 _REMEMBERED_NAMES: Final = 16_384
 _CONTAINS: Final = "mp3_cleaner_contains"
-# The one letter that people write with ASCII letters too: "strasse" is "Straße".
-_SHARP_S: Final = ("ß", "ẞ")
+
+
+def folded_text(value: str) -> str:
+    """Compare canonically equivalent spellings without changing spacing or punctuation."""
+    return unicodedata.normalize("NFC", value).casefold()
+
+
+@lru_cache(maxsize=_REMEMBERED_NAMES)
+def _text_key(value: object) -> str | None:
+    return folded_text(value) if isinstance(value, str) else None
+
+
+def text_key(value: SQLColumnExpression[Any]) -> ColumnElement[Any]:
+    """A single tag for an exact match, with the same folding as its parameter."""
+    key: ColumnElement[Any] = func.mp3_cleaner_text_key(value)
+    return key
 
 
 def folded_name(name: str) -> str:
     """``name`` as names compare: letter case and spacing aside."""
 
-    return " ".join(name.split()).casefold()
+    return folded_text(" ".join(name.split()))
 
 
 @lru_cache(maxsize=_REMEMBERED_NAMES)
@@ -45,10 +60,11 @@ def _name_key(names: object) -> str | None:
 
 
 def _contains(value: object, needle: object) -> bool:
-    return isinstance(value, str) and isinstance(needle, str) and needle in value.casefold()
+    return isinstance(value, str) and isinstance(needle, str) and needle in folded_text(value)
 
 
 def register_folding_functions(dbapi_connection: Any) -> None:
+    dbapi_connection.create_function("mp3_cleaner_text_key", 1, _text_key, deterministic=True)
     dbapi_connection.create_function(_NAME_KEY, 1, _name_key, deterministic=True)
     dbapi_connection.create_function(_CONTAINS, 2, _contains, deterministic=True)
 
@@ -69,28 +85,25 @@ def name_key(names: ColumnElement[Any]) -> ColumnElement[Any]:
 def contains_text(text: str, columns: tuple[Any, ...]) -> ColumnElement[bool]:
     """``text`` is part of one of ``columns``, letter case aside."""
 
-    needle = text.casefold()
+    needle = folded_text(text)
     joined: ColumnElement[Any] = func.coalesce(columns[0], "")
     for column in columns[1:]:
         joined = joined.op("||")("\n").op("||")(func.coalesce(column, ""))
-    folded = and_(~_ascii(joined), getattr(func, _CONTAINS)(joined, needle) == 1)
-    if not needle.isascii():
-        return folded  # No text of ASCII letters has it.
-    plain = joined
-    if "ss" in needle:
-        for letter in _SHARP_S:
-            text = text.replace(letter, "ss")
-            plain = func.replace(plain, letter, "ss")
-    # SQLite's LIKE does not tell the case of ASCII letters.
-    found: ColumnElement[bool] = plain.contains(needle, autoescape=True)
-    # A sign for two letters, as "ﬁ": only who types it looks for it.
-    return found if text.isascii() else or_(found, folded)
+    # A raw LIKE can find a bare letter inside a decomposed accent. Only use that
+    # shortcut for all-ASCII rows. CASE keeps SQLite from calling Python for those.
+    found: ColumnElement[bool] = case(
+        (_ascii(joined), joined.contains(needle, autoescape=True) if needle.isascii() else False),
+        else_=getattr(func, _CONTAINS)(joined, needle) == 1,
+    )
+    return found
 
 
 __all__ = [
     "NAME_SEPARATOR",
     "contains_text",
     "folded_name",
+    "folded_text",
     "name_key",
     "register_folding_functions",
+    "text_key",
 ]

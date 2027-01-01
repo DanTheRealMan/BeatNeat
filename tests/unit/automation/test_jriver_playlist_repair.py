@@ -169,6 +169,22 @@ def test_the_repair_gives_the_places_at_the_same_positions_and_undo_rebuilds_exa
 
 
 @pytest.mark.usefixtures("verified")
+def test_long_jriver_repair_preserves_every_position_for_undo(repair: Repair) -> None:
+    old, kept, other = _songs(repair)
+    original = [old, other] * 5_001
+    playlist = repair.world.fake.add_playlist("Long", original)
+    preview = repair.engine.preview()
+    assert preview["status"] == "ready"
+    assert preview["counts"]["playlists_to_repair"] == 1
+    result = repair.engine.execute(confirmation_id=preview["confirmation_id"])
+    assert result["status"] == "completed"
+    assert repair.world.fake.playlists[playlist].keys == [kept, *([other] * 5_001)]
+    assert repair.engine.undo(result["operation_id"])["status"] == "undone"
+    assert repair.world.fake.playlists[playlist].keys == original
+    assert not repair.world.fake.violations
+
+
+@pytest.mark.usefixtures("verified")
 def test_a_repair_is_bound_to_the_jriver_library_it_was_previewed_in(repair: Repair) -> None:
     old, kept, other = _songs(repair)
     road = repair.world.fake.add_playlist("Road trip", [other, old])

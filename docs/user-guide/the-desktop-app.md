@@ -134,6 +134,9 @@ opens it.
 Research is not a separate destination either: start it from selected Library or Review tracks.
 Environment readiness and **Open setup guide** live in **Settings > Library and scanning > Folders and scanning**.
 
+The search in **Documentation** looks through section text as well as headings.
+A match in the text shows the sentence beside its topic.
+
 **Documentation → How it works** explains every decision rule (identification, Deep Research, the
 original-release policy, the Full Auto gates, the write transaction, artwork, Plex and provider
 limits) with diagrams and the setting that governs each rule; each setting chip there opens the
@@ -205,14 +208,16 @@ Home opens while it reads the library. You can use the navigation and Home's lin
 sections fill in. The library totals and recent activity appear when their own reads finish.
 Library quality shows which check it is reading and how many checks have finished.
 
-Use **Next step** above the figures to add a folder and scan it. After the scan, choose
-**Identify** to check the scanned songs by sound and look them up online. This works on the
-whole scanned library, even if you highlighted a few tracks in Library. If online lookup needs
-setting up, Home opens the identification choices first. Return to Home after saving them.
+With a new library, **Running and next** comes first and shows where to begin. Add a folder,
+scan it, then choose **Identify** to check the scanned songs by sound and look them up online.
+This works on the whole scanned library, even if you highlighted a few tracks in Library. If
+online lookup needs setting up, Home opens the identification choices first. Return to Home
+after saving them. After your first lookup, the figures move to the top again.
 
-The search changes no files. Open **Review** to compare the suggestions, approve the changes
-you want and choose **Apply**. If any proposals are waiting, Home offers those before another
-search. A song without a proposal may still need attention. **Refresh** reads the figures again.
+The search changes no files. When suggestions are waiting, choose **Start review** in **Your
+decisions**. Compare them, approve the changes you want and choose **Apply**. A song without a
+proposal may still need attention. To look up songs you add later, use **Identify more…** in
+Review. **Refresh** reads the figures again.
 
 Home's header is one row:
 
@@ -228,7 +233,7 @@ workspaces show the button in their title row (see [Needs you and notices](#need
 - **Library figures** show the track count. Identified and Fingerprinted show Library's
   current counts and percentages. Cover and lossless shares come from saved statistics and
   can include a comparison with an earlier week. Select a figure to open the matching Library view
-  or Analytics. An empty library offers a way to get started.
+  or Analytics.
 - **Last 7 days** and **Last 30 days** choose the comparison period for library figures and
   the changes-written total. The weekly chart continues to show the last eight weeks.
 - **Library quality** shows formats and the last eight weeks of writes. Click a format to see
@@ -367,7 +372,9 @@ workspaces show the button in their title row (see [Needs you and notices](#need
   - With nothing running, Now says so for this computer and the automation server, and names
     the next scheduled check with a countdown. **Done today** lists the runs that finished
     today.
-  - **Next** lists the runs waiting in the server's queue.
+  - **Next** lists the runs waiting in the server's queue. In a new library it starts with your
+    first step: add a folder, scan it, set up online lookup or identify your songs. The step
+    also shows if you left **Running and next** out of Home, and goes after your first lookup.
   - **Later** lists the scheduled checks by local time, including the deep check-up and the
     monthly accuracy report. Each says how often it runs and where, and links to its settings.
     Four show at once; the rest are under "N more".
@@ -508,7 +515,7 @@ facets at once, as a multi-selection opens them (see
 - **Show tracks.** Every mark opens exactly its tracks in Library, like any Analytics chart.
   Ctrl+click adds more marks.
 
-The settings are in Settings > Library and scanning > Folders and scanning > Genres over time. Automation clients read the
+The settings are in Settings > Library and scanning > Analytics > Genres over time. Automation clients read the
 same figures with the `analytics.genres.*` operations
 (see [Genres over time](../automation/genres-over-time.md)).
 
@@ -768,6 +775,10 @@ so closing pauses it at its next safe point and keeps its progress. A job this w
 the automation server keeps running there, or pauses, as **When you close the window during a
 server job** says ([Closing the window during a server job](automation-server.md#closing-during-a-server-job)).
 
+A change of your files ends after the song it is at. A small window names the change that closing
+waits for. If it can't end within 20 seconds, BeatNeat closes all the same. The next start then
+repairs the song that was half done.
+
 When a job cannot pause or be cancelled part-way, its button stays off and its tooltip says why. A
 tag, cover or rename write is one verified change that Undo reverses. A database backup is one
 step.
@@ -906,7 +917,8 @@ width truncates; hovering never changes the selection.
 
 The workflow runs **Scan → Fingerprint → Identify → Review proposals → Apply approved changes →
 Applied**. Library shows the progress as one line of counts in its header (see [Add folders and
-scan](scanning-and-the-library.md#add-folders-and-scan)), and Home names the next step.
+scan](scanning-and-the-library.md#add-folders-and-scan)), and Home shows what waits for you under
+**Your decisions**.
 
 - Review (0.8.58) has no band of steps: its title row's state segment (**To decide**,
   **Approved**, **Applied**, **Kept**, **Skipped**) and its progress line ("37 of 214 decided")
@@ -1131,8 +1143,8 @@ Settings and accessibility, portable profiles, and maintenance.
 The **Contents** tree groups sections by chapter and shows the headings of the section you are
 reading. Click a chapter to expand it, or use Up and Down to move, Left and Right to close and open
 branches, and Enter to jump to an entry. **Search the guide** (Ctrl+F) filters the tree by chapter,
-section or heading name. Clearing the search restores your expanded chapters. Point at any entry
-to read its full title.
+section or heading name, and Enter opens the page whose name fits best. Clearing the search
+restores your expanded chapters. Point at any entry to read its full title.
 
 - **Where to go from here** at the end of a section groups related pages and opens glossary
   entries for terms used there. Previous and Next follow the chapter order in Contents.
@@ -1181,6 +1193,15 @@ load again. A new copy starts unticked.
 **Plex music sidecars** needs just one song. In Fingerprint look-alikes, copies outside your
 selection are there to compare. You can mark only a selected song for removal.
 
+**Files that changed by themselves** keeps your selection when a check pauses.
+**Compare with backup copies** checks each selected song at the same name in its backup folders.
+No restore starts from that comparison. Start a separate full comparison to preview a restore.
+
+Tools that need a wider search stay outside this menu. **Artist names**, **Missing albums** and
+**Duplicate albums** use an artist as a search hint. **Folder artwork** uses a folder as a hint
+because albums can share a picture. Check the artist or folder before starting. Review any
+proposed changes separately.
+
 In Tracks, common actions such as Play, Identify, Edit tags, Rename and Undo stay on the first
 menu. Look under **More** for other shortcuts. With no songs selected in Library or Review,
 choose **Plex playlists** on the first menu to use the current filter as playlist rules.
@@ -1224,7 +1245,8 @@ Changes still need the same preview and confirmation as elsewhere in the app.
   Activity can restore a removal made to the recovery folder through a separate preview.
   Audio leveling and BPM and key can plan the selected Library tracks and run their
   measurements and confirmed changes on the same writer.
-  Plex playlists starts a new recipe with the selected tracks. The playlist's preview,
+  Plex playlists opens Build on the Playlists page, with a new recipe for the selected tracks. The
+  playlist's preview,
   confirmed change and Undo use the same writer. Plex music sidecars checks one track's album
   or artist folder and writes its sidecar after one confirmation.
   **Write a cover** can preview, write and undo a selected JPEG or PNG file through the server.
@@ -1308,7 +1330,7 @@ background:
   proposal is shown, **Approve**, **Keep as is**, **Approve with my values**, **Approve and apply
   now** and **Apply** wait; pressing `A` or `C` meanwhile acts once it is shown, and never on a row
   you chose afterwards.
-- **The Library summary** (the pipeline counts in Library and Home's next step) is counted in
+- **The Library summary** (the pipeline counts in Library and on Home) is counted in
   the background and only again after the library or its proposals changed.
 - **Activity opens at once** and fills its tables when they have been read (the recovery check reads
   the transaction history and checks each file that needs attention).

@@ -22,6 +22,8 @@ from beatneat.application import comparison_access
 from beatneat.application import filesystem_safety as safety
 from beatneat.application.mutation_plan import PathIdentity
 from beatneat.filesystem import no_replace
+from beatneat.media_reads import read_slot
+from beatneat.writing_authority import changes_files
 
 type Content = tuple[int, str]
 type Expected = PathIdentity | Content
@@ -273,6 +275,7 @@ def bound(path: Path, fd: Opened, *, data: Content | None = None) -> bool:
         os.lseek(fd, offset, os.SEEK_SET)
 
 
+@read_slot()
 def descriptor_content(fd: int, *, opened: os.stat_result | None = None) -> Content:
     """Hash the open object, including when POSIX retirement moved it to a private name."""
     before = os.fstat(fd) if opened is None else opened
@@ -317,7 +320,11 @@ class Held:
             return False
         return (
             same_id(self.info, named)
-            or (version(os.fstat(self.fd)) == version(self.info) and still_named(path, self.opened))
+            or (
+                self.fd >= 0
+                and version(os.fstat(self.fd)) == version(self.info)
+                and still_named(path, self.opened)
+            )
             or named_content(path) == self.data
         )
 
@@ -384,6 +391,7 @@ def hold(
             held.close()
 
 
+@changes_files
 def retire(
     path: Path,
     expected: Expected,
@@ -499,10 +507,13 @@ def _move_by_link(held: Held, target: Path) -> None:
         return descriptor_content(fd) == held.data and matches_name(target, held.info, held.data)
 
     _regular(source)
-    if not held.reaches(source) or not safety.remove_verified_file_by_handle(source, verified):
+    if not held.reaches(source) or not safety.remove_verified_file_by_handle(
+        source, verified, release=held.close
+    ):
         raise Changed(f'The file changed during the move. Check "{source}" and "{target}".')
 
 
+@changes_files
 def move(
     source: Path,
     target: Path,
@@ -512,7 +523,10 @@ def move(
     picture_attributes: int = 0,
     require_object: bool = False,
 ) -> None:
-    """Move verified bytes only to a free name. Never undo a race by overwriting a file."""
+    """Move verified bytes only to a free name. Never undo a race by overwriting a file.
+
+    A song that had a prepared copy's name gets visible (``keep_visibility`` for one that a person
+    hid). Any other file stays as its maker left it."""
     _regular(target)
     with hold(source, expected, move=True, attributes=bool(picture_attributes)) as held:
         # Exported lyrics belong to an exact file object, even when another file has
@@ -537,6 +551,8 @@ def move(
                 safety.set_folder_art_attributes(held.fd, picture_attributes)
             if not held.reaches(target):
                 raise Changed(f'Check the file at "{target}". The move could not be verified.')
+            if not picture_attributes:
+                _show_song(held, target)
         else:
             try:
                 no_replace.move_posix(source, target, sys.platform)
@@ -558,6 +574,28 @@ def move(
                     )
 
 
+def _show_song(held: Held, target: Path) -> None:
+    """No look can spare this. Windows remembers what a share said about a file for some seconds,
+    so a song that has just become hidden still looks visible here."""
+    if held.path.name.startswith(".") and _is_song(target):
+        safety.finish_file(target, held.info, 0)
+
+
+def keep_visibility(target: Path, visibility: int) -> None:
+    """Right after a file got its name: the Hidden and System bits of the file whose place it took
+    (``safety.own_visibility``). ``move`` and ``publish_link`` have already shown a song."""
+    if visibility or not _is_song(target):
+        with suppress(OSError):
+            safety.finish_file(target, target.lstat(), visibility)
+
+
+def _is_song(path: Path) -> bool:
+    from beatneat.audio.media import is_supported_media_path
+
+    return is_supported_media_path(path)
+
+
+@changes_files
 def move_by_number(source: Path, target: Path, facts: tuple[int, int]) -> bool:
     """Move a file to a free name without reading it. False: this drive can't prove that, and
     nothing was moved.
@@ -590,6 +628,7 @@ def move_by_number(source: Path, target: Path, facts: tuple[int, int]) -> bool:
         os.close(fd)
 
 
+@changes_files
 def publish_link(held: Held, target: Path) -> None:
     """Give a prepared copy its final name. Losing the extra link is only cleanup."""
     if not held.unchanged():
@@ -597,6 +636,7 @@ def publish_link(held: Held, target: Path) -> None:
     os.link(held.path, target)
     if not held.reaches(target):
         raise Changed(f'Check "{target}". A different file appeared during publication.')
+    _show_song(held, target)
     with suppress(OSError):
         # Where the system asks nobody, another file can be at the staged name by now.
         if not held.reaches(held.path):
@@ -608,6 +648,7 @@ def publish_link(held: Held, target: Path) -> None:
             held.path.unlink()
 
 
+@changes_files
 def retire_after_restore(kept: Path, restored: Expected, removed: Path, expected: Expected) -> None:
     with hold(kept, restored) as survivor:
         retire(removed, expected, keep=survivor)
@@ -629,15 +670,6 @@ def _replace_checked(staged: Path, target: Path, old: Held, new: Held) -> None:
                 raise Changed(f'"{held.path}" changed. Check the file before trying again.')
         # A Windows replace can fail even with delete sharing when the destination
         # is open. Keep writes excluded until the last look at each name.
-        # Attribute access on our own stage is optional. Set the creation
-        # date by handle without changing the stage's modification time.
-        with suppress(OSError):
-            fd = safety.open_for_change(staged, delete=False, share_delete=False, attributes=True)
-            try:
-                if same_id(new.info, os.fstat(fd)):
-                    safety.copy_creation_time(old.fd, fd)
-            finally:
-                os.close(fd)
         new.release_for_replace()
         old.release_for_replace()
     else:
@@ -646,12 +678,23 @@ def _replace_checked(staged: Path, target: Path, old: Held, new: Held) -> None:
     os.replace(staged, target)
     # There is no file-ID precondition on this call. We can detect a changed
     # stage or a second save here, but cannot recover an intervening overwrite.
-    if not matches_name(target, new.info, new.data):
+    try:
+        saved = matches_name(target, new.info, new.data)
+    except FileNotFoundError:
+        # A Windows folder shared with a container finds a moved file when nobody has it open.
+        # From then on another program can save into the same file. So its bytes decide.
+        new.close()
+        old.close()
+        saved = named_content(target) == new.data
+    if not saved:
         raise Changed(
             f'Another file appeared at "{target}" during the save. Check it and the backup.'
         )
+    # The song's own creation date and Hidden bit. Only now: see ``finish_file``.
+    safety.finish_file(target, new.info, safety.own_visibility(target, old.info), replaced=old.info)
 
 
+@changes_files
 def replace(
     staged: Path,
     target: Path,
@@ -699,6 +742,7 @@ def _recycled(held: Held) -> bool:
         return True
 
 
+@changes_files
 def recycle(
     path: Path,
     send: Callable[[str], None],

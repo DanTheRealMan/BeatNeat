@@ -30,7 +30,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from threading import Lock
 from typing import Any, Final
 
 from sqlalchemy import text
@@ -47,9 +46,11 @@ from beatneat.application.ai_evidence import (
     select_tracks,
 )
 from beatneat.application.lookup_consent import saved_consent
+from beatneat.application.paid_budget import COMBINED_REFUSAL, PAID_REQUEST, exceeds_ceiling
 from beatneat.config import UserSettings
 from beatneat.db.ai_evidence_repository import AiEvidenceStore, month_of, utc_now
 from beatneat.db.engine import SessionFactory
+from beatneat.db.recognition_repository import RecognitionRepository
 from beatneat.domain.ai_evidence import (
     AiUsage,
     BudgetRefusal,
@@ -63,6 +64,7 @@ from beatneat.domain.ai_evidence import (
     refusal_sentence,
     report_from_dict,
     report_prompt,
+    to_microusd,
     track_key,
 )
 from beatneat.domain.assistant import AssistantError, provider_label
@@ -92,8 +94,6 @@ COVER_MAX_BYTES: Final = 700_000
 # The response limit covers visible text. Reserve extra for reasoning and each search turn.
 GROK_REASONING_TOKENS: Final = 8_192
 GROK_SEARCH_CONTEXT_TOKENS: Final = 4_096
-# Keep one Grok budget check, request and ledger write together in the writer process.
-_GROK_REQUEST: Final = Lock()
 
 type ClientFactory = Callable[[FeatureSettings], EvidenceClient]
 
@@ -260,6 +260,18 @@ class _Run:
         )
         return Spend(run=run_total, month=month_total)
 
+    def combined_refusal(self, estimate: int = 0) -> bool:
+        feature = self.feature_settings
+        if not feature.paid:
+            return False
+        with self._session_factory() as session:
+            return exceeds_ceiling(
+                session,
+                month_of(self._now()),
+                max(estimate, feature.budget.item),
+                run_ceiling=getattr(self._settings, "ai_evidence_monthly_ceiling_usd", None),
+            )
+
     def refusal(self) -> BudgetRefusal | None:
         return budget_refusal(
             self.feature_settings.budget, self.spent(), paid=self.feature_settings.paid
@@ -382,8 +394,8 @@ class ResearchReportRun(_Run):
                 break
             if progress is not None:
                 progress(index, total, row.path)
-            with _GROK_REQUEST if feature.provider == "xai" else nullcontext():
-                if feature.provider == "xai" and is_cancelled is not None and is_cancelled():
+            with PAID_REQUEST if feature.paid else nullcontext():
+                if is_cancelled is not None and is_cancelled():
                     stopped = True
                     break
                 outcome = self._one(row, refresh=refresh, tally=tally, is_cancelled=is_cancelled)
@@ -419,9 +431,11 @@ class ResearchReportRun(_Run):
             return None
         sent = dossier_text(dossier, feature.sends)
         grok = feature.provider == "xai"
+        estimate = 0
         if grok:
             system, user = report_prompt(sent, web=True)
-            if outcome := self._grok_budget(estimate=self._grok_estimate(system, user)):
+            estimate = self._grok_estimate(system, user)
+            if outcome := self._grok_budget(estimate=estimate):
                 return outcome
         else:
             refusal = self.refusal()
@@ -429,6 +443,8 @@ class ResearchReportRun(_Run):
                 return f"budget_{refusal}", refusal_sentence(
                     refusal, "research_report", feature.budget
                 )
+        if self.combined_refusal(estimate):
+            return "budget_combined", COMBINED_REFUSAL
         tally.asked += 1
         try:
             client = self.client()
@@ -661,14 +677,18 @@ class CoverReadingRun(_Run):
                 break
             if progress is not None:
                 progress(index, total, row.path)
-            outcome = self._one(
-                row,
-                known=known.get(row.inventory_record_id),
-                seen=seen,
-                refresh=refresh,
-                tally=tally,
-                is_cancelled=is_cancelled,
-            )
+            with PAID_REQUEST if feature.paid else nullcontext():
+                if is_cancelled is not None and is_cancelled():
+                    stopped = True
+                    break
+                outcome = self._one(
+                    row,
+                    known=known.get(row.inventory_record_id),
+                    seen=seen,
+                    refresh=refresh,
+                    tally=tally,
+                    is_cancelled=is_cancelled,
+                )
             if outcome is None:
                 continue
             kind, sentence = outcome
@@ -733,6 +753,8 @@ class CoverReadingRun(_Run):
         refusal = self.refusal()
         if refusal is not None:
             return f"budget_{refusal}", refusal_sentence(refusal, "cover_reading", feature.budget)
+        if self.combined_refusal():
+            return "budget_combined", COMBINED_REFUSAL
         tally.asked += 1
         try:
             answer = self.client().read_cover(
@@ -823,7 +845,32 @@ def spend_summary(
             "cost_text": dollars(cost),
             "budget": _budget_view(feature, cost),
         }
-    return {"month": month, "features": features}
+    with session_factory() as session:
+        recognition = RecognitionRepository(session)
+        held = recognition.held_spending_microunits()
+        reserved = recognition.month_held_microunits(month)
+    cumulative = getattr(settings, "commercial_recognition_spending_limit_microunits", 0)
+    ceiling = getattr(settings, "ai_evidence_monthly_ceiling_usd", None)
+    spent = reserved + sum(summary.get(key, {}).get("cost_microusd", 0) for key in features)
+    return {
+        "month": month,
+        "features": features,
+        "audd": {
+            "held_usd": held / 1_000_000,
+            "month_held_usd": reserved / 1_000_000,
+            "limit_usd": cumulative / 1_000_000,
+            "left_usd": max(0, cumulative - held) / 1_000_000,
+            "reset": "never",
+        },
+        "combined": {
+            "month_usd": ceiling,
+            "month_spent_usd": spent / 1_000_000,
+            "month_left_usd": None
+            if ceiling is None
+            else max(0, to_microusd(ceiling) - spent) / 1_000_000,
+            "reset": "monthly_utc",
+        },
+    }
 
 
 def reports_listing(

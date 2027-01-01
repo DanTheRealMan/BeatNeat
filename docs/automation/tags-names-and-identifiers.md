@@ -342,7 +342,7 @@ If a file or byte limit ends a preview early, show `limit_note` and link to `lim
 Only the proposed songs are covered by the confirmation. After Apply, page through the
 `deferred_count` remaining songs with `deferred_id` as the paging ID and `"kind":"left_out"`.
 Use their inventory IDs and paths for a fresh preview. A deferred list grants no write.
-Database history only reserves space for the largest temporary original and offers no Undo.
+Database history reserves space for the largest temporary original and saves tags for Undo.
 A storage pause includes `written` and `message`. Resolve the issue before resuming the same run.
 A space refusal before the first claim keeps the confirmation available. Continue checks the
 remaining space and tries a small temporary write in the recovery folder before spending the

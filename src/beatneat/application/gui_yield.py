@@ -33,7 +33,7 @@ import heapq
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from functools import wraps
 from importlib.machinery import ModuleSpec
@@ -234,6 +234,14 @@ def pause_for_gui() -> None:
     if _STATE[1] or (_FOREGROUND and ident not in _FOREGROUND):
         _IDLE.wait(MAX_PAUSE_SECONDS)
     _SLICE.started = time.perf_counter()
+
+
+def giving_way[T](rows: Iterable[T]) -> Iterator[T]:
+    """``rows``, with :func:`pause_for_gui` before each one."""
+
+    for row in rows:
+        pause_for_gui()
+        yield row
 
 
 def wait_for_drawing() -> None:

@@ -34,6 +34,7 @@ from beatneat.application.settings_profile import (
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
     V0910_PROFILE_FIELDS,
     V09100_PROFILE_FIELDS,
+    V0911_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
@@ -55,7 +56,7 @@ def test_cover_write_protection_round_trips_and_v88_preserves_local_choices(
     )
     profile.export(settings, target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v117"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v118"
     for field in ("cover_write_skip_identical", "cover_write_keep_larger_existing"):
         assert document["settings"][field] is False
         assert getattr(profile.preview_import(target, UserSettings()).settings, field) is False
@@ -89,6 +90,7 @@ def test_cover_write_protection_round_trips_and_v88_preserves_local_choices(
         | V0980_PROFILE_FIELDS
         | V0990_PROFILE_FIELDS
         | V09100_PROFILE_FIELDS
+        | V0911_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["schema"] = "mp3-cleaner-settings-profile-v88"
@@ -106,7 +108,7 @@ def test_the_cover_storefront_transfers_and_older_profiles_preserve_it(tmp_path:
     path = tmp_path / "settings.json"
     service.export(UserSettings(artwork_storefront_country="JP"), path)
     document = json.loads(path.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v117"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v118"
     assert document["settings"]["artwork_storefront_country"] == "JP"
     assert service.preview_import(path, UserSettings()).settings.artwork_storefront_country == "JP"
 
@@ -148,6 +150,7 @@ def test_the_cover_storefront_transfers_and_older_profiles_preserve_it(tmp_path:
         | V0980_PROFILE_FIELDS
         | V0990_PROFILE_FIELDS
         | V09100_PROFILE_FIELDS
+        | V0911_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     path.write_text(json.dumps(document), encoding="utf-8")

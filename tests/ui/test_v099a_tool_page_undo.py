@@ -180,7 +180,7 @@ def test_a_setting_that_cannot_be_read_leaves_the_tool_s_own_words(qtbot: Any) -
 
 
 @pytest.mark.parametrize(
-    ("strategy", "kind"), [("full_file", "undo"), ("database_history", "no_undo")]
+    ("strategy", "kind"), [("full_file", "undo"), ("database_history", "undo")]
 )
 @pytest.mark.parametrize("through_the_server", [False, True])
 def test_the_backup_setting_decides_for_a_tool_that_follows_it(

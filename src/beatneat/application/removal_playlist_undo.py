@@ -86,9 +86,12 @@ from beatneat.db.newer_playlist_changes import (
 from beatneat.db.repositories import RootRepository
 from beatneat.domain.playlist_files import playlist_path_key, put_song_back
 
-type WaitCode = Literal["playlist_busy", "playlist_folder_away", "playlist_unfinished"]
+type WaitCode = Literal[
+    "playlist_busy", "playlist_read_only", "playlist_folder_away", "playlist_unfinished"
+]
 WAIT_REASONS: Final[Mapping[WaitCode, str]] = {
     "playlist_busy": PLAYLIST_BUSY,
+    "playlist_read_only": 'The playlist "{path}" is read-only. Allow changes and try again.',
     "playlist_folder_away": PLAYLIST_FOLDER_AWAY,
     "playlist_unfinished": (
         'BeatNeat could not finish the playlist "{path}" because it was in use. It does that at '
@@ -553,12 +556,18 @@ class RemovalPlaylistUndo:
         try:
             if not path_present(edit.path):
                 raise _Left("playlist_missing")
-            if not stat.S_ISREG(edit.path.lstat().st_mode):
+            mode = edit.path.lstat().st_mode
+            if not stat.S_ISREG(mode):
                 raise _Left("playlist_changed")
             require_playlist_roots((edit,), self._factory)
+            # Windows can grant DELETE access but refuse retirement of a read-only file.
+            if not mode & stat.S_IWRITE:
+                raise PlaylistUndoWaits(PlaylistWait(edit.path, "playlist_read_only"))
             data = read_sidecar_file(edit.path, maximum_bytes=MAX_PLAYLIST_BYTES)[1]
             # Also when it can be read, another program can keep it from being replaced.
             os.close(open_for_change(edit.path, delete=True, share_delete=True))
+        except PlaylistUndoWaits:
+            raise
         except (CompanionFileError, MetadataMutationError, OSError, ValueError) as error:
             # A link in its place, or data that another program keeps with it, stays: a change.
             stays = isinstance(error, SidecarReadLimitError | MetadataMutationError)

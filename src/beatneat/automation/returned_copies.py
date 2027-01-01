@@ -48,6 +48,8 @@ class Returned:
     key: str | None = None
     given: Mapping[str, Any] = field(default_factory=dict)
     held: PlexUserData | None = None
+    # The field receipts belong to the return, not the earlier removal.
+    field_operation: str | None = None
     # They were taken from what still waits for Plex.
     from_waiting: bool = False
     # Why nothing can be said about them now; the carry stays open.
@@ -142,6 +144,7 @@ def _on_item(entry: JournalEntry, held: PlexUserData, applied: Mapping[str, Any]
             "tags": tags,
         },
         held,
+        field_operation=entry.entry_id,
     )
 
 

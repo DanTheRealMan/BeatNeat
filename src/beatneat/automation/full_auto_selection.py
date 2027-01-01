@@ -16,6 +16,7 @@ from beatneat.application.full_auto_albums import album_folder
 from beatneat.application.full_auto_results import song_result
 from beatneat.application.path_readiness import settings_backup_root
 from beatneat.application.run_capacity import Allowance, allowed_for_run, proposal
+from beatneat.automation import full_auto_recovery
 from beatneat.db import full_auto_runs
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 from beatneat.ui import messages_full_auto as words
@@ -56,6 +57,7 @@ class Space:
     covers: int = 0
     examples: list[str] = field(default_factory=list)
     room: Allowance | None = None
+    second: full_auto_recovery.SecondFolder | None = None
 
     def add(self, part: Document) -> None:
         outer = part["preview"]
@@ -103,11 +105,11 @@ class Space:
             or (settings.backup_strategy == "database_history") != self.history
         ):
             raise ValueError(review.RUN_SETTING_CHANGED.text)
-        assessment = service._recovery_capacity(
+        assessment = full_auto_recovery.check(
+            service,
             self.root,
-            planned_file_count=self.kept_files + self.temporary_files,
-            planned_bytes=self.kept_bytes + self.temporary_bytes,
-            reserve=False,
+            self.kept_files + self.temporary_files,
+            self.kept_bytes + self.temporary_bytes,
         )
         return proposal(self.root, assessment)
 
@@ -121,7 +123,22 @@ class FullAutoSelection:
         self._pages: list[tuple[int, int, str]] = []
         self._space: Space | None = None
 
-    def preview(self, cancelled: Callable[[], bool] | None = None) -> Document:
+    def preview(
+        self,
+        cancelled: Callable[[], bool] | None = None,
+        event_callback: Callable[[Document], None] | None = None,
+    ) -> Document:
+        if self.service._settings().full_auto_recovery_response == "current":
+            return self._preview(cancelled, event_callback)
+        return full_auto_recovery.choose(
+            self.service, lambda: self._preview(cancelled, event_callback)
+        )[0]
+
+    def _preview(
+        self,
+        cancelled: Callable[[], bool] | None,
+        event_callback: Callable[[Document], None] | None,
+    ) -> Document:
         self._pages.clear()
         self._space = None
         service = self.service
@@ -132,10 +149,20 @@ class FullAutoSelection:
         space = Space(root, settings.backup_strategy == "database_history")
         summary: Document = {}
         preview: Document = {"preview": summary, "space": space}
+
+        def report(row: Document) -> None:
+            if event_callback and row.get("event") == "cover_preview":
+                event_callback(dict(row, completed=start + row["completed"], total=len(self.paths)))
+
         for start, end in _parts(self.paths):
             if cancelled and cancelled():
                 return {}
-            page = service.preview_full_auto(list(self.paths[start:end]))
+            part = list(self.paths[start:end])
+            page = (
+                service.preview_full_auto(part, event_callback=report)
+                if event_callback and settings.artwork_selection == "high_confidence"
+                else service.preview_full_auto(part)
+            )
             self._pages.append((start, end, page["confirmation_id"]))
             space.add(page)
             if len(self.paths) <= PAGE:
@@ -176,10 +203,20 @@ class FullAutoSelection:
         if not self._pages:
             raise ValueError(review.RUN_SETTING_CHANGED.text)
         space.room = space.check(service)
+        space.second = full_auto_recovery.folder(service)
         self._space = deepcopy(space)
         return preview
 
     def execute(self, *, raise_limits: bool, **options: Any) -> Document:
+        if (
+            self._space is not None
+            and self.service._settings().full_auto_recovery_response != "current"
+        ):
+            with full_auto_recovery.using(self.service, self._space.second):
+                return self._execute(raise_limits, options)
+        return self._execute(raise_limits, options)
+
+    def _execute(self, raise_limits: bool, options: Document) -> Document:
         space = self._space
         if (
             space is None
@@ -199,7 +236,7 @@ class FullAutoSelection:
         operation = uuid4().hex
         total = len(self.paths)
         journal = WorkflowActivityEventStore(self.service.session_factory)
-        scope = f"{total} Library track(s)"
+        scope = f"{total} Library track" if total == 1 else f"{total} Library tracks"
         journal.append(
             operation_kind="full_auto",
             event_type="STARTED",
@@ -208,6 +245,7 @@ class FullAutoSelection:
             operation_id=operation,
         )
         counts: Counter[str] = Counter()
+        capacity_stop: Document = {}
         # Only moved folders need comparing across parts. The temporary table
         # also handles a selection sorted by track number rather than by album.
         cancelled = False
@@ -263,6 +301,13 @@ class FullAutoSelection:
                 if event:
                     event(dict(event="part_finished", items=part["items"]))
                 if part.get("cancelled"):
+                    if part.get("stop_reason") == "recovery_capacity_blocked":
+                        capacity_stop = dict(
+                            capacity_offset=offset,
+                            stop_reason=part["stop_reason"],
+                            recovery_capacity_block=part["recovery_capacity_block"],
+                            capacity_items=part["items"],
+                        )
                     cancelled = True
                     break
             if checked < total:
@@ -301,5 +346,6 @@ class FullAutoSelection:
             cancelled=cancelled,
             paged=True,
             split_albums=list(split),
+            **capacity_stop,
             **counts,
         )

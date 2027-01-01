@@ -293,7 +293,7 @@ def test_home_waits_for_facts_before_suggesting_first_run_actions(qtbot: Any) ->
     home = HomeWorkspace()
     qtbot.addWidget(home)
     home.show()
-    card = home.findChild(QWidget, "homeNextStepCard")
+    card = home.running_panel.step_card
 
     assert "Reading" in home.status_label.text()
     assert not card.isVisibleTo(home)
@@ -302,7 +302,7 @@ def test_home_waits_for_facts_before_suggesting_first_run_actions(qtbot: Any) ->
     home.set_overview(HomeOverview(LibraryStatusCounts(0, 0, 0, None), (), now))
 
     assert card.isVisibleTo(home)
-    assert home.next_step_title.text() == "Add your music folder"
+    assert home.running_panel.step_title.text() == "Add your music folder"
 
 
 def test_compact_configuration_keeps_warnings_and_can_show_every_row(qtbot: Any) -> None:

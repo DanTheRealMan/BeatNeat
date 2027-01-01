@@ -72,8 +72,9 @@ _RULES: Final = Template(
         border: 1px solid $line;
         border-radius: $panel_radius;
     }
-    QFrame#toolPageStep[writes="true"] {
-        border: 1px dashed $write_text;
+    QFrame#toolPageStep[writes="true"][step="todo"] {
+        border: 1px solid transparent;
+        color: $write_text;
     }
     QFrame#toolPageStep[step="now"] {
         background: $accent_bg;

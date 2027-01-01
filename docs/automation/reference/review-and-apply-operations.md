@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Full Auto and tranche operations](full-auto-and-tranche-operations.md) · Next: [History operations](history-operations.md)
 
-The 78 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 88 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -31,6 +31,16 @@ The 78 operations of this area, generated from the code like the rest of the [op
 | [`library.playlists.catch_up.apply`](#op-library-playlists-catch_up-apply) | writes media and database |  | `preview_id` | Catch up the previewed playlists with the moved songs' current places. |
 | [`library.playlists.catch_up.undo`](#op-library-playlists-catch_up-undo) | writes media and database |  | `operation_id` | Undo a catch-up of playlists: put back each playlist it changed, from the verified copy it kept. |
 | [`library.playlists.catch_up.leave`](#op-library-playlists-catch_up-leave) | writes database |  | — | Take playlists off the list of playlists to catch up without changing them. |
+| [`library.playlists.list`](#op-library-playlists-list) | read-only | yes | — | List the music playlists in Plex and the playlist files of the Library's folders. |
+| [`library.playlists.read`](#op-library-playlists-read) | read-only | yes | — | Read one playlist as it is now. |
+| [`library.playlists.arrange.preview`](#op-library-playlists-arrange-preview) | writes database | yes | — | Preview a new order for 1 to 100 playlists. |
+| [`library.playlists.arrange.execute`](#op-library-playlists-arrange-execute) | writes media and database | yes | `preview_id` | Make the previewed changes, one playlist after the other. |
+| [`library.playlists.arrange.undo`](#op-library-playlists-arrange-undo) | writes media and database | yes | `operation_id` | Put the old order of an arranged playlist back, or remove the copy it made. |
+| [`library.playlists.arrange.resolve`](#op-library-playlists-arrange-resolve) | writes media and database | yes | `operation_id` | Decide about a change of a playlist that stopped before it was finished. |
+| [`library.playlists.arrange.changes`](#op-library-playlists-arrange-changes) | read-only |  | — | List the arranged playlists' changes: every unfinished one first, then the newest. |
+| [`library.playlists.export.targets`](#op-library-playlists-export-targets) | read-only |  | — | List where a playlist can go: `formats` of a file, and `targets` from Settings (`program`: `kodi` or `navidrome`, `device`, `folder`, and `blocked`: null, or what is missing). |
+| [`library.playlists.export.preview`](#op-library-playlists-export-preview) | writes database | yes | — | Preview a playlist as a file for another program. |
+| [`library.playlists.export.execute`](#op-library-playlists-export-execute) | writes media and database | yes | `preview_id` | Write the previewed file, read it back and compare every song. |
 | [`review.candidates.list`](#op-review-candidates-list) | read-only |  | — | List the research candidates of one track. |
 | [`review.dossier.get`](#op-review-dossier-get) | read-only |  | — | Read one candidate's evidence dossier. |
 | [`review.recognition.get`](#op-review-recognition-get) | read-only |  | — | Read saved AudD recognition evidence for one indexed track. |
@@ -551,6 +561,197 @@ Also restores Kodi saved playlist repairs.
 
 </details>
 
+<a id="op-library-playlists-list"></a>
+<details>
+<summary><code>library.playlists.list</code>: List the music playlists in Plex and the playlist files of the Library's folders.</summary>
+
+- **Arguments:** none.
+- **Result:** `playlists` (`playlist`: its name for the other operations, `program`, `name`,
+  `songs`, null when not counted, `place` and `blocked` (null, or `code`, `reason`, `help`, `copy`:
+  whether an ordinary copy can be arranged instead, and `change_id` of a change that must be
+  finished first)), and `problems`: the programs whose playlists may be missing, with the reason.
+  The files are those of the last check for new playlists (`library.playlists.check.status`).
+- **Safety:** read-only.
+- **Effect:** read-only; uses the network.
+- **Interfaces:** MCP `library_playlists_list` · HTTP `GET /v1/library/playlists/list` · terminal
+  `automation call library.playlists.list`.
+
+</details>
+
+<a id="op-library-playlists-read"></a>
+<details>
+<summary><code>library.playlists.read</code>: Read one playlist as it is now.</summary>
+
+- **Arguments:** `playlist`, *`limit`*, *`offset`*, *`spread_by`*. `playlist` from
+  `library.playlists.list`, optional `spread_by` (`artist`, `album`, `genre`, `decade` or `mood`;
+  default `artist`), `offset` and `limit` (1 to 10,000, default 100).
+- **Result:** `digest`, `songs`, `blocked` (null, or `code`, `reason`, `help`, `copy`: whether an
+  ordinary copy can be arranged instead, and `change_id` of a change that must be finished first),
+  `unknown` (songs without the `spread_by` fact, which are not kept apart), `outside_library`,
+  `spacing` (how close songs of one group stand now) and `entries`. Repeats share a `song`.
+  Different playback options distinguish excerpts of one file. Entries can include `start_time` and
+  `stop_time` in seconds as text. Entry IDs hold as long as `digest` stays the same: when it differs
+  from the page before, read again from `offset` 0. A playlist file outside the folders BeatNeat
+  knows is `blocked`.
+- **Safety:** read-only.
+- **Effect:** read-only; uses the network.
+- **Interfaces:** MCP `library_playlists_read` · HTTP `POST /v1/library/playlists/read` · terminal
+  `automation call library.playlists.read`.
+
+</details>
+
+<a id="op-library-playlists-arrange-preview"></a>
+<details>
+<summary><code>library.playlists.arrange.preview</code>: Preview a new order for 1 to 100 playlists.</summary>
+
+- **Arguments:** `playlists`, *`include_order`*, *`keep`*, *`remove_repeats`*, *`seed`*,
+  *`shuffle`*, *`spread`*, *`spread_by`*, *`strength`*. `playlists` (names, or objects with
+  `playlist`, `digest` and `pinned` entry IDs of that reading, and `copy_name` for a new ordinary
+  playlist instead of a change), and at least one of `remove_repeats` (with `keep`: `first` or
+  `last`), `shuffle` and `spread` (with `spread_by` and `strength` from 0 to 100, default 70).
+  Optional: `seed` (drawn and returned if absent) and `include_order`. Pins keep numbers that still
+  exist.
+- **Result:** for each playlist a `status` (`ready`, `unchanged` or `blocked`), `moved` (songs with
+  new numbers), `leaves` (repeats removed), the spacing before and after, how the change will be
+  made, and a one-hour `confirmation_id` when ready.
+- **Safety:** stores a preview without changing a playlist.
+- **Effect:** writes database; uses the network.
+- **Interfaces:** MCP `library_playlists_arrange_preview` · HTTP `POST
+  /v1/library/playlists/arrange/preview` · terminal `automation call
+  library.playlists.arrange.preview`.
+
+</details>
+
+<a id="op-library-playlists-arrange-execute"></a>
+<details>
+<summary><code>library.playlists.arrange.execute</code>: Make the previewed changes, one playlist after the other.</summary>
+
+- **Arguments:** `confirmation_ids`. `confirmation_ids` from `library.playlists.arrange.preview`.
+- **Result:** `all_applied`, and for each playlist `status` (`applied`, `undone`, `kept`,
+  `interrupted`, `stopped` or `refused`), `message`, `help`, `change_id`, `entries` (the entry IDs
+  now, in the playlist's order) and `choices` (what can be done next).
+- **Safety:** reads each playlist again and refuses it when anything changed since its preview;
+  keeps the old order before the first write; a playlist that fails or stops leaves the results of
+  the others as they are. The change ID is the first 32 characters of the confirmation ID.
+- **Effect:** writes media and database; uses the network; an execute echoes its preview's
+  `preview_id`.
+- **Interfaces:** MCP `library_playlists_arrange_execute` · HTTP `POST
+  /v1/library/playlists/arrange/execute` · terminal `automation call
+  library.playlists.arrange.execute`.
+
+</details>
+
+<a id="op-library-playlists-arrange-undo"></a>
+<details>
+<summary><code>library.playlists.arrange.undo</code>: Put the old order of an arranged playlist back, or remove the copy it made.</summary>
+
+- **Arguments:** `change_id`. `change_id`.
+- **Result:** `status` (`applied`, `undone`, `kept`, `interrupted`, `stopped` or `refused`),
+  `message`, `help`, `change_id`, `entries` (the entry IDs now, in the playlist's order) and
+  `choices` (what can be done next).
+- **Safety:** only for a finished change, and only when the playlist is still as that change left
+  it.
+- **Effect:** writes media and database; uses the network; an execute echoes its preview's
+  `operation_id`.
+- **Interfaces:** MCP `library_playlists_arrange_undo` · HTTP `POST
+  /v1/library/playlists/arrange/undo` · terminal `automation call library.playlists.arrange.undo`.
+
+</details>
+
+<a id="op-library-playlists-arrange-resolve"></a>
+<details>
+<summary><code>library.playlists.arrange.resolve</code>: Decide about a change of a playlist that stopped before it was finished.</summary>
+
+- **Arguments:** `change_id`, `choice`. `change_id` and `choice`: `continue`, `put_back` (the old
+  order) or `keep` (leave the playlist as it is now).
+- **Result:** `status` (`applied`, `undone`, `kept`, `interrupted`, `stopped` or `refused`),
+  `message`, `help`, `change_id`, `entries` (the entry IDs now, in the playlist's order) and
+  `choices` (what can be done next).
+- **Safety:** only the choices the change offers, after reading the playlist again.
+- **Effect:** writes media and database; uses the network; an execute echoes its preview's
+  `operation_id`.
+- **Interfaces:** MCP `library_playlists_arrange_resolve` · HTTP `POST
+  /v1/library/playlists/arrange/resolve` · terminal `automation call
+  library.playlists.arrange.resolve`.
+
+</details>
+
+<a id="op-library-playlists-arrange-changes"></a>
+<details>
+<summary><code>library.playlists.arrange.changes</code>: List the arranged playlists' changes: every unfinished one first, then the newest.</summary>
+
+- **Arguments:** *`limit`*. optional `limit` (1 to 500, default 50).
+- **Result:** `changes` (`change_id`, `playlist`, `name`, `copy_name`, `state`: `open`, `done`,
+  `undone` or `closed`, `changed_at`, `message` and `choices`).
+- **Safety:** read-only.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_playlists_arrange_changes` · HTTP `GET
+  /v1/library/playlists/arrange/changes` · terminal `automation call
+  library.playlists.arrange.changes`.
+
+</details>
+
+<a id="op-library-playlists-export-targets"></a>
+<details>
+<summary><code>library.playlists.export.targets</code>: List where a playlist can go: <code>formats</code> of a file, and <code>targets</code> from Settings (<code>program</code>: <code>kodi</code> or <code>navidrome</code>, <code>device</code>, <code>folder</code>, and <code>blocked</code>: null, or what is missing).</summary>
+
+- **Arguments:** none.
+- **Safety:** read-only.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_playlists_export_targets` · HTTP `GET
+  /v1/library/playlists/export/targets` · terminal `automation call
+  library.playlists.export.targets`.
+
+</details>
+
+<a id="op-library-playlists-export-preview"></a>
+<details>
+<summary><code>library.playlists.export.preview</code>: Preview a playlist as a file for another program.</summary>
+
+- **Arguments:** `playlist`, *`device`*, *`digest`*, *`folder`*, *`format`*, *`keep_missing`*,
+  *`name`*, *`order`*, *`path`*, *`program`*. `playlist` from `library.playlists.list` and
+  `program`. `file` (default) needs `path`, a full file name that ends in the `format`: `m3u8`
+  (default), `m3u`, `pls`, `xspf` or `csv`. `kodi` writes an M3U8 file to the playlist folder of
+  `device`, with the paths Kodi uses. `navidrome` writes one to the music `folder` from Settings
+  (default: the one with most of the songs). Both take an optional `name`. `missing` lists
+  unavailable mapped files. Leave them out by default or use `keep_missing` to retain their paths.
+  Optional: `digest` of a reading, and `order`: its entry IDs in the order to write.
+- **Result:** `status` (`ready`, `unchanged` or `blocked`), `path`, `written`, `left_out` (each song
+  the file can't name: `place`, `entry`, `title`, `artist`, `reason` and `message`), `warnings` (the
+  same fields for included songs that lose their times, playback options or title letters),
+  `titles_changed` (how many titles have a letter that Windows-1252 `m3u` can't write), `replaces`
+  (the file there now, or null), `message`, `blocked` and a one-hour `confirmation_id` when ready.
+- **Safety:** stores a preview without writing a file.
+- **Effect:** writes database; uses the network.
+- **Interfaces:** MCP `library_playlists_export_preview` · HTTP `POST
+  /v1/library/playlists/export/preview` · terminal `automation call
+  library.playlists.export.preview`.
+
+</details>
+
+<a id="op-library-playlists-export-execute"></a>
+<details>
+<summary><code>library.playlists.export.execute</code>: Write the previewed file, read it back and compare every song.</summary>
+
+- **Arguments:** `confirmation_id`, *`replace`*. `confirmation_id` from
+  `library.playlists.export.preview`, and `replace` as true when the preview says that a file is
+  replaced.
+- **Result:** `status` (`applied`, `refused`, `stopped` or `interrupted`), `path`, `written`,
+  `left_out` (each song the file can't name: `place`, `entry`, `title`, `artist`, `reason` and
+  `message`), `warnings` (the same fields for included songs that lose their times, playback options
+  or title letters), `message`, `help`, and for replacements and copies to Kodi or Navidrome the
+  `change_id` for `library.playlists.arrange.undo`.
+- **Safety:** refuses when the playlist or the file changed since the preview, and never writes half
+  a file. A replaced file is kept in the recovery folder. For Kodi and Navidrome it replaces only a
+  copy of the same playlist. The file does not follow later changes.
+- **Effect:** writes media and database; uses the network; an execute echoes its preview's
+  `preview_id`.
+- **Interfaces:** MCP `library_playlists_export_execute` · HTTP `POST
+  /v1/library/playlists/export/execute` · terminal `automation call
+  library.playlists.export.execute`.
+
+</details>
+
 <a id="op-review-candidates-list"></a>
 <details>
 <summary><code>review.candidates.list</code>: List the research candidates of one track.</summary>
@@ -998,8 +1199,8 @@ Supported files are MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis and Opus.
   cannot resume. A changed song returns `letter_repair_changed` and `inventory_id` (HTTP 409 on
   direct calls). Preview again. The verified repair keeps the song and its other proposals in
   Review.
-- **Safety:** rechecks the exact song, spelling, field choices and research. Always keeps a verified
-  original, even with Database history only.
+- **Safety:** rechecks the exact song, spelling, field choices and research. Undo uses the verified
+  original or the saved tags.
 - **Effect:** writes media and database; an execute echoes its preview's `preview_id`.
 - **Interfaces:** MCP `review_letters_execute` · HTTP `POST /v1/review/letters/execute` · terminal
   `automation call review.letters.execute`.
@@ -1791,9 +1992,10 @@ waiting for Navidrome.
 <details>
 <summary><code>review.stopped_batch_undo.preview</code>: Preview Undo for a stopped Bulk Apply (also one that moved songs and never updated their playlists) or a group of individual Review writes.</summary>
 
-Pass `operation_id` from the Activity row's `batch_undo_operation_id`. A group must still match the
-same writes in order. To go on with a paused Undo of a group, pass the `group_members` of its
-preview or result to both operations.
+Pass `operation_id` from the Activity row's `batch_undo_operation_id` or a Review album in
+`history.activity.detail`. Show `ready_count` and the names of refused and left-out files before
+asking for confirmation. A group must still match the same writes in order. To go on with a paused
+Undo of a group, pass the `group_members` of its preview or result to both operations.
 
 - **Arguments:** `operation_id`, *`group_members`*.
 - **Result:** `files` still written, newest first, with `name`, `source` (where its Undo puts it

@@ -583,7 +583,8 @@ def test_one_grouped_undo_after_choosing_rows_for_two_songs(two_songs):
         service.invoke("library.tags.apply", confirm)
     receipt = service.invoke(EXECUTE, confirm | {"selected_rows": [1, 7, 8]})
     assert receipt["written"] == 2 and receipt["undo_operation"] == "review.bulk_undo"
-    assert [Path(p).read_bytes() for p in receipt["backup_paths"]] == original
+    assert len(receipt["backup_paths"]) == 2
+    assert all(not Path(p).exists() for p in receipt["backup_paths"])
     for path, picked in zip(paths, ({"title"}, {"album", "album_artist"}), strict=True):
         tags = read_editable_tags(path)
         assert {name: tags[name] for name in NAMES} == {
@@ -796,7 +797,8 @@ def test_native_repair_four_scripts_and_exact_undo(tmp_path, suffix, version):
         service.close()
 
 
-def test_one_manual_write_exact_preview_retained_backup_and_undo(researched):
+@pytest.mark.parametrize("strategy", ["full_file", "database_history"])
+def test_one_manual_write_exact_preview_retained_backup_and_undo(researched, strategy):
     from mutagen.id3 import ID3
 
     from beatneat.audio.tag_editor import read_editable_tags
@@ -807,13 +809,16 @@ def test_one_manual_write_exact_preview_retained_backup_and_undo(researched):
     with pytest.raises(ValueError, match="off"):
         service.invoke(PREVIEW, {"songs": [args]})
     assert PREVIEW in NOT_RUNNABLE and EXECUTE not in NOT_RUNNABLE
-    service.update_settings({"review_garbled_letters": True, "backup_strategy": "database_history"})
+    service.update_settings({"review_garbled_letters": True, "backup_strategy": strategy})
     preview = service.invoke(PREVIEW, {"songs": [args]})
     assert path.read_bytes() == before and preview["write_count"] == 1
     assert preview["proof"] == "The saved research for this song writes the name this way."
     assert preview["backup_bytes"] == len(before)
-    assert preview["backup_drive"] in preview["backup_note"]
-    assert preview["backup_size"] in preview["backup_note"]
+    if strategy == "full_file":
+        assert preview["backup_drive"] in preview["backup_note"]
+        assert preview["backup_size"] in preview["backup_note"]
+    else:
+        assert "keeps the old tags" in preview["backup_note"]
     assert preview["items"][0]["changes"] == [
         {"field": field, "before": [GARBLE[field]], "after": [name]}
         for field, name in NAMES.items()
@@ -826,7 +831,11 @@ def test_one_manual_write_exact_preview_retained_backup_and_undo(researched):
     assert path.read_bytes() == before
     receipt = service.invoke(EXECUTE, confirm)
     assert receipt["written"] == 1 and receipt["undo_operation"] == "review.undo"
-    assert Path(receipt["backup_paths"][0]).read_bytes() == before
+    backup = Path(receipt["backup_paths"][0])
+    if strategy == "full_file":
+        assert backup.read_bytes() == before
+    else:
+        assert not backup.exists()
     tags = read_editable_tags(path)
     assert {name: tags[name] for name in NAMES} == {name: (text,) for name, text in NAMES.items()}
     assert ID3(path)["TXXX:My field"].text == ["Keep"]

@@ -20,6 +20,32 @@ Verhindert diese Prüfung den Start der Stapelverarbeitung, wurde noch keine Dat
 Es gibt dann nichts wiederherzustellen. Stoppt eine Änderung einen bereits laufenden Stapel,
 sehen Sie unter **Aktivität**, wo er angehalten wurde.
 
+Unter **Einstellungen > Sicherungen und Wiederherstellung > Schreibvorgänge** finden Sie
+**Wenn ein anderes Programm eine Datei ändert**. **Datei überspringen** behält das bisherige
+Verhalten bei. **Erneut lesen und Unterschiede zeigen** vergleicht die Datei mit der Vorschau
+und zeigt Änderungen an Titel, Interpret, Album und Genre, soweit die Bibliothek diese Tags
+kennt. **Vor erneutem Lesen fragen** bietet diesen Vergleich einmal für die ausgelassenen
+Dateien an. Schließen Sie das Fenster, um sie zu überspringen.
+
+Öffnen Sie zum Beispiel die Vorschau für neue Tags von zwei Titeln. Speichern Sie einen davon
+in einem anderen Programm. Wenn Sie bestätigen, kann BeatNeat den anderen Titel ändern und
+zeigt an, welchen es ausgelassen hat. Beim Rückgängigmachen wird nur der geänderte Titel
+wiederhergestellt. Haben Sie ihn danach noch einmal bearbeitet, bleibt Ihre spätere Änderung
+erhalten. Prüfen Sie die Unterschiede, scannen Sie den Titel und öffnen Sie eine neue Vorschau,
+bevor Sie eine weitere Änderung bestätigen. Erneutes Lesen übernimmt die Änderung nicht.
+
+Beim gemeinsamen Anwenden gilt das für bis zu 256 Titel, wenn Sie nur Tags ändern. Auch
+Vollautomatik, Umbenennen, Speichern von Covern, Formatumwandlung, Klangbearbeitung und
+Entfernen aus der Bibliothek können einen geänderten Titel auslassen, wenn die anderen noch zur
+Vorschau passen. Lassen Sie die Vorschau in derselben Sitzung geöffnet. Eine gemeinsame
+Wiedergabeliste, das Verschieben eines Ordners, eine Albumeinstellung oder die Wahl des Covers
+kann eine neue Vorschau für die Gruppe erfordern. Kann BeatNeat eine Datei nicht prüfen, lesen
+Sie vor dem nächsten Versuch den Grund.
+
+Wenn Sie die Klangbearbeitung beim Schreiben anhalten, prüft BeatNeat beim Fortsetzen die
+verbleibenden Titel erneut. Bereits geschriebene Titel bleiben als erledigt aufgeführt. Ihre
+Änderungen während der Pause bleiben erhalten.
+
 Haben Sie vor der Vorschau Tags in einem anderen Programm gespeichert, zeigt die Vorschau im
 Albummodus die aktuellen Tags. Beim Bestätigen prüft „Anwenden“ die Aufnahme erneut und
 speichert eine festgestellte Übereinstimmung. Sie können die erste Vorschau verwenden,

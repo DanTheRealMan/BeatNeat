@@ -3,11 +3,33 @@ check and the comparison with backup copies."""
 
 from __future__ import annotations
 
+from beatneat.messages import Message
+from beatneat.ui import messages_folder_trust as trust
 from beatneat.ui.setting_details.model import SettingDetails, choice, level
 
 _MACHINE = "Machine-local: never in a settings profile; each computer keeps its own."
 
+
+def folder_trust_details(*, translated: bool = True) -> SettingDetails:
+    def text(message: Message) -> str:
+        return message() if translated else message.text
+
+    return SettingDetails(
+        decides=text(trust.FOLDER_TRUST_DECIDES),
+        options=(
+            level(text(trust.FOLDER_TRUST_RULE), text(trust.FOLDER_TRUST_NEAREST)),
+            level(text(trust.FOLDER_TRUST_EMPTY), text(trust.FOLDER_TRUST_DEFAULT)),
+        ),
+        default=text(trust.FOLDER_TRUST_DEFAULT),
+        example=text(trust.FOLDER_TRUST_EXAMPLE),
+        interactions=text(trust.FOLDER_TRUST_CHOICE),
+        when_to_change=text(trust.FOLDER_TRUST_WHEN),
+        safety=text(trust.FOLDER_TRUST_SAFETY),
+    )
+
+
 DETAILS: dict[str, SettingDetails] = {
+    "trusted_tag_folders": folder_trust_details(translated=False),
     "intake_folders": SettingDetails(
         decides="Which folders to check for Review and treat as folders you manage by hand.",
         options=(

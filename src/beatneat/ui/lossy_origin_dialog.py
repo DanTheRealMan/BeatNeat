@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from collections.abc import Callable
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 from threading import Event, Thread
 from typing import TYPE_CHECKING, Any, Final
@@ -34,6 +35,7 @@ from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import PersistentTableBehavior
+from beatneat.ui.tool_server_service import continue_run, submit_run
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -246,7 +248,7 @@ class AudioOriginDialog(QDialog):
                 # Start over: the paused audit's progress is discarded first.
                 service.cancel_operation_run(paused_run_id)
             try:
-                run = service.submit_operation_run(_OPERATION, transport="desktop")
+                run = submit_run(service, _OPERATION)
             except Exception:
                 service.operation_runs.stop()
                 raise
@@ -280,7 +282,7 @@ class AudioOriginDialog(QDialog):
     @Slot()
     def _continue(self) -> None:
         if self._run_service is not None:
-            self._change_run(self._run_service.resume_operation_run)
+            self._change_run(partial(continue_run, self._run_service))
 
     def _change_run(self, change: Callable[[str], dict[str, Any]]) -> None:
         service, run_id, shutdown = self._run_service, self._run.get("run_id"), self._shutdown

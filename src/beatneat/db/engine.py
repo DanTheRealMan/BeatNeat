@@ -414,9 +414,12 @@ def create_database(database_path: Path | str, *, foreign_key_check: bool = Fals
 
     if engine.dialect.name == "sqlite":
         from beatneat.db.rehearsal import refuse_writes_outside_rehearsal
+        from beatneat.db.writer_lease import without_lease
 
         # 0.7.82: a write that bypasses a running rehearsal's session factory is refused.
         event.listen(engine, "before_cursor_execute", refuse_writes_outside_rehearsal)
+        # 0.9.11: a file step after a write without a lease belongs to no writer's role.
+        without_lease(engine)
         # 0.7.94 (part A, F9): statement time of a timed batch (application/phase_timing).
         event.listen(engine, "before_cursor_execute", _sqlite_timing_started)
         event.listen(engine, "after_cursor_execute", _sqlite_timing_finished)

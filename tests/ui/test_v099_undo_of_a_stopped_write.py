@@ -213,12 +213,5 @@ def test_an_original_that_was_kept_and_is_gone_now_is_not_called_back(
     song.write()
     window.invoke = lambda *_args, **_more: {"state": "FAILED", "message": known}
     window.undo()
-    # A conversion's song is not back then: a warning. A leveling never leaves its song's place.
-    if song.tool == "format_conversion":
-        assert window.told == [] and window.warned == [
-            f"{msg.ACTIVITY_NOTICE_INCOMPLETE()}: {known}"
-        ]
-        return
-    (told,) = window.told
-    assert window.warned == [] and told.endswith(known)
-    assert msg.ACTIVITY_TRIM_RESTORED(n=1) not in told
+    # A failed receipt proves no restoration, even for a change in place.
+    assert window.told == [] and window.warned == [f"{msg.ACTIVITY_NOTICE_INCOMPLETE()}: {known}"]

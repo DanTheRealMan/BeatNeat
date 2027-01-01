@@ -1,5 +1,26 @@
 # Artwork
 
+## Cover choice
+
+The portable v118 fields `artwork_selection` and `artwork_replacement` belong to Writing
+covers. They do not grant embedding, network access or permission to change a locked field.
+The original ranked mode remains the default. High confidence requires both the existing
+strong evidence thresholds and the canonical original release check. The automatic
+preview binds the source, current proposal, exact front, embedded digest and reason.
+`automation/cover_selection.py` rejects ambiguous fronts and checks structure and colour
+before a resolution upgrade. The release is checked again when the write is authorized.
+High confidence requires the current recording's proposal. To replace a weaker choice,
+the embedded picture must match the latest committed cover write for that proposal
+that still stands after Undo. A snapshot at the same path cannot establish this.
+An unverified cover is left for Review. A manual selection may also be a previously saved
+choice.
+
+`ArtworkProvenance` carries `release_id` and `selection_reason` through the artwork snapshot
+or combined MP3 manifest. A local selection uses the immutable review context when no
+catalog release is available. Keep the original serialization of old records that lack
+both fields so Undo still matches their exact authorization. The Activity details query
+reads these fields and the embedded digest only for the requested operations.
+
 ## Artist images
 
 `artwork.artist_images.discover` resolves the scanned track's single album artist MBID directly

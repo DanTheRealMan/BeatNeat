@@ -24,12 +24,15 @@ from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.written_twin_repository import WrittenTwinRepository
 from beatneat.domain.duplicate_copies import lossless_suffix
+from beatneat.domain.sound_chain import SoundChainError, SoundMark
+from beatneat.domain.sound_note import codec_name
+from beatneat.domain.sound_plan import SoundRecord
 
 type ByteKey = tuple[int, str]
 
 _BATCH: Final = 400
-# How a conversion was proven when its source was lossy: decoded samples can only be compared
-# when the source is lossless.
+# How a conversion before 0.9.11 was proven when its source was lossy. The Sound workshop proves
+# such a file sample by sample too, so its journal says what the source was (``SoundRecord``).
 _LOSSY_SOURCE_PROOF: Final = "duration_and_fingerprint"
 # One file is followed through at most this many of its own writes.
 _MAXIMUM_WRITES: Final = 256
@@ -65,6 +68,15 @@ class MadeFile:
     stream_md5: str | None
     stream_seconds: float | None = None
     source_modified_ns: int | None = None
+    # 0.9.11: what the Sound workshop did for it (None: every other write).
+    sound: SoundRecord | None = None
+    # The file was made beside its source, which stayed.
+    kept_source: bool = False
+    # The conversion journal's entry (empty: another journal's).
+    entry_id: str = ""
+    # Both names as they were written. The paths above are keys, without their capitals.
+    source_name: str = ""
+    target_name: str = ""
 
     @property
     def source_suffix(self) -> str:
@@ -73,6 +85,19 @@ class MadeFile:
     @property
     def suffix(self) -> str:
         return PureWindowsPath(self.target_path).suffix.casefold()
+
+
+@dataclass(frozen=True, slots=True)
+class CopyTagWrite:
+    """One later correction of a copy: what its original was then, and the copy after it.
+
+    ``undone``: a person took it back, so the copy is as before."""
+
+    made_by: str
+    original_size: int
+    original_modified_ns: int
+    after: ByteState | None
+    undone: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +136,8 @@ class AudioOriginRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
         self._writes = WrittenTwinRepository(session)
+        self._in_place: list[tuple[ByteKey, ByteState]] = []
+        self._followed: list[CopyTagWrite] = []
 
     def _finished(self, table: str, key: str, event: str) -> Iterable[Any]:
         """Each finished write's source, its first and last details, their times and its id."""
@@ -127,24 +154,42 @@ class AudioOriginRepository:
         )
 
     def made_files(self) -> list[MadeFile]:
-        """The lossless-format files BeatNeat's conversions wrote, oldest first."""
+        """The lossless-format files BeatNeat's conversions wrote, and every file of the Sound
+        workshop, oldest first."""
 
         found: list[MadeFile] = []
-        for source, first, started, last, completed, _entry in self._finished(
+        self._in_place.clear()
+        self._followed.clear()
+        for source, first, started, last, completed, entry in self._finished(
             "format_conversion_events", "conversion_id", "COMMITTED"
         ):
             try:
                 begun, done = _details(first), _details(last)
                 source_bytes = begun["source_bytes"]
                 target = str(begun["target"])
-                if not _may_be_lossless(target):
-                    continue
+                sound = _sound(begun)
+                size, sha256 = int(done["size"]), str(done["sha256"]).lower()
+                modified = _whole(done.get("modified_time_ns"))
+                if sound is None:
+                    if source == target:
+                        before = (int(source_bytes["size"]), str(source_bytes["sha256"]).lower())
+                        after = ByteState((size, sha256), modified)
+                        self._in_place.append((before, after))
+                        if (follows := _copy_tags(begun, after)) is not None:
+                            self._followed.append(follows)
+                    if not _may_be_lossless(target):
+                        continue
                 mark = done.get("made_from")
                 mark = mark if isinstance(mark, Mapping) else {}
                 suffix = PureWindowsPath(source).suffix
-                from_lossy = bool(mark) or (
-                    done.get("verification") == _LOSSY_SOURCE_PROOF and not lossless_suffix(suffix)
-                )
+                if sound is None:
+                    from_lossy = bool(mark) or (
+                        done.get("verification") == _LOSSY_SOURCE_PROOF
+                        and not lossless_suffix(suffix)
+                    )
+                else:
+                    from_lossy = not sound.source_lossless
+                    mark = {**_noted(sound), **mark} if from_lossy else {}
                 found.append(
                     MadeFile(
                         source_path=normalize_path(source),
@@ -152,19 +197,25 @@ class AudioOriginRepository:
                         source_sha256=_sha(source_bytes["sha256"]),
                         started_at=moment_of(started),
                         target_path=normalize_path(target),
-                        size_bytes=int(done["size"]),
-                        sha256=str(done["sha256"]).lower(),
-                        modified_time_ns=_whole(done.get("modified_time_ns")),
+                        size_bytes=size,
+                        sha256=sha256,
+                        modified_time_ns=modified,
                         completed_at=moment_of(completed),
                         from_lossy=from_lossy,
                         mark=mark,
                         stream_md5=_text(done.get("stream_md5")),
                         stream_seconds=float(done.get("stream_seconds") or 0) or None,
+                        sound=sound,
+                        kept_source=begun.get("retire_source") is False,
+                        entry_id=str(entry),
+                        source_name=source,
+                        target_name=target,
+                        source_modified_ns=_whole(source_bytes.get("modified_time_ns")),
                     )
                 )
             except (KeyError, TypeError, ValueError, AttributeError):
                 continue
-        if not any(made.from_lossy for made in found):
+        if not any(made.from_lossy or made.sound is not None for made in found):
             return []
         written = self._promoted_times()
         for source, first, started, last, completed, operation in self._finished(
@@ -193,6 +244,27 @@ class AudioOriginRepository:
                 continue
         return sorted(found, key=lambda made: made.completed_at)
 
+    def copy_tag_writes(self) -> list[CopyTagWrite]:
+        """The later corrections of copies, oldest first (after :meth:`made_files`), and those
+        that a person took back."""
+
+        found = list(self._followed)
+        for (document,) in self._session.execute(
+            sa.text(
+                "SELECT a.payload_document FROM format_conversion_events u "
+                "JOIN format_conversion_events a ON a.conversion_id = u.conversion_id "
+                "AND a.event_type = 'STARTED' WHERE u.event_type = 'UNDONE' "
+                "AND a.payload_document LIKE '%\"copy_tags\"%' ORDER BY u.sequence"
+            )
+        ):
+            try:
+                follows = _copy_tags(_details(document), None)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if follows is not None:
+                found.append(follows)
+        return found
+
     def _promoted_times(self) -> dict[str, int]:
         """The modification time each lossless conversion's new file had in its place."""
 
@@ -210,9 +282,13 @@ class AudioOriginRepository:
         return found
 
     def audio_writes(self) -> dict[ByteKey, list[ByteState]]:
-        """The repairs and trims, which keep a journal of their own: bytes before to after."""
+        """The writes in a file's own place that the journals of tags and covers don't have:
+        repairs, trims, and what :meth:`made_files` saw of leveling and of the later corrections
+        of a copy. Bytes before to after."""
 
         found: dict[ByteKey, list[ByteState]] = defaultdict(list)
+        for before_write, state in self._in_place:
+            found[before_write].append(state)
         for table, key, event in _AUDIO_WRITES:
             for _source, first, _started, last, _completed, _entry in self._finished(
                 table, key, event
@@ -321,6 +397,40 @@ class AudioOriginRepository:
         return None if row is None else (int(row[0]), str(row[1]), int(row[2]), int(row[3]), row[4])
 
 
+def _sound(begun: Mapping[str, Any]) -> SoundRecord | None:
+    """The workshop's record in a start entry. One that can't be read counts as the least."""
+
+    try:
+        return SoundRecord.from_started(begun)
+    except SoundChainError:
+        return SoundRecord((), SoundMark.ADDS, "unknown", source_lossless=False)
+
+
+def _copy_tags(begun: Mapping[str, Any], after: ByteState | None) -> CopyTagWrite | None:
+    """The correction of a copy in a start entry (``application.sound_copies`` writes it)."""
+
+    said = begun.get("copy_tags")
+    if not isinstance(said, Mapping):
+        return None
+    original = said["original"]
+    return CopyTagWrite(
+        str(said["made_by"]),
+        int(original["size"]),
+        int(original["modified_time_ns"]),
+        after,
+        undone=after is None,
+    )
+
+
+def _noted(sound: SoundRecord) -> dict[str, Any]:
+    """The source as ``made_from`` names it."""
+
+    mark: dict[str, Any] = {"codec": codec_name(sound.source_codec)}
+    if sound.source_bitrate_kbps:
+        mark["bitrate_kbps"] = sound.source_bitrate_kbps
+    return mark
+
+
 def _may_be_lossless(path: str) -> bool:
     suffix = PureWindowsPath(path).suffix.casefold()
     return lossless_suffix(suffix) or suffix in {".m4a", ".mp4", ".wv", ".wma", ".mka"}
@@ -334,4 +444,11 @@ def _text(value: object) -> str | None:
     return value.lower() if isinstance(value, str) and value else None
 
 
-__all__ = ["AudioOriginRepository", "ByteKey", "ByteState", "KnownFile", "MadeFile"]
+__all__ = [
+    "AudioOriginRepository",
+    "ByteKey",
+    "ByteState",
+    "CopyTagWrite",
+    "KnownFile",
+    "MadeFile",
+]

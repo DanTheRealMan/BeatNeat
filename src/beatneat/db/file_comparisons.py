@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -131,13 +132,49 @@ def path_key(key: str) -> bytes:
     return hashlib.sha256(key.encode("utf-8")).digest()
 
 
+def selected_paths(paths: object, folder: object = None) -> tuple[Path, ...]:
+    if paths is None:
+        return ()
+    if (
+        folder is not None
+        or not isinstance(paths, list)
+        or not paths
+        or any(
+            not isinstance(path, str)
+            or not Path(path).is_absolute()
+            or "\0" in path
+            or ".." in Path(path).parts
+            for path in paths
+        )
+    ):
+        raise ValueError("Choose individual files by full path or choose one folder.")
+    names = tuple(Path(path) for path in paths)
+    if len({normalize_path(path) for path in names}) != len(names):
+        raise ValueError("Choose each file only once.")
+    return names
+
+
 @dataclass(frozen=True, slots=True)
 class Scope:
     roots: tuple[ScanRoot, ...]
     folders: list[str]
+    paths: tuple[Path, ...] = ()
+
+    @property
+    def identity(self) -> tuple[object, ...]:
+        # Preserve existing folder checkpoints and review agreements.
+        return (self.roots, self.paths) if self.paths else self.roots
+
+    def named(self) -> list[ColumnElement[bool]]:
+        if not self.paths:
+            return []
+        return scope_expressions(InventoryFilter(scope_required=True, scope_files=self.paths))
 
     @classmethod
-    def read(cls, factory: SessionFactory, folder: str | None) -> Scope:
+    def read(
+        cls, factory: SessionFactory, folder: str | None, paths: list[str] | None = None
+    ) -> Scope:
+        names = selected_paths(paths, folder)
         with factory() as session:
             roots = tuple(
                 ScanRoot(root.path, recursive=root.recursive)
@@ -152,7 +189,7 @@ class Scope:
             )
             if not roots:
                 raise ValueError("Choose a saved Library folder.")
-        return cls(roots, folders)
+        return cls(roots, folders, names)
 
     def filters(self, *, count: bool = False) -> list[ColumnElement[bool]]:
         filters = scope_expressions(
@@ -170,7 +207,7 @@ class Scope:
                     Track.normalized_path < key[:-1] + chr(ord(os.sep) + 1),
                 ]
             )
-        return filters
+        return filters + self.named()
 
     def counts(self, factory: SessionFactory) -> tuple[int, int, int]:
         with factory() as session:
@@ -181,12 +218,15 @@ class Scope:
             ).one()
         return int(count), int(size or 0), int(last or 0)
 
-    def left_out(self, factory: SessionFactory) -> LeftOutFiles:
+    def left_out(self, factory: SessionFactory, total: int) -> LeftOutFiles:
         """The files of these folders that no check reads: the last scan did not find them."""
 
         roots = InventoryFilter(scope_required=bool(self.roots), scope_roots=self.roots)
         with factory() as session:
-            return left_out_files(session, where=scope_expressions(roots))
+            left = left_out_files(session, where=scope_expressions(roots) + self.named())
+        # A stale selection can name files no longer listed.
+        missing = max(0, len(self.paths) - total - left.gone - left.unreachable)
+        return left._replace(unreachable=left.unreachable + missing)
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,6 +339,29 @@ def pages(
     legacy: bool = True,
     selection: Selection | None = None,
 ) -> Iterator[list[File]]:
+    if len(scope.paths) > PAGE:
+        # Resolve the long list once. Recheck the path and ID range on each page so a
+        # concurrent move cannot turn a selected name into a wider scan.
+        with factory() as session:
+            positions = session.execute(
+                select(Track.id, Track.normalized_path)
+                .where(*scope.filters(), Track.id > after, Track.id <= last)
+                .order_by(Track.id)
+            ).all()
+        for start in range(0, len(positions), PAGE):
+            part = positions[start : start + PAGE]
+            bounded = replace(scope, paths=tuple(Path(name) for _, name in part))
+            rows = files(
+                factory,
+                bounded,
+                after=part[0][0] - 1,
+                last=part[-1][0],
+                legacy=legacy,
+                selection=selection,
+            )
+            if rows:
+                yield rows
+        return
     while after < last:
         rows = files(
             factory, scope, after=after, last=last, legacy=legacy, limit=PAGE, selection=selection
@@ -421,22 +484,27 @@ class Stored:
     not_read_again: int = 0
 
 
-def checks(factory: SessionFactory, operation: str) -> list[tuple[str | None, str]]:
-    """The folder and the state of each file check on record, the latest first. A run that used
+def checks(
+    factory: SessionFactory, operation: str, *, named: bool
+) -> Iterator[tuple[str | None, str, list[str] | None]]:
+    """The scope and state of each file check, latest first. A run that used
     the present files from now on is no check: it read its own files only."""
 
     with factory() as session:
         rows = session.execute(
             text(
-                "SELECT json_extract(arguments_document,'$.folder'), status FROM operation_runs "
+                "SELECT json_extract(arguments_document,'$.folder'), status, "
+                "json_extract(arguments_document,'$.paths') FROM operation_runs "
                 "WHERE operation=:operation "
                 "AND json_extract(arguments_document,'$.accept') IS NULL "
                 "AND json_extract(arguments_document,'$.selected') IS NULL "
+                "AND (:named OR json_extract(arguments_document,'$.paths') IS NULL) "
                 "ORDER BY submitted_at DESC, rowid DESC"
             ),
-            {"operation": operation},
+            {"operation": operation, "named": named},
         )
-        return [(None if folder is None else str(folder), str(status)) for folder, status in rows]
+        for folder, status, paths in rows:
+            yield folder, status, json.loads(paths) if paths is not None else None
 
 
 def stored(factory: SessionFactory, scope: Scope) -> Stored:

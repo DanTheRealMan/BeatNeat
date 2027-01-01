@@ -123,6 +123,8 @@ def test_mixed_covers_keep_explicit_selection_and_large_album(monkeypatch):
     ops = covers.MixedCoversOperations(Mock())
     album = NS(
         key="one",
+        release_id=None,
+        selection_reason="majority",
         title="Set",
         owner="Band",
         source="one.mp3",
@@ -162,6 +164,8 @@ def test_large_album_and_folder_requests_keep_the_last_entry():
         api.PlexVariousArtistsSplitsRepairRequest(paths=paths, confirmation_id="ok").paths == paths
     )
     settings = NS(
+        batch_failure_policy="stop",
+        batch_failure_limit=3,
         plex_various_artists_tag_authority="enforce",
         plex_check_resync_pause_seconds=0,
         plex_check_resync_batch_size=50,

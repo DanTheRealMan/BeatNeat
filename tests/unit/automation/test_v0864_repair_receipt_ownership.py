@@ -291,7 +291,12 @@ def test_the_backup_is_released_only_after_the_projection(
         assert owed.state == "done" and owed.projection_pending
         assert owed.backup_path is not None and owed.backup_path.read_bytes() == original
 
-        # A stop after the projection and before the release: the next start releases it.
+        # Simulate the legacy temporary-copy rule to exercise interruption during release.
+        monkeypatch.setattr(
+            trims,
+            "backup_rule",
+            lambda _: trims.BackupRule(keep=False, root=seeded.backup_directory),
+        )
         with monkeypatch.context() as patch:
             patch.setattr(trims, "release_committed_backup", _raise_stop)
             with pytest.raises(_Stop):

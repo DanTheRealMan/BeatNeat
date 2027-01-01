@@ -746,6 +746,12 @@ def change_counts(_session: object, *, starts: Sequence[datetime | None]) -> lis
     return spans
 
 
+def written_songs(_factory: object, days: int) -> int:
+    """``home_files.written_songs`` over the invented changes."""
+
+    return sum(moment >= NOW - timedelta(days=days) for moment, _kind in _change_times())
+
+
 # ---- the pictures ------------------------------------------------------------------------------
 def capture(root: Path, settings: Any, save: Callable[[Any, str], None]) -> None:
     """Home, the Albums view, Analytics' Overview and the Genre explorer, on the collection."""
@@ -754,7 +760,7 @@ def capture(root: Path, settings: Any, save: Callable[[Any, str], None]) -> None
 
     from scripts.guide_widgets import _close, _show
 
-    from beatneat.application import library_analytics
+    from beatneat.application import home_files, library_analytics
     from beatneat.ui.main_window import MainWindow
 
     root = root / "collection"  # beside the Review example's own library
@@ -766,7 +772,10 @@ def capture(root: Path, settings: Any, save: Callable[[Any, str], None]) -> None
     )
     try:
         # The journals stay empty: the changes per week and month are the invented ones.
-        with patch.object(library_analytics, "change_counts", change_counts):
+        with (
+            patch.object(library_analytics, "change_counts", change_counts),
+            patch.object(home_files, "written_songs", written_songs),
+        ):
             window = MainWindow(factory, user_settings=settings)
             try:
                 _show(window, 1720, 1040)

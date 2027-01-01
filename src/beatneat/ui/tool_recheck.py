@@ -52,6 +52,11 @@ class ListedAgain:
     facts: ListFacts
     # The rows that the write (or the Undo) changed.
     changed: tuple[str, ...]
+    returned: tuple[ToolRow, ...]
+    seen: Mapping[str, ToolRow]
+    found_change: int
+    unread_change: int
+    unsolved_change: int
 
 
 def after_a_write(note: str) -> str:
@@ -112,11 +117,12 @@ def left_after(written: Written, outcome: ApplyOutcome) -> dict[str, ToolRow | N
     it never got to stays as it is, and any other waits for a check."""
 
     done = finished(written, outcome)
+    untouched = frozenset(outcome.not_reached)
     return {
         row.key: None
         if row.key in done
         else row
-        if row.key in outcome.not_reached
+        if row.key in untouched
         else unsure(row, labels.TOOL_PAGE_UNSURE())
         for row in written.rows
     }

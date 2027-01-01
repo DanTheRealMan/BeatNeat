@@ -81,7 +81,8 @@ from beatneat.application.library_history import (
 from beatneat.application.sound_match import same_recording, same_sound
 from beatneat.audio.media import is_library_directory_name, is_supported_media_path
 from beatneat.audio.unsupported_audio import unsupported_audio_format
-from beatneat.domain.genre_restore import MirrorRoot
+from beatneat.domain.genre_restore import MirrorRoot, mirror_paths
+from beatneat.media_reads import read_slot
 
 type CompareDepth = Literal["sizes", "hashes"]
 # The fingerprint of a whole file as it is now (None: it can't be read).
@@ -325,6 +326,7 @@ def _problem(error: OSError) -> str:
     return error.strerror or type(error).__name__
 
 
+@read_slot()
 def sha256_of(path: Path) -> str | None:
     digest = hashlib.sha256()
     try:
@@ -1528,6 +1530,135 @@ class _Judged:
         self._songs.clear()
         self._heard.clear()
         return not result.stopped
+
+
+def _named_file(root: Path, path: Path) -> ListedFile | Unread | None:
+    """Read just this name, refusing links and junctions including in its parent chain."""
+    if not path.is_relative_to(root) or not wanted(path.name):
+        return Unread(str(path), False, "unreadable")
+    current = root
+    try:
+        for name in ("", *path.relative_to(root).parts):
+            current = current / name
+            info = current.lstat()
+            if (
+                stat.S_ISLNK(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            ):
+                return Unread(str(path), False, LINK)
+            if current != path and not stat.S_ISDIR(info.st_mode):
+                return Unread(str(path), False, "unreadable")
+        if stat.S_ISREG(info.st_mode):
+            return ListedFile(path.name, info.st_size, info.st_mtime_ns)
+    except FileNotFoundError:
+        if current == path:
+            return None
+    except OSError as error:
+        return Unread(str(path), False, _problem(error))
+    return Unread(str(path), False, "unreadable")
+
+
+def compare_selected(
+    pairs: Sequence[MirrorRoot],
+    paths: Sequence[Path],
+    *,
+    depth: CompareDepth,
+    start: int,
+    previous_listing_revision: str,
+    is_cancelled: Callable[[], bool] | None,
+    progress: Callable[[int, int, str], None] | None,
+) -> Comparison:
+    """Compare today's names only. No folder walks, history guesses or album restore units."""
+    result = Comparison()
+    digest = hashlib.sha256()
+    copies: Counter[MirrorRoot] = Counter()
+    matched: Counter[MirrorRoot] = Counter()
+    items: list[
+        tuple[Path, str | None, ListedFile | Unread | None, ListedFile | Unread | None]
+    ] = []
+    for index, path in enumerate(paths):
+        pause_for_gui()
+        if is_cancelled and is_cancelled():
+            result.stopped, result.next_offset = True, 0
+            return result
+        if progress and index % 100 == 0:
+            progress(index, len(paths), "Comparing with the backup copies")
+        matches = mirror_paths(str(path), pairs)
+        if not matches:
+            items.append((path, None, None, None))
+        for pair, target in matches:
+            copies[pair] += 1
+            ours = _named_file(Path(pair.library_root), path)
+            theirs = _named_file(Path(pair.mirror_root), Path(target))
+            if isinstance(theirs, ListedFile):
+                matched[pair] += 1
+            digest.update(repr((path, target, ours, theirs)).encode())
+            items.append((path, target, ours, theirs))
+    result.listed = len(items)
+    result.mirrors = [
+        dict(
+            library_root=pair.library_root,
+            mirror_root=pair.mirror_root,
+            files=count,
+            matched=matched[pair],
+            skipped=None,
+        )
+        for pair, count in copies.items()
+    ]
+    result.listing_revision = digest.hexdigest()
+    if result.listing_revision == previous_listing_revision:
+        result.start_offset = start
+    for index, (path, target_name, library, mirror) in enumerate(items):
+        if index < result.start_offset:
+            continue
+        pause_for_gui()
+        if is_cancelled and is_cancelled():
+            result.stopped, result.next_offset = True, index
+            return result
+        if progress and (index % 100 == 0 or depth == "hashes"):
+            progress(index, len(items), "Comparing with the backup copies")
+        common: dict[str, Any] = dict(
+            index=index,
+            library_path=str(path),
+            mirror_path=target_name,
+            mirror_size=mirror.size if isinstance(mirror, ListedFile) else None,
+            library_size=library.size if isinstance(library, ListedFile) else None,
+        )
+        finding: Finding
+        if isinstance(library, Unread):
+            finding = _not_read(common, library)
+        elif isinstance(mirror, Unread):
+            finding = _not_read(common, mirror)
+        elif not mirror or not target_name:
+            finding = _not_read(common, Unread(target_name or str(path), False, "no_copy"))
+        elif not mirror.size:
+            finding = replace(
+                _not_read(common, Unread(target_name, False, "empty")), note=EMPTY_COPY_NOTE
+            )
+        elif library is None:
+            finding = Finding(
+                **common, kind="missing", klass="unexpected", note="Only in the backup"
+            )
+        elif not library.size:
+            finding = Finding(**common, kind="zero_length", klass="unexpected", note=EMPTY_NOTE)
+        else:
+            if library.size == mirror.size:
+                same, side = _same(str(path), target_name, depth, mirror.size)
+                if same:
+                    result.counts["unchanged"] += 1
+                    continue
+                if same is None:
+                    result.findings.append(
+                        _not_read(common, Unread(side or str(path), False, "unreadable"))
+                    )
+                    continue
+            finding = Finding(
+                **common, kind="changed", klass="unexpected", note="The backup copy is different"
+            )
+        result.findings.append(finding)
+    if progress:
+        progress(len(items), len(items), "Comparing with the backup copies")
+    return result
 
 
 def compare(

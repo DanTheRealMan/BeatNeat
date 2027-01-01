@@ -120,8 +120,8 @@ class FigureCard(QPushButton):
         self.setAccessibleName(title)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(4)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(3)
         self.name = QLabel(title)
         self.name.setWordWrap(viewing_draft())
         self.name.setObjectName(f"homeFigureName{key.title()}")
@@ -134,6 +134,10 @@ class FigureCard(QPushButton):
         self.bar.setObjectName("homeFigureProgress")
         self.bar.setRange(0, 1000)
         self.bar.setTextVisible(False)
+        # 0.9.11: a card without a bar keeps its line free, so every card's words line up.
+        kept = self.bar.sizePolicy()
+        kept.setRetainSizeWhenHidden(True)
+        self.bar.setSizePolicy(kept)
         self.bar.setVisible(has_share)
         self.bar.setAccessibleName(msg.HOME_SHARE(name=title))
         layout.addWidget(self.bar)
@@ -142,6 +146,7 @@ class FigureCard(QPushButton):
         self.detail.setWordWrap(True)
         self.detail.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.detail)
+        layout.addStretch(1)
 
     def set_figure(self, figure: str, detail: str, *, percent: float | None = None) -> None:
         self.figure.setText(figure)

@@ -11,7 +11,11 @@ from PySide6.QtCore import QThread, QTimer
 from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QListWidget, QMessageBox, QWidget
 from tests.ui.test_v0784_curation_rule_settings import _window
 
-from beatneat.application.settings_profile import V09100_PROFILE_FIELDS, SettingsProfileService
+from beatneat.application.settings_profile import (
+    V09100_PROFILE_FIELDS,
+    V0911_PROFILE_FIELDS,
+    SettingsProfileService,
+)
 from beatneat.config import UserSettings
 from beatneat.messages import load_catalog, using_catalog
 
@@ -24,10 +28,10 @@ def test_sound_is_portable_and_an_older_profile_cannot_unmute() -> None:
     quiet = UserSettings(notification_sounds="never")
     profiles = SettingsProfileService()
     doc = profiles.portable_document(quiet)
-    assert doc["schema"].endswith("-v117")
+    assert doc["schema"].endswith("-v118")
     assert profiles.preview_document(doc, UserSettings()).settings == quiet
-    doc["schema"] = doc["schema"].removesuffix("117") + "116"
-    for key in V09100_PROFILE_FIELDS:
+    doc["schema"] = doc["schema"].removesuffix("118") + "116"
+    for key in V09100_PROFILE_FIELDS | V0911_PROFILE_FIELDS:
         del doc["settings"][key]
     assert profiles.preview_document(doc, quiet).settings.notification_sounds == "never"
     with pytest.raises(ValueError):

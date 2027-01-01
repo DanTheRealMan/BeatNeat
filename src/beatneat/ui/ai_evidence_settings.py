@@ -17,6 +17,7 @@ here. The rows that do not apply to a chosen provider are disabled, not hidden.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, Final
 
 from PySide6.QtCore import QLocale
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QLineEdit,
+    QPushButton,
     QSpinBox,
     QWidget,
 )
@@ -44,11 +46,14 @@ from beatneat.domain.assistant import (
     local_endpoint_problem,
     model_name_problem,
 )
+from beatneat.ui import messages_pages as words
 from beatneat.ui.exact_values import show_number
+from beatneat.ui.settings_captions import field_caption
 from beatneat.ui.settings_workspace import clear_invalid, mark_invalid, set_search_terms
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
 ROW_LABELS: Final[dict[str, str]] = {
+    "ai_evidence_monthly_ceiling_usd": words.PAID_CEILING.text,
     "ai_research_report_provider": "AI report provider",
     "ai_research_report_claude_model": "AI report Claude model",
     "ai_research_report_ollama_model": "AI report Ollama model",
@@ -192,7 +197,28 @@ def _read_optional_price(edit: QLineEdit) -> float | str | None:
 class AiEvidenceSettingsGroup:
     """Build, load and read the AI evidence rows (AI providers > AI evidence)."""
 
-    def __init__(self, settings: UserSettings) -> None:
+    def __init__(
+        self, settings: UserSettings, *, compare: Callable[[], None] | None = None
+    ) -> None:
+        self.compare = QPushButton(words.PAID_COMPARE())
+        self.compare.setObjectName("paidServiceBudgets")
+        self.compare.setAccessibleName(self.compare.text())
+        self.compare.setMinimumHeight(28)
+        if compare is not None:
+            self.compare.clicked.connect(compare)
+        self.ceiling = QDoubleSpinBox()
+        self.ceiling.setObjectName("paidMonthlyCeiling")
+        self.ceiling.setAccessibleName(words.PAID_CEILING())
+        self.ceiling.setToolTip(words.PAID_HINT())
+        self.ceiling.setPrefix("$")
+        self.ceiling.setDecimals(2)
+        self.ceiling.setRange(-0.01, 10000)
+        self.ceiling.setSingleStep(0.01)
+        self.ceiling.setSpecialValueText(words.PAID_OFF())
+        for control in (self.compare, self.ceiling):
+            set_search_terms(
+                control, "AudD", "budget", "limit", "spend", "cost", "monthly", "paid services"
+            )
         self.report_provider = _combo(
             "aiResearchReportProviderComboBox",
             "Who writes the AI research report on hard tracks",
@@ -316,6 +342,7 @@ class AiEvidenceSettingsGroup:
 
     def _widgets(self) -> dict[str, QWidget]:
         return {
+            "ai_evidence_monthly_ceiling_usd": self.ceiling,
             "ai_research_report_provider": self.report_provider,
             "ai_research_report_claude_model": self.report_model,
             "ai_research_report_ollama_model": self.report_ollama,
@@ -347,10 +374,13 @@ class AiEvidenceSettingsGroup:
         }
 
     def add_rows(self, form: QFormLayout) -> None:
+        form.addRow(self.compare)
         for field, widget in self._widgets().items():
-            form.addRow(ROW_LABELS[field], widget)
+            form.addRow(field_caption(field, ROW_LABELS[field]), widget)
 
     def set_values(self, settings: UserSettings) -> None:
+        limit = settings.ai_evidence_monthly_ceiling_usd
+        self.ceiling.setValue(self.ceiling.minimum() if limit is None else limit)
         for combo, value in (
             (self.report_provider, settings.ai_research_report_provider),
             (self.report_model, settings.ai_research_report_claude_model),
@@ -390,6 +420,9 @@ class AiEvidenceSettingsGroup:
         """The UserSettings fields these controls own."""
 
         return {
+            "ai_evidence_monthly_ceiling_usd": None
+            if self.ceiling.value() < 0
+            else self.ceiling.value(),
             "ai_research_report_provider": str(self.report_provider.currentData()),
             "ai_research_report_claude_model": str(self.report_model.currentData()),
             "ai_research_report_ollama_model": self.report_ollama.text().strip(),

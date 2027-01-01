@@ -80,6 +80,8 @@ def test_provider_provenance_is_validated_and_persisted_in_events_and_journal(
         provider_name="Apple iTunes",
         candidate_id="1440783617",
         context_id="review-candidate-1",
+        selection_reason="manual",
+        release_id="release-1",
         expected_url="https://is1-ssl.mzstatic.com/image/thumb/Music/a.jpg",
         final_url="https://is2-ssl.mzstatic.com/image/thumb/Music/a.jpg",
         payload_sha256=hashlib.sha256(_PNG).hexdigest(),
@@ -266,6 +268,12 @@ def test_apply_creates_verified_backup_journal_and_atomic_artwork_commit(
         authorization=authorization,
     )
 
+    # The historical form has no optional choice fields. Undo must reproduce it exactly.
+    assert provenance.document() == {
+        key: value
+        for key, value in asdict(provenance).items()
+        if key not in {"selection_reason", "release_id"}
+    }
     assert receipt.backup_path.read_bytes() == before
     assert receipt.before.sha256 != receipt.after.sha256
     assert receipt.source_path == source.resolve()

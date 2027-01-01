@@ -799,6 +799,9 @@ def test_a_cover_retry_of_a_file_without_a_candidate_is_written(
     assert item["status"] == "embedded", item
     assert item["cover_only"] is True
     assert result["remaining_count"] == 0
+    assert item["selection_reason"] == preview["items"][0]["selection_reason"] == "manual"
+    assert item["release_id"] == preview["items"][0]["release_id"]
+    assert item["payload_sha256"] == _SHA
 
 
 def test_a_collection_like_album_shares_no_cover_with_cohort_scope(

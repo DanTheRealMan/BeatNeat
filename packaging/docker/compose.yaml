@@ -7,6 +7,8 @@ services:
     command: ["api", "--host", "127.0.0.1", "--port", "18765"]
     user: "10001:10001"
     init: true
+    # A change that is running ends at its next song, and writing is given back.
+    stop_grace_period: 30s
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

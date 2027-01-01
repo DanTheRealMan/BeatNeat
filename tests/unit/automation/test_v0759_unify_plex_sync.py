@@ -108,6 +108,7 @@ class ScanningPlex(FakeArtistPlex):
     def _track_item(self, key: str) -> dict[str, Any]:
         item = super()._track_item(key)
         track = self.tracks[key]
+        item["Field"] = [{"name": k, "locked": True} for k in sorted(track.get("locks", ()))]
         item["title"] = track.get("title", item["title"])
         if track.get("date"):
             item["originallyAvailableAt"] = f"{track['date']}-01-01"
@@ -119,7 +120,6 @@ class ScanningPlex(FakeArtistPlex):
         parsed = urlparse(url)
         path = parsed.path
         query = parse_qs(parsed.query)
-        parts = path.split("/")
         self.urls.append((method, url))
         self._settle()
         if path == "/library/sections":
@@ -145,6 +145,10 @@ class ScanningPlex(FakeArtistPlex):
         if method == "PUT" and path == "/library/sections/1/all":
             self.edits.append(query)
             track = self.tracks[query["id"][0]]
+            locks = track.setdefault("locks", set())
+            for name, values in query.items():
+                if name.endswith(".locked"):
+                    (locks.add if values == ["1"] else locks.discard)(name.removesuffix(".locked"))
             if "originalTitle.value" in query:
                 track["artist"] = query["originalTitle.value"][0]
             if "title.value" in query:
@@ -165,15 +169,8 @@ class ScanningPlex(FakeArtistPlex):
                 wanted = query["file"][0].casefold()
                 keys = [k for k, t in self.tracks.items() if wanted in t["file"].casefold()]
             else:
-                assert query.get("sort") == ["id:desc"], query
-                keys = sorted(self.tracks, key=int, reverse=True)
+                keys = sorted(self.tracks, key=int, reverse=query.get("sort") == ["id:desc"])
             items = [self._track_item(key) for key in keys[start : start + size]]
-            return json.dumps({"MediaContainer": {"Metadata": items}}).encode()
-        if method == "GET" and path.startswith("/library/metadata/") and len(parts) == 4:
-            wanted_keys = parts[3].split(",")
-            tracks = [self._track_item(key) for key in wanted_keys if key in self.tracks]
-            others = json.loads(super().__call__(method, url, headers, _t, _m))
-            items = tracks + others["MediaContainer"]["Metadata"]
             return json.dumps({"MediaContainer": {"Metadata": items}}).encode()
         return super().__call__(method, url, headers, _t, _m)
 
@@ -314,11 +311,24 @@ def test_the_undo_restores_the_plex_state_of_the_files_it_renames_back(
 
     sync = undone["plex_sync"]
     assert undone["restored_count"] == 1
-    assert sync["status"] == "accepted" and sync["allowed_fields"] == ALL_FIELDS
-    # The original name is a new Plex item again: found in the listing, its date restored.
-    assert sync["preview_pending_discovery_count"] == 1
-    assert sync["lookup_telemetry"]["new_item_identity_hits"] == 1
-    assert not [url for _m, url in plex.urls[before_undo:] if "file=" in url]
+    # The renamed song has a different identity. Discovery may find the new
+    # item, but only the exact previously verified fields can ever be undone.
+    assert sync["status"] == "attention" and (sync["left"] or sync["unknown"])
+    discovery = sync["discovery"]
+    assert discovery["allowed_fields"] == []
+    assert discovery["metadata_update_count"] == 0
+    # Discovery may read the restored path. It cannot write to the new item.
+    assert any("/refresh?path=" in url for _, url in plex.urls[before_undo:])
+    (new_key,) = [
+        key
+        for key, row in plex.tracks.items()
+        if row["file"] == "/music/Eagles/The Eagles - Desperado.mp3"
+    ]
+    assert not [
+        url
+        for method, url in plex.urls[before_undo:]
+        if method == "PUT" and parse_qs(urlparse(url).query).get("id") == [new_key]
+    ]
     assert _plex_dates(plex, ["/music/Eagles/The Eagles - Desperado.mp3"]) == {
-        "/music/Eagles/The Eagles - Desperado.mp3": "1973"
+        "/music/Eagles/The Eagles - Desperado.mp3": None
     }

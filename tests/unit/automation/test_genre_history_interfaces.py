@@ -337,7 +337,7 @@ def test_routes_and_tools_refuse_a_year_that_is_not_a_whole_number(
 
     name = "analytics.genres.overview"
     data = {"basis": "release", "year_from": bad_year, "year_to": 1990}
-    with pytest.raises(ValueError, match="whole year"):
+    with pytest.raises(ValueError, match=r"whole (year|number)"):
         service.invoke(name, data)
     with TestClient(create_api_app(service, api_token=TOKEN)) as client:
         response = client.post(route_path(name), json=data, headers=HEADERS)

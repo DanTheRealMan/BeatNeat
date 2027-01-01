@@ -155,7 +155,9 @@ _REAL_MIGRATION_MODULES = frozenset(
         "test_original_album_date_migration.py",
         "test_pipeline_persistence.py",
         "test_plex_music_nfo_migration.py",
+        "test_plex_field_locks_migration.py",
         "test_plex_playlist_recipes_migration.py",
+        "test_playlist_versions_kept_migration.py",
         "test_playlist_file_events_migration.py",
         "test_provider_read_indexes_migration.py",
         "test_playlist_file_checkpoint_migration.py",
@@ -280,6 +282,7 @@ _REAL_MIGRATION_MODULES = frozenset(
         "test_conversion_settled_later_migration.py",
         "test_comparison_decisions_migration.py",
         "test_proven_flac_decodes_migration.py",
+        "test_v0911_proof_upgrades.py",
     }
 )
 
@@ -556,6 +559,18 @@ def isolate_launch_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(platform_paths, "_BLOCKED_OLD_NAME", False)
     monkeypatch.setattr(platform_paths, "_EMPTY_LEGACY", False)
     monkeypatch.setattr(platform_paths, "_MOVED_ROOTS", None)
+
+
+@pytest.fixture(autouse=True)
+def each_test_starts_without_a_writing_role() -> Iterator[None]:
+    """0.9.11: a program that stopped writing for good changes no file any more, and the thread
+    that wrote last remembers it. Only the next test is another program on the same thread."""
+
+    from beatneat.writing_authority import writes_with
+
+    writes_with(None)
+    yield
+    writes_with(None)
 
 
 @pytest.fixture(autouse=True)

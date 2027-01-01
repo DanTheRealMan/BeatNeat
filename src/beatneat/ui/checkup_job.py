@@ -26,6 +26,7 @@ from beatneat.automation.desktop_server import (
     DesktopServerUnavailable,
 )
 from beatneat.ui.action_availability import waits_for
+from beatneat.ui.messages_tools_shared import JOB_WRITER_CHANGED
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.tool_server_service import ServerRuns, continue_run, start_run, stop_run
 from beatneat.ui.window_jobs import ITEM_LOOP, WindowJob
@@ -356,9 +357,10 @@ class CheckupJob(QObject):
     def _fail(self, _phase: str, _message: str) -> None:
         self._timer.stop()
         self.error = (
-            _message
-            if _message == _WRITER_REQUIRED
-            or _message.startswith(("The local background server", "The database writer changed"))
+            JOB_WRITER_CHANGED()
+            if self._runner.failure_code == "writer_changed"
+            else _message
+            if _message == _WRITER_REQUIRED or _message.startswith("The local background server")
             else "Could not read the check-up run. Use Check again to retry."
         )
         if self.can_continue:

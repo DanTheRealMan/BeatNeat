@@ -54,6 +54,7 @@ from beatneat.db.models import (
     ReviewDecisionModel,
 )
 from beatneat.db.recovery_resolution_fields import is_closed
+from beatneat.domain.release_identity import canonical_uuid
 
 # A batch's members' committed events in a range of the journal (``_member_range``): every fact
 # (with the manifest's decision and written values), or only the source and target paths.
@@ -171,6 +172,40 @@ class JournalStep:
     recovery_kind: str = ""
     source_path: str = ""
     parent: str = ""
+    cover: dict[str, str] | None = None
+
+
+def _cover_step(journal: str, model: Any) -> Any:
+    # Extract only on the details request and on one step per operation. An MP3 may
+    # have had its tags and picture committed in one transaction.
+    if journal == "artwork":
+        return case(
+            (
+                model.event_index == 1,
+                func.json_extract(model.payload_document, "$.artwork_provenance"),
+            )
+        )
+    if journal == "file":
+        return case(
+            (
+                model.event_type == "PREPARED",
+                func.json_extract(
+                    func.json_extract(model.payload_document, "$.manifest_document"),
+                    "$.artwork.provenance",
+                ),
+            )
+        )
+    return None
+
+
+def _cover_facts(document: str | None) -> dict[str, str] | None:
+    if not document:
+        return None
+    facts = json.loads(document)
+    names = ("release_id", "selection_reason", "payload_sha256")
+    if isinstance(facts, dict) and all(isinstance(facts.get(key), str) for key in names):
+        return {name: facts[name] for name in names}
+    return None
 
 
 def _kept_written(payload: dict[str, object]) -> bool:
@@ -267,6 +302,35 @@ class ActivityRepository:
                 facts[str(row[0])] = _fact(row)
         return facts
 
+    def written_releases(self, operation_ids: Iterable[str]) -> dict[str, tuple[str, str]]:
+        """Only a single explicit release on the committed write identifies an album.
+
+        Never infer membership from a folder, the current inventory or matching titles.
+        """
+        model = FileTransactionEventModel
+        manifest = func.json_extract(model.payload_document, "$.manifest_document")
+        ids = "$.managed_values.musicbrainz.album_id"
+        releases: dict[str, tuple[str, str]] = {}
+        for chunk in _chunks(operation_ids):
+            rows = self._session.execute(
+                select(
+                    model.operation_id,
+                    func.json_extract(manifest, ids + "[0]"),
+                    func.json_extract(manifest, "$.managed_values.album"),
+                ).where(
+                    model.operation_id.in_(chunk),
+                    model.transaction_kind == "file_apply",
+                    _by_operation(model.event_type).in_(_TERMINAL_FILE_EVENTS),
+                    func.json_valid(manifest),
+                    func.json_array_length(manifest, ids) == 1,
+                )
+            )
+            for operation, value, title in rows:
+                release = canonical_uuid(value)
+                if release and isinstance(title, str) and title.strip():
+                    releases[operation] = release, title.strip()
+        return releases
+
     def restored_review_writes(self, operation_ids: Iterable[str]) -> set[str]:
         """Only a committed Undo puts its exact parent back, even in an older group."""
         model = FileTransactionEventModel
@@ -300,6 +364,21 @@ class ActivityRepository:
                 (operation, path) for operation, path in rows if isinstance(path, str) and path
             )
         return paths
+
+    def rename_album_names(self, preview: str) -> dict[str, str]:
+        """Only named albums with their own copy receipt in this exact selection."""
+        return {
+            op: name
+            for op, name in self._session.execute(
+                text(
+                    "SELECT operation_id,json_extract(a.document,'$.name') "
+                    "FROM rename_batch_receipts r JOIN rename_batch_albums a "
+                    "USING(preview_id,ordinal) WHERE preview_id=:preview AND r.route='copy'"
+                ),
+                {"preview": preview},
+            )
+            if isinstance(name, str) and name.strip()
+        }
 
     def rename_documents(self, operations: Sequence[str]) -> dict[str, str]:
         model = FilenameRenameEventModel
@@ -673,6 +752,7 @@ class ActivityRepository:
                     kind,
                     path,
                     parent,
+                    cover,
                 ) in self._session.execute(
                     select(
                         model.operation_id,
@@ -686,6 +766,7 @@ class ActivityRepository:
                         func.json_extract(model.payload_document, "$.details.parent_operation_id")
                         if recovery
                         else literal(""),
+                        _cover_step(journal, model),
                     )
                     .where(model.operation_id.in_(chunk))
                     .order_by(model.operation_id, model.event_index)
@@ -700,6 +781,7 @@ class ActivityRepository:
                             recovery_kind=_text(kind) or "",
                             source_path=_text(path) or "",
                             parent=_text(parent) or "",
+                            cover=_cover_facts(cover),
                         )
                     )
         return tuple(steps)

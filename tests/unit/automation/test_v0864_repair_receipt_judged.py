@@ -160,7 +160,8 @@ def test_existing_writer_defers_cleanup_and_closing_it_unblocks_recovery(
             assert [(holder / "original").read_bytes() for holder in _private(source)] == [original]
         assert receipts.recover_pending_frame_trims(service.session_factory).resolved == 1
         (done,) = _receipts(service, source)
-        assert not done.projection_pending and done.backup_path is None
+        assert not done.projection_pending
+        assert done.backup_path is not None and done.backup_path.read_bytes() == original
 
 
 class _Interrupted(BaseException):
@@ -458,10 +459,11 @@ def test_try_again_now_finishes_an_owed_cleanup(
     seeded, service = _seeded(tmp_path, "try-again", backup_strategy="database_history")
     source = seeded.source_path
     with closing(service):
-        _owed(service, seeded, monkeypatch)
+        _, original = _owed(service, seeded, monkeypatch)
         assert service.retry_frame_trim_cleanups() == {"resolved": 1, "unresolved": 0}
         (done,) = _receipts(service, source)
-        assert not done.projection_pending and done.backup_path is None
+        assert not done.projection_pending
+        assert done.backup_path is not None and done.backup_path.read_bytes() == original
         assert _private(source) == [] and service.frame_trim_cleanups_owed() == []
 
 

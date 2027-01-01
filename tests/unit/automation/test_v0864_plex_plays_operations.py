@@ -159,7 +159,7 @@ def test_read_all_plays_again_on_every_interface(
     assert keeper.wait(60)
     status = service.invoke("plex.plays.status", {})
     assert status["history_plays"] == 2 and status["plays_dropped"] == 0
-    with pytest.raises(ValueError, match="again must be true or false"):
+    with pytest.raises(ValueError, match='"again" must be true or false'):
         service.invoke("plex.plays.read", {"again": "yes"})
     started = service.invoke("plex.plays.read", {"again": True})
     assert started["status"] in {"started", "running"}

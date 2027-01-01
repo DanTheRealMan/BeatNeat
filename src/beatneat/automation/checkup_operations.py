@@ -123,7 +123,8 @@ def start_desktop_deep_checkup(
     data_dir = service.paths.data_dir
     if desktop_deep_checkup_due(data_dir, service._settings()) != scheduled_for:
         return {}
-    run = service.submit_operation_run(
+    # As the server's schedule does: the hour is BeatNeat's own note, no argument of a caller.
+    run = service.operation_runs.submit(
         OPERATION,
         {"deep": True, "scheduled_for": scheduled_for.isoformat()},
         transport="desktop",

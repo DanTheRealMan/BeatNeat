@@ -218,6 +218,9 @@ class ArtworkLookupController(JobController):
     ) -> None:
         """Automatically recommend artwork for a changed album or an artwork-empty source."""
 
+        if item.trusted_tag_folder:
+            self._set_artwork_follow_best(False)
+            return
         if item.candidate_status == "applied":
             return
         proposed_album = (candidate.album or "").strip()
@@ -272,6 +275,9 @@ class ArtworkLookupController(JobController):
 
         if self.restore_saved_cover(item, candidate):
             return True
+        if item.trusted_tag_folder:
+            # The song's own saved choice wins, but never borrow its sibling's cover.
+            return False
         shared = self._window.artwork_apply_controller._shared_artwork_proposals.get(
             Path(item.path)
         )
@@ -459,6 +465,10 @@ class ArtworkLookupController(JobController):
                 provider_name=image.provider_name,
                 candidate_id=str(image.image_id),
                 context_id=snapshot.discovery.identity,
+                release_id=snapshot.discovery.release.release_id
+                if snapshot.discovery.release
+                else snapshot.discovery.identity,
+                selection_reason="manual",
                 expected_url=image.image_url,
                 final_url=payload.final_url,
                 payload_sha256=hashlib.sha256(payload.data).hexdigest(),
@@ -684,7 +694,12 @@ class ArtworkLookupController(JobController):
         self._window.review_selection.artwork_candidate = None
         self._window.review_selection.artwork_payload = None
         self._window.review_selection.artwork_provenance = None
-        self._set_artwork_follow_best(True)
+        from beatneat.domain.folder_trust import trusted_folder
+
+        self._set_artwork_follow_best(
+            self._window._user_settings.artwork_selection == "ranked"
+            and not trusted_folder(review_path, self._window._user_settings.trusted_tag_folders)
+        )
         self._artwork_selection_approved = False
         self._cover_search_state = "searching"
         self.render_proposed_cover_art(None, approved=False)
@@ -899,6 +914,7 @@ class ArtworkLookupController(JobController):
         if (
             candidates
             and self._artwork_selection_follows_best
+            and self._window._user_settings.artwork_selection == "ranked"
             and not self._artwork_selection_approved
         ):
             self._window.review_selection.artwork_candidate = candidates[0]
@@ -914,7 +930,7 @@ class ArtworkLookupController(JobController):
             if selected is None
             else (selected.image.provider_key, selected.image.image_id, selected.image.image_url)
         )
-        selected_row = 0 if candidates else -1
+        selected_row = 0 if candidates and self._artwork_selection_follows_best else -1
         page.artwork_thumbnail_list.blockSignals(True)
         page.artwork_thumbnail_list.clear()
         for row_index, candidate in enumerate(candidates):
@@ -999,6 +1015,9 @@ class ArtworkLookupController(JobController):
 
         if self._artwork_gallery_programmatic_selection:
             return
+        if checked and self._window._user_settings.artwork_selection != "ranked":
+            self._set_artwork_follow_best(False)
+            return
         self._artwork_selection_follows_best = checked
         if not checked:
             return
@@ -1007,11 +1026,19 @@ class ArtworkLookupController(JobController):
         if discovery is not None and discovery.candidates:
             self._render_artwork_candidate_gallery(discovery.candidates)
 
+    def cover_selection_changed(self) -> None:
+        """Discard any automatic pick when switching modes, leaving explicit choices alone."""
+        if self._artwork_selection_follows_best and not self._artwork_selection_approved:
+            self.invalidate_artwork_selection()
+        else:
+            self._set_artwork_follow_best(False)
+
     def _set_artwork_follow_best(self, enabled: bool) -> None:
         self._artwork_selection_follows_best = enabled
         button = getattr(self._window.review_page, "follow_best_artwork_button", None)
         if button is not None:
             button.blockSignals(True)
+            button.setEnabled(self._window._user_settings.artwork_selection == "ranked")
             button.setChecked(enabled)
             button.blockSignals(False)
 
@@ -1289,6 +1316,8 @@ class ArtworkLookupController(JobController):
             provider_name=token.provider_name or "",
             candidate_id=str(candidate.image.image_id),
             context_id=token.context_id or "",
+            release_id=token.release_id or token.context_id or "",
+            selection_reason="manual",
             expected_url=token.expected_url or "",
             final_url=result.final_url,
             payload_sha256=hashlib.sha256(result.data).hexdigest(),
@@ -1599,6 +1628,8 @@ class ArtworkLookupController(JobController):
             provider_name=candidate.image.provider_name,
             candidate_id=str(candidate.image.image_id),
             context_id=discovery.identity,
+            release_id=discovery.release.release_id if discovery.release else discovery.identity,
+            selection_reason="manual",
             expected_url=candidate.image.image_url,
             final_url=payload.final_url,
             payload_sha256=hashlib.sha256(payload.data).hexdigest(),
@@ -1648,6 +1679,8 @@ class ArtworkLookupController(JobController):
     ) -> bool:
         if token is None or token != self._cover_art_request_token or token.operation != operation:
             return False
+        if operation == "discovery" and self._window._cover_art_cancel_reason == "apply":
+            return False  # A late result or failure must not change the cover during Apply.
         if (
             token.generation != self._window.review_selection.artwork_generation
             or token.review_path != self._window.review_selection.review_path
@@ -1703,7 +1736,7 @@ class ArtworkLookupController(JobController):
         self._window.review_selection.artwork_candidate = None
         self._window.review_selection.artwork_payload = None
         self._window.review_selection.artwork_provenance = None
-        self._set_artwork_follow_best(True)
+        self._set_artwork_follow_best(self._window._user_settings.artwork_selection == "ranked")
         self._artwork_selection_approved = False
         page.keep_current_artwork_checkbox.blockSignals(True)
         page.keep_current_artwork_checkbox.setChecked(False)
@@ -1859,8 +1892,6 @@ class ArtworkLookupController(JobController):
         was_embed_fetch = self._window._cover_art_operation == "embed"
         was_bundle_fetch = self._window._cover_art_operation == "bundle"
         queued_apply_generation = self._window._queued_file_apply_after_artwork_generation
-        queued_apply_after_discovery = self._window._queued_file_apply_after_artwork_discovery
-        queued_bulk_apply = self._window._queued_bulk_apply_after_artwork_discovery
         queued_approve_and_apply = self._window._queued_approve_and_apply_after_artwork_discovery
         continue_embed = bool(
             self._window._pending_artwork_embed_generation
@@ -1878,8 +1909,6 @@ class ArtworkLookupController(JobController):
         self._cover_art_timeout_timer.stop()
         self._cover_art_search_timed_out = False
         self._window._cover_art_cancel_reason = None
-        self._window._queued_file_apply_after_artwork_discovery = None
-        self._window._queued_bulk_apply_after_artwork_discovery = False
         self._window._queued_approve_and_apply_after_artwork_discovery = None
         page.approve_and_apply_button.setText("Approve && Apply")
         if was_embed_fetch:
@@ -1965,27 +1994,6 @@ class ArtworkLookupController(JobController):
                 # 0.8.33: the targets take the shown candidate: once the selection is shown.
                 self._window.review_selection_controller.after_selection_shown(
                     continue_approve_and_apply
-                )
-        elif queued_bulk_apply:
-            page.review_action_status.setText("Artwork search stopped · preparing Bulk Apply…")
-            QTimer.singleShot(
-                0, self._window.review_apply_controller.bulk_apply_selected_file_changes
-            )
-        elif queued_apply_after_discovery is not None:
-            path, candidate_id = queued_apply_after_discovery
-            if (
-                self._window.review_selection.review_path == path
-                and self._window.review_selection.candidate_id == candidate_id
-            ):
-                page.review_action_status.setText(
-                    "Artwork search stopped · preparing approved Apply…"
-                )
-                QTimer.singleShot(
-                    0, self._window.review_apply_controller.apply_selected_file_changes
-                )
-            else:
-                page.review_action_status.setText(
-                    "Apply cancelled · the selected proposal changed; source unchanged"
                 )
         pending_automatic_artwork = self._pending_automatic_artwork_key
         if pending_automatic_artwork is not None:

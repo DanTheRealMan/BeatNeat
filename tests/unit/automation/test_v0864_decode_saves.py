@@ -20,10 +20,10 @@ from __future__ import annotations
 
 import json
 import threading
+from concurrent.futures import Future
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -143,19 +143,17 @@ def test_the_verdict_uses_the_header_finding_of_the_row_seen_before_the_read(
 
 
 class _Queued:
-    """A pool that works each chunk only when its result is asked for (after the parent took
-    the paths, as the shared pool's queue does)."""
+    """An in-process pool that opens each chunk after the parent chose its paths."""
 
     def __init__(self, before_open: Any) -> None:
         self.before_open = before_open
 
     def submit(self, work: Any, function: Any, chunk: list[str]) -> Any:
-        def result() -> Any:
-            for path in chunk:
-                self.before_open(path)
-            return work(function, chunk)
-
-        return SimpleNamespace(result=result, cancel=lambda: None)
+        result: Future[Any] = Future()
+        for path in chunk:
+            self.before_open(path)
+        result.set_result(work(function, chunk))
+        return result
 
 
 def test_a_file_scanned_again_after_the_pool_took_it_is_not_saved(

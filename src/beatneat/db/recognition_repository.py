@@ -95,6 +95,15 @@ class RecognitionRepository:
     def held_spending_microunits(self) -> int:
         return int(self._session.execute(text(_HELD_USD_SPENDING)).scalar_one())
 
+    def month_held_microunits(self, month: str) -> int:
+        """UTC reservation month, counting unanswered attempts until explicitly released."""
+        return int(
+            self._session.execute(
+                text(_HELD_USD_SPENDING + " AND substr(a.reserved_at, 1, 7) = :month"),
+                {"month": month},
+            ).scalar_one()
+        )
+
     def reserve(
         self,
         track: RecognitionTrack,

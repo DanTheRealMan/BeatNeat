@@ -52,6 +52,7 @@ from beatneat.audio.tag_support import (
     require_musicbrainz_values,
     require_staging_paths,
 )
+from beatneat.media_reads import read_slot
 
 _LABEL = "FLAC"
 _CHUNK = 1024 * 1024
@@ -178,7 +179,8 @@ def stage_flac_metadata_copy(source: Path, destination: Path, values: ManagedID3
             ".flac",
             tag_preservation.metadata_scope(values, inspect_flac(source).metadata),
         )
-        shutil.copy2(source, destination)
+        with read_slot():
+            shutil.copy2(source, destination)
         audio = _load(destination)
         if audio.tags is None:
             audio.add_tags()
@@ -330,6 +332,7 @@ def require_flac_writable(path: Path) -> None:
         raise ID3WriteError(f"The FLAC structure could not be verified: {exc}") from exc
 
 
+@read_slot()
 def flac_audio_payload_digest(path: Path) -> bytes:
     """SHA-256 of STREAMINFO and every byte from the first audio frame to the end of the file."""
 

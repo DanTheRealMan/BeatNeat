@@ -138,10 +138,12 @@ class FileApplyPreflight:
     removed_copies: int = 0
     unread_moves: tuple[Path, ...] = ()
     navidrome_write_now: bool = False
+    unchanged_approval: bool = False
     reduced_group: bool = False
     # 0.9.10: tracks this Approve & Apply did not approve, each with why; they stay in Review.
     not_approved: tuple[tuple[Path, str], ...] = ()
     folder_image_notes: tuple[str, ...] = ()
+    numbered_choice: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,10 +177,12 @@ class BulkApplyPreflight:
     removed_copies: int = 0
     unread_moves: tuple[Path, ...] = ()
     navidrome_write_now: bool = False
+    unchanged_approval: bool = False
     reduced_group: bool = False
     # 0.9.10: tracks this Approve & Apply did not approve, each with why; they stay in Review.
     not_approved: tuple[tuple[Path, str], ...] = ()
     folder_image_notes: tuple[str, ...] = ()
+    numbered_choice: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,6 +212,9 @@ class ArtworkApplyPreflight:
     retained_cover: PreservedCover | None = None
     companion_images: tuple[CoverCompanion, ...] = ()
     keep_artist_list_version: bool = False
+    artwork_scope: str = "ask"
+    artwork_selection: str = "ranked"
+    artwork_replacement: str = "higher_confidence"
 
 
 @dataclass(frozen=True, slots=True)

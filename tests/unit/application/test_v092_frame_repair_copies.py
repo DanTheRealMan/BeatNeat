@@ -67,9 +67,9 @@ class _OtherProgram:
 
         take = recovery_retirement._take
 
-        def taken(source: Any, held: Any) -> None:
+        def taken(source: Any, *rest: Any) -> Any:
             self._before(Path(source.name))
-            take(source, held)
+            return take(source, *rest)
 
         patch.setattr(recovery_retirement, "_take", taken)
 
@@ -198,7 +198,8 @@ def test_without_a_lasting_number_the_backup_stays_and_is_named(
         item = service._repair_truncated_frame(song)
         (receipt,) = songs._receipts(service, song)
         backup = receipt.backup_path
-        assert backup is not None and f'"{backup}"' in item["notice"]
+        assert backup is not None and backup.read_bytes() == _ORIGINAL
+        assert item["undo_available"]
         # Asking again at each start would not change this drive.
         assert not receipt.projection_pending
         # Linux and macOS keep the copy beside the song, too.
@@ -216,6 +217,18 @@ def test_without_a_lasting_number_the_backup_stays_and_is_named(
             if entry["journal"] == "audio_repair"
         ]
         assert str(backup) in row["detail"]
+
+
+def test_new_trims_keep_the_whole_original_with_database_history(tmp_path: Path) -> None:
+    service, song = songs._service_with_truncated_source(tmp_path, "repair", "database_history")
+    try:
+        original = song.read_bytes()
+        operation = _repair(service, song)
+        assert service._frame_receipt(operation).backup_path.read_bytes() == original
+        service.undo_truncated_frame_repair(operation)
+        assert song.read_bytes() == original
+    finally:
+        service.close()
 
 
 def test_undo_of_an_older_repair_makes_the_missing_backup_first(
@@ -274,7 +287,10 @@ def test_the_last_copy_stays_if_the_song_goes_after_its_proof(
     monkeypatch.setattr(trim, "proven_identity", read)
     monkeypatch.setattr(receipts, "release_committed_backup", removed)
     with closing(service):
-        _repair(service, song)
+        operation = _repair(service, song)
+        if last == "backup":
+            # Both settings now keep the backup until Undo.
+            service.undo_truncated_frame_repair(operation)
     (copy,) = saved
     assert song.read_bytes() == _FOREIGN and copy.read_bytes() == _ORIGINAL
 
@@ -339,6 +355,11 @@ def test_undo_says_where_a_copy_had_to_stay(tmp_path: Path) -> None:
     service, song = songs._service_with_truncated_source(tmp_path, "repair", "database_history")
     with closing(service), pytest.MonkeyPatch.context() as patch:
         operation = _repair(service, song)
+        # Simulate an older receipt with only the trimmed bytes.
+        backup = service._frame_receipt(operation).backup_path
+        backup.unlink()
+        with service.session_factory.begin() as session:
+            AudioRepairRepository(session).projected(operation, backup_path=None)
         # Another program has the restored song open for writing. So it can't be held.
         attempt = filesystem_safety.open_for_change
 

@@ -19,7 +19,6 @@ from beatneat.application.playlist_recipe_files import (
     PlaylistFileTransactions,
     playlist_file_bytes,
 )
-from beatneat.application.playlist_recipe_query import order_stays
 from beatneat.application.plex_nfo_planning import read_sidecar_file
 from beatneat.application.plex_playlist_selection import select_playlist_tracks
 from beatneat.automation.writer_permit import WriterPermit
@@ -28,7 +27,9 @@ from beatneat.db.plex_playlist_recipe_repository import (
     PlaylistRecipeRepository,
     SavedPlaylistRecipe,
 )
+from beatneat.domain.playlist_arrange import order_stays
 from beatneat.domain.playlist_source_filters import PlaylistLibraryScope
+from beatneat.ui.messages_tools_plex import PLEX_PLAYLISTS_RECIPE_LIMIT
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -39,6 +40,33 @@ type BeginWrite = Callable[[str], bool]
 def _confirmation(identifier: str, plan: PlaylistFilePlan) -> str:
     digest = hashlib.sha256(plan.serialize().encode("utf-8")).hexdigest()
     return f"{identifier}.{digest}"
+
+
+def playlist_file_permit(service: AutomationService) -> Callable[[], None]:
+    """A check that raises once another program has the right to write."""
+
+    permit = WriterPermit.admit(service)
+    if permit is None:
+        raise ValueError("The database writer cannot change the playlist file now.")
+
+    def require_current_writer() -> None:
+        if not permit():
+            raise CompanionFileError("The database writer changed. Preview the playlist again.")
+
+    return require_current_writer
+
+
+def queue_playlist_scan(service: AutomationService, operation_id: str) -> dict[str, Any]:
+    """Ask Navidrome to scan the folder of a written playlist file, when it is set up."""
+
+    operations = service.media_server_operations
+    try:
+        if operations.navidrome is None or not operations.navidrome.enabled():
+            return {}
+        follow_up = operations.refresh_receipts((operation_id,), automatic=True)
+    except Exception:
+        follow_up = {"status": "unavailable", "servers": {}}
+    return {"media_server_refresh": follow_up}
 
 
 class FilePlaylistRecipes:
@@ -96,7 +124,7 @@ class FilePlaylistRecipes:
             reason = (
                 "Read BPM, key and mood tags to confirm every match."
                 if selection.unindexed
-                else "The recipe matches more than 500 tracks."
+                else PLEX_PLAYLISTS_RECIPE_LIMIT.text
             )
             return None, b"", {**report, "status": "blocked", "reason": reason}
 
@@ -117,7 +145,7 @@ class FilePlaylistRecipes:
             )
             before = []
             if plan.existing is not None:
-                snapshot, existing = read_sidecar_file(target, maximum_bytes=2_100_000)
+                snapshot, existing = read_sidecar_file(target, maximum_bytes=8 * 1024 * 1024)
                 if snapshot != plan.existing:
                     raise CompanionFileError(
                         "The playlist file changed while preparing the preview."
@@ -143,6 +171,7 @@ class FilePlaylistRecipes:
                 "missing_order_tags": selection.missing_order_tags,
                 "measured_order_facts": selection.measured_order_facts,
             }
+        selection.show_tempos(after, ordering)
         sort = recipe.data.sort
         if before and sort is not None and sort.field == "random":
             ordering["new_random_order"] = not order_stays(
@@ -243,37 +272,20 @@ class FilePlaylistRecipes:
         }
 
     def _queue_scan(self, operation_id: str) -> dict[str, Any]:
-        operations = self.service.media_server_operations
-        try:
-            if operations.navidrome is None or not operations.navidrome.enabled():
-                return {}
-            follow_up = operations.refresh_receipts((operation_id,), automatic=True)
-        except Exception:
-            follow_up = {"status": "unavailable", "servers": {}}
-        return {"media_server_refresh": follow_up}
+        return queue_playlist_scan(self.service, operation_id)
 
     def _write_permit(self) -> Callable[[], None]:
-        permit = WriterPermit.admit(self.service)
-        if permit is None:
-            raise ValueError("The database writer cannot change the playlist file now.")
-
-        def require_current_writer() -> None:
-            if not permit():
-                raise CompanionFileError("The database writer changed. Preview the playlist again.")
-
-        return require_current_writer
+        return playlist_file_permit(self.service)
 
     def changes(self, limit: int, recipe_id: str | None = None) -> list[dict[str, Any]]:
         """The newest file changes, or (0.9.9) those of one recipe among the last 1,000."""
 
         changes: list[dict[str, Any]] = []
-        for event in self.files.store.recent_receipts(
-            limit=limit if recipe_id is None else 1_000, include_interrupted=True
-        ):
+        for event in self.files.store.recent_receipts(limit=1_000, include_interrupted=True):
             plan = PlaylistFilePlan.deserialize(event.plan_document)
             if len(changes) >= limit:
                 break
-            if recipe_id not in {None, plan.recipe_id}:
+            if plan.purpose != "recipe" or recipe_id not in {None, plan.recipe_id}:
                 continue
             changes.append(
                 {

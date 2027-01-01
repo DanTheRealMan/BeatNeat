@@ -75,6 +75,10 @@ def test_sync_result_keeps_counts_and_original_service_evidence(
     paths = [f"Album/Track {number}.mp3" for number in range(16)]
     result = {
         "targeted_scan_count": 12,
+        "sync_rows": [
+            {"path": path, "state": "verified" if index < 9 else "attention"}
+            for index, path in enumerate(paths)
+        ],
         "item_refresh_count": 3,
         # The display counts chosen tracks verified after sending, not update requests.
         "metadata_update_count": 10,
@@ -86,7 +90,10 @@ def test_sync_result_keeps_counts_and_original_service_evidence(
         },
         "library_scan_fallback_count": 1,
         "attention_count": 7,
-        "attention_items": [{"message": "Track Match {evidence}"}],
+        "attention_items": [
+            {"path": path, "message": "Track Match {evidence}"} for path in paths[9:]
+        ],
+        "failed_items": [{"path": path} for path in paths[-2:]],
         "failed_count": 2,
         "folder_art_attention": {"folder_count": 4, "track_count": 16},
     }
@@ -117,6 +124,7 @@ def test_sync_result_keeps_counts_and_original_service_evidence(
         _automatic_sync_paths=(),
         _automatic_sync_paused=False,
         _pending_automatic_plex_paths=(),
+        _field_undos=(),
         _pending_former_paths=(),
         sync_job=Mock(cancel_requested=False, cancellation=None, thread=None),
     )
@@ -129,7 +137,7 @@ def test_sync_result_keeps_counts_and_original_service_evidence(
     assert form.show_result.call_args.kwargs["verified"] is True
     assert form.show_result.call_args.kwargs["result"] == original
     assert result == original
-    assert all(str(count) in summary for count in (12, 3, 9, 1, 7, 2, 4, 16))
+    assert all(str(count) in summary for count in (12, 3, 9, 1, 7, 2, 4, 16)), summary
     assert summary.startswith(expected)
     assert "Plex Sync verified" not in summary
     assert "mixed-album folders" not in summary
@@ -194,5 +202,7 @@ def test_file_recipe_note_is_consistent_before_declining(qtbot: QtBot, language:
         assert report["note"] == note and "Station.m3u" in spec.title
         assert spec.rows[0].after == path
         assert "Extra detail {value}" in shown({**report, "note": "Extra detail {value}"})
-        text = shown({"status": "blocked", "reason": "The recipe matches more than 500 tracks."})
-        assert "500" in text and "recipe matches" not in text
+        text = shown(
+            {"status": "blocked", "reason": "The recipe matches more than 1,000,000 songs."}
+        )
+        assert "000" in text and "recipe matches" not in text

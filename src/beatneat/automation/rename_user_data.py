@@ -893,6 +893,7 @@ class RenameUserDataOperations:
                 failures: list[str] = []
                 carry = TargetCarry(
                     group_id="rename",
+                    carry_id=entry.entry_id,
                     target_path=successor,
                     target_reason="renamed",
                     plex_plan=plan,
@@ -1353,7 +1354,7 @@ class RenameUserDataOperations:
             if isinstance(key, str) and (
                 applied.get("rating") or applied.get("plays_added") or applied.get("tags")
             ):
-                writer._undo_plex(key, applied, undone, failures, notes)
+                writer._undo_plex(key, applied, undone, failures, notes, operation=entry.entry_id)
             event = "UNDONE" if not failures else "UNDO_FAILED"
             journal.append(
                 NewJournalEvent(

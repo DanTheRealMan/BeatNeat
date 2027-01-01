@@ -267,24 +267,35 @@ def album_criteria(
 
 
 def _made_from_others(albums: Sequence[AlbumFacts]) -> frozenset[str]:
-    """The whole albums made from another album compared here: no real lossless track, and most
-    of their tracks have their own source in it. Such an album never beats its source."""
+    """The whole albums made from another album compared here: no real lossless track (0.9.11:
+    one whose sound was changed is none), and most of their tracks have their own source in it.
+    Such an album never beats its source."""
 
     everywhere = {copy.path: album.unit.unit_id for album in albums for copy in album.copies}
 
     def from_another(album: AlbumFacts, copy: rules.CopyFacts) -> bool:
-        return copy.origin is not None and any(
+        return any(
             everywhere.get(source, album.unit.unit_id) != album.unit.unit_id
-            for source in copy.origin.sources
+            for source in aq.made_of(copy)
         )
 
     return frozenset(
         album.unit.unit_id
         for album in albums
         if album.copies
-        and not any(copy.lossless for copy in album.copies)
+        and not any(copy.lossless and own_sound(copy) for copy in album.copies)
         and sum(1 for copy in album.copies if from_another(album, copy)) * 2 > len(album.copies)
     )
+
+
+def own_sound(copy: rules.CopyFacts) -> bool:
+    """0.9.11: whether the Sound workshop left the sound of a copy as it was."""
+
+    return copy.sound is None or not copy.sound.changed
+
+
+def _own_sound_share(copies: Sequence[rules.CopyFacts]) -> float:
+    return _share(sum(map(own_sound, copies)), len(copies))
 
 
 def _original_share(copies: Sequence[rules.CopyFacts]) -> float:
@@ -478,13 +489,25 @@ def rank_albums(
     albums = _counted(albums)
     names = album_criteria(order, prefer_fitting_folders=prefer_fitting_folders)
     made = _made_from_others(albums)
-    if any(copy.origin is not None for album in albums for copy in album.copies):
-        first, second = rules.ORIGIN_STEPS
-        names = (first, *names[:3], second, *names[3:])
+    copies = [copy for album in albums for copy in album.copies]
+    lossy = any(copy.origin is not None for copy in copies)
+    changed = not all(map(own_sound, copies))
+    if lossy or changed:
+        first, sound, last = rules.ORIGIN_STEPS
+        names = (
+            first,
+            names[0],
+            *((sound,) if changed else ()),
+            *names[1:3],
+            *((last,) if lossy else ()),
+            *names[3:],
+        )
 
     def value(album: AlbumFacts, name: str) -> object:
         if name == "origin.source":
             return 0 if album.unit.unit_id in made else 1
+        if name == "origin.sound":
+            return _own_sound_share(album.copies)
         if name == "origin.original":
             return _original_share(album.copies)
         return _album_value(album, name, priority)
@@ -813,6 +836,14 @@ def rank_albums_detailed(
     ]
     if made:
         stages.append(aq.Stage("origin.source", lambda view: 0 if view.key in made else 1))
+    if not all(own_sound(copy) for view in views for copy in view.facts.copies):
+        stages.append(
+            aq.Stage(
+                "origin.sound",
+                lambda view: _own_sound_share(view.facts.copies),
+                absolute=ALBUM_SHARE_BAND,
+            )
+        )
     original = aq.Stage(
         "origin.original",
         lambda view: _original_share(view.facts.copies),
@@ -1450,8 +1481,9 @@ def unit_sentence(
     if decision.code == "overlap_kept":
         missing = len(decision.detail.get("positions_without_proven_copy") or [])
         return (
-            f"The whole albums {where} and {there} only partly overlap ({missing} track(s) of "
-            "the first have no proven copy in the second). Both albums are kept whole."
+            f"The albums {where} and {there} only partly overlap. "
+            f"Tracks on the first with no proven copy on the second · {missing}. "
+            "Both albums are kept whole."
         )
     if decision.code == "blocked_kept":
         return (

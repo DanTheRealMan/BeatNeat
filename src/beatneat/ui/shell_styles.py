@@ -52,30 +52,6 @@ _SHELL: Final = Template(
     QLabel#homeHealthNote, QLabel#homeChangesEmpty, QLabel#homeJobsEmpty {
         color: $muted;
     }
-    QFrame#homeNextStepCard {
-        background: $accent_bg;
-        border: 1px solid $accent;
-        border-radius: $panel_radius;
-    }
-    QFrame#homeNextStepCard QLabel {
-        background: transparent;
-    }
-    QLabel#homeNextStepCaption {
-        color: $accent;
-        font-family: $family_text;
-        font-size: $font_label;
-        font-weight: 600;
-        letter-spacing: 1px;
-    }
-    QLabel#homeNextStepTitle {
-        color: $text;
-        font-family: $family_display;
-        font-size: $font_heading;
-        font-weight: 600;
-    }
-    QLabel#homeNextStepDetail {
-        color: $text2;
-    }
     QPushButton[homeFigure="true"], QFrame#homeQueues, QFrame#homeConfiguration,
     QFrame#homeRecentChanges, QFrame#homeDecisions, QFrame#homeRunningJobs {
         background: $surface;

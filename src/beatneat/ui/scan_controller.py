@@ -613,7 +613,7 @@ class ScanController(JobController):
             f"{self._scan_action_label} {self._scan_scope_label} · {self._scan_files_seen:,} / "
             f"{approximate}{total:,} files · {eta}{current}"
         )
-        self._window.status_label.setToolTip(timing.SCAN())
+        self._window.status_label.setToolTip(timing.WORK_SCAN())
 
     def _historical_scan_seconds_per_item(self) -> float | None:
         """Return a robust per-file duration from recent successful scan jobs."""

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QAbstractSpinBox, QFormLayout, QHBoxLayout, QLabel
 from beatneat.config import UserSettings
 from beatneat.ui import messages_pages as words
 from beatneat.ui.documentation_workspace import DocumentationLinkButton
+from beatneat.ui.settings_captions import field_caption
 from beatneat.ui.settings_deferred import DeferredDisplayRow
 from beatneat.ui.settings_editor_rows import ScalarSettingRow, ScalarSettingsEditors
 from beatneat.ui.settings_workspace import read_only_status
@@ -129,6 +130,47 @@ class ArtworkWriteSettingsGroup(ScalarSettingsEditors):
             ),
         ),
         ScalarSettingRow(
+            "artwork_selection",
+            words.COVER_SELECTION.text,
+            "artworkSelectionComboBox",
+            "",
+            "choice",
+            (
+                (words.COVER_RANKED.text, "ranked"),
+                (words.COVER_MANUAL.text, "manual"),
+                (words.COVER_CONFIDENT.text, "high_confidence"),
+            ),
+            tooltip=words.COVER_SELECTION_HELP(),
+            terms=("automatic cover", "artwork selection", "manual cover"),
+        ),
+        ScalarSettingRow(
+            "artwork_replacement",
+            words.COVER_REPLACEMENT.text,
+            "artworkReplacementComboBox",
+            "",
+            "choice",
+            (
+                (words.COVER_MATCH.text, "higher_confidence"),
+                (words.COVER_QUALITY.text, "better_quality"),
+            ),
+            tooltip=words.COVER_REPLACEMENT_HELP(),
+            terms=("artwork replacement", "upgrade cover", "better quality"),
+        ),
+        ScalarSettingRow(
+            "artwork_scope",
+            words.COVER_SCOPE.text,
+            "artworkScopeComboBox",
+            "",
+            "choice",
+            (
+                (words.COVER_ASK.text, "ask"),
+                (words.COVER_SELECTED.text, "selected"),
+                (words.COVER_ALBUM.text, "album"),
+            ),
+            tooltip=words.COVER_SUMMARY(),
+            terms=("cover scope", "artwork scope", "album tracks", "selected songs"),
+        ),
+        ScalarSettingRow(
             "confirm_artwork_replacement",
             "Replacement prompt",
             "confirmArtworkReplacementCheckBox",
@@ -152,7 +194,7 @@ class ArtworkWriteSettingsGroup(ScalarSettingsEditors):
 
     def add_rows(self, form: QFormLayout) -> None:
         for row in self.rows:
-            form.addRow(row.label, self.controls[row.field])
+            form.addRow(field_caption(row.field, row.label), self.controls[row.field])
             if row.field == "artwork_save_disc_images":
                 form.addRow(_SIZE_GUIDANCE.topic, self._size_guidance())
         form.addRow(

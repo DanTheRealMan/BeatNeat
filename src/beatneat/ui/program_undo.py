@@ -61,7 +61,8 @@ def undo_question(change: ProgramChange) -> WriteConfirmationSpec:
         names = ", ".join(name for name, _places in change.items)
         return playlist_question(names, file=False, new=False)
     file = change.source == "playlist_file"
-    return playlist_question(change.name, file=file, new=change.before is None and not file)
+    new = change.made_file if file else change.before is None
+    return playlist_question(change.name, file=file, new=new)
 
 
 def jriver_question(when: str, playlists: Iterable[tuple[str, int, bool]]) -> WriteConfirmationSpec:
@@ -103,6 +104,7 @@ def repeats_question(title: str) -> WriteConfirmationSpec:
         ),
         kind="change",
         steps=(msg.TOOL_REPEAT_RESTORE_VERIFY(),),
+        unchanged=(msg.LISTS_ASK_STAYS_FILES(),),
         eyebrow=msg.TOOL_REPEAT_CHANGES(),
         scope=title,
     )
@@ -122,11 +124,13 @@ def approvals_question(count: int) -> WriteConfirmationSpec:
 
 
 def playlist_question(name: str, *, file: bool, new: bool) -> WriteConfirmationSpec:
-    """``file``: a playlist file with this path. ``new``: the change put the playlist into Plex, so
-    its Undo removes it."""
+    """``file``: a playlist file with this path. ``new``: the change made the playlist, so its Undo
+    removes it."""
 
     return WriteConfirmationSpec(
-        title=msg.M3U_REMOVE()
+        title=msg.PLAYLIST_FILE_REMOVE()
+        if new and file
+        else msg.M3U_REMOVE()
         if new
         else msg.RECIPE_EDITOR_UNDO_FILE()
         if file
@@ -160,6 +164,11 @@ def undo_answer(change: ProgramChange, result: Mapping[str, Any]) -> UndoAnswer:
         return UndoAnswer(text, "open" if left else "done")
     if change.source == "plex_removed_copies":
         return _entries_answer(result)
+    if change.source == "plex_arranged":
+        words = " ".join(str(result[part]) for part in ("message", "help") if result.get(part))
+        return UndoAnswer(words, "done" if result.get("status") == "undone" else "open")
+    if change.made_file and result.get("file_path"):
+        return UndoAnswer(msg.PLAYLIST_FILE_REMOVED())
     return playlist_answer(result, new=change.before is None, m3u=change.source == "m3u_playlist")
 
 

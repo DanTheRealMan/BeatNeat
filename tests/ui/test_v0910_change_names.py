@@ -2,8 +2,9 @@
 
 from typing import Any
 
+from tests.ui.legacy_duplicate_tool import DuplicateCopiesTool
+
 from beatneat.ui.duplicates_controller import removal_confirmation
-from beatneat.ui.tool_adapters_duplicates import DuplicateCopiesTool
 from beatneat.ui.tool_model import ApplyOutcome
 from beatneat.ui.tool_status_line import OutcomeCard
 

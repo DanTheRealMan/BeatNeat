@@ -46,6 +46,7 @@ from uuid import uuid4
 from beatneat.audio.formats import SUPPORTED_MEDIA_LABEL
 from beatneat.audio.lossless_codec import StreamingRunner, run_streaming
 from beatneat.audio.media import is_supported_media_path
+from beatneat.audio.sound_switch import ComparisonOutput
 from beatneat.filesystem.executables import find_executable
 
 # Containers Qt Multimedia's bundled FFmpeg decodes (verified with PySide6 6.11.1; WAV is the decode
@@ -64,6 +65,8 @@ _TICK_SECONDS: Final = 0.05
 _IDLE_RETRY_SECONDS: Final = 0.5
 _REPLY_SECONDS: Final = 3.0
 _END_TOLERANCE_SECONDS: Final = 0.05
+# After a move the backend may still report the old place for a moment.
+_MOVE_SECONDS: Final = 1.0
 
 type PlaybackState = Literal["idle", "loading", "playing", "paused", "stopped", "finished", "error"]
 type BackendState = Literal["idle", "loading", "ready", "playing", "paused", "ended", "error"]
@@ -222,6 +225,8 @@ class PlaybackRequest:
     artist: str | None = None
     album: str | None = None
     ffmpeg_executable: str = "ffmpeg"
+    # Only for the aligned, temporary PCM stretches of the Sound workshop.
+    comparison: bool = False
     # 0.9.10: whether the person asked for something else since.
     cancelled: Callable[[], bool] | None = field(default=None, compare=False)
 
@@ -289,6 +294,7 @@ class QtMultimediaBackend:
         if QMediaDevices.defaultAudioOutput().isNull():
             self._delete_qt_objects()
             raise PlaybackUnavailable("This PC has no audio output device; use player=default_app.")
+        self.comparison: ComparisonOutput | None = None
         self._player = QMediaPlayer()
         self._output = QAudioOutput()
         self._player.setAudioOutput(self._output)
@@ -308,17 +314,30 @@ class QtMultimediaBackend:
         self._player.setSource(QUrl.fromLocalFile(str(media)))
 
     def seek(self, seconds: float) -> None:
+        if self.comparison:
+            self.comparison.stream.seek(seconds)
+            return
         self._player.setPosition(int(seconds * 1000))
 
     def play(self) -> None:
+        if self.comparison:
+            self.comparison.play()
+            return
         self._player.play()
 
     def pause(self) -> None:
+        if self.comparison:
+            self.comparison.pause()
+            return
         self._player.pause()
 
     def unload(self) -> None:
         from PySide6.QtCore import QUrl
 
+        if self.comparison:
+            self.comparison.close()
+            self.comparison = None
+            return
         self._player.stop()
         self._player.setSource(QUrl())
         self._error = None
@@ -326,8 +345,12 @@ class QtMultimediaBackend:
 
     def pump(self) -> None:
         self._loop.processEvents(self._flags, 20)
+        if self.comparison:
+            self.comparison.pump()
 
     def snapshot(self) -> BackendSnapshot:
+        if self.comparison:
+            return self.comparison.snapshot()
         status = self._player.mediaStatus()
         playing = self._player.playbackState()
         duration_ms = self._player.duration()
@@ -398,14 +421,17 @@ class _Track:
     position: float = 0.0
     duration: float | None = None
     message: str = ""
+    moving_until: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class _Command:
-    kind: Literal["halt", "start", "stop", "pause", "resume", "close"]
+    kind: Literal["halt", "start", "stop", "pause", "resume", "move", "close"]
     generation: int = 0
     prepared: _Prepared | None = None
     request: PlaybackRequest | None = None
+    by_seconds: float = 0.0
+    to_seconds: float | None = None
     done: threading.Event | None = None
 
 
@@ -435,6 +461,7 @@ class PlaybackEngine:
         self._condition = threading.Condition()
         self._commands: queue.Queue[_Command] = queue.Queue()
         self._generation = 0
+        self._asked = 0
         self._track: _Track | None = None
         self._thread: threading.Thread | None = None
         self._closed = False
@@ -446,6 +473,14 @@ class PlaybackEngine:
     @property
     def closed(self) -> bool:
         return self._closed
+
+    @property
+    def is_starting(self) -> bool:
+        """Whether a file was asked for that :meth:`status` doesn't show yet."""
+
+        with self._condition:
+            shown = 0 if self._track is None else self._track.generation
+            return not self._closed and shown < self._asked == self._generation
 
     def needs_decoder(self, path: Path) -> bool:
         """Whether the built-in player decodes ``path`` with ffmpeg first (APE)."""
@@ -469,7 +504,7 @@ class PlaybackEngine:
             if request.cancelled is not None and request.cancelled():
                 return self._status_locked()
             self._generation += 1
-            generation = self._generation
+            generation = self._asked = self._generation
         self._ensure_worker()
         self._commands.put(_Command("halt", generation))
         prepared = self._prepare(request, generation)
@@ -508,6 +543,30 @@ class PlaybackEngine:
 
     def resume(self) -> dict[str, Any]:
         return self._control("resume", "paused")
+
+    def move(self, path: Path, *, by_seconds: float = 0.0, to_seconds: float | None = None) -> bool:
+        """0.9.11: go on at another place of the file that plays, without loading it again.
+
+        ``by_seconds`` moves the stretch that plays together with the place in it: a file that
+        holds a song twice goes on at the same moment of the other one. ``to_seconds`` is a place
+        within the stretch. It answers at once; False: that file neither plays nor is paused."""
+
+        with self._condition:
+            track = self._track
+            if (
+                self._closed
+                or track is None
+                or track.state not in _ACTIVE
+                or track.generation != self._generation
+                or track.request.path != path
+                or track.prepared.decoded
+            ):
+                return False
+            command = _Command(
+                "move", track.generation, by_seconds=by_seconds, to_seconds=to_seconds
+            )
+        self._commands.put(command)
+        return True
 
     def status(self) -> dict[str, Any]:
         with self._condition:
@@ -672,6 +731,8 @@ class PlaybackEngine:
                     if active
                     else (_IDLE_RETRY_SECONDS if self._pending_deletions else None)
                 )
+                if active and self._track is not None and self._track.request.comparison:
+                    timeout = 0.01
                 try:
                     command: _Command | None = self._commands.get(timeout=timeout)
                 except queue.Empty:
@@ -734,6 +795,15 @@ class PlaybackEngine:
                 backend.play()
                 self._set_state(track, "playing", "Playing.")
             return backend
+        if command.kind == "move":
+            if (
+                track is not None
+                and track.generation == command.generation
+                and track.state in _ACTIVE
+                and backend is not None
+            ):
+                self._move(backend, track, command)
+            return backend
         # start
         prepared = command.prepared
         request = command.request
@@ -773,8 +843,49 @@ class PlaybackEngine:
                     self._pending_deletions.append(prepared.temp_file)
                 self._set_state(new_track, "error", self._unavailable)
                 return None
-        backend.load(prepared.media)
+        if request.comparison and isinstance(backend, QtMultimediaBackend):
+            try:
+                backend.comparison = ComparisonOutput(prepared.media)
+            except Exception:
+                self._end(backend, "error", "Qt Multimedia cannot play this file.")
+        else:
+            backend.load(prepared.media)
         return backend
+
+    def _move(self, backend: PlayerBackend, track: _Track, command: _Command) -> None:
+        by, to, request = command.by_seconds, command.to_seconds, track.request
+        if track.state == "loading":
+            # It isn't there yet, so it begins at the new place.
+            start = (request.start_seconds or 0.0) + by
+            length = request.preview_seconds
+            if to is not None:
+                length = None if length is None else max(1.0, start + length - to)
+                start = to
+            track.request = replace(request, start_seconds=max(0.0, start), preview_seconds=length)
+            return
+        prepared = track.prepared
+        start = (prepared.start or 0.0) + by
+        end = None if prepared.end is None else prepared.end + by
+        if to is None:
+            here = track.position
+            if track.moving_until is None:
+                here = backend.snapshot().position_seconds
+            to = here + by
+        to = max(0.0, to if end is None else min(to, end))
+        if (
+            by
+            and command.to_seconds is None
+            and isinstance(backend, QtMultimediaBackend)
+            and backend.comparison
+        ):
+            backend.comparison.stream.switch(by)
+        else:
+            backend.seek(to)
+        with self._condition:
+            prepared.start, prepared.end = min(start, to), end
+            track.position = to
+            track.moving_until = self._clock() + _MOVE_SECONDS
+            self._condition.notify_all()
 
     def _tick(self, backend: PlayerBackend) -> None:
         track = self._track
@@ -810,6 +921,12 @@ class PlaybackEngine:
                 self._end(backend, "error", "The file did not load in time.")
             return
         position = prepared.offset + snapshot.position_seconds
+        if track.moving_until is not None:
+            gone_on = position - track.position
+            arrived = -_END_TOLERANCE_SECONDS <= gone_on < _MOVE_SECONDS
+            if not arrived and snapshot.state != "ended" and self._clock() < track.moving_until:
+                return
+            track.moving_until = None
         with self._condition:
             track.position = position
             if not prepared.decoded and snapshot.duration_seconds:

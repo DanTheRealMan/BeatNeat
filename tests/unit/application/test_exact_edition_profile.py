@@ -31,6 +31,7 @@ from beatneat.application.settings_profile import (
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
     V0910_PROFILE_FIELDS,
     V09100_PROFILE_FIELDS,
+    V0911_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
@@ -49,7 +50,7 @@ def test_v84_profile_keeps_current_exact_edition_setting_and_v85_can_change_it(
     profiles = SettingsProfileService()
     profiles.export(UserSettings(research_exact_edition="on"), path)
     document = json.loads(path.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v117"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v118"
     assert profiles.preview_import(path, UserSettings()).settings.research_exact_edition == "on"
 
     document["schema"] = "mp3-cleaner-settings-profile-v84"
@@ -90,6 +91,7 @@ def test_v84_profile_keeps_current_exact_edition_setting_and_v85_can_change_it(
         | V0980_PROFILE_FIELDS
         | V0990_PROFILE_FIELDS
         | V09100_PROFILE_FIELDS
+        | V0911_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     path.write_text(json.dumps(document), encoding="utf-8")

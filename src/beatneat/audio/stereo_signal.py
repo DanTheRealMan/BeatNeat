@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Final
 
 from beatneat.filesystem.executables import find_executable
+from beatneat.media_reads import read_slot
 
 # Real side energy: a side signal no more than this far below the mid signal.
 STEREO_SIDE_THRESHOLD_DB: Final = -30.0
@@ -29,6 +30,7 @@ _TIMEOUT_SECONDS: Final = 120.0
 type Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
 
+@read_slot()
 def _run(command: list[str]) -> subprocess.CompletedProcess[str]:
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
     return subprocess.run(  # nosec B603

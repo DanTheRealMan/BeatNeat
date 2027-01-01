@@ -91,9 +91,13 @@ from beatneat.application.artist_name_merges import (
     read_merge_now,
     refused_item,
 )
+from beatneat.application.artist_name_slice import ArtistNameSlice, NameIndex
 from beatneat.application.artist_names import (
+    AliasGraph,
     ArtistNameModel,
     IdentityAnalysis,
+    LibrarySpellings,
+    ResearchEvidence,
     VariantPlan,
     build_model,
     canonical_plex_item,
@@ -132,6 +136,7 @@ from beatneat.application.playlists_left import (
     playlists_left_in,
     playlists_left_sentences,
 )
+from beatneat.application.plex_fields import recording
 from beatneat.application.plex_integration import (
     PlexClient,
     PlexIntegrationError,
@@ -145,6 +150,7 @@ from beatneat.application.run_playlists import (
     RunPlaylists,
     plan_run_playlists,
 )
+from beatneat.application.taken_names import TakenNames
 from beatneat.application.tool_run_activity import record_left_out
 from beatneat.application.write_readiness import (
     planned_path_refusal,
@@ -177,6 +183,7 @@ from beatneat.db.activity_repository import ActivityRepository
 from beatneat.db.artist_name_repository import (
     ArtistNameAuthorityStore,
     ArtistNameEventStore,
+    AuthorityEntry,
     UnifyDecisionValues,
     record_unify_decision,
 )
@@ -302,6 +309,8 @@ PLEX_EFFECTS: Final[dict[str, str]] = {
 
 # (database, settings digest) -> (expiry, model, sources)
 _MODEL_CACHE: dict[tuple[str, str], tuple[float, ArtistNameModel, dict[str, Any]]] = {}
+# 0.9.11: the model of the artists that a check asked about by name.
+_SLICE_CACHE: dict[tuple[str, str], tuple[float, ArtistNameSlice]] = {}
 _MODEL_LOCK = Lock()
 # 0.9.9: the exact Plex merges of the last previews, for the write that follows.
 _CONFIRMED_MERGES = RememberedMerges()
@@ -310,6 +319,7 @@ _CONFIRMED_MERGES = RememberedMerges()
 def invalidate_artist_name_model_cache() -> None:
     with _MODEL_LOCK:
         _MODEL_CACHE.clear()
+        _SLICE_CACHE.clear()
 
 
 @dataclass(slots=True)
@@ -426,13 +436,94 @@ _unwritten = unwritten
 ArtistNameAuditStopped = CheckStopped
 
 # 0.9.10: the reads behind the model, by their share of a first check's time on a large library
-# (research is by far the slowest: a row for each file).
+# (0.9.11: research is read side by side, so the names in the files take as long on a cold start).
 MODEL_STEPS: Final = (
-    CheckStep("library", 4, "Reading the artist names in your files"),
+    CheckStep("library", 8, "Reading the artist names in your files"),
     CheckStep("plex", 2, "Reading Plex's artists"),
-    CheckStep("musicbrainz", 60, "Reading which artist research found for each file"),
-    CheckStep("model", 6, "Comparing the spellings"),
+    CheckStep("musicbrainz", 16, "Reading which artist research found for each file"),
+    CheckStep("model", 12, "Comparing the spellings"),
 )
+
+
+@dataclass(frozen=True, slots=True)
+class _NameChoices:
+    """What decides an artist's spelling beside the files, Plex and MusicBrainz."""
+
+    authority: dict[str, AuthorityEntry]
+    converted: Mapping[str, saved_alphabet.ConvertedName]
+    # The names in your alphabet (None: the setting is off).
+    names: AlphabetNames | None
+
+
+def _require_plex(settings: UserSettings, source: Mapping[str, Any], *, required: bool) -> None:
+    if required and settings.plex_enabled and source["status"] != "read":
+        raise ValueError(
+            "Plex could not be read; a unification needs Plex's artist names. "
+            + str(source.get("message") or "")
+        )
+
+
+def _built_model(
+    settings: UserSettings,
+    choices: _NameChoices,
+    *,
+    library: LibrarySpellings,
+    plex_items: Sequence[PlexArtistItem],
+    research: ResearchEvidence,
+    aliases: AliasGraph,
+    model_items: Callable[[Iterable[str]], Sequence[PlexArtistItem]] | None = None,
+    steps: CheckSteps | None = None,
+) -> tuple[ArtistNameModel, AlphabetNames | None]:
+    """The model from what was read. ``model_items`` (a slice): only these of the Plex items can
+    matter, with the ones of the artists it is given."""
+
+    authority, converted, names = choices.authority, choices.converted, choices.names
+    preferred = preferred_spellings_of(settings)
+    # 0.9.8: the names in your alphabet, below the band's list: the library names research
+    # ties to a looked-up artist join the saved ones, and only the pairs the library's own
+    # evidence allows stand (research, confirmed conversions, Plex's agent matches).
+    live: dict[str, str] = {}
+    evidence = None
+    if names is not None:
+        values = [*library.counts["artist"], *library.counts["album_artist"]]
+        live = library_names_to_look_up(
+            values, research.by_value, aliases.unique_artist, names.choice
+        )
+        evidence = name_evidence(
+            library,
+            research,
+            converted=converted,
+            plex_items=plex_items,
+            keys=evidence_keys(values, names.choice, names.artists),
+        )
+        names = names_from(names.choice, names.artists, {**names.library_names, **live}, evidence)
+        # The model groups validated pairs before applying a personal spelling
+        # with with_picks. Dropping the pair here makes that choice irreversible.
+        preferred = names.preferred(preferred)
+    model = build_model(
+        library=library,
+        plex_items=plex_items if model_items is None else model_items(preferred.alphabet),
+        research=research,
+        aliases=aliases,
+        authority=authority,
+        preference=settings.artist_name_canonical_source,
+        featured_policy=settings.featured_artist_policy,
+        join_style=settings.featured_artist_join_style,
+        # 0.7.90 (ruling af): "98°", not "98 Degrees".
+        preferred=preferred,
+        blocked_pairs=frozenset(
+            frozenset((preferred.key(pair.original), preferred.key(pair.name)))
+            for pair in (names.pairs.blocked.values() if names else ())
+        ),
+        steps=steps,
+    )
+    if names is not None:
+        describe_alphabet(model, names, live, evidence)
+    elif converted:
+        # 0.9.8, the setting off: exactly the files a confirmed conversion wrote, still
+        # holding the written name, are offered their original name back.
+        add_restores(model, restore_plans(library, converted, research))
+    return model, names
 
 
 class ArtistNameOperations:
@@ -560,100 +651,27 @@ class ArtistNameOperations:
         )
         timings["library_seconds"] = round(time.monotonic() - started, 3)
         steps.begin("plex")
-        plex_items: list[PlexArtistItem] = []
-        plex_source: dict[str, Any] = {"status": "not_configured"}
         started = time.monotonic()
-        try:
-            configured = self._plex()
-        except ValueError as exc:
-            configured = None
-            plex_source = {"status": "error", "message": str(exc)}
-        if configured is not None:
-            plex_settings, client, _mapper = configured
-            try:
-                artists = client.list_artists(
-                    str(plex_settings.plex_library_key), is_cancelled=steps.is_cancelled
-                )
-            except (PlexIntegrationError, ValueError) as exc:
-                plex_source = {"status": "error", "message": str(exc) or type(exc).__name__}
-            else:
-                plex_items = [
-                    PlexArtistItem(
-                        rating_key=artist.rating_key,
-                        title=artist.title or "",
-                        guid=artist.guid,
-                        album_count=artist.album_count,
-                    )
-                    for artist in artists
-                    if artist.title
-                ]
-                plex_source = {
-                    "status": "read",
-                    "artists": len(plex_items),
-                    "agent_matched": sum(item.agent_guid is not None for item in plex_items),
-                }
+        plex_items, plex_source = self.plex_artists(steps.is_cancelled)
         timings["plex_seconds"] = round(time.monotonic() - started, 3)
-        if require_plex and settings.plex_enabled and plex_source["status"] != "read":
-            raise ValueError(
-                "Plex could not be read; a unification needs Plex's artist names. "
-                + str(plex_source.get("message") or "")
-            )
+        _require_plex(settings, plex_source, required=require_plex)
         steps.begin("musicbrainz")
         started = time.monotonic()
         research = read_research_evidence(self._service.session_factory, library.rows, steps=steps)
         aliases = read_alias_graph(self._service.session_factory, steps=steps)
         timings["musicbrainz_seconds"] = round(time.monotonic() - started, 3)
         steps.begin("model")
-        authority = {entry.spelling_key: entry for entry in self._authority().entries()}
-        preferred = preferred_spellings_of(settings)
-        # 0.9.8: the names in your alphabet, below the band's list: the library names research
-        # ties to a looked-up artist join the saved ones, and only the pairs the library's own
-        # evidence allows stand (research, confirmed conversions, Plex's agent matches).
-        names = alphabet_names(self._service.session_factory, settings)
-        live: dict[str, str] = {}
-        values = [*library.counts["artist"], *library.counts["album_artist"]]
-        with self._service.session_factory() as session:
-            converted = saved_alphabet.read_converted(session)
-        evidence = None
-        if names is not None:
-            live = library_names_to_look_up(
-                values, research.by_value, aliases.unique_artist, names.choice
-            )
-            evidence = name_evidence(
-                library,
-                research,
-                converted=converted,
-                plex_items=plex_items,
-                keys=evidence_keys(values, names.choice, names.artists),
-            )
-            names = names_from(
-                names.choice, names.artists, {**names.library_names, **live}, evidence
-            )
-            # Keep proven pairs together. build_model applies the person's pick first.
-            preferred = names.preferred(preferred)
-        model = build_model(
+        choices = self._choices(settings)
+        model, names = _built_model(
+            settings,
+            choices,
             library=library,
             plex_items=plex_items,
             research=research,
             aliases=aliases,
-            authority=authority,
-            preference=settings.artist_name_canonical_source,
-            featured_policy=settings.featured_artist_policy,
-            join_style=settings.featured_artist_join_style,
-            # 0.7.90 (ruling af): "98°", not "98 Degrees".
-            preferred=preferred,
-            blocked_pairs=frozenset(
-                frozenset((preferred.key(pair.original), preferred.key(pair.name)))
-                for pair in (names.pairs.blocked.values() if names else ())
-            ),
             steps=steps,
         )
-        if names is not None:
-            describe_alphabet(model, names, live, evidence)
-        elif converted:
-            # 0.9.8, the setting off: exactly the files a confirmed conversion wrote, still
-            # holding the written name, are offered their original name back.
-            add_restores(model, restore_plans(library, converted, research))
+        authority = choices.authority
         timings.update(model.performance)
         sources = {
             "library_rows": len(library.rows),
@@ -689,6 +707,132 @@ class ArtistNameOperations:
             _MODEL_CACHE.clear()
             _MODEL_CACHE[key] = (time.monotonic() + _MODEL_CACHE_SECONDS, model, sources)
         return model, sources, False
+
+    def plex_artists(
+        self, is_cancelled: Callable[[], bool] | None = None
+    ) -> tuple[list[PlexArtistItem], dict[str, Any]]:
+        """Every Plex artist item, and whether Plex could be read."""
+
+        try:
+            configured = self._plex()
+        except ValueError as exc:
+            return [], {"status": "error", "message": str(exc)}
+        if configured is None:
+            return [], {"status": "not_configured"}
+        plex_settings, client, _mapper = configured
+        try:
+            artists = client.list_artists(
+                str(plex_settings.plex_library_key), is_cancelled=is_cancelled
+            )
+        except (PlexIntegrationError, ValueError) as exc:
+            return [], {"status": "error", "message": str(exc) or type(exc).__name__}
+        items = [
+            PlexArtistItem(
+                rating_key=artist.rating_key,
+                title=artist.title or "",
+                guid=artist.guid,
+                album_count=artist.album_count,
+            )
+            for artist in artists
+            if artist.title
+        ]
+        return items, {
+            "status": "read",
+            "artists": len(items),
+            "agent_matched": sum(item.agent_guid is not None for item in items),
+        }
+
+    def _choices(self, settings: UserSettings) -> _NameChoices:
+        """What decides the spellings beside the files, Plex and MusicBrainz, read once."""
+
+        with self._service.session_factory() as session:
+            converted = saved_alphabet.read_converted(session)
+        return _NameChoices(
+            authority={entry.spelling_key: entry for entry in self._authority().entries()},
+            converted=converted,
+            names=alphabet_names(self._service.session_factory, settings),
+        )
+
+    def cached_model(self) -> tuple[ArtistNameModel, dict[str, Any]] | None:
+        """The model of the whole library, if a check of the last ten minutes left one."""
+
+        with _MODEL_LOCK:
+            cached = _MODEL_CACHE.get(self._cache_key(self._settings()))
+        if cached is None or cached[0] <= time.monotonic():
+            return None
+        return cached[1], cached[2]
+
+    def forget_slice(self) -> None:
+        with _MODEL_LOCK:
+            _SLICE_CACHE.clear()
+
+    def model_slice(
+        self, *, refresh: bool = False, is_cancelled: Callable[[], bool] | None = None
+    ) -> ArtistNameSlice:
+        """0.9.11: the model for a question about a few artists (``artist_name_slice``), from the
+        same reads and rules as :meth:`model`. Plex has to answer. It is kept ten minutes, and
+        what a question adds to it is there for the next."""
+
+        settings = self._settings()
+        key = self._cache_key(settings)
+        if not refresh:
+            with _MODEL_LOCK:
+                kept = _SLICE_CACHE.get(key)
+            if kept is not None and kept[0] > time.monotonic():
+                return kept[1]
+        plex_items, plex_source = self.plex_artists(is_cancelled)
+        if is_cancelled is not None and is_cancelled():
+            raise CheckStopped
+        _require_plex(settings, plex_source, required=True)
+        choices = self._choices(settings)
+        names = choices.names
+
+        def always(index: NameIndex) -> set[str]:
+            # The names in your alphabet are decided together: every name outside it, and every
+            # name of the artists that were looked up.
+            if names is None:
+                return set()
+            outside = {
+                key
+                for value, keys in index.keys.items()
+                if not names.choice.readable(value)
+                for key in keys
+            }
+            return outside | evidence_keys((), names.choice, names.artists)
+
+        def build(
+            library: LibrarySpellings,
+            research: ResearchEvidence,
+            aliases: AliasGraph,
+            part: ArtistNameSlice,
+        ) -> ArtistNameModel:
+            return _built_model(
+                settings,
+                choices,
+                library=library,
+                plex_items=plex_items,
+                research=research,
+                aliases=aliases,
+                model_items=part.model_items,
+            )[0]
+
+        found = ArtistNameSlice(
+            self._service.session_factory,
+            plex_items=plex_items,
+            build=build,
+            intake_folders=settings.intake_folders,
+            always=always,
+            converted=[
+                (written, artist_spelling_key(name.original))
+                for written, name in choices.converted.items()
+                if name.original
+            ],
+            every_file=names is not None or bool(choices.converted),
+        )
+        with _MODEL_LOCK:
+            _SLICE_CACHE.clear()
+            _SLICE_CACHE[key] = (time.monotonic() + _MODEL_CACHE_SECONDS, found)
+        return found
 
     # -- audit ----------------------------------------------------------------------------------
 
@@ -1476,6 +1620,13 @@ class ArtistNameOperations:
             target_relative=relative,
         )
         target = plan.target_path
+        policy = TakenNames(self._service.session_factory, settings)
+        if policy.explicit and plan.renamed and target.exists() and not _same_file(target, path):
+            alternate = policy.alternative(path, target, library_root)
+            if alternate is not None:
+                relative = PureWindowsPath(*alternate.relative_to(library_root).parts)
+                plan = replace(plan, target_relative=relative)
+                target = alternate
         if plan.renamed and navidrome_reads_first(settings.media_server_navidrome, path):
             # New tags and a new place together lose the song's plays in Navidrome. The tags are
             # written now; Rename only… offers the new name once Navidrome has read them.
@@ -1498,6 +1649,7 @@ class ArtistNameOperations:
                         source=path,
                         library_root=library_root,
                         limits=limits,
+                        policy=policy,
                     ).relative
                 except KeptPathRefused as kept_refusal:
                     return kept_refusal.document(path)
@@ -1582,6 +1734,8 @@ class ArtistNameOperations:
             reserve=False,
         )
         authority = dict(planned["authority"])
+        if planned["settings"].plex_sync_mode == "prepare":
+            synchronize_plex = merge_plex_artists = merge_album_splits = False
         authority["synchronize_plex"] = synchronize_plex
         authority["merge_plex_artists"] = merge_plex_artists
         authority["merge_album_splits"] = merge_album_splits
@@ -1756,6 +1910,9 @@ class ArtistNameOperations:
         playlists = None if run_playlists is None else run_playlists.playlists
         settings = cast(UserSettings, planned["settings"])
         model = cast(ArtistNameModel, planned["model"])
+        synchronize_plex = preview["synchronize_plex"]
+        merge_plex_artists = preview["merge_plex_artists"]
+        merge_album_splits = preview["merge_album_splits"]
         operation_id = uuid4().hex
         # 0.7.49: the library's highest album rating key before anything is written; an album
         # container with a greater key was created after this unification started.
@@ -1881,6 +2038,7 @@ class ArtistNameOperations:
             phase_started = time.monotonic()
             plex_sync = self._synchronize_plex(
                 targets,
+                apply_ids={Path(item["target"]): item["operation_id"] for item in written["files"]},
                 scan_required=bool(written["renames"]),
                 fields=_plex_sync_fields(settings),
                 renamed=[Path(item["to"]) for item in written["renames"]],
@@ -1888,7 +2046,7 @@ class ArtistNameOperations:
             )
             timing["plex_sync_seconds"] = _seconds_since(phase_started)
             phase_started = time.monotonic()
-            plex_sync["exact_credits"] = self._exact_plex_credits(written["files"])
+            plex_sync["exact_credits"] = self._exact_plex_credits(written["files"], operation_id)
             timing["exact_credits_seconds"] = _seconds_since(phase_started)
         merges: list[dict[str, Any]] = []
         if merge_plex_artists and settings.plex_enabled:
@@ -2133,6 +2291,7 @@ class ArtistNameOperations:
         self,
         targets: list[Path],
         *,
+        apply_ids: Mapping[Path, str] | None = None,
         scan_required: bool,
         fields: Sequence[str] = _ARTIST_PLEX_FIELDS,
         renamed: Sequence[Path] = (),
@@ -2171,6 +2330,7 @@ class ArtistNameOperations:
             preview_seconds = _seconds_since(preview_started)
             result = self._service.execute_plex_sync(
                 targets,
+                _apply_ids=apply_ids,
                 confirmation_id=cast(str, preview["confirmation_id"]),
                 allowed_fields=set(fields),
                 scan_roots=scan_roots,
@@ -2194,6 +2354,7 @@ class ArtistNameOperations:
                     retry={
                         "operation": "plex.sync.preview",
                         "then": "plex.sync.execute",
+                        "preview_arguments": {k: v for k, v in arguments.items() if k != "fields"},
                         "arguments": arguments,
                     },
                     note=(
@@ -2381,7 +2542,9 @@ class ArtistNameOperations:
             ),
         }
 
-    def _exact_plex_credits(self, files: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    def _exact_plex_credits(
+        self, files: Sequence[dict[str, Any]], operation: str
+    ) -> dict[str, Any]:
         """Write the exact track-artist credit where Plex shows a folded-equal spelling.
 
         Plex sync compares artist credits folded ("Bachman-Turner Overdrive" and the en-dash
@@ -2404,7 +2567,7 @@ class ArtistNameOperations:
             return {"status": "skipped"}
         settings, client, mapper = configured
         written = {
-            mapper.to_plex(Path(str(item["target"]))): str(item["artist"]["written"])
+            mapper.to_plex(Path(str(item["target"]))): item
             for item in files
             if isinstance(item.get("artist"), dict) and item["artist"].get("written")
         }
@@ -2453,9 +2616,9 @@ class ArtistNameOperations:
             }
         updates: list[dict[str, Any]] = []
         failures: list[dict[str, Any]] = []
-        wanted = {normalize_plex_path(path): artist for path, artist in written.items()}
+        wanted = {normalize_plex_path(path): item for path, item in written.items()}
         for track in tracks:
-            artist = next(
+            matched = next(
                 (
                     wanted[key]
                     for key in (
@@ -2465,16 +2628,31 @@ class ArtistNameOperations:
                 ),
                 None,
             )
+            if matched is None:
+                continue
+            artist = str(matched["artist"]["written"])
             if (
-                artist is None
-                or track.artist is None
+                track.artist is None
                 or track.artist == artist
                 or artist_spelling_key(track.artist) != artist_spelling_key(artist)
             ):
                 continue
             try:
+                from beatneat.db.plex_fields import apply_owner
+
                 self._service._run_plex_mutation(
-                    client.update_track_metadata,
+                    recording(
+                        client,
+                        self._service.session_factory,
+                        operation,
+                        owner=apply_owner(
+                            self._service.session_factory,
+                            Path(matched["target"]),
+                            matched.get("operation_id", ""),
+                        ),
+                        path=track.file_path,
+                        expected={"originalTitle": track.artist},
+                    ).update_track_metadata,
                     str(settings.plex_library_key),
                     track.rating_key,
                     values={"artist": artist},
@@ -2735,10 +2913,7 @@ class ArtistNameOperations:
                 raise ValueError("This unification was already undone.")
         undo_id = uuid4().hex
         settings = self._settings()
-        # 0.7.59: the files the Undo renames back are new Plex items too (see execute).
-        track_watermark = (
-            self._track_watermark() if synchronize_plex and settings.plex_enabled else None
-        )
+        synchronize_plex = synchronize_plex and settings.plex_sync_mode != "prepare"
         events.append(
             operation_id=undo_id,
             operation_kind="unify_undo",
@@ -2788,26 +2963,13 @@ class ArtistNameOperations:
         invalidate_artist_name_model_cache()
         plex_sync = None
         if synchronize_plex and settings.plex_enabled and restored_paths:
-            back = {normalize_path(Path(item["to"])) for item in restored_paths}
-            plex_sync = self._synchronize_plex(
-                [Path(item["to"]) for item in restored_paths],
-                scan_required=any(item["from"] != item["to"] for item in restored_paths),
-                fields=_plex_sync_fields(settings),
-                renamed=[Path(item["to"]) for item in restored_paths if item["from"] != item["to"]],
-                new_items_after=track_watermark,
-            )
-            # Plex's track credit goes back to each restored file's own spelling too.
-            plex_sync["exact_credits"] = self._exact_plex_credits(
-                [
-                    {"target": item["path"], "artist": {"written": item["artist"][0]}}
-                    for item in details.get("files", [])
-                    if isinstance(item, dict)
-                    and isinstance(item.get("artist"), list)
-                    and item["artist"]
-                    and item["artist"][0]
-                    and normalize_path(Path(str(item["path"]))) in back
-                ]
-            )
+            # No general re-sync here. It would overwrite later edits and re-lock old fields.
+            try:
+                plex_sync = self._service.undo_plex_file_fields(
+                    [(Path(item["to"]), Path(item["from"])) for item in restored_paths]
+                )
+            except (PlexIntegrationError, ValueError, OSError) as error:
+                plex_sync = {"status": "attention", "message": str(error)}
         playlists = playlists_left_in(undone)
         left = playlists_left_from(playlists.get(PLAYLISTS_LEFT))
         message = f"Undo restored {plural(len(restored_paths), 'file')}."

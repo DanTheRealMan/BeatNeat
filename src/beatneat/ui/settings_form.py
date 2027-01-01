@@ -47,7 +47,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from beatneat.application import rule_conflicts
 from beatneat.application.intake_inbox import intake_scope_warning
 from beatneat.application.settings_conversions import conversion_line, setting_label
-from beatneat.application.settings_presets import apply_preset
+from beatneat.application.settings_presets import apply_preset, write_safety_changes
 from beatneat.application.settings_profile import (
     LASTFM_DESKTOP_CONFIRMATION,
     SettingsProfileError,
@@ -270,6 +270,7 @@ class SettingsForm(WindowController):
         controls.parallel_work_settings.set_values(settings)
         controls.decode_verify_settings.set_values(settings)
         controls.loudness_settings.set_values(settings)
+        controls.sound_settings.set_values(settings)
         controls.audio_trim_settings.set_values(settings)
         controls.fingerprint_executable_setting.setText(settings.fingerprint_executable)
         controls.lossless_conversion_settings.set_values(settings)
@@ -295,6 +296,7 @@ class SettingsForm(WindowController):
         controls.v0837la_settings.set_values(settings)
         # 0.8.37 (part QX).
         controls.integrity_settings.set_values(settings)
+        controls.tool_defaults.set_values(settings)
         controls.v0799_settings.set_values(settings)
         controls.identification_fix_settings.set_values(settings)
         controls.v0800_settings.set_values(settings)
@@ -307,6 +309,8 @@ class SettingsForm(WindowController):
         controls.plex_split_merge_settings.set_values(settings)
         controls.plex_artist_repair_settings.set_values(settings)
         controls.tag_history_settings.set_values(settings)
+        controls.tag_editor_settings.set_values(settings)
+        controls.batch_preview_settings.set_values(settings)
         controls.write_safety_settings.set_values(settings)
         controls.reviewer_values_settings.set_values(settings)
         controls.path_limit_settings.set_values(settings)
@@ -416,6 +420,11 @@ class SettingsForm(WindowController):
             controls.local_removal_destination_setting.findData(settings.local_removal_destination)
         )
         controls.backup_directory_setting.setText(settings.backup_directory or "")
+        response = controls.full_auto_recovery_response_setting
+        response.setCurrentIndex(response.findData(settings.full_auto_recovery_response))
+        controls.secondary_recovery_directory_setting.setText(
+            settings.secondary_recovery_directory or ""
+        )
         controls.backup_retention_setting.setValue(settings.backup_retention_days)
         controls.recovery_limit_mode_setting.setCurrentIndex(
             controls.recovery_limit_mode_setting.findData(settings.recovery_limit_mode)
@@ -459,6 +468,56 @@ class SettingsForm(WindowController):
             )
             return None
 
+    def compare_paid_services(self) -> None:
+        from beatneat.ui.paid_budgets import compare_budgets
+
+        current = self._settings_for_profile_change()
+        if current is None:
+            return
+        compare_budgets(
+            self._window,
+            self._window._session_factory,
+            current,
+            lambda: self._window._open_documented_setting(
+                "providers", "commercialRecognitionSpendingLimit"
+            ),
+        )
+
+    def preview_batches(self) -> None:
+        from beatneat.ui.batch_preview import preview_batches
+
+        current = self._settings_for_profile_change()
+        if current is not None:
+            window = self._window
+            decode = window.shell._decode_page
+            preview_batches(
+                window,
+                window._session_factory,
+                current,
+                window.library_actions_controller.inventory_selection_count(),
+                decode.last_batch if decode is not None else None,
+            )
+
+    def compare_workloads(self) -> None:
+        from beatneat.ui.parallel_work_settings import compare_workloads
+
+        current = self._settings_for_profile_change()
+        if current is None:
+            return
+
+        def stage(limits: dict[str, int]) -> None:
+            if self._settings_for_profile_change() != current:
+                return
+            updated = current.model_copy(update=limits)
+            controls = self._window.settings_controls
+            controls.parallel_work_settings.set_values(updated)
+            controls.decode_verify_settings.set_values(updated)
+            controls.lossless_conversion_settings.set_values(updated)
+            controls.duplicate_quality_settings.set_values(updated)
+            self._window.settings_change_tracker.refresh()
+
+        compare_workloads(self._window, current, stage)
+
     def change_settings_profile(self, key: str) -> None:
         """Change profile: its values become unsaved changes (the save bar lists them)."""
 
@@ -467,6 +526,30 @@ class SettingsForm(WindowController):
             return
         self._window.named_profiles.use_starting_profile()
         self._set_settings_controls(apply_preset(current, key))
+        self._window.settings_change_tracker.refresh()
+
+    def stage_write_safety(self, draft: UserSettings, key: str) -> None:
+        """Edit only the groups in the preview, keeping deferred editors deferred."""
+
+        if self._window._safe_mode or not self._window.settings_workspace.save_button.isEnabled():
+            return
+        changes = write_safety_changes(draft, key)
+        updated = UserSettings.model_validate({**draft.model_dump(), **changes})
+        controls = self._window.settings_controls
+        if "backup_retention_days" in changes:
+            controls.backup_retention_setting.setValue(updated.backup_retention_days)
+        if "backup_strategy" in changes or "apply_changes_immediately" in changes:
+            controls.file_write_policy_settings.set_values(updated)
+        if "confirm_full_auto_processing" in changes:
+            controls.full_auto_execution_settings.set_values(updated)
+        if "confirm_artwork_replacement" in changes:
+            controls.artwork_write_settings.set_values(updated)
+        if "batch_failure_policy" in changes or "batch_failure_limit" in changes:
+            controls.planned_batch_settings.set_values(updated)
+        if "rehearse_tag_writes" in changes:
+            controls.write_safety_settings.set_values(updated)
+        if "path_update_mode" in changes:
+            controls.path_naming_settings.set_values(updated)
         self._window.settings_change_tracker.refresh()
 
     def reset_settings_to_profile(self, fields: tuple[str, ...]) -> None:
@@ -524,6 +607,8 @@ class SettingsForm(WindowController):
 
         window = self._window
         previous = window._user_settings
+        if window._close_committed:
+            return None
         edited = previous.model_copy(update=dict(changes))
         if window._safe_mode:
             window._user_settings = edited
@@ -547,6 +632,11 @@ class SettingsForm(WindowController):
                 raise ValueError(check.refusal_message())
             session.commit()
         window._user_settings = merge.settings
+        if (
+            "artwork_selection" in changes
+            and previous.artwork_selection != merge.settings.artwork_selection
+        ):
+            window.artwork_lookup_controller.cover_selection_changed()
         if merge.replaced:
             # Names only: a value (a path, a credential reference) is never logged.
             diagnostic_event("settings_save_replaced", fields=list(merge.replaced))
@@ -700,6 +790,10 @@ class SettingsForm(WindowController):
 
         if not hasattr(self._window, "settings_workspace"):
             return set(), set()  # the controls are built from the window's settings later
+        # The Writes links show saved values even during an edit in another section.
+        preferences = self._window.settings_controls.content_preferences
+        if preferences is not None:
+            preferences.refresh(current)
         # T1019: a value that cannot be read yet (a naming template being typed) is read as
         # its saved value, and only its own control is left as it is: every other control shows
         # ``current``, so a later Save cannot put an older value back over one saved elsewhere.
@@ -774,6 +868,53 @@ class SettingsForm(WindowController):
         return read_only_status(text, object_name, tone=tone)
 
     @Slot()
+    def explain_songs(self) -> None:
+        from beatneat.automation.album_overview import MAX_SONGS
+        from beatneat.ui import messages_settings_overviews as overview
+        from beatneat.ui.settings_overviews.song_dialog import SongDialog
+
+        actions = self._window.library_actions_controller
+        count = actions.inventory_selection_count()
+        if not 1 <= count <= MAX_SONGS:
+            self.set_settings_save_status(overview.SONG_SELECTION(), tone="idle")
+            return
+        dialog = SongDialog(
+            self._window,
+            self._window._session_factory,
+            actions.tag_editor_track_source(limit=count),
+            count,
+            self._window._user_settings,
+        )
+        dialog.open()
+
+    @Slot()
+    def try_rules(self) -> None:
+        """Snapshot only the explicit selection and the draft. Never enter Save."""
+        from beatneat.application.rule_trial import MAX_TRACKS
+        from beatneat.ui.rule_trial_dialog import RuleTrialDialog
+
+        actions = self._window.library_actions_controller
+        count = actions.inventory_selection_count()
+        if not 1 <= count <= MAX_TRACKS:
+            self.set_settings_save_status(msg.TRY_SELECTION(), tone="idle")
+            return
+        try:
+            draft = self.settings_from_controls()
+        except SettingsInputError as refusal:
+            self._refuse_settings_save(refusal.error, field=refusal.field)
+            return
+        saved = self._window._user_settings
+        changes = {key: getattr(draft, key) for key in _differing(saved, draft)}
+        dialog = RuleTrialDialog(
+            self._window,
+            self._window._session_factory,
+            actions.tag_editor_track_source(limit=count),
+            count,
+            changes,
+        )
+        dialog.open()
+
+    @Slot()
     def save_settings(self) -> None:
         """Validate and persist all operational settings without secret values."""
         if self._window._safe_mode:
@@ -839,6 +980,7 @@ class SettingsForm(WindowController):
                 **controls.parallel_work_settings.values(),
                 **controls.decode_verify_settings.values(),
                 **controls.loudness_settings.values(),
+                **controls.sound_settings.values(),
                 **controls.audio_trim_settings.values(),
                 fingerprint_executable=controls.fingerprint_executable_setting.text().strip()
                 or "fpcalc",
@@ -891,6 +1033,9 @@ class SettingsForm(WindowController):
                 **controls.file_write_policy_settings.values(),
                 local_removal_destination=controls.local_removal_destination_setting.currentData(),
                 backup_directory=controls.backup_directory_setting.text().strip() or None,
+                full_auto_recovery_response=controls.full_auto_recovery_response_setting.currentData(),
+                secondary_recovery_directory=controls.secondary_recovery_directory_setting.text().strip()
+                or None,
                 backup_retention_days=controls.backup_retention_setting.value(),
                 recovery_limit_mode=controls.recovery_limit_mode_setting.currentData(),
                 recovery_max_file_count=controls.recovery_max_file_count_setting.value(),
@@ -931,6 +1076,7 @@ class SettingsForm(WindowController):
                 **controls.v0837la_settings.values(),
                 # 0.8.37 part QX.
                 **controls.integrity_settings.values(),
+                **controls.tool_defaults.values(),
                 # 0.7.99.
                 **controls.v0799_settings.values(),
                 # 0.8.x (unreleased): the identification fixes.
@@ -954,6 +1100,8 @@ class SettingsForm(WindowController):
                 **controls.hard_track_settings.values(),
                 **controls.plex_artist_repair_settings.values(),
                 **controls.tag_history_settings.values(),
+                **controls.tag_editor_settings.values(),
+                **controls.batch_preview_settings.values(),
                 **controls.write_safety_settings.values(),
                 **controls.reviewer_values_settings.values(),
                 **controls.path_limit_settings.values(),
@@ -1141,6 +1289,7 @@ class SettingsForm(WindowController):
         widgets.update(self._window.settings_controls.v0837la_settings.field_widgets())
         # 0.8.37 part QX.
         widgets.update(self._window.settings_controls.integrity_settings.field_widgets())
+        widgets.update(self._window.settings_controls.tool_defaults.field_widgets())
         # 0.7.99.
         widgets.update(self._window.settings_controls.v0799_settings.field_widgets())
         # 0.8.x (unreleased): the identification fixes.
@@ -1163,11 +1312,13 @@ class SettingsForm(WindowController):
         widgets.update(controls.genre_settings.field_widgets())
         # 0.8.14.
         widgets.update(controls.cover_facts_settings.field_widgets())
+        widgets.update(controls.diagnostics_preferences_settings.field_widgets())
         # 0.8.35 (part QD).
         widgets.update(controls.parallel_work_settings.field_widgets())
         # 0.8.37 (part RP).
         widgets.update(controls.decode_verify_settings.field_widgets())
         widgets.update(controls.loudness_settings.field_widgets())
+        widgets.update(controls.sound_settings.field_widgets())
         widgets.update(controls.audio_trim_settings.field_widgets())
         widgets.update(controls.field_policy_settings.field_widgets())
         widgets.update(controls.mood_settings.field_widgets())
@@ -1248,6 +1399,8 @@ class SettingsForm(WindowController):
                 detail="Settings are read-only in Safe Mode.",
             )
             return False
+        if self._window._close_committed:
+            return False
         saved_recognition = recognition_consent_values(self._window._user_settings)
         if recognition_consent_values(settings) != saved_recognition:
             with self._window._session_factory() as session:
@@ -1279,6 +1432,8 @@ class SettingsForm(WindowController):
                 )
                 return False
         window = self._window
+        if window._close_committed:
+            return False
         previous = window._user_settings
         # T1019b: a value this save takes from the window's copy is not its own change where a
         # control's edit is still measured from an older value (the base keeps that value).
@@ -1399,12 +1554,19 @@ class SettingsForm(WindowController):
         settings that changed (a save, or settings saved elsewhere shown after a takeover)."""
 
         controls = self._window.settings_controls
+        if controls.content_preferences is not None:
+            controls.content_preferences.refresh(settings)
+        if self._window.lazy_pages.is_built(Workspace.TOOLS):
+            self._window.tools_wiring.tool_defaults_changed(settings, changed)
+        if "artwork_selection" in changed:
+            self._window.artwork_lookup_controller.cover_selection_changed()
         if {"online_lookup_enabled", "acoustid_enabled"}.intersection(changed) or any(
             field.startswith(("home_", "review_pace_")) for field in changed
         ):
             self._window.shell.apply_home_settings(settings)
             controls.refresh_acoustid_key_choices()
         self._window.inventory_model.set_duration_display(settings.duration_display)
+        self._window.inventory_model.set_trusted_tag_folders(settings.trusted_tag_folders)
         self._window.maintenance_controller._prune_cache_after_retention_reduction(
             previous_cache_ttl, settings.cache_ttl_days
         )
@@ -1441,7 +1603,8 @@ class SettingsForm(WindowController):
         apply_reduced_motion(settings.reduced_motion)
         controls.show_motion_status(settings.reduced_motion)
         configure_logging(
-            log_path=self._window._diagnostics_log_path if settings.diagnostics_enabled else None
+            log_path=self._window._diagnostics_log_path if settings.diagnostics_enabled else None,
+            max_bytes=settings.diagnostics_file_kib * 1024,
         )
         # 0.8.33: the responsiveness monitor starts, stops or takes its new threshold.
         if {

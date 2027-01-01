@@ -135,6 +135,7 @@ def review_item_requires_user_action(
         and (
             review_item_has_metadata_changes(item)
             or item.current_artwork_count == 0
+            or item.trusted_tag_folder is not None
             or has_path_change
         )
     )

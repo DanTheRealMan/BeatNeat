@@ -15,12 +15,14 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from beatneat.application.metadata_mutation import MetadataMutationError, capture_file_identity
 from beatneat.application.mutation_plan import PathIdentity
+from beatneat.application.paid_budget import COMBINED_REFUSAL, PAID_REQUEST, exceeds_ceiling
 from beatneat.audio.media import is_supported_media_path
 from beatneat.audio.recognition_excerpt import (
     AUDD_MAX_EXCERPT_MS,
     RecognitionExcerpt,
     pcm_wav_excerpt,
 )
+from beatneat.db.ai_evidence_repository import month_of, utc_now
 from beatneat.db.engine import SessionFactory
 from beatneat.db.recognition_repository import (
     RecognitionEvidence,
@@ -329,6 +331,8 @@ class RecognitionPilot:
         track = self._require_unidentified(path)
         with self._sessions() as session:
             held = RecognitionRepository(session).held_spending_microunits()
+            if exceeds_ceiling(session, month_of(utc_now()), pricing.quote_microunits):
+                raise RecognitionRefused(COMBINED_REFUSAL)
         remaining = max(0, pricing.limit_microunits - held)
         if remaining < pricing.quote_microunits:
             raise RecognitionRefused(
@@ -380,7 +384,9 @@ class RecognitionPilot:
         if self._pricing() != offer.pricing:
             raise RecognitionRefused("The quote or spending limit changed. Review a new excerpt.")
         try:
-            with self._sessions.begin() as session:
+            with PAID_REQUEST, self._sessions.begin() as session:
+                if exceeds_ceiling(session, month_of(utc_now()), offer.pricing.quote_microunits):
+                    raise RecognitionRefused(COMBINED_REFUSAL)
                 reserved = RecognitionRepository(session).reserve(
                     offer._track,
                     source=preview.source,
@@ -410,6 +416,9 @@ class RecognitionPilot:
             if self._pricing() != offer.pricing:
                 raise RecognitionRefused("The price or limit changed.")
             self._require_enabled_writer()
+            with self._sessions() as session:
+                if exceeds_ceiling(session, month_of(utc_now()), 0):
+                    raise RecognitionRefused(COMBINED_REFUSAL)
         except (RecognitionRefused, SQLAlchemyError) as error:
             reason = (
                 str(error) if isinstance(error, RecognitionRefused) else "Could not read Settings."

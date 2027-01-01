@@ -34,6 +34,7 @@ from beatneat.ui.provider_rate_settings import FIXED_ID_ROW, RATE_ROWS
 
 # Controls that show their setting in another unit (the setting's unit per control unit).
 _CONTROL_UNITS = {
+    "ai_evidence_monthly_ceiling_usd": 1,  # Dollars with a separate None step below zero.
     "recovery_max_bytes": 1024**3,
     "commercial_recognition_invoice_microunits": 1_000_000,
     "commercial_recognition_spending_limit_microunits": 1_000_000,
@@ -215,7 +216,7 @@ def test_every_numeric_control_allows_exactly_its_settings_range(
         checked.append(reference.field)
         unit = _CONTROL_UNITS.get(reference.field)
         if unit is not None:
-            # Shown in a larger unit: the same maximum, a coarser minimum.
+            # Check the display unit and, where present, the step reserved for None.
             assert widget.maximum() * unit == upper, reference.field
             if field.default is None and widget.specialValueText():
                 # The sentinel stores None. The next step must reach the actual lower bound.

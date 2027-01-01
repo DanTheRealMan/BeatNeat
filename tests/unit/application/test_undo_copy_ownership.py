@@ -19,6 +19,78 @@ OPERATION = "a" * 32
 OTHER = b"someone else's bytes"
 
 
+@pytest.mark.parametrize(
+    "mode", ["original", "current", "restored", "changed", "race", "last", "link"]
+)
+def test_start_checks_a_closed_undo_copy_and_recovery_names_what_stays(tmp_path, monkeypatch, mode):
+    from tests.unit.application.test_v0727_undo_stage_cleanup import _fail_undo_promotion
+
+    from beatneat.application import exact_files
+    from beatneat.application.file_recovery import recover_file_transactions
+    from beatneat.application.recovery_attention import RecoveryAttentionService
+    from beatneat.application.recovery_check import RecoveryCheckError, RecoveryCheckService
+    from beatneat.db.artwork_transaction_repository import ArtworkTransactionEventStore
+    from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
+
+    store, manifest, source = _in_place_manifest(tmp_path, "closed-undo")
+    original = source.read_bytes()
+    receipt = _apply(store, manifest)
+    _complete_projection(store, receipt.operation_id)
+    executor = mutation.MetadataMutationExecutor(event_store=store)
+    staged = undo_staging_path(source, OPERATION, source.suffix)
+    with monkeypatch.context() as held:
+        _fail_undo_promotion(held)
+        held.setattr(mutation, "_discard_own_copy", lambda *_: False)
+        with pytest.raises(mutation.MetadataMutationError):
+            executor.undo(receipt, operation_id=OPERATION)
+    events = store.load_transaction(OPERATION)
+    assert events[-1].event_type == "RECOVERED_NOT_PROMOTED"
+    assert staged.read_bytes() == original
+    if mode == "current":
+        staged.write_bytes(source.read_bytes())
+    if mode == "restored":
+        executor.undo(receipt)
+        assert source.read_bytes() == original
+    if mode == "changed":
+        staged.write_bytes(b"?" * len(original))
+    if mode == "last":
+        receipt.backup_path.unlink()
+    if mode == "link":
+        (tmp_path / "other.mp3").hardlink_to(staged)
+    if mode == "race":
+        retire = exact_files.retire
+
+        def compete(path, *args, **kwargs):
+            path.rename(tmp_path / "reserved.mp3")
+            path.write_bytes(original)
+            return retire(path, *args, **kwargs)
+
+        monkeypatch.setattr(exact_files, "retire", compete)
+    neighbor = undo_staging_path(source, "b" * 32, source.suffix)
+    neighbor.write_bytes(original)
+    song = source.read_bytes()
+    recovery = RecoveryAttentionService(
+        file_store=store,
+        artwork_store=ArtworkTransactionEventStore(store.session_factory),
+        bulk_store=BulkFileTransactionEventStore(store.session_factory),
+    )
+    recover_file_transactions(store)
+    assert source.read_bytes() == song and neighbor.read_bytes() == original
+    assert store.load_transaction(OPERATION) == events
+    if mode in {"original", "current", "restored"}:
+        assert not staged.exists() and recovery.inspect_one(OPERATION) is None
+    else:
+        assert staged.read_bytes() == (b"?" * len(original) if mode == "changed" else original)
+        if mode == "race":
+            assert (tmp_path / "reserved.mp3").exists()
+        notice = recovery.inspect_one(OPERATION)
+        assert notice is not None and notice.path == str(staged)
+        assert notice in recovery.inspect().items and notice.journal_settles
+        assert not notice.resolution_options
+        with pytest.raises(RecoveryCheckError, match="hidden file"):
+            RecoveryCheckService(store.session_factory).check(OPERATION)
+
+
 def _occupy(monkeypatch: pytest.MonkeyPatch, path: Path, *, race: bool, copy_from: Path) -> None:
     if not race:
         path.write_bytes(OTHER)

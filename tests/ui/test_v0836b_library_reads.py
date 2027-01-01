@@ -236,7 +236,9 @@ def test_filtering_renders_scope_counts_once_for_one_model_swap(
     window.library_page.inventory_search_box.setText("track-00000")
     assert window.inventory_model.total_rows == 9
     assert len(counts) == 1
-    assert counts[0].all == 25
+    # 0.9.11: what each view lists with the search on (before: the whole scope's 25).
+    assert counts[0].all == 9
+    assert window.library_page.inventory_filter_count.text() == "9 of 25 tracks"
 
 
 def test_first_unfiltered_count_uses_the_visible_scope_while_view_counts_load(

@@ -65,6 +65,7 @@ from beatneat.ui.cover_only_run import (
     plex_changed,
     plex_words,
     refusal_words,
+    start_cover_batch,
     wait_for_cover_run,
 )
 from beatneat.ui.folder_art_review import (
@@ -89,6 +90,7 @@ from beatneat.ui.tool_run import (
     ToolRow,
     ToolRunPage,
 )
+from beatneat.ui.tool_server_service import continue_run
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
 if TYPE_CHECKING:
@@ -304,7 +306,17 @@ class FolderArtworkTool:
         ),
         ToolOption("plex", words.FOLDER_ART_BOX_PLEX.text, words.FOLDER_ART_BOX_PLEX_TIP.text),
     )
-    filters = (
+
+    @property
+    def filters(self) -> tuple[ToolFilter, ...]:
+        from dataclasses import replace
+
+        if self._recursive():
+            return self._filters
+        folder, depth, state = self._filters
+        return folder, replace(depth, choices=depth.choices[::-1]), state
+
+    _filters = (
         ToolFilter(
             "folder",
             words.FOLDER_ART_LOOK_IN.text,
@@ -371,8 +383,10 @@ class FolderArtworkTool:
         self,
         write_blocker: Callable[[Sequence[Path]], str | None] | None = None,
         *,
+        recursive: Callable[[], bool] = lambda: True,
         ensure_removal_location: Callable[[Sequence[Path]], bool] | None = None,
     ) -> None:
+        self._recursive = recursive
         self.write_blocker = write_blocker
         self._ensure_removal_location = ensure_removal_location
         self._undo_targets: tuple[Path, ...] = ()
@@ -405,8 +419,6 @@ class FolderArtworkTool:
         self._undo_folders: dict[str, str] = {}
         # The full-size image follows Settings. Only the person can opt into a Plex poster.
         self._extras: dict[str, bool] = {}
-        # Whether Settings keep the old covers for Undo, as the last check found it.
-        self._keeps_backups = True
         # Whether Plex is set up, and whether a write updates the posters there (its box).
         self._plex_enabled = False
         self._plex = False
@@ -416,11 +428,10 @@ class FolderArtworkTool:
     @property
     def touches(self) -> tuple[Touch, ...]:
         # The covers of a folder are one row in Activity, with the Undo of them all.
-        undo: Touch = "can_undo" if self._keeps_backups else "no_undo"
+        undo: Touch = "can_undo"
         return ("files", "plex", undo) if self._plex else ("files", undo)
 
     def _note_settings(self, settings: UserSettings) -> None:
-        self._keeps_backups = settings.backup_strategy == "full_file"
         self._plex_enabled = settings.plex_enabled
         self._plex = self._plex_enabled and self._extras.get("plex", False)
 
@@ -1073,12 +1084,11 @@ class FolderArtworkTool:
         retained = sum(plan.track_count for plan in plans if plan.backup_retained)
         plex = all(plan.synchronize_plex for plan in plans)
         if plex:
-            also = words.COVER_PLEX_ALSO if retained else words.COVER_PLEX_ALSO_ONLY
+            also = words.COVER_PLEX_ALSO
             problems.insert(0, also(n=len(plans)))
         spec = WriteConfirmationSpec(
             title,
-            # 0.9.8: it promised a backup of every track while some had none (no Undo).
-            words.FOLDER_ART_SUMMARY() if retained == count else words.FOLDER_ART_SUMMARY_SOME(),
+            words.FOLDER_ART_SUMMARY(),
             written,
             (
                 words.FOLDER_ART_CHECK_SOURCE(),
@@ -1093,8 +1103,7 @@ class FolderArtworkTool:
             reversibility=(
                 words.FOLDER_ART_UNDO() if retained == count else cover_backup_note(count, retained)
             ),
-            # Said in view: each of these rows is marked, too.
-            no_undo=retained < count,
+            can_undo=True,
         )
         lines = (
             *problems,
@@ -1178,7 +1187,7 @@ class FolderArtworkTool:
         owner = batch.service
         if not getattr(owner, "writes_via_server", False) and not owner.derived_writes_allowed():
             raise ValueError(words.COVERS_WRITE_CONTINUE())
-        return self._wait_for_apply(batch, owner.resume_operation_run(run_id), progress)
+        return self._wait_for_apply(batch, continue_run(owner, run_id), progress)
 
     def _submit_part(self, batch: _CoverBatch) -> dict[str, Any]:
         part = batch.plans[self._part_start : self._part_end]
@@ -1192,7 +1201,8 @@ class FolderArtworkTool:
                 refreshed = _preview_cover(batch.service, review, review.proposed)
                 if refreshed.get("confirmation_id") != plan.confirmation:
                     raise ValueError(words.FOLDER_ART_PLAN_CHANGED(folder=review.title))
-        run = batch.service.execute_cover_only_batch(
+        run = start_cover_batch(
+            batch.service,
             [{"path": str(plan.source), "confirmation_id": plan.confirmation} for plan in part],
             synchronize_plex=batch.synchronize_plex,
             selection_id=self._selection_id,
@@ -1265,8 +1275,6 @@ class FolderArtworkTool:
         self._forget_written(receipts)
         for receipt in receipts:
             source = Path(receipt["source_path"])
-            if not receipt.get("backup_retained", True):
-                continue
             self._cover_undo[receipt["operation_id"]] = plan_paths.get(source, (source,))
             self._undo_songs[receipt["operation_id"]] = source
         if self._cover_undo:
@@ -1711,11 +1719,7 @@ def _cover_changes(
     target_size = (
         words.FOLDER_ART_SIZE(width=width, height=height) if width and height else picture.size
     )
-    field = (
-        words.FOLDER_ART_FRONT()
-        if result.get("backup_retained", True)
-        else words.FOLDER_ART_NO_UNDO()
-    )
+    field = words.FOLDER_ART_FRONT()
     rows = [
         ChangeRow(
             f"{review.title} · {Path(path).name}",

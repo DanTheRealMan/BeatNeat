@@ -704,6 +704,8 @@ When you send:
 Undo gives each changed song its saved values back, unless you changed it in Kodi since. When
 Kodi is closed or busy, the changes wait. The same Activity controls handle JRiver and Kodi
 sends. **Continue** uses the approved preview and picks up at the first unfinished line.
+If Kodi or JRiver refused a change or a request failed before the pause, the final result
+still shows that the update was partial.
 **Cancel** asks before discarding the unsent lines. When the job says **Cancelled**, those
 lines have left the waiting list. The receipt shows how many were sent, how many were left,
 and any entries that still need verification. Journaled changes remain available for Undo.

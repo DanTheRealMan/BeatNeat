@@ -59,7 +59,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QTableView,
-    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -884,6 +883,9 @@ class ReviewHoverController(QObject):
         self.cache = HoverWhyCache()
         # The row each remembered why was built for (``retain`` drops a changed row's why).
         self._built_for: dict[str, ReviewQueueItem] = {}
+        from beatneat.ui.table_widgets import RowHelp
+
+        self.short_help = RowHelp(table)
         self.card = ReviewHoverCard(window)
         self.card.installEventFilter(self)
         self._hover_row = -1
@@ -919,9 +921,9 @@ class ReviewHoverController(QObject):
         table.horizontalScrollBar().valueChanged.connect(self._on_scrolled)
         model = table.model()
         if model is not None:
-            model.modelReset.connect(self.hide_card)
-            model.rowsRemoved.connect(self.hide_card)
-            model.layoutChanged.connect(self.hide_card)
+            model.modelReset.connect(self._reset)
+            model.rowsRemoved.connect(self._reset)
+            model.layoutChanged.connect(self._reset)
         window.installEventFilter(self)
 
     # -- state ----------------------------------------------------------------------------
@@ -1043,9 +1045,15 @@ class ReviewHoverController(QObject):
     def _pointer_at(self, position: QPoint) -> None:
         if self._closed:
             return
-        self._pointer_pos = self._viewport.mapTo(self._window, position)
+        pointer = self._viewport.mapTo(self._window, position)
         index = self._table.indexAt(position)
         row = index.row() if index.isValid() else -1
+        if (
+            row != self._hover_row
+            or self._pointer_pos is None
+            or abs(pointer.x() - self._pointer_pos.x()) >= QApplication.startDragDistance()
+        ):
+            self._pointer_pos = pointer
         if row == self._hover_row:
             if row >= 0:
                 self._grace.stop()
@@ -1140,7 +1148,12 @@ class ReviewHoverController(QObject):
         if self.mode == "short_text":
             viewport = self._table.viewport()
             self.last_short_text = hover_short_text(item, document)
-            QToolTip.showText(QCursor.pos(), self.last_short_text, viewport, self._row_rect(row))
+            local = (
+                viewport.mapFrom(self._window, self._pointer_pos)
+                if self._pointer_pos is not None
+                else viewport.mapFromGlobal(QCursor.pos())
+            )
+            self.short_help.show_at(local, self.last_short_text, self._row_rect(row))
             self._shown_row = row
             self.last_show_ms = (time.perf_counter() - started) * 1000
             return
@@ -1187,8 +1200,7 @@ class ReviewHoverController(QObject):
     def hide_card(self) -> None:
         if self.card.isVisible():
             self.card.hide()
-        if self.mode == "short_text" and self._shown_row >= 0:
-            QToolTip.hideText()
+        self.short_help.hide()
         self._shown_row = -1
         self._listen_for_escape(False)
 

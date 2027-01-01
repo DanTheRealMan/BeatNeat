@@ -235,6 +235,14 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
   while it was shown open); `install_info_buttons` adds every one now. A theme change keeps the
   measured width of the groups (only a new font measures them again). The Albums view saves its
   choices on a thread of its own (`save_in_background`).
+- **Settings overviews** in `ui/settings_overviews/` present saved `UserSettings` from
+  `SettingsChangeTracker`. Keep each summary read-only. Link fields through the same incremental
+  category builder as search (`settings.search_navigation`). CLI, API and MCP clients use
+  `settings.get` and `settings.update` for the existing choices. No overview owns a profile field.
+  Privacy uses the outgoing service gates and fixed provider names. Never include credentials,
+  addresses or free text. Schedule calls `application.home_status.read_schedule` on a worker
+  while expanded. It uses Home's next starts without counting tracks. Only shared start minutes
+  and starts inside an overnight window are evidence of a possible overlap.
 - **No graphics effect over a page's content:** before Qt draws a widget's graphics effect it
   renders the widget into a pixmap, and before any render of a shown widget (`QWidget.grab` too)
   it delivers the pending move and resize events of the *whole window*: every widget of a hidden
@@ -401,8 +409,8 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
   measures the candidate columns once and subtracts the widths of the columns that give way.
 - `ui/pipeline_ribbon.py`: since 0.8.58 Review shows no pipeline ribbon (option D replaced it with
   the state segment and the filters rail). The module keeps `PipelineCounts` and
-  `next_pipeline_action`, the rule Home's next step card uses; `PipelineRibbon` itself is no longer
-  placed in any workspace.
+  `next_pipeline_action`, the rule behind a new library's first step on Home
+  (`home_workspace.first_step_for`); `PipelineRibbon` itself is no longer placed in any workspace.
 - `ui/journal_time.py` (0.8.37, V-13): `journal_time_text` (the Windows short date and time,
   local) and `JournalTimeItem` (a `QStandardItem` that sorts by the moment through `__lt__`; the
   exact moment in its tool tip), for every journal table and Recent jobs.
@@ -676,6 +684,8 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
     row whose value the person just chose stays ticked.
   - **A list can hold every song** (`ui/tool_list_facts.py`, 0.9.10). The check's worker counts what
     each chip lists and which rows start ticked, and hands that over with the rows.
+    After a write, the worker also compares the earlier and returning rows and counts the
+    changes with the adapter’s `found_in`. The page uses them only for the same original list.
     - A filter's `match` and an adapter's `undo_kind` and `proposal` look only at the row they get:
       a worker calls them, and the answers are kept as long as the page holds these rows. A changed
       row is a new row in a new tuple (`update_review_rows`).
@@ -869,9 +879,10 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
     `set_inspector`) and opens it with `ToolsWiring.show_tool_form`, which gives it the window's
     `write_blocker`. When it changes something, `writing=` and `running=` are required: the window
     stays open during a write, and Escape does not leave a running step.
-  - Pages of this kind: **Plex playlists** (`ui/plex_playlists_dialog.PlexPlaylistsDialog`) and
+  - Pages of this kind: **Playlists** (`ui/playlists_page.PlaylistsPage`, see
+    [Plex](plex.md#the-page)), its Build (`ui/plex_playlists_dialog.PlexPlaylistsDialog`) and
     **Plex music sidecars** (`ui/plex_sidecars_page.PlexSidecarsPage`).
-    - The playlist page's live preview runs 650 ms after the last edit in its own `TaskRunner`. It
+    - Build's live preview runs 650 ms after the last edit in its own `TaskRunner`. It
       reads with this window's service (`ToolServerService._local`), so the server keeps no run of
       it. Only the newest revision of the editor is shown.
     - Every folder the preview asks Plex about costs Plex a pass over all its files. So
@@ -955,7 +966,8 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
   - One adapter on the redesigned page over `audio.repair_files.*`. `SCOPED_AUDIO_TOOLS` in
     `ui/tools_open_audio.py` gives it Library's selection. The old keys are aliases with the
     filter `repairs`, which ticks that one repair.
-  - The check reads in the window (`application/repair_candidates.py` lists the files). The plan,
+  - `RepairFiles.check` reads inventory in batches of 500 and the files in order on workers.
+    It issues no confirmation. `application/repair_candidates.py` lists the files. The plan,
     the repairs and Undo pass `progress`, so a background server does each as a run.
   - `Look` is what the check found of one file. Before the question, `preview` compares it with a
     fresh look and leaves out what changed. `_without_changed` does the same when the engine
@@ -997,6 +1009,8 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
 - 0.9.10: **the measuring workbench** (`ui/measuring_page.MeasuringPage`) is the page of the tools
   that listen to songs: settings left, readings right. Its docstring lists what a tool supplies.
   - `ui/measuring_parts.py` has its parts: which tracks, the table and its rows.
+    The table keeps the current column’s sort groups across **Read more**. Replacing
+    readings or choosing another column discards them.
   - Counting, reading, planning, writing and Undo run beside the window's thread. Measuring, a long
     plan and the write are operation runs, so Pause, Continue, Cancel and the activity strip work.
   - `readings_changed` is for a choice that only sorts the readings anew. `settings_changed` counts
@@ -1078,10 +1092,9 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
   audited); `apply_kind = "remove"` (the red `kind=remove` Apply button), `apply_text` and
   `undo_text`; `ApplyOutcome.context` (what `undo_spec` names); `row_paths(row)` (a group row's
   files for the track menu); and `ToolRunPage.set_origin(name)` / `ToolsWorkspace.open_tool(...,
-  origin=(name, open))`: **Back to Duplicates** (or Library) for the duplicate-copies tool
-  (`ToolsWiring.open_duplicate_copies_tool`). The adapters: `DuplicateCopiesTool` in
-  `ui/tool_adapters_duplicates.py` (removal through `duplicates_controller.removal_confirmation`,
-  More > Show broken albums, More > Repair playlists…). An audit whose
+  origin=(name, open))` for going back to the original page. The duplicate copies shortcut opens
+  **Duplicates**. Its maintenance dialog uses `ui/tool_adapters_duplicates.py` for broken
+  album reports and playlist repair previews. An audit whose
   operation cannot stop between files raises `AuditInterrupted` from its progress report and
   returns a cancelled outcome at its own offset, so **Continue** reads the page again.
 - `ui/tools_workspace.ToolsWorkspace` holds the list, the check-up's page, the five-step page and the
@@ -1402,8 +1415,8 @@ does so for Credits and Copied comments.
 <details>
 <summary><strong>Other library dialogs</strong></summary>
 
-Duplicate albums (`ui/album_duplicates_tool.py`), Plex artist items (`ui/plex_artists_tool.py`) and
-Plex playlist repeats (`ui/plex_playlist_repeats_tool.py`) have the redesigned page.
+Duplicate albums (`ui/album_duplicates_tool.py`) and Plex artist items (`ui/plex_artists_tool.py`)
+have the redesigned page.
 Folder artwork replaces the table of that page with a sheet of cards (see
 [Folder artwork audit, quarantine and journal](artwork.md)). Its pictures are decoded on a worker.
 Artist name spellings and Release IDs (Library > More) open their Tools page since 0.8.36
@@ -1429,6 +1442,11 @@ Artist name spellings and Release IDs (Library > More) open their Tools page sin
 
 `ui/playback_controller.py` (`DesktopPlaybackController`) runs `play` on a short thread and polls
 the engine from a GUI timer.
+
+The samples of the Sound workshop aren't library files, so they have their own methods:
+`play_sample`, `move_sample`, `pause_sample` and `sample_state`. They answer at once and in order,
+so of three keys pressed quickly the last one is heard. The status bar names the song, not the
+sample's file.
 
 </details>
 
@@ -1904,7 +1922,9 @@ the engine from a GUI timer.
 
 - `logging.py`: `diagnostic_event(event, **fields)` writes through structlog only when
   `diagnostics_active()` (a `RotatingFileHandler` on the `beatneat` logger; `ui/app.py`
-  configures `beatneat.jsonl` in the log folder only with `diagnostics_enabled`). `ui/app.py`
+  configures `beatneat.jsonl` in the log folder only with `diagnostics_enabled`, rotating at
+  `diagnostics_file_kib` KiB). The Settings preview and `settings.log_preview` reuse the
+  bounded `tray_logs.read_logs` reader. `ui/app.py`
   logs `desktop_started` / `desktop_closed`; `_record_workflow_activity` logs
   `workflow_activity` (and `workflow_activity_not_recorded`); `_persist_and_activate_settings`
   logs `settings_saved` with the changed field names.
@@ -1966,8 +1986,24 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
   `multiprocessing.freeze_support()` in `beatneat/__main__.py`.
 - Counts: `worker_processes(settings)` (the `worker_processes` setting, 0 = automatic: physical
   cores minus `RESERVED_CORES`, at most half the free memory at `WORKER_MEMORY_BYTES` each),
-  `read_lanes(settings)` (`nas_read_lanes`), `file_read_processes(settings)` (the smaller of the
-  two). `BEATNEAT_WORKER_PROCESSES_CAP` caps every count (`tests/conftest.py` sets 2).
+  `read_lanes(settings)` (`nas_read_lanes`). In the host, `read_slot` and
+  `ordered_map(shared_reads=True)` share that limit with Mood's `submit_read` calls.
+  Sound preparation, direct sample and frame reads, audio checks, staging copies and
+  recovery checks use the same limit. `media_reads` counts nested inline reads on one
+  thread once. Release the slot before
+  yielding or waiting for other workers. A submitted chunk holds one lane
+  until its future finishes, even after cancellation. Loading or saving settings resizes
+  the allowance without dropping active reads. The workload choices in `settings.presets`
+  only supply drafts for the five existing fields.
+- `ui/batch_preview.py` compares six tools with the draft settings. Read only counts and
+  timings on the worker. `db/batch_history.py` pairs desktop fingerprint events and reads
+  completed operation progress. Local Full decode keeps the last complete timing in its page.
+  A comparison never submits a job. `MeasuringPage` sends only the chosen prefix to the
+  normal preview and confirmation. The saved default applies to BPM and key. New choices
+  on the other write pages start off. Match Sound plans by kind and check ID regardless
+  of JSON key order for both the remaining count and concurrent write exclusion.
+  `file_read_processes(settings)` uses the smaller of the
+  two. `BEATNEAT_WORKER_PROCESSES_CAP` caps every count (`tests/conftest.py` sets 2).
   Thread lanes for waiting work stay `batch_reads.ordered_reads`.
 - Users: `ContentClassAuditor(processes=...)` (`application/content_classes.py`: the names'
   verdicts of every record in workers, then the files finished in order; the measured files'
@@ -2168,7 +2204,10 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
   If the holder changes during confirmation, they ask for a fresh preview.
 - `TrackMenuController` builds Open in Tool from `TOOL_GROUPS` and the supported keys in
   `ui/selection_tools.py`. Each catalog entry needs a route in `ToolsWiring.open_for_files`
-  or an explanation in `EXCEPTIONS`. Freeze the paths when the menu opens. For Albums, resolve
+  or an explanation in `EXCEPTIONS`. For a large filtered Library selection, freeze the excluded
+  IDs when the menu opens and share the original ordered selection. The chosen action builds
+  paths on a worker. Open containing folder checks for one folder there too. A new menu
+  supersedes an unfinished request. For Albums, resolve
   the captured albums in the worker and refuse a partial set. A selected check never replaces
   the record of a whole Library check.
 - `ui/decode_verify_dialog.DecodeVerifyPage` is Full decode check on the redesigned page

@@ -24,7 +24,7 @@ from beatneat.ui import (
 )
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
-from beatneat.ui.tool_catalog import ADAPTERS, TOOL_GROUPS, TOOLS_BY_KEY, ToolAlias, resolve_tool
+from beatneat.ui.tool_catalog import ADAPTERS, TOOLS_BY_KEY, ToolAlias, resolve_tool
 from beatneat.ui.tool_page_view import on_new_page
 from beatneat.ui.tool_run_labels import adapter_text, tool_title
 from beatneat.ui.tool_shell import ToolShell
@@ -50,16 +50,10 @@ def test_every_tool_is_registered_once_and_can_be_opened() -> None:
     assert set(TOOLS_BY_KEY) <= {*adapters, *openers, *_ELSEWHERE}
     # What a group's file opens is a tool of that group, or a workspace shortcut of no group.
     # Plex and the other media servers share a file.
-    for group in TOOL_GROUPS:
-        _tools, mapping = _GROUPS[group.key]
-        mine = {
-            tool.key
-            for other in TOOL_GROUPS
-            if _GROUPS[other.key][1] is mapping
-            for tool in other.tools
-        }
+    for family, (_tools, mapping) in _GROUPS.items():
+        mine = {tool.key for tool in TOOLS_BY_KEY.values() if _GROUPS[tool.group][1] is mapping}
         others = set(TOOLS_BY_KEY) - mine
-        assert not others & set(mapping), group.key
+        assert not others & set(mapping), family
 
 
 def test_a_text_of_each_group_file_is_one_of_the_review_messages() -> None:

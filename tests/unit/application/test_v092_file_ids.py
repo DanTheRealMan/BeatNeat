@@ -205,6 +205,8 @@ def test_retirement_rechecks_the_private_copy_without_file_numbers(
                 Entry(hidden),
                 folder,
                 lambda current: exact.descriptor_content(current) == _proof(b"approved"),
+                lambda: pytest.fail("An exclusive move keeps the original open"),
+                lambda: pytest.fail("The caller's own open file stays open"),
             )
         finally:
             os.close(fd)

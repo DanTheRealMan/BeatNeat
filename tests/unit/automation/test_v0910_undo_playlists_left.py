@@ -194,13 +194,17 @@ def change(kind: str, service: AutomationService, seed: UatSeedResult) -> Change
     return Change(service, source, audio, before, after, undo)
 
 
-def _named(change: Change, edited: Path, code: str = "playlist_changed") -> None:
-    """Activity and the API name the playlist that stays, and only that one."""
+def _named(
+    change: Change, edited: Path, code: str = "playlist_changed", *, again: bool = False
+) -> None:
+    """Activity and the API name the playlist that stays, and only that one. ``again``: a start took
+    the first Undo back, and that has a row of its own with BeatNeat's copy of the playlist."""
 
     rows = change.service.invoke("history.activity", {"limit": 50})["entries"]
     found = [
         track
         for row in rows
+        if not (again and row["source"] == "playlist_file")
         for track in change.service.invoke("history.activity.detail", {"key": row["key"]})["tracks"]
         if track["path"] in {str(playlist) for playlist in change.playlists}
     ]
@@ -344,14 +348,15 @@ def test_a_later_start_finishes_the_undo_and_leaves_what_was_saved_meanwhile(
     edited.write_bytes(ANOTHER)
     recover_media_transactions(change.service.session_factory)
     assert change.service.recovery_attention()["items"] == []
-    if not change.source.exists():  # the start took the Undo back: it can be asked again
+    again = not change.source.exists()
+    if again:  # the start took the Undo back: it can be asked again
         assert kept.read_bytes() == change.after[kept]
         change.undo()
     assert change.source.read_bytes() == change.audio
     assert edited.read_bytes() == ANOTHER
     assert kept.read_bytes() == change.before[kept]
     assert not change.copies()
-    _named(change, edited)
+    _named(change, edited, again=again)
 
 
 @pytest.mark.parametrize("song", [1, 2])

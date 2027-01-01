@@ -8,6 +8,12 @@ TITLE_WARNING = Message(
     "Review, a high fingerprint score does not settle a conflicting title.",
 )
 
+APPLY_MAY_WRITE = Message(
+    "review.apply_may_write",
+    "Apply can write unchanged, approved tags without asking again.",
+    "Review, beside Apply when the click can confirm a tag edit.",
+)
+
 OTHER_SONG_NAME = Message(
     "why.rule.name.identity.other_song_recording", "Check the song title", "Review rule."
 )
@@ -15,6 +21,23 @@ OTHER_SONG_REASON = Message(
     "why.reason.identity.other_song_recording",
     "The title differs. The fingerprint did not confirm this recording.",
     "Why this recording needs a decision.",
+)
+
+ENDING_SEARCH = Message(
+    "review.run.ending_search",
+    "Stopping the cover search. Apply will start automatically.",
+    "Review will check the same selection before opening the usual preview.",
+)
+FILE_RECOVERY = Message(
+    "review.run.recovery",
+    "Recovering files",
+    "Name of the recovery task started from Home.",
+)
+RETRY_AFTER_JOB = Message(
+    "review.run.retry",
+    "{job}… Click again when this task finishes.",
+    "The task name comes from Activity. The click was not queued.",
+    fields={"job": "text"},
 )
 
 RUN_BUSY = Message(
@@ -189,6 +212,12 @@ SHOW_WARNINGS = Message("review.warning.show", "Show them", "Find proposals with
 UNDONE_AT = Message(
     "review.undo.time", "Undone at {time}", "Time of the verified Undo.", fields={"time": "text"}
 )
+ORIGINAL_SCORE = Message(
+    "review.undo.original_score",
+    "Original match {score}",
+    "Score before Undo.",
+    fields={"score": "text"},
+)
 UNDONE_ROW = Message("review.undo.row", "Undone", "Review row after Undo.")
 UNDO_AGAIN = Message(
     "review.undone.research_again",
@@ -271,7 +300,7 @@ RUN_FIT = Message(
 )
 RUN_HISTORY_UNDO = Message(
     "review.run.history_undo",
-    "Undo restores tags and covers from verified copies and uses history for the other songs.",
+    "Undo restores the old tags and covers from the database or a verified copy of the file.",
     "Temporary backup policy.",
 )
 
@@ -361,4 +390,25 @@ RUN_MORE = Message(
     "and {count} more",
     "Activity, after naming the first three songs.",
     fields={"count": "text"},
+)
+
+RAIL_ACTIVE = Message("review.rail_active", "{n} active", "Review filters.", fields={"n": "number"})
+RAIL_STATE = Message("review.rail_state", "State", "Review filters.")
+RAIL_ALL = Message("review.rail_all", "All proposals", "Review filters.")
+_RAIL_TICK = "Check box under Review's filters: filters with nothing in the list are left out."
+RAIL_ALL_FILTERS = Message("review.rail_all_filters", "Show all filters", _RAIL_TICK)
+RAIL_ALL_FILTERS_MORE = Message(
+    "review.rail_all_filters_more",
+    "Show all filters ({n} more)",
+    _RAIL_TICK,
+    plural="Show all filters ({n} more)",
+    fields={"n": "number"},
+)
+RAIL_ALL_FILTERS_TIP = Message(
+    "review.rail_all_filters_tip",
+    "Filters with nothing in this list are left out. Tick to show them too.",
+    _RAIL_TICK,
+)
+RAIL_NOTHING = Message(
+    "review.rail_nothing", "No filters for this list.", "In place of Review's filters."
 )

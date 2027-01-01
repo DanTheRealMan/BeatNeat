@@ -27,6 +27,7 @@ from beatneat.db.engine import SessionFactory
 from beatneat.db.inventory_scope import library_files
 from beatneat.db.inventory_selection import InventorySelection
 from beatneat.db.models import FingerprintModel, InventoryRecordModel
+from beatneat.media_reads import read_slot
 
 _READ_CHUNK_BYTES = 1024 * 1024
 
@@ -291,6 +292,7 @@ class ExactDuplicateAnalysisService:
         return candidates
 
 
+@read_slot()
 def _hash_current_candidate(
     candidate: _Candidate,
     is_cancelled: Callable[[], bool],

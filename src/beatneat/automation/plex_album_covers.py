@@ -20,6 +20,7 @@ from beatneat.application.plex_integration import PlexClient, PlexIntegrationErr
 from beatneat.automation.plex_sync_members import SyncMembers
 from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import InventoryRecordModel
+from beatneat.domain.folder_trust import trusted_folder
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -47,6 +48,7 @@ def settle_album_covers(
     tracks_by_path: Mapping[str, PlexTrack],
     equivalence: MutableMapping[str, bool | None],
     findings: Mapping[str, Mapping[str, Any]],
+    trusted_tag_folders: Sequence[str] = (),
     index: SyncMembers | None = None,
     is_cancelled: Callable[[], bool] | None = None,
 ) -> dict[str, dict[str, Any]]:
@@ -106,8 +108,13 @@ def settle_album_covers(
         prints, read = service._local_cover_fingerprints(members)
         newly_read += read
         covers = [(path, cover) for path, cover in prints.items() if cover is not None]
-        found = album_cover(covers)
-        if found.covers > 1:
+        trusted = frozenset(
+            path
+            for path, _ in covers
+            if trusted_tag_folders and trusted_folder(Path(path), trusted_tag_folders)
+        )
+        found = album_cover(covers, trusted=trusted)
+        if found.covers > 1 and not trusted:
             folders = {Path(record.path).parent for record in members}
             first = tracks_by_path[_plex_path_key(mapped[str(held[0].path)])]
             found = album_cover(
@@ -137,7 +144,9 @@ def leave_album_cover(item: dict[str, Any], said: dict[str, Any]) -> None:
     differences = {key: value for key, value in item["differences"].items() if key != "artwork"}
     item["differences"] = differences
     item.pop("poster_finding", None)
-    if item["status"] == "different" and not differences:
+    if said.get("chosen_by") == "trusted_conflict":
+        item["status"] = "different"
+    elif item["status"] == "different" and not differences:
         item["status"] = "synchronized"
     if said.get("membership_unread"):
         item["artwork_content_status"] = "membership_unread"

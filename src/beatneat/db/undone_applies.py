@@ -72,6 +72,68 @@ _READ_BY_PROPOSAL: Final = 250
 _FAILED_UNDO_EVENTS: Final = frozenset({"ABORTED", "ROLLED_BACK", "RECOVERED_NOT_PROMOTED"})
 
 
+def awaiting_review_after_undo(session: Session, records: Sequence[int]) -> set[int]:
+    """Songs restored since their last personal approval, across research runs.
+
+    Follow Undo to the exact Apply and its inventory record. An automatic approval or a
+    tool's single-write decision cannot release the hold. Covers have their own consents.
+    A rename Undo puts each member back at the source in the original plan.
+    """
+    from beatneat.domain.identification import TRANSACTION_ONLY_PROVIDERS
+
+    if not records:
+        return set()
+    rows = session.execute(
+        text("""
+            WITH songs AS (
+                SELECT i.id, i.path, (
+                    SELECT d.decided_at FROM review_decisions d
+                    WHERE d.inventory_record_id = i.id AND d.origin = 'manual'
+                    AND d.decision = 'approved'
+                    AND d.provider NOT IN (SELECT value FROM json_each(:tools))
+                    ORDER BY d.sequence DESC LIMIT 1
+                ) AS approved
+                FROM json_each(:records) r JOIN inventory_records i ON i.id = r.value
+            ), restored AS (
+                SELECT s.id, u.occurred_at FROM songs s
+                CROSS JOIN review_decisions d ON d.inventory_record_id = s.id
+                CROSS JOIN file_transaction_events a INDEXED BY ix_file_event_apply_decision_id
+                    ON a.manifest_decision_id = d.id AND a.transaction_kind = 'file_apply'
+                CROSS JOIN file_transaction_events u INDEXED BY ix_file_event_undo_parent
+                    ON u.parent_operation_id = a.operation_id AND u.transaction_kind = 'file_undo'
+                WHERE a.event_type IN ('COMMITTED', 'RECOVERED_COMMITTED')
+                AND u.event_type IN ('COMMITTED', 'RECOVERED_COMMITTED')
+                UNION ALL
+                SELECT s.id, u.occurred_at FROM songs s
+                CROSS JOIN artwork_execution_snapshots c ON c.source_path = s.path
+                CROSS JOIN artwork_transaction_events a
+                    INDEXED BY uq_artwork_apply_review_decision_id
+                    ON a.review_decision_id = c.decision_id AND a.transaction_kind = 'artwork_apply'
+                    AND a.event_index = 1
+                CROSS JOIN artwork_transaction_events u INDEXED BY ix_artwork_event_undo_parent
+                    ON u.parent_operation_id = a.operation_id
+                    AND u.transaction_kind = 'artwork_undo'
+                WHERE u.event_type IN ('COMMITTED', 'RECOVERED_COMMITTED')
+                UNION ALL
+                SELECT s.id, u.occurred_at FROM filename_rename_events u
+                JOIN json_each(
+                    json_extract(mp3_cleaner_document(u.payload_document), '$.plan_document'),
+                    '$.members'
+                ) m
+                JOIN songs s ON s.path = json_extract(m.value, '$.source.path')
+                WHERE u.transaction_kind = 'filename_undo' AND u.event_type = 'COMMITTED'
+            )
+            SELECT DISTINCT s.id FROM songs s JOIN restored r ON r.id = s.id
+            WHERE s.approved IS NULL OR r.occurred_at >= s.approved
+        """),
+        {
+            "records": json.dumps(list(records)),
+            "tools": json.dumps(sorted(TRANSACTION_ONLY_PROVIDERS)),
+        },
+    )
+    return {int(row[0]) for row in rows}
+
+
 def latest_applied_id() -> ScalarSelect[str]:
     """One standing Apply per song, or the last reversed one for Review's Undone row.
 
@@ -140,11 +202,30 @@ def newest_apply(session: Session, candidate_id: str) -> tuple[str, bool] | None
     operation = session.execute(text(_NEWEST_APPLY_SQL), {"candidate": candidate_id}).scalar()
     if operation is None:
         return None
+    return str(operation), _undone(session, str(operation))
+
+
+def decision_apply_undone(session: Session, decision_id: str) -> bool | None:
+    """None without a committed Apply of this exact approval, even on a reused candidate."""
+
+    operation = session.execute(
+        text(
+            "SELECT operation_id FROM file_transaction_events "
+            "INDEXED BY ix_file_event_apply_decision_id "
+            "WHERE manifest_decision_id = :decision AND transaction_kind = 'file_apply' "
+            "AND event_type IN ('COMMITTED', 'RECOVERED_COMMITTED') "
+            "ORDER BY sequence DESC LIMIT 1"
+        ),
+        {"decision": decision_id},
+    ).scalar()
+    return None if operation is None else _undone(session, str(operation))
+
+
+def _undone(session: Session, operation: str) -> bool:
     latest: dict[str, str] = {}
     for undo, event_type in session.execute(text(_UNDOS_SQL), {"operation": str(operation)}):
         latest[str(undo)] = str(event_type)
-    undone = any(event not in _FAILED_UNDO_EVENTS for event in latest.values())
-    return str(operation), undone
+    return any(event not in _FAILED_UNDO_EVENTS for event in latest.values())
 
 
 def all_undone_candidates(session: Session) -> frozenset[str]:

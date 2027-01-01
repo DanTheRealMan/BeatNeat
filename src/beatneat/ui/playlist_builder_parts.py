@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Final
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import (
+    QModelIndex,
+    QPersistentModelIndex,
+    QSize,
+    QSortFilterProxyModel,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import QResizeEvent, QStandardItemModel
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -24,8 +32,10 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.domain.playlist_recipe_fields import PLAYLIST_FIELD_LABELS
+from beatneat.ui import messages_tools_plex as menus
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import set_action_icon
+from beatneat.ui.local_choices import ChoiceCompleter, Listed, folded, rank
 from beatneat.ui.notices import show_notice
 from beatneat.ui.playlist_rule_rows import field_label
 from beatneat.ui.setting_info import INFO_BUTTON_SIZE
@@ -63,6 +73,86 @@ def shrinking(combo: QComboBox) -> QComboBox:
     combo.setMinimumContentsLength(9)
     combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
     combo.setMaxVisibleItems(16)
+    return combo
+
+
+# A menu row's name without its number, count and marks.
+NAME_ROLE: Final = Qt.ItemDataRole.UserRole + 72
+
+
+def _row_names(index: QModelIndex | QPersistentModelIndex) -> tuple[str, ...]:
+    names = (index.data(NAME_ROLE), index.data())
+    return tuple(str(name) for name in names if name)
+
+
+class _Found(QSortFilterProxyModel):
+    """The menu's rows for the typed text, the best first. Equal ones keep the menu's order."""
+
+    typed = ""
+
+    def look_for(self, text: str) -> None:
+        self.typed = text.strip()
+        self.invalidate()
+
+    def filterAcceptsRow(self, row: int, parent: QModelIndex | QPersistentModelIndex) -> bool:
+        names = _row_names(self.sourceModel().index(row, 0, parent))
+        return folded(self.typed) in folded(" · ".join(names))
+
+    def lessThan(
+        self, left: QModelIndex | QPersistentModelIndex, right: QModelIndex | QPersistentModelIndex
+    ) -> bool:
+        first, second = (
+            (rank(self.typed, _row_names(index)), index.row()) for index in (left, right)
+        )
+        return first < second
+
+
+class _Matches(ChoiceCompleter):
+    """The rows of a menu. Only a row of it counts, never the typed text by itself."""
+
+    def __init__(self, edit: QLineEdit, combo: QComboBox) -> None:
+        super().__init__(edit, self._listed)
+        self.combo = combo
+        self.found = _Found(self)
+        self.found.setSourceModel(combo.model())
+        self.found.sort(0)
+        self.setModel(self.found)
+        edit.textEdited.connect(self._typing)
+
+    def _typing(self, text: str) -> None:
+        self.found.look_for(text)
+        self._mark.start()
+
+    def _listed(self) -> list[Listed]:
+        rows = (self.found.index(row, 0) for row in range(self.found.rowCount()))
+        return [(_row_names(row), str(row.data(Qt.ItemDataRole.UserRole))) for row in rows]
+
+    def commit_row(self, index: QModelIndex) -> None:
+        combo = self.combo
+        # Labels can coincide, even after adding a playlist number. Match the
+        # stored choice itself and reject disabled or stale results.
+        if not index.isValid() or not index.flags() & Qt.ItemFlag.ItemIsEnabled:
+            return
+        row = combo.findData(index.data(Qt.ItemDataRole.UserRole))
+        if row < 0 or combo.itemText(row) != index.data():
+            return
+        combo.setCurrentIndex(row)
+        combo.setEditText(combo.itemText(row))
+        combo.activated.emit(row)
+
+
+def searchable(combo: QComboBox) -> QComboBox:
+    """Type to filter. A partial name is never an identity."""
+    combo.setEditable(True)
+    combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+    combo.setDuplicatesEnabled(False)
+    edit = combo.lineEdit()
+    if edit is not None:
+        completer = _Matches(edit, combo)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        combo.setCompleter(completer)
+        edit.installEventFilter(completer)
     return combo
 
 
@@ -165,18 +255,32 @@ class PlaylistOrder(QWidget):
         line.addWidget(self.info_button)
         column.addLayout(line)
         self.field_row = QWidget()
-        fields = QHBoxLayout(self.field_row)
+        fields = QVBoxLayout(self.field_row)
         fields.setContentsMargins(0, 0, 0, 0)
-        self.field = shrinking(QComboBox())
+        self.field = searchable(shrinking(QComboBox()))
+        self.then_field = searchable(shrinking(QComboBox()))
+        self.then_field.setAccessibleName(menus.LIST_THEN())
+        self.then_field.addItem(menus.LIST_NO_SECOND(), None)
         self.field.setAccessibleName(words.PLEX_PLAYLISTS_ORDER_BY())
-        for key in PLAYLIST_FIELD_LABELS:
+        first = ("musical_key", "energy", "bpm")
+        for key in sorted(PLAYLIST_FIELD_LABELS, key=lambda k: first.index(k) if k in first else 3):
             self.field.addItem(field_label(key), key)
+            self.then_field.addItem(field_label(key), key)
         fields.addWidget(self.field, 1)
         self.direction = QComboBox()
         self.direction.setAccessibleName(words.RECIPE_EDITOR_DIRECTION())
         self.direction.addItem(words.RECIPE_EDITOR_ASCENDING(), False)
         self.direction.addItem(words.RECIPE_EDITOR_DESCENDING(), True)
         fields.addWidget(self.direction)
+        fields.addWidget(note(menus.LIST_THEN()))
+        fields.addWidget(self.then_field)
+        self.then_direction = QComboBox()
+        self.then_direction.setAccessibleName(
+            menus.LIST_THEN() + " · " + words.RECIPE_EDITOR_DIRECTION()
+        )
+        self.then_direction.addItem(words.RECIPE_EDITOR_ASCENDING(), False)
+        self.then_direction.addItem(words.RECIPE_EDITOR_DESCENDING(), True)
+        fields.addWidget(self.then_direction)
         column.addWidget(self.field_row)
         self.note = note()
         column.addWidget(self.note)
@@ -185,6 +289,28 @@ class PlaylistOrder(QWidget):
         self.order.activated.connect(self._activated)
         self.field.currentIndexChanged.connect(self._changed)
         self.direction.currentIndexChanged.connect(self._changed)
+        self.then_field.currentIndexChanged.connect(self._changed)
+        self.then_direction.currentIndexChanged.connect(self._changed)
+        for picker in (self.field, self.then_field):
+            if (edit := picker.lineEdit()) is not None:
+                edit.textEdited.connect(self._changed)
+
+    def secondary(self) -> Document:
+        if self.order.currentData() != BY_FIELD or not self.then_field.currentData():
+            return {}
+        return {
+            "then_by": self.then_field.currentData(),
+            "then_descending": bool(self.then_direction.currentData()),
+        }
+
+    def incomplete(self) -> bool:
+        return self.order.currentData() == BY_FIELD and (
+            self.then_field.currentData() == self.field.currentData()
+            or any(
+                (edit := p.lineEdit()) is not None and edit.isModified()
+                for p in (self.field, self.then_field)
+            )
+        )
 
     def _changed(self) -> None:
         self._show()
@@ -197,6 +323,11 @@ class PlaylistOrder(QWidget):
     def _show(self) -> None:
         kind = self.order.currentData()
         self.field_row.setVisible(kind == BY_FIELD)
+        self.then_direction.setVisible(bool(self.then_field.currentData()))
+        model = self.then_field.model()
+        if isinstance(model, QStandardItemModel):
+            for i in range(1, self.then_field.count()):
+                model.item(i).setEnabled(self.then_field.itemData(i) != self.field.currentData())
         text = {
             RANDOM: words.PLEX_PLAYLISTS_RANDOM_NOTE,
             BY_KEY: words.RECIPE_EDITOR_PREFER,
@@ -213,11 +344,23 @@ class PlaylistOrder(QWidget):
             return kind, False
         return str(self.field.currentData()), bool(self.direction.currentData())
 
-    def set_value(self, order: str | None, *, descending: bool = False) -> None:
+    def set_value(
+        self,
+        order: str | None,
+        *,
+        descending: bool = False,
+        then_by: str | None = None,
+        then_descending: bool = False,
+    ) -> None:
+        self.then_field.setCurrentIndex(max(0, self.then_field.findData(then_by)))
+        self.then_field.setEditText(self.then_field.itemText(self.then_field.currentIndex()))
+        self.then_direction.setCurrentIndex(int(then_descending))
+        self.field.setCurrentIndex(self.field.findData("title"))
         index = self.order.findData(order or LISTED)
         if index < 0:
             index = self.order.findData(BY_FIELD)
             self.field.setCurrentIndex(max(0, self.field.findData(order)))
+        self.field.setEditText(self.field.itemText(self.field.currentIndex()))
         self.order.setCurrentIndex(index)
         self.direction.setCurrentIndex(1 if descending else 0)
         self._show()
@@ -247,6 +390,7 @@ class PlaylistDestination(QWidget):
         self._choose_path = choose_path or _ask_for_path
         self._default_folder = ""
         self._titles: dict[str, str] = {}
+        self._title_counts: Counter[str] = Counter()
         self._own: str | None = None
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -267,13 +411,20 @@ class PlaylistDestination(QWidget):
         self._smart: set[str] = set()
         self.existing_note = note()
         column.addWidget(self.existing_note)
-        self.playlist = shrinking(QComboBox())
+        self.plex_setup = QPushButton(words.LISTS_PLEX_SETUP())
+        column.addWidget(self.plex_setup)
+        self.playlist = searchable(shrinking(QComboBox()))
+        self._counts: dict[str, int] = {}
+        if (edit := self.playlist.lineEdit()) is not None:
+            edit.textEdited.connect(self._filter_target)
         self.playlist.setAccessibleName(words.RECIPE_EDITOR_DESTINATION())
         self.playlist.setPlaceholderText(words.PLEX_PLAYLISTS_CHOOSE_PLAYLIST())
         column.addWidget(self.playlist)
         column.addWidget(self.buttons[TO_FILE])
-        self.file_settings = QPushButton(words.PLEX_PLAYLISTS_TO_FILE_WHY())
-        column.addWidget(self.file_settings)
+        self.file_help = note(words.PLEX_PLAYLISTS_TO_FILE_WHY())
+        self.file_setup = QPushButton(words.LISTS_NAV_SETUP())
+        column.addWidget(self.file_help)
+        column.addWidget(self.file_setup)
         self.file_row = QWidget()
         line = QHBoxLayout(self.file_row)
         line.setContentsMargins(0, 0, 0, 0)
@@ -316,6 +467,12 @@ class PlaylistDestination(QWidget):
         kept = self.playlist.currentData()
         self._default_folder = default_folder
         self._titles = {str(row["rating_key"]): str(row["title"]) for row in targets}
+        self._title_counts = Counter(title.casefold() for title in self._titles.values())
+        self._counts = {
+            str(row["rating_key"]): int(row["leaf_count"])
+            for row in targets
+            if row.get("leaf_count") is not None
+        }
         self.playlist.blockSignals(True)
         self.playlist.clear()
         self._smart = {str(row["rating_key"]) for row in targets if row.get("smart")}
@@ -325,7 +482,6 @@ class PlaylistDestination(QWidget):
                 model = self.playlist.model()
                 if isinstance(model, QStandardItemModel):
                     model.item(self.playlist.count() - 1).setEnabled(False)
-        self.file_settings.setVisible(not file_available)
         self.existing_note.setVisible(not targets or len(self._smart) == len(targets))
         self.existing_note.setText(
             words.PLAYLIST_SMART_ONLY() if self._smart else words.PLEX_PLAYLISTS_TO_EXISTING_WHY()
@@ -333,6 +489,9 @@ class PlaylistDestination(QWidget):
         self.playlist.setCurrentIndex(self.playlist.findData(kept) if kept else -1)
         self.playlist.blockSignals(False)
         self._name_playlists()
+        self.plex_setup.setVisible(not targets)
+        self.file_help.setVisible(not file_available)
+        self.file_setup.setVisible(not file_available)
         for value, available, why in (
             (TO_EXISTING, bool(targets), words.PLEX_PLAYLISTS_TO_EXISTING_WHY()),
             (TO_FILE, file_available, words.PLEX_PLAYLISTS_TO_FILE_WHY()),
@@ -350,11 +509,8 @@ class PlaylistDestination(QWidget):
     def named(self, title: str, key: object) -> str:
         """A playlist's title; its Plex number too when another playlist has that title."""
 
-        same = {
-            other
-            for other, name in self._titles.items()
-            if name.casefold() == title.casefold() and other != str(key)
-        }
+        folded = title.casefold()
+        same = self._title_counts[folded] > int(self._titles.get(str(key), "").casefold() == folded)
         return f"{title} · #{key}" if key and same else title
 
     def _name_playlists(self) -> None:
@@ -366,7 +522,21 @@ class PlaylistDestination(QWidget):
                 text = words.PLAYLIST_SMART(name=text)
             elif key == self._own:
                 text = words.PLEX_PLAYLISTS_MADE_BY(name=text)
+            if key in self._counts:
+                text = words.PLAYLIST_CHOICE(label=text, count=f"{self._counts[key]:,}")
             self.playlist.setItemText(index, text)
+            self.playlist.setItemData(index, text, Qt.ItemDataRole.ToolTipRole)
+            self.playlist.setItemData(index, title, NAME_ROLE)
+
+    def _filter_target(self, text: str) -> None:
+        # Typing even one character revokes the old destination until another explicit pick.
+        if self.playlist.currentIndex() >= 0:
+            from PySide6.QtCore import QSignalBlocker
+
+            with QSignalBlocker(self.playlist):
+                self.playlist.setCurrentIndex(-1)
+                self.playlist.setEditText(text)
+        self.changed.emit()
 
     def set_value(self, *, playlist_key: str | None, file_path: str | None, name: str) -> None:
         """Show where a recipe's playlist goes."""
@@ -389,6 +559,8 @@ class PlaylistDestination(QWidget):
         """The playlist to update; None for a new one, for a file and while none is chosen."""
 
         key = self.playlist.currentData()
+        if str(key) in self._smart:
+            return None
         return str(key) if self.kind == TO_EXISTING and key is not None else None
 
     @property

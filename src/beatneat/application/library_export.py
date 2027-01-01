@@ -22,6 +22,7 @@ from beatneat.db.plex_plays import PlexPlaysUnreadable
 from beatneat.db.repositories import InventoryRecord, InventoryRepository, pin_plex_read
 from beatneat.domain.library import InventoryFilter
 from beatneat.domain.path_limits import bounded_operation_name
+from beatneat.domain.playlist_files import names_a_song
 
 LibraryExportFormat = Literal["csv", "json", "m3u8"]
 PathPrivacy = Literal["filename", "relative", "absolute"]
@@ -189,7 +190,10 @@ class LibraryExportService:
                     )
                     artist = _single_line(record.artist or "Unknown artist")
                     title = _single_line(record.title or record.filename)
-                    handle.write(f"#EXTINF:{duration},{artist} - {title}\n{document['path']}\n")
+                    path = _exported_path(
+                        record, path_privacy=path_privacy, relative_root=relative_root
+                    )
+                    handle.write(f"#EXTINF:{duration},{artist} - {title}\n{_playlist_line(path)}\n")
                 written += 1
             offset += len(records)
             if len(records) < _PAGE_SIZE:
@@ -224,23 +228,34 @@ def _record_document_fields() -> tuple[str, ...]:
     )
 
 
+def _exported_path(
+    record: InventoryRecord, *, path_privacy: PathPrivacy, relative_root: Path | None
+) -> str:
+    if path_privacy == "absolute":
+        return str(record.path)
+    if path_privacy == "relative" and relative_root is not None:
+        with suppress(ValueError):
+            return str(record.path.absolute().relative_to(relative_root))
+    return record.filename
+
+
+def _playlist_line(path: str) -> str:
+    """0.9.11: a name that begins with ``#`` reads as a comment, and players cut off a space in
+    front. With ``./`` before it, both name the song."""
+
+    line = path if len(path.splitlines()) == 1 else _single_line(path)
+    return line if names_a_song(line) and not line[:1].isspace() else f"./{line}"
+
+
 def _record_document(
     record: InventoryRecord,
     *,
     path_privacy: PathPrivacy,
     relative_root: Path | None,
 ) -> dict[str, object]:
-    if path_privacy == "absolute":
-        path_value = str(record.path)
-    elif path_privacy == "relative" and relative_root is not None:
-        try:
-            path_value = str(record.path.absolute().relative_to(relative_root))
-        except ValueError:
-            path_value = record.filename
-    else:
-        path_value = record.filename
+    path = _exported_path(record, path_privacy=path_privacy, relative_root=relative_root)
     return {
-        "path": _single_line(path_value),
+        "path": _single_line(path),
         "filename": _single_line(record.filename),
         "title": _single_line(record.title),
         "artist": _single_line(record.artist),

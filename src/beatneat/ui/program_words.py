@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import PureWindowsPath
 from typing import Final
 
 from beatneat.application.activity_feed import short_folder
 from beatneat.application.program_activity import PROGRAM_UNDO_OPERATIONS, ProgramChange
+from beatneat.db.playlist_versions import KeptPlaylist, kept_copies, kept_names
 from beatneat.messages import Message
 from beatneat.ui import review_messages as msg
 
@@ -33,7 +35,11 @@ def program_words(change: ProgramChange) -> tuple[str, str]:
         case "kodi_clean":
             title = f"Kodi · {msg.KODI_CLEAN()}"
             parts.append(name)
-            if finished:
+            if change.state == "superseded":
+                parts.append(msg.ACTIVITY_KODI_SUPERSEDED())
+            elif change.state == "uncertain":
+                parts.append(msg.ACTIVITY_KODI_UNCERTAIN())
+            elif finished:
                 parts.append(msg.KODI_CLEAN_DONE(n=count))
         case "kodi_pictures":
             title = f"Kodi · {msg.KODI_PICTURES()}"
@@ -56,9 +62,11 @@ def program_words(change: ProgramChange) -> tuple[str, str]:
             title = _plain(msg.PLEX_REPEATS_DONE(n=count, title=name)) if finished else name
             parts.append(msg.TOOLS_CATALOG_PLEX_PLAYLIST_REPEATS_NAME())
         case "playlist_file":
-            title = _of_playlists(PureWindowsPath(name).name)
+            title = f"{msg.KODI_PLAYLISTS()} · {PureWindowsPath(name).name}"
+            if change.state in {"done", "undone"}:
+                parts.append(msg.PLEX_PLAYLISTS_DID_FILE())
             if finished:
-                parts += (msg.PLEX_PLAYLISTS_DID_FILE(), short_folder(name))
+                parts += (short_folder(name), *_kept_words(change.kept))
         case _:
             title = _of_playlists(name)
             if finished:
@@ -69,9 +77,20 @@ def program_words(change: ProgramChange) -> tuple[str, str]:
                 )
     if change.state in _STATES:
         parts.append(_STATES[change.state]())
+    parts.append(change.note)
     if change.source not in PROGRAM_UNDO_OPERATIONS:
         parts.append(msg.TOOL_PAGE_NO_UNDO())
     return title, " · ".join(_plain(part) for part in parts if part)
+
+
+def _kept_words(kept: Sequence[KeptPlaylist]) -> tuple[str, ...]:
+    """0.9.11: the playlists a change left because another program had saved them."""
+
+    if not kept:
+        return ()
+    copy = kept_copies(kept)
+    said = msg.ACTIVITY_PLAYLIST_LEFT(names=kept_names(kept))
+    return (said, msg.ACTIVITY_PLAYLIST_OLD(path=copy)) if copy else (said,)
 
 
 def _of_playlists(name: str) -> str:

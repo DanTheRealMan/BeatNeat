@@ -19,7 +19,6 @@ from tests.ui.tool_pages import audit, idle, open_page, preview
 
 from beatneat.ui.album_duplicates_tool import AlbumDuplicatesTool
 from beatneat.ui.plex_artists_tool import PlexArtistsTool
-from beatneat.ui.plex_playlist_repeats_tool import PlexPlaylistRepeatsTool
 from beatneat.ui.tool_run import (
     STEP_PREVIEW,
     ApplyOutcome,
@@ -157,83 +156,6 @@ def test_duplicate_albums_plans_every_checked_group() -> None:
     AlbumDuplicatesTool().preview(service, rows)
 
     assert service.ids == [row.key for row in rows]
-
-
-class _Repeats:
-    def __init__(self, receipt_key: str) -> None:
-        self.receipt_key = receipt_key
-        self.undone: list[str] = []
-
-    def invoke(self, operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        if operation.endswith(".audit"):
-            return {
-                "playlists": [
-                    {"rating_key": "p1", "title": "Example Road Trip", "leaf_count": 12},
-                    {"rating_key": "p2", "title": "Example Workout", "leaf_count": 30},
-                ]
-            }
-        if operation.endswith(".preview"):
-            entries = [
-                {
-                    "playlist_item_id": position,
-                    "position": position,
-                    "rating_key": "7",
-                    "title": "Example Song",
-                    "artist": "Example Band",
-                }
-                for position in (1, 2)
-            ]
-            return {
-                "before": entries,
-                "after": entries[:1],
-                "decisions": [{"kept": entries[0], "removed": entries[1:]}],
-                "remove_count": 1,
-                "removal_available": True,
-            }
-        if operation.endswith(".history"):
-            return {
-                "changes": [
-                    {
-                        "id": "change-7",
-                        "state": "EDITED",
-                        "started": {
-                            "kind": "remove",
-                            "title": "Example Workout",
-                            "playlist_key": self.receipt_key,
-                        },
-                    }
-                ]
-            }
-        if operation.endswith(".undo"):
-            self.undone.append(arguments["change_id"])
-            return {"restored_count": 2}
-        raise AssertionError(operation)
-
-
-def test_playlist_repeats_waits_for_no_choice_and_undoes_only_the_selected_playlist(
-    qtbot: Any,
-) -> None:
-    service = _Repeats("p2")
-    page, specs = open_page(qtbot, service, PlexPlaylistRepeatsTool())
-    audit(qtbot, page, 2)
-
-    # Nothing is checked, and no playlist "needs your choice".
-    assert page.checked_rows() == []
-    assert "need your choice" not in page.selection_label.text()
-    assert not any(row.needs_choice for row in page.rows)
-
-    # The newest removal belongs to the second playlist: Undo waits until it is selected.
-    page.table.selectRow(0)
-    assert page.undo_button.isVisible() and not page.undo_button.isEnabled()
-    assert page.undo_button.toolTip() == "Select “Example Workout” to undo its last change."
-    page.undo()
-    assert service.undone == [] and specs == []
-
-    page.table.selectRow(1)
-    assert page.undo_button.isEnabled()
-    page.undo()
-    idle(qtbot, page, lambda: service.undone == ["change-7"])
-    assert specs[0].scope == "Example Workout"
 
 
 class _JRiverJournal:

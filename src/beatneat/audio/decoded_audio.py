@@ -104,9 +104,9 @@ def decode_audio(
     skip_initial_bytes: int = 0,
     checks_frames: bool = False,
     is_cancelled: Callable[[], bool] | None = None,
+    runner: StreamingRunner = run_streaming,
     listener: Callable[[bytes], None] | None = None,
     needs_md5: bool = True,
-    runner: StreamingRunner = run_streaming,
 ) -> DecodedAudio:
     """Decode the first audio stream to interleaved little-endian PCM and hash it.
 
@@ -139,10 +139,30 @@ def decode_audio(
         channels=channels,
         sample_rate=sample_rate,
         is_cancelled=is_cancelled,
+        runner=runner,
         listener=listener,
         needs_md5=needs_md5,
-        runner=runner,
     )
+
+
+class WideSamples:
+    """Hashes samples of 24 bits as a decoder gives them in 32 bits: with an empty lowest byte.
+
+    ffmpeg works on 24 bits inside of 32 and leaves the lowest byte filled. Only what it writes
+    in 24 bits is what an encoder of 24 bits gets."""
+
+    def __init__(self, take: Callable[[bytes], None]) -> None:
+        self._take = take
+        self.rest = b""
+
+    def feed(self, chunk: bytes) -> None:
+        chunk = self.rest + chunk
+        whole = len(chunk) - len(chunk) % 3
+        self.rest = chunk[whole:]
+        wide = bytearray(whole // 3 * 4)
+        for byte in range(3):
+            wide[byte + 1 :: 4] = chunk[byte:whole:3]
+        self._take(bytes(wide))
 
 
 def decode_pcm_command(
@@ -153,10 +173,11 @@ def decode_pcm_command(
     channels: int,
     sample_rate: int,
     is_cancelled: Callable[[], bool] | None = None,
+    runner: StreamingRunner = run_streaming,
+    widened: bool = False,
     listener: Callable[[bytes], None] | None = None,
     needs_md5: bool = True,
     dropped_bytes: int = 0,
-    runner: StreamingRunner = run_streaming,
 ) -> DecodedAudio:
     """Hash PCM from an internally constructed FFmpeg command that writes only to stdout.
 
@@ -164,7 +185,9 @@ def decode_pcm_command(
     saves a third of the time. The lowest ``dropped_bytes`` of each sample count as 0: a file of
     fewer bits cuts them off."""
 
-    _, width = _CODECS[sample_format]
+    if widened and sample_format != "s24le":
+        raise ValueError("Only samples of 24 bits are widened.")
+    width = 4 if widened else _CODECS[sample_format][1]
     digest = hashlib.sha256()
     md5 = hashlib.md5(usedforsecurity=False)
     count = 0
@@ -184,9 +207,13 @@ def decode_pcm_command(
         if listener is not None:
             listener(chunk)
 
+    wide = WideSamples(consume) if widened else None
     try:
         completed: CompletedRun = runner(
-            command, timeout=timeout, on_stdout=consume, is_cancelled=is_cancelled
+            command,
+            timeout=timeout,
+            on_stdout=consume if wide is None else wide.feed,
+            is_cancelled=is_cancelled,
         )
     except OSError as exc:
         raise DecodeUnavailableError(f"ffmpeg could not start: {exc}") from exc
@@ -194,6 +221,9 @@ def decode_pcm_command(
         raise DecodeUnavailableError("The decode was cancelled.")
     if completed.timed_out:
         raise DecodeUnavailableError("ffmpeg did not finish within its time limit.")
+    if wide is not None:
+        # A piece of a sample at the end makes the length wrong, which every reader refuses.
+        consume(wide.rest)
     lines = _decoder_lines(completed.stderr)
     return DecodedAudio(
         sha256=digest.hexdigest(),

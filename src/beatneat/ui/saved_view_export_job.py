@@ -16,7 +16,7 @@ from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from beatneat.automation.saved_views_operations import SAVED_VIEW_EXPORT
 from beatneat.ui.service_task import TaskRunner
-from beatneat.ui.tool_server_service import ToolServerService
+from beatneat.ui.tool_server_service import ToolServerService, continue_run, submit_run
 from beatneat.ui.window_controller import WindowController
 from beatneat.ui.window_jobs import ITEM_LOOP, JobControls, JobState, WindowJob
 
@@ -92,7 +92,7 @@ class SavedViewExportJob(WindowController):
         def submit(service: ToolService) -> dict[str, Any]:
             if isinstance(paused, str):
                 service.cancel_operation_run(paused)
-            return service.submit_operation_run(SAVED_VIEW_EXPORT, arguments, transport="desktop")
+            return submit_run(service, SAVED_VIEW_EXPORT, arguments)
 
         self._task("submit", submit, writer=writer)
 
@@ -163,7 +163,7 @@ class SavedViewExportJob(WindowController):
                 return service.pause_operation_run(run_id)
             if name == "cancel":
                 return service.cancel_operation_run(run_id)
-            return service.resume_operation_run(run_id)
+            return continue_run(service, run_id)
 
         return self._task(name, action)
 

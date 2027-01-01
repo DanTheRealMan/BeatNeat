@@ -29,6 +29,7 @@ from beatneat.application.settings_profile import (
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
     V0910_PROFILE_FIELDS,
     V09100_PROFILE_FIELDS,
+    V0911_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
@@ -56,7 +57,7 @@ _CHOSEN = {
 
 
 def test_the_0864_profile_topics_keep_their_fields_in_the_current_profile() -> None:
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v117"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v118"
     assert V0864_PROFILE_FIELDS == (
         V0864_OVERNIGHT_MEASURE_PROFILE_FIELDS
         | V0864_PLAYLIST_CHECK_PROFILE_FIELDS
@@ -87,6 +88,7 @@ def test_the_0864_profile_topics_keep_their_fields_in_the_current_profile() -> N
         - V0980_PROFILE_FIELDS
         - V0990_PROFILE_FIELDS
         - V09100_PROFILE_FIELDS
+        - V0911_PROFILE_FIELDS
     )
 
 
@@ -117,6 +119,7 @@ def _older_document(schema: str, settings: UserSettings) -> dict[str, object]:
         | V0980_PROFILE_FIELDS
         | V0990_PROFILE_FIELDS
         | V09100_PROFILE_FIELDS
+        | V0911_PROFILE_FIELDS
         | (V0863_PROFILE_FIELDS if schema == "v105" else frozenset())
     )
     for field in stripped:

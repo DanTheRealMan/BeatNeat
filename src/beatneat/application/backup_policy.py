@@ -9,6 +9,8 @@ from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from beatneat.writing_authority import changes_files
+
 if TYPE_CHECKING:
     from beatneat.application.artwork_mutation import ArtworkMutationReceipt
     from beatneat.application.metadata_mutation import MetadataMutationReceipt
@@ -51,10 +53,9 @@ def tag_backup_note(size_bytes: int, backup_root: Path, *, retained: bool) -> st
     from beatneat.application.recovery_limit import format_bytes
 
     if not retained:
-        return (
-            "With your backup setting, these changes cannot be undone. "
-            "Change it in Settings > Backups and recovery."
-        )
+        from beatneat.ui.review_messages import APPLY_HISTORY_UNDO
+
+        return APPLY_HISTORY_UNDO.text
     return (
         "Undo is possible. The originals are kept "
         f"(about {format_bytes(size_bytes)} on {backup_root.drive or backup_root.anchor})."
@@ -162,6 +163,7 @@ def release_after_write(
     return f'{reason}, so BeatNeat keeps the original at "{receipt.backup_path}".'
 
 
+@changes_files
 def release_committed_backup(
     backup_path: Path, backup_root: Path, *, still: Callable[[], bool]
 ) -> bool:

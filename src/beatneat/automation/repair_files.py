@@ -25,14 +25,16 @@ import hashlib
 import json
 import time
 import uuid
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Final
 
 from beatneat.application import run_capacity
+from beatneat.application.batch_reads import ordered_reads
 from beatneat.application.frame_trim_receipts import active_intent
 from beatneat.application.song_turns import song_key as _song
 from beatneat.application.truncated_frame_repair import locate_truncated_final_frame
@@ -50,6 +52,7 @@ from beatneat.db.audio_repair_repository import (
 from beatneat.db.plex_repair_journal import validate_hex_id
 from beatneat.db.repositories import normalize_path
 from beatneat.domain.apply_damage import REPAIR_ORDER, TOOL_NAMES, RepairKind
+from beatneat.media_reads import read_song_bytes
 
 if TYPE_CHECKING:
     from beatneat.automation.audio_repair_operations import Stage
@@ -200,6 +203,43 @@ class RepairFiles:
         self._ops: Any = service._audio_repairs()
 
     # -- the preview -------------------------------------------------------------------------------
+
+    def check(
+        self,
+        paths: Sequence[Path],
+        repairs: Sequence[str],
+        *,
+        workers: int,
+        is_cancelled: Cancelled,
+    ) -> Iterator[dict[str, Any]]:
+        """Read the preview evidence in order without making a plan or a confirmation."""
+        from beatneat.application.repair_candidates import still_in_library
+
+        kinds = tuple(kind for kind in KINDS if kind in repairs)
+        if not kinds or not set(repairs) <= set(KINDS):
+            raise ValueError(f"Choose repairs from {', '.join(KINDS)}.")
+        backup, ffmpeg = self._ops._backup(), self._ops._ffmpeg()
+
+        def read(entry: tuple[Path, Any | None]) -> dict[str, Any]:
+            path, record = entry
+            reason, detail = "not_in_library", ""
+            if record is not None:
+                try:
+                    return self._file(Path(record.path), kinds, backup, ffmpeg, accepted=False)
+                except (OSError, ValueError) as error:
+                    detail = str(error)
+                    if path in still_in_library(self._service.session_factory, [path]):
+                        reason = "unreadable"
+            step = {"kind": "", "status": "refused", "reason": reason, "error": detail}
+            return {"path": str(path), "status": "refused", "reason": reason, "repairs": [step]}
+
+        for batch in batched(paths, 500):
+            if is_cancelled():
+                break
+            records = self._service._library_records(batch, maximum=None)
+            yield from ordered_reads(
+                read, records, workers=workers, thread_name_prefix="repair-files", stop=is_cancelled
+            )
 
     def preview(
         self,
@@ -359,7 +399,7 @@ class RepairFiles:
             if locate_truncated_final_frame(_read_tail(path)) is None:
                 return clean, None
             identity = self._ops._identity(path)
-            data = path.read_bytes()
+            data = read_song_bytes(path)
         except (OSError, ValueError) as error:
             return {"status": "refused", "reason": "unreadable", "error": words(error)}, None
         if hashlib.sha256(data).hexdigest() != identity["sha256"]:

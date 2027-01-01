@@ -80,6 +80,15 @@ def test_reconcile_names_each_resolution_with_a_real_plural(
     assert _resolution_text(kind, count) == text
 
 
+def test_retired_duplicate_page_is_not_shipped_with_maintenance_actions() -> None:
+    from beatneat.ui import tool_adapters_duplicates, tool_catalog
+
+    assert "duplicate_copies" not in tool_catalog.ADAPTERS
+    assert not hasattr(tool_adapters_duplicates, "DuplicateCopiesTool")
+    assert callable(tool_adapters_duplicates.broken_albums_outcome)
+    assert callable(tool_adapters_duplicates.playlist_repair_preview)
+
+
 def test_no_journal_or_decision_text_says_s_in_brackets() -> None:
     for name in (
         "history_controller.py",

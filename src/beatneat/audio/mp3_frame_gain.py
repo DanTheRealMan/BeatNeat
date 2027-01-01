@@ -9,7 +9,6 @@ import os
 import stat
 import sys
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +26,7 @@ from beatneat.audio.mpeg_header_repair import (
     _side_info_size,
     read_layout,
 )
+from beatneat.media_reads import paired_verification, read_slot
 
 MP3_GAIN_STEP_DB: Final = 20.0 * math.log10(2.0) / 4.0
 # Match the size bound for the existing repair-copy source read. Compare the larger decoded
@@ -160,6 +160,7 @@ def _check_cancelled(is_cancelled: Callable[[], bool] | None) -> None:
         raise Mp3FrameGainError("The MP3 gain check was cancelled.")
 
 
+@read_slot()
 def _read_media(path: Path, *, expected_size: int | None = None) -> bytes:
     try:
         with path.open("rb") as stream:
@@ -190,6 +191,7 @@ def _same_snapshot(first: os.stat_result, last: os.stat_result) -> bool:
     )
 
 
+@read_slot()
 def _require_hash(
     path: Path, size: int, sha256: str, is_cancelled: Callable[[], bool] | None
 ) -> None:
@@ -446,7 +448,7 @@ def _compare_pcm(
             except Full:
                 continue
 
-    with ThreadPoolExecutor(max_workers=1) as decoder:
+    with paired_verification() as decoder:
         source_done = decoder.submit(_decode_pcm, source, ffmpeg, publish, reference_cancelled)
 
         def next_reference_chunk() -> bytes:

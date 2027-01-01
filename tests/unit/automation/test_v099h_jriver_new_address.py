@@ -303,10 +303,12 @@ def test_a_finished_repair_stays_with_its_address(repair: Repair) -> None:  # no
     """Only what is short crosses over: nothing else of the old address is offered or undone."""
 
     _two(repair)
-    _confirmation, sent = _run(repair)
+    confirmation, sent = _run(repair)
     _elsewhere(repair)
     assert repair.engine.journal()["repairs"] == []
     assert repair.world.engine.waiting()["unfinished_playlists"] == []
     assert _recent_repair(_Service(repair)) is None
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="address"):
         repair.engine.undo(sent["operation_id"])
+    with pytest.raises(ValueError, match="address"):
+        repair.engine.execute(confirmation_id=confirmation, continuing=True)

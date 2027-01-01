@@ -58,7 +58,7 @@ from beatneat.ui.song_artists import (
 )
 from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.tag_editor_dialog import _PageRows
-from beatneat.ui.tool_server_service import ToolServerService
+from beatneat.ui.tool_server_service import ToolServerService, continue_run, submit_run
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
 if TYPE_CHECKING:
@@ -573,7 +573,11 @@ class ReleaseFillDialog(QDialog):
                 active.operation_runs.background = True
             with long_lived_build():
                 if operation == "submit_research":
-                    return active, active.submit_operation_run(RESEARCH, arguments())
+                    return active, submit_run(active, RESEARCH, arguments())
+                if operation == "operations.runs.resume" and not isinstance(
+                    active, ToolServerService
+                ):
+                    return active, continue_run(active, arguments()["run_id"])
                 return active, active.invoke(operation, arguments())
 
         self._runner.start(operation, work)
@@ -874,7 +878,7 @@ class ReleaseFillDialog(QDialog):
                         size=format_bytes(report["backup_bytes"]), drive=report["backup_drive"]
                     )
                     if keep
-                    else words.APPLY_BACKUP_NO_UNDO()
+                    else words.APPLY_HISTORY_UNDO()
                 )
                 self.backup.setObjectName("releaseFillBackup" if keep else "releaseFillWarning")
                 self.backup.style().unpolish(self.backup)
@@ -979,8 +983,7 @@ class ReleaseFillDialog(QDialog):
             for row in report["items"]
             for change in row["changes"]
         )
-        keep = report["backup_retained"]
-        problems = [] if keep else [self.backup.text()]
+        problems: list[str] = []
         if version := tag_version_warning(report.get("tag_version_count", 0)):
             problems.append(version)
         if warning := report.get("navidrome_wait_note"):
@@ -999,7 +1002,7 @@ class ReleaseFillDialog(QDialog):
             steps=(words.FILL_STEPS(),),
             confirm_label=words.FILL_WRITE(),
             problems=tuple(problems),
-            reversibility=self.backup.text() if keep else "",
+            reversibility=self.backup.text(),
             scope=words.FILL_SELECTION(n=self._retrying)
             if self._retrying
             else self.scope.currentText(),

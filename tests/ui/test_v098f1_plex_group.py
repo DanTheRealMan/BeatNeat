@@ -450,21 +450,3 @@ def test_credit_details_name_reasons_without_codes() -> None:
 
     source = Path(credit_details.__file__).read_text(encoding="utf-8")
     assert "[{code}]" not in source
-
-
-def test_the_tool_page_audits_the_repeats_without_a_choice(qtbot: Any) -> None:
-    """Sanity: the shared page opens Plex playlist repeats with its More action that reads."""
-
-    from beatneat.ui.plex_playlist_repeats_tool import PlexPlaylistRepeatsTool
-
-    class Repeats:
-        def invoke(self, operation: str, _arguments: dict[str, Any]) -> dict[str, Any]:
-            if operation.endswith(".audit"):
-                return {"playlists": [{"rating_key": "p1", "title": "Example", "leaf_count": 3}]}
-            if operation.endswith(".preview"):
-                return {"before": [], "after": [], "decisions": [], "remove_count": 0}
-            return {"changes": []}
-
-    page, _specs = open_page(qtbot, Repeats(), PlexPlaylistRepeatsTool())
-    audit(qtbot, page, 1)
-    assert page.checked_rows() == []

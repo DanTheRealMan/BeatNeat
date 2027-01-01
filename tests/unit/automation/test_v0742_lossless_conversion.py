@@ -534,11 +534,11 @@ def test_wav_preset_replays_a_durable_playlist_cutpoint(
         assert forward["original_replaced"]
     with monkeypatch.context() as stopped:
 
-        def interrupt(swaps, operation_id, *, commit):
+        def interrupt(_factory, swaps, _operation_id, *, backups, commit):
             assert swaps and commit
             raise PowerLoss()
 
-        stopped.setattr(lossless_conversion, "settle_review_playlist_swaps", interrupt)
+        stopped.setattr(lossless_conversion, "settle_or_keep", interrupt)
         with pytest.raises(PowerLoss):
             if forward is None:
                 service.execute_lossless_conversion(

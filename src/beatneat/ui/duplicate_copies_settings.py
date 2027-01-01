@@ -96,6 +96,12 @@ _VIDEO_TRACKS = (
     ("Leave out · Recommended", "leave_out"),
     ("Include", "include"),
 )
+# 0.9.11: copies made by the Sound workshop (duplicate_copies_sound_workshop).
+SOUND_WORKSHOP_ROW = "Copies made by the Sound workshop"
+_SOUND_WORKSHOP = (
+    ("Leave them alone, but show them · Recommended", "leave_alone"),
+    ("Treat them like any other duplicate", "like_any_other"),
+)
 _REAUDIT_EXECUTES = (
     ("Review each swap first · Recommended", "approved_proposals"),
     ("Carry out a confirmed preview page", "confirmed_page"),
@@ -327,6 +333,19 @@ class DuplicateCopiesSettingsGroup:
             "any other file."
         )
         set_search_terms(self.video_tracks, "video", "music video", "mp4", "m4a", "movie")
+        # 0.9.11: copies a person made in the Sound workshop.
+        self.sound_workshop = _combo(
+            "duplicateCopiesSoundWorkshopComboBox",
+            "What Duplicates does with copies made by the Sound workshop",
+            _SOUND_WORKSHOP,
+        )
+        self.sound_workshop.setToolTip(
+            "Recommended: a copy you made in the Sound workshop is shown beside its song and "
+            "never ticked for removal by itself. You can still tick it. The other choice "
+            "lets the usual rules decide; an enhanced copy, or one made from an MP3, never "
+            "ranks above its original."
+        )
+        set_search_terms(self.sound_workshop, "sound workshop", "enhanced", "converted", "copies")
         self.reaudit_execute = _combo(
             "duplicateReauditExecuteComboBox",
             "How the re-audit's swaps of past removals are approved",
@@ -503,6 +522,7 @@ class DuplicateCopiesSettingsGroup:
         form.addRow(RECORDING_PROOF_ROW, self.recording_proof)
         form.addRow(OTHER_MIX_ROW, self.other_mix)
         form.addRow(VIDEO_TRACKS_ROW, self.video_tracks)
+        form.addRow(SOUND_WORKSHOP_ROW, self.sound_workshop)
         form.addRow("Duplicate copies: reviewed tags", self.carry_metadata)
         form.addRow("Duplicate copies: compilation albums", self.carry_skip_compilations)
         form.addRow("Duplicate copies: audio read per audit", self.max_hashed_gb)
@@ -554,6 +574,7 @@ class DuplicateCopiesSettingsGroup:
             (self.recording_proof, settings.duplicate_copies_recording_proof),
             (self.other_mix, settings.duplicate_copies_other_mix),
             (self.video_tracks, settings.duplicate_copies_video_tracks),
+            (self.sound_workshop, settings.duplicate_copies_sound_workshop),
             (self.reaudit_execute, settings.duplicate_reaudit_execute),
             (self.reaudit_backup_copies, settings.duplicate_reaudit_use_backup_copies),
         ):
@@ -591,6 +612,7 @@ class DuplicateCopiesSettingsGroup:
             "duplicate_copies_recording_proof": self.recording_proof.currentData(),
             "duplicate_copies_other_mix": self.other_mix.currentData(),
             "duplicate_copies_video_tracks": self.video_tracks.currentData(),
+            "duplicate_copies_sound_workshop": self.sound_workshop.currentData(),
             "duplicate_reaudit_execute": self.reaudit_execute.currentData(),
             "duplicate_reaudit_confirm_review": self.reaudit_confirm_review.isChecked(),
             "duplicate_reaudit_use_backup_copies": self.reaudit_backup_copies.currentData(),
@@ -607,6 +629,7 @@ __all__ = [
     "RECORDING_PROOF_ROW",
     "RETAIN_FULL_ALBUMS",
     "RETAIN_FULL_ALBUMS_ROW",
+    "SOUND_WORKSHOP_ROW",
     "VIDEO_TRACKS_ROW",
     "DuplicateCopiesSettingsGroup",
 ]

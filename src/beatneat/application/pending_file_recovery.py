@@ -548,6 +548,20 @@ def files_of_waiting_changes(factory: SessionFactory) -> frozenset[str]:
     return frozenset().union(*(names for _label, names in _protects(factory, work)))
 
 
+def open_change_of(factory: SessionFactory, path: Path) -> str | None:
+    """0.9.11: the ID of the change (a Rename, a song's Apply, a group of them or an Undo) that
+    writes this file and isn't finished, for a preview. Unlike :func:`guard_file_paths` it settles
+    nothing."""
+
+    from beatneat.application.filename_rename import _path_key
+
+    work, key = _write_barriers(factory), _path_key(path)
+    for item, (_label, names) in zip(work, _protects(factory, work) if work else (), strict=True):
+        if key in names:
+            return item.operation_id
+    return None
+
+
 def guard_file_paths(
     factory: SessionFactory, paths: Iterable[Path], refusal: type[Exception] = ValueError
 ) -> None:

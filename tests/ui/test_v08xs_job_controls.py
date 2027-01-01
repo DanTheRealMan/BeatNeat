@@ -33,6 +33,7 @@ from tests.ui.lazy_pages import build_everything
 
 from beatneat.application.job_progress import ScopeProgress
 from beatneat.db.engine import create_database, create_session_factory
+from beatneat.domain.sound_chain import StepKind
 from beatneat.ui import tools_open_audio
 from beatneat.ui.background_workers import ScanCancellationToken
 from beatneat.ui.job_choices import answer_with
@@ -533,6 +534,8 @@ def test_every_tool_window_job_is_on_the_job_base_and_in_the_strip(window: MainW
     window.tools_wiring.open_audio_trim()
     window.tools_wiring.open_tempo_key()
     tools_open_audio.open_mood(window.tools_wiring)
+    # 0.9.11: the leveling page of the Sound workshop comes with its step.
+    tools_open_audio.open_sound_workshop(window.tools_wiring, step=StepKind.LOUDNESS)
     dialogs = _open_tool_windows(window)
     window.open_cover_facts_dialog()  # 0.8.62: its read joins the strip with the window's job
     window.open_integrity_recheck()  # 0.8.63: so does Check files again
@@ -613,7 +616,9 @@ def test_home_continue_opens_the_same_desktop_tool_job(
     tools = window.tools_workspace
     owner = tools.pages.currentWidget()
     job = owner.job
-    assert job.key == key
+    # 0.9.11: Format conversion and Audio leveling are pages of the Sound workshop.
+    workshop = {"format_conversion": "sound_workshop", "audio_leveling": "sound_leveling"}
+    assert job.key == workshop.get(key, key)
     assert job in window.tool_jobs()
     surface = window.job_surface_controller
     assert job in surface.strip_order_jobs()
@@ -623,31 +628,28 @@ def test_home_continue_opens_the_same_desktop_tool_job(
         "progress": {"done": 2, "total": 5, "percent": 40},
         "controls": {"resume": True, "cancel": True},
     }
-    # The page on the measuring workbench names its run and its Continue button itself.
-    workbench = key in {"audio_leveling", "tempo_key", "mood"}
-    setattr(owner, "run" if workbench else "_run", run)
+    owner.run = run
     owner._update()
     surface.refresh_job_bars()
     assert surface.strip_controls.target is job
     assert surface.strip_controls.continue_button.isEnabled()
     assert surface.strip_controls.cancel_button.isEnabled()
-    unit = "files" if key == "format_conversion" else "tracks"
-    assert f"2 of 5 {unit} done · 40%" in job.line()
+    assert "2 of 5 tracks done · 40%" in job.line()
 
     resumed: list[str] = []
-    continue_button = owner.run_line.continue_button if workbench else owner.continue_button
+    continue_button = owner.run_line.continue_button
     continue_button.clicked.connect(lambda: resumed.append(key))
     wiring.show_genres_page()
     assert tools.pages.currentWidget() is not owner
     window.navigation.setCurrentRow(Workspace.HOME)
     window.shell.follow_window()
-    button = window.shell.home.findChild(QPushButton, f"homeJob{key.title()}ContinueButton")
+    button = window.shell.home.findChild(QPushButton, f"homeJob{job.key.title()}ContinueButton")
     assert button is not None and button.isEnabled()
     button.click()
 
     assert window.navigation.currentRow() == Workspace.TOOLS
     assert tools.pages.currentWidget() is owner
-    assert (owner.run if workbench else owner._run) is run
+    assert owner.run is run
     assert resumed == []
     owner.header.back_button.click()
     assert window.navigation.currentRow() == Workspace.LIBRARY
@@ -664,10 +666,10 @@ def test_conversion_opens_the_full_library_selection(
     window.tools_wiring.open_format_conversion_from_library()
 
     page = window.tools_workspace.pages.currentWidget()
-    assert page.scope_kind.currentData() == "paths"
-    counted = page.recipe.what.count_label.text()
-    assert "10,001 music files" in counted
-    assert page.plan_button.isEnabled()
+    assert page.tracks.value == "paths"
+    assert page.tracks.selected_count == len(songs)
+    assert page.tracks.selected == songs
+    assert page.stage == "setup" and not page._runner.busy
 
 
 def test_home_continue_opens_existing_look_alikes_work(window: MainWindow) -> None:

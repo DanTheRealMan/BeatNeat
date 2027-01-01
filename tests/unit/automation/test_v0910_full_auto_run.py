@@ -85,6 +85,7 @@ def test_changed_file_is_named_and_others_return(tmp_path, monkeypatch):
             researched(library, song, approve=False, duration=0.7)
         library.service.update_settings({"backup_strategy": "database_history"})
         _, result = _run(library, songs, monkeypatch)
+        assert all(item["undo"]["operation"] == "review.undo" for item in result["items"])
         changed = Path(result["items"][1]["target_path"])
         changed.write_bytes(b"Further edit")
         answer = library.service.undo_bulk_review_apply(result["operation_id"])

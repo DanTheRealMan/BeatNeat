@@ -291,7 +291,7 @@ Research, Identification, Full Auto and the write each have a part in the album 
 | Various Artists originals that differ only in typography | `full_auto_verify_va_originals` (on) | Off: only the exact settle applies, so a Various Artists original that differs only in typography or by a day stays held for Review. |
 | Live and remix sources | `full_auto_keep_live_remix_sources` (on) | Off: such tracks stay in Review instead of keeping their current tags. |
 | Album-folder consistency | `full_auto_album_folder_min_tracks` (`3`, 2-20) | `2`: two-track folders of one album are settled too. 4-20: only folders with at least that many tracks of the album are settled. |
-| Moderate evidence | `full_auto_moderate_evidence` (`apply_confident_fields`) | `hold_track`: every moderate route becomes a hold. |
+| Moderate evidence | `full_auto_moderate_evidence` (`apply_confident_fields`) | `hold_track` holds uncertain releases but may correct the song. `skip` leaves a partially verified song untouched and reports why. |
 
 <details>
 <summary>Fixed evidence thresholds (not settings)</summary>

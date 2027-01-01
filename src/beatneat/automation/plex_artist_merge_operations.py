@@ -167,7 +167,7 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
 
         keys = _rating_keys(rating_keys, maximum=MAX_MERGE_ITEMS)
         settings, client, mapper = self._context()
-        snapshot, _cached = self._snapshot(settings, client, mapper, refresh=False)
+        snapshot, _cached = self._snapshot_about(settings, client, mapper, rating_keys=keys)
         planned = merge_settings(settings)
         identity_of = {
             member: identity_key

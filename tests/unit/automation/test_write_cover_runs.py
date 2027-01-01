@@ -82,7 +82,7 @@ def test_stop_and_continue_keep_the_original_confirmed_albums(
             assert service.get_operation_run(run_id)["status"] == "paused"
         finally:
             fresh.close()
-        with pytest.raises(ValueError, match="original cover"):
+        with pytest.raises(ValueError, match='There is no argument "paths"'):
             service.resume_operation_run(run_id, arguments={"paths": [str(first)]})
         service.resume_operation_run(run_id)
         result = _await_status(service, run_id, "completed")["result"]

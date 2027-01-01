@@ -28,12 +28,11 @@ def test_restored_paths_are_bound_to_undo_even_after_selection_changes() -> None
     window.plex_sync_controller.queue_automatic_plex_sync.assert_not_called()
     window._user_settings.plex_sync_mode = "automatic"
     note, _ = after_restore(window, [(song, Path("Summer.flac"))])
-    assert note.endswith(
-        "sends what differs. A field that is locked in Plex gets the restored value and stays "
-        "locked."
+    assert "Garden.flac" in note and "locks" in note
+    window.plex_sync_controller.queue_automatic_plex_sync.assert_not_called()
+    window.plex_sync_controller.queue_field_undo.assert_called_once_with(
+        ((song, Path("Summer.flac")),)
     )
-    call = window.plex_sync_controller.queue_automatic_plex_sync.call_args
-    assert call.args == ((song,),) and call.kwargs["scan_required"]
 
 
 def test_an_automatic_update_that_is_not_set_up_promises_nothing() -> None:
@@ -123,3 +122,35 @@ def test_the_undo_of_tags_in_activity_follows_in_plex(
     monkeypatch.setattr(activity_wiring, "tool_undo_spec", lambda _entry: question)
     asked = activity_wiring._undo_question(window, Mock(), operation)
     assert (len(asked.problems) == 2) is follows
+
+
+def test_full_auto_uses_the_same_single_undo_question() -> None:
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from beatneat.ui.activity_wiring import _undo_question
+    from beatneat.ui.messages_tools_plex import PLEX_UNDO_AUTO
+
+    window = Mock()
+    window._user_settings.plex_enabled = True
+    window._user_settings.plex_sync_mode = "automatic"
+    entry = SimpleNamespace(source="full_auto", count=1, tracks=(), at=datetime.now(UTC))
+    question = _undo_question(window, entry, "review.bulk_undo")
+    assert question.problems.count(PLEX_UNDO_AUTO()) == 1
+
+
+def test_queuing_lock_checks_does_no_library_work_on_the_window_thread() -> None:
+    from pathlib import Path
+    from time import perf_counter
+
+    from beatneat.ui.plex_sync_controller import PlexSyncController
+
+    controller = Mock()
+    controller._field_undos = []
+    song = Path("Garden.flac")
+    pairs = ((song, song),) * 300_000
+    start = perf_counter()
+    PlexSyncController.queue_field_undo(controller, pairs)
+    assert perf_counter() - start < 0.25
+    assert controller._field_undos[0] is pairs
+    controller._automatic_timer.start.assert_called_once_with(0)

@@ -1,0 +1,403 @@
+"""0.9.11 proof: the new calls with a Library of 300,000 songs.
+
+Nothing may hold the window's thread for more than 0.25 s, and no call may need memory without
+bounds. A heartbeat measures how long the window could not answer, also while another thread holds
+Python's lock. The computer's own work can delay a heartbeat, so the best of three rounds counts.
+
+The library is made up and built once. ``BEATNEAT_PROOF_LIBRARY`` names a folder that keeps it."""
+
+from __future__ import annotations
+
+import ctypes
+import gc
+import os
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import closing
+from datetime import UTC, datetime
+from itertools import pairwise
+from pathlib import Path
+from typing import Any
+
+import pytest
+from PySide6.QtCore import QEventLoop, QTimer
+from sqlalchemy import text
+from tests.performance import analytics_scale_library as scale
+
+from beatneat.application.playlist_index import playlist_index_for
+from beatneat.automation.service import AutomationService
+from beatneat.config import AppPaths
+from beatneat.db.engine import create_database, create_session_factory
+from beatneat.domain.library import InventoryFilter
+from beatneat.domain.scope import ScanRoot
+from beatneat.domain.sound_chain import from_document, to_document
+from beatneat.ui import local_lookups, local_suggestions
+from beatneat.ui.app import GUI_SWITCH_INTERVAL_SECONDS
+from beatneat.ui.gui_thread_priority import collections_in_the_event_loop
+
+pytestmark = pytest.mark.performance
+SONGS = 300_000
+LONG_LIST = 100_000
+LONGEST = 0.25
+MOST_MEMORY = 1_000_000_000
+ROUNDS = 3
+AMOUNTS = {
+    "tracks": SONGS,
+    "fingerprints": 276_000,
+    "file_events": 120_000,
+    "artwork_events": 60_000,
+    "rename_events": 4_000,
+    "recovery_events": 10_000,
+    "workflow_events": 5_000,
+    # No page and no call here reads these.
+    "lookup_jobs": 600,
+    "lookup_attempts": 600,
+    "cache_entries": 200,
+    "reviewer_decisions": 50_000,
+}
+
+
+# ---- the library -------------------------------------------------------------------------------
+def _build(base: Path) -> None:
+    paths = AppPaths.from_base(base)
+    paths.database_path.parent.mkdir(parents=True, exist_ok=True)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(scale, "counts", lambda _scale: dict(AMOUNTS))
+        patch.setattr(scale, "_insert", _with_real_states(scale._insert))
+        patch.setattr(scale, "_tracks", _indexes_afterwards(scale._tracks))
+        patch.setattr(scale, "_snapshots", lambda *_figures: None)
+        engine = scale.build_library(
+            paths.database_path, scale=1.0, clock=datetime(2026, 12, 1, tzinfo=UTC)
+        )
+    first, second = scale.library_roots(paths.database_path.parent)
+    second.mkdir(parents=True, exist_ok=True)
+    first.mkdir(exist_ok=True)
+    with engine.connect() as connection:
+        songs = [row[0] for row in connection.execute(text("SELECT path FROM inventory_records"))]
+    engine.dispose()
+    for number in range(200):
+        _playlist(first / f"Evening {number:03}.m3u8", songs[number::1_500])
+    _playlist(first / "Everything.m3u8", songs[:LONG_LIST])
+    _playlist(first / "Half.m3u8", songs[: LONG_LIST // 2])
+    (base / "built").write_text("whole", encoding="utf-8")
+
+
+def _with_real_states(insert: Callable[..., Any]) -> Callable[..., Any]:
+    """The made-up library was only read by figures so far; the pages read its songs whole."""
+
+    real = {"succeeded": "completed", "applied": "approved"}
+
+    def write(connection: Any, statement: str, rows: Iterable[tuple[Any, ...]]) -> Any:
+        if statement.startswith("INSERT INTO inventory_records "):
+            rows = (
+                tuple(real.get(value, value) if isinstance(value, str) else value for value in row)
+                for row in rows
+            )
+        return insert(connection, statement, rows)
+
+    return write
+
+
+def _indexes_afterwards(tracks: Callable[..., Any]) -> Callable[..., Any]:
+    """All songs first and their indexes once, not 21 indexes again for each song."""
+
+    def write(connection: Any, *rest: Any) -> Any:
+        indexes = connection.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL "
+            "AND tbl_name = 'inventory_records'"
+        ).fetchall()
+        for name, _statement in indexes:
+            connection.execute(f'DROP INDEX "{name}"')
+        answer = tracks(connection, *rest)
+        for _name, statement in indexes:
+            connection.execute(statement)
+        return answer
+
+    return write
+
+
+def _playlist(path: Path, songs: Sequence[str]) -> None:
+    # From the playlist's own folder: BeatNeat reads playlist files of up to 8 MB.
+    names = (os.path.relpath(song, path.parent) for song in songs)
+    path.write_text("#EXTM3U\n" + "\n".join(names) + "\n", encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def base(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    kept = os.environ.get("BEATNEAT_PROOF_LIBRARY")
+    folder = Path(kept) if kept else tmp_path_factory.mktemp("proof")
+    if not (folder / "built").is_file():
+        _build(folder)
+    return folder
+
+
+@pytest.fixture
+def service(base: Path) -> Iterator[AutomationService]:
+    with closing(AutomationService.open(AppPaths.from_base(base))) as opened:
+        (base / "recovery").mkdir(exist_ok=True)
+        opened.update_settings({"backup_directory": str(base / "recovery")})
+        yield opened
+
+
+@pytest.fixture(autouse=True)
+def _as_the_desktop(qapp: Any) -> Iterator[None]:
+    """The desktop's own hand-over of Python's lock, and its own times to collect garbage."""
+
+    before = sys.getswitchinterval()
+    sys.setswitchinterval(GUI_SWITCH_INTERVAL_SECONDS)
+    with collections_in_the_event_loop(qapp):
+        yield
+    sys.setswitchinterval(before)
+
+
+# ---- the meters --------------------------------------------------------------------------------
+class _Counters(ctypes.Structure):
+    _fields_ = [
+        ("cb", ctypes.c_uint32),
+        ("faults", ctypes.c_uint32),
+        *((name, ctypes.c_size_t) for name in ("peak", "now", "a", "b", "c", "d", "e", "f")),
+    ]
+
+
+def _memory() -> int:
+    if sys.platform != "win32":
+        pages = Path("/proc/self/statm").read_text(encoding="ascii").split()[1]
+        return int(pages) * os.sysconf("SC_PAGE_SIZE")
+    counters = _Counters(cb=ctypes.sizeof(_Counters))
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    read = kernel.K32GetProcessMemoryInfo
+    read.argtypes = (ctypes.c_void_p, ctypes.POINTER(_Counters), ctypes.c_uint32)
+    assert read(kernel.GetCurrentProcess(), ctypes.byref(counters), counters.cb)
+    return int(counters.now)
+
+
+class Beats:
+    """A timer on the window's thread. Its longest pause is how long the window stood still.
+    ``hardest`` is the most that thread itself worked in one pause: other programs on a busy PC
+    make a pause longer, but not that."""
+
+    def __init__(self) -> None:
+        self.times: list[float] = []
+        self.worked: list[float] = []
+        self.timer = QTimer(interval=5)
+        self.timer.timeout.connect(self.beat)
+
+    def beat(self) -> None:
+        self.times.append(time.perf_counter())
+        self.worked.append(time.thread_time())
+
+    def __enter__(self) -> Beats:
+        self.beat()
+        self.timer.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.timer.stop()
+        self.beat()
+
+    @property
+    def longest(self) -> float:
+        return max(later - earlier for earlier, later in pairwise(self.times))
+
+    @property
+    def hardest(self) -> float:
+        return max(later - earlier for earlier, later in pairwise(self.worked))
+
+
+def _turns(milliseconds: int) -> None:
+    """The window's own event loop for a while. ``QTest.qWait`` keeps Python's lock while it
+    sleeps, so a worker beside it stands still: 900 rows of a query in 6 s, not 300,000."""
+
+    loop = QEventLoop()
+    QTimer.singleShot(milliseconds, loop.quit)
+    loop.exec()
+
+
+def _beside(work: Callable[[], Any]) -> tuple[float, int, float, Any]:
+    """Do it on a worker while the window's thread only wants its turns. The longest wait for a
+    turn, the memory it took, the time, and the answer."""
+
+    answer: list[Any] = []
+
+    def run() -> None:
+        try:
+            answer.append(work())
+        except Exception as exc:
+            answer.append(exc)
+
+    gc.collect()
+    before = most = _memory()
+    worker = threading.Thread(target=run)
+    began = time.perf_counter()
+    with Beats() as beats:
+        worker.start()
+        while worker.is_alive():
+            _turns(20)
+            most = max(most, _memory())
+    if isinstance(answer[0], Exception):
+        raise answer[0]
+    return beats.longest, most - before, time.perf_counter() - began, answer[0]
+
+
+def _measured(name: str, work: Callable[[], Any]) -> Any:
+    """The answer, once one round leaves the window its turns: other programs on a busy PC can
+    hold up a round, but not every one. Each round's figures are printed as it ends."""
+
+    waits = []
+    for _round in range(ROUNDS):
+        worked = time.process_time()
+        wait, grew, took, answer = _beside(work)
+        worked = time.process_time() - worked
+        figures = f"{wait:.3f} s waited, {grew >> 20} MB, {took:.1f} s, {worked:.1f} s of work"
+        print(f"{name}: {figures}", flush=True)
+        assert grew < MOST_MEMORY, figures
+        waits.append(wait)
+        if wait < LONGEST:
+            return answer
+    raise AssertionError(waits)
+
+
+# ---- the calls ---------------------------------------------------------------------------------
+LOUD = {"steps": [{"step": "loudness", "target_lufs": -18}, {"step": "limiter"}]}
+
+
+def _sound_plan(service: AutomationService, _base: Path) -> None:
+    chain = to_document(from_document(LOUD))
+    found = service.invoke(
+        "library.sound.plan", {"request": {"scope": {"library": True}, "chain": chain}}
+    )
+    assert found["total"] > SONGS * 0.9, found
+
+
+def _find_lists(service: AutomationService, base: Path) -> None:
+    """What BeatNeat does by itself after its start: read which playlist files there are."""
+
+    first, _second = scale.library_roots(AppPaths.from_base(base).database_path.parent)
+    playlist_index_for(service.session_factory).refresh([ScanRoot(first)])
+
+
+def _lists(service: AutomationService, base: Path) -> None:
+    found = service.invoke("library.playlists.list", {})
+    if len(found["playlists"]) != 202:
+        # Nobody looked for them yet in a library that was just built.
+        _find_lists(service, base)
+        found = service.invoke("library.playlists.list", {})
+    assert len(found["playlists"]) == 202, found["problems"]
+
+
+def _file(base: Path, name: str) -> str:
+    first, _second = scale.library_roots(AppPaths.from_base(base).database_path.parent)
+    return f"file:{first / name}"
+
+
+def _read_list(service: AutomationService, base: Path) -> None:
+    asked = {
+        "playlist": _file(base, "Everything.m3u8"),
+        "limit": 10_000,
+        "offset": LONG_LIST - 10_000,
+    }
+    assert len(service.invoke("library.playlists.read", asked)["entries"]) == 10_000
+
+
+def _arrange(service: AutomationService, base: Path) -> None:
+    # Three rounds with 100,000 songs don't fit into the time that a test has.
+    half = {"playlist": _file(base, "Half.m3u8")}
+    asked = {"playlists": [half], "shuffle": True, "spread": True, "seed": 7}
+    (shown,) = service.invoke("library.playlists.arrange.preview", asked)["playlists"]
+    assert shown["confirmation_id"], {name: str(what)[:200] for name, what in shown.items()}
+
+
+def _try_rules(service: AutomationService, _base: Path) -> None:
+    records = list(range(1, 24 * 9_001, 9_001))
+    found = service.invoke("settings.try_rules", {"record_ids": records, "changes": {}})
+    assert len(found["tracks"]) == 24
+
+
+def _activity(service: AutomationService, _base: Path) -> None:
+    assert service.invoke("history.activity", {"filter": "tools"})["entries"] is not None
+
+
+CALLS = {
+    "sound plan": _sound_plan,
+    "find playlists": _find_lists,
+    "playlists": _lists,
+    "long playlist": _read_list,
+    "arrange": _arrange,
+    "try rules": _try_rules,
+    "activity": _activity,
+}
+
+
+def test_the_made_up_library_is_whole(base: Path, tmp_path: Path) -> None:
+    """The first test, because writing 300,000 songs takes most of the time that a test has."""
+
+    indexes = text(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'index' "
+        "AND tbl_name = 'inventory_records' ORDER BY name"
+    )
+    fresh, large = (
+        create_database(path)
+        for path in (tmp_path / "fresh.sqlite3", AppPaths.from_base(base).database_path)
+    )
+    try:
+        with fresh.connect() as made, large.connect() as kept:
+            assert kept.execute(indexes).all() == made.execute(indexes).all()
+            assert kept.scalar(text("SELECT count(*) FROM inventory_records")) == SONGS
+            states = "SELECT DISTINCT provider_lookup_state, review_state FROM inventory_records"
+            known = {value for row in kept.execute(text(states)) for value in row}
+            assert not known & {"succeeded", "applied"}, known
+    finally:
+        fresh.dispose()
+        large.dispose()
+    first, _second = scale.library_roots(AppPaths.from_base(base).database_path.parent)
+    assert len(list(first.glob("*.m3u8"))) == 202
+
+
+@pytest.mark.parametrize("name", CALLS)
+def test_a_new_call_leaves_the_window_its_turns_and_the_memory_bounded(
+    service: AutomationService, base: Path, name: str
+) -> None:
+    _measured(name, lambda: CALLS[name](service, base))
+
+
+KINDS = ("folder", "artist", "album", "rule:title", "rule:album")
+FIELDS = ("genre", "search", "album", "path", "artist")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_names_of_a_large_library_are_offered_without_a_freeze(base: Path, kind: str) -> None:
+    engine = create_database(AppPaths.from_base(base).database_path)
+    factory = create_session_factory(engine)
+    try:
+        index = _measured(kind, lambda: local_lookups.read_index(factory, kind, ""))
+        typed = []
+        for field in index.fields:
+            for words in ("1", "no such name", "title 29999"):
+                # The page looks this up at every key, on the window's thread.
+                began = time.perf_counter()
+                index.matches(field, words)
+                typed.append(time.perf_counter() - began)
+    finally:
+        engine.dispose()
+    assert max(typed) < LONGEST, typed
+
+
+@pytest.mark.parametrize("field", FIELDS)
+def test_the_suggestions_of_a_large_library_leave_the_window_its_turns(
+    base: Path, field: str
+) -> None:
+    engine = create_database(AppPaths.from_base(base).database_path)
+    factory = create_session_factory(engine)
+
+    def read() -> None:
+        index = local_suggestions._read_index(factory, InventoryFilter(), field, threading.Event())
+        for words in ("1", "no such name", "title 29999"):
+            local_suggestions.results(index, field, words, "", ("a", "b", "c", "d"))
+
+    try:
+        _measured(field, read)
+    finally:
+        engine.dispose()

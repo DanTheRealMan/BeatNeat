@@ -147,9 +147,12 @@ class WrappingCheckBox(QCheckBox):
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         if self.width() != self._seen_width:
-            # Its size hint follows its width: the layout asks again at the new width.
+            previous = self._seen_width
             self._seen_width = self.width()
-            self.updateGeometry()
+            # Only a change in wrapping changes the height of the size hint.
+            # A redundant request here lays out every enclosing form again.
+            if previous < 0 or self.heightForWidth(previous) != self.heightForWidth(self.width()):
+                self.updateGeometry()
 
     def minimumSizeHint(self) -> QSize:
         line = self._line()

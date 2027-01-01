@@ -56,6 +56,7 @@ from PySide6.QtWidgets import (
 from beatneat.application.job_progress import ScopeProgress, job_line
 from beatneat.automation.decode_verify_runs import AUDIO_SUFFIXES
 from beatneat.automation.desktop_server import DesktopServer
+from beatneat.db.batch_history import BatchTiming, timing
 from beatneat.db.decode_verify_repository import without_result
 from beatneat.domain.decode_verify import GLITCH_CODE, STREAM_UNCHECKED_CODE, VERDICT_LABELS
 from beatneat.messages import Catalog, Message, display_time, using_catalog, viewing_draft
@@ -68,6 +69,7 @@ from beatneat.ui.service_task import Progress, TaskRunner, Work
 from beatneat.ui.table_widgets import fit_table_contents, remember_table_layout
 from beatneat.ui.tool_chips import CountChip, CountChips
 from beatneat.ui.tool_common import plural
+from beatneat.ui.tool_damage import repair_note
 from beatneat.ui.tool_inspector import InspectorAction, WhyInspector
 from beatneat.ui.tool_model import Why
 from beatneat.ui.tool_scope import CoverageLine, ScopeCards, ScopeChoice
@@ -798,7 +800,11 @@ def _findings(item: Mapping[str, Any]) -> list[str]:
 
 def _can_replace(item: Mapping[str, Any]) -> bool:
     suffix = PureWindowsPath(str(item.get("path") or "")).suffix.casefold()
-    return not item.get("repair_length") and item.get("status") in _DAMAGE and suffix in REPLACEABLE
+    return (
+        not (item.get("repair_length") or item.get("repairs"))
+        and item.get("status") in _DAMAGE
+        and suffix in REPLACEABLE
+    )
 
 
 def _why(item: Mapping[str, Any]) -> Why:
@@ -807,8 +813,12 @@ def _why(item: Mapping[str, Any]) -> Why:
     path, kind = str(item.get("path") or ""), _kind(item)
     if item.get("repair_length"):
         note = words.DECODE_TRY_REPAIR()
+    elif item.get("repairs"):
+        note = repair_note(item["repairs"])
     elif kind in _DAMAGE:
         note = words.DECODE_CAN_REPLACE() if _can_replace(item) else words.DECODE_CANNOT_REPLACE()
+        if "repairs" in item:
+            note = words.CHECK_BACKUP() + " " + note
     else:
         note = next((tip() for value, _text, tip in _VERDICT_CHIPS if value == kind), "")
     return Why(
@@ -831,15 +841,15 @@ def _with_repairs(
         return result
     items = [dict(item) for item in result.get("items") or ()]
     short = [
-        Path(item["path"])
-        for item in items
-        if str(item.get("path")).lower().endswith(".mp3")
-        and any(entry.get("code") == "decoded_short" for entry in item.get("findings") or ())
+        Path(item["path"]) for item in items if item.get("path") and item.get("status") in _DAMAGE
     ]
     if short:
         repairs = check(short)
         for item in items:
-            item["repair_length"] = "duration_header" in repairs.get(str(Path(item["path"])), ())
+            if item.get("path") and item.get("status") in _DAMAGE:
+                kinds = repairs.get(str(Path(item["path"])), ("unavailable",))
+                item["repairs"] = kinds
+                item["repair_length"] = "duration_header" in kinds
     return {**result, "items": items}
 
 
@@ -1031,6 +1041,7 @@ class DecodeVerifyPage(ToolShell):
         # Review T1008h: a Continue's seconds worked before the pause (None: a new check).
         self._progress_carried: float | None = None
         self._verify_on_server = False
+        self.last_batch: BatchTiming | None = None
         self._stream_only = False  # what the running or paused check reads
         self._rows: list[_Row] = []
         self._total = 0  # the files with findings; the list can hold fewer
@@ -1476,12 +1487,24 @@ class DecodeVerifyPage(ToolShell):
         menus = getattr(self._window, "track_menu_controller", None)
         path = Path(str(item.get("path") or ""))
         actions: tuple[InspectorAction, ...] = ()
-        if item.get("repair_length"):
+        if not item.get("path"):
+            return ()
+        repairs = item.get("repairs")
+        if item.get("repair_length") or (repairs and "unavailable" not in repairs):
             actions = (
                 InspectorAction(
                     words.REPAIR_FILES_NAME(), lambda: self.repair_requested.emit((path,))
                 ),
             )
+        elif _kind(item) in _DAMAGE and not repairs:
+            wiring = getattr(self._window, "tools_wiring", None)
+            if wiring is not None:
+                actions = (
+                    InspectorAction(
+                        words.TOOLS_CATALOG_BACKUP_COMPARE_NAME(),
+                        lambda: wiring.open_for_files("backup_compare", (path,)),
+                    ),
+                )
         if menus is None:
             return actions
         offered = (menus.play_item((path,)), menus.show_in_library_item((path,), source="Tools"))
@@ -1869,6 +1892,13 @@ class DecodeVerifyPage(ToolShell):
                 self._say(result_text({**saved, "status": "stopped"}))
             else:
                 whole = _with_earlier(local[3] if local is not None else {}, value)
+                if local is not None and not self._stream_only and checked_all(whole):
+                    seconds = (
+                        self._progress.elapsed_seconds()
+                        if local[2] and self._progress.started
+                        else value.get("elapsed_seconds")
+                    )
+                    self.last_batch = timing(whole.get("processed"), seconds, datetime.now(UTC))
                 if self.mode.value() == "selected":
                     # A file gone from inventory still belongs to the requested selection.
                     short = self._selection_count - _in_run(whole)

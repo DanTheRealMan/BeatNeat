@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QLabel,
+    QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -42,7 +43,6 @@ from PySide6.QtWidgets import (
 from sqlalchemy import select
 
 from beatneat.application.job_progress import run_line, time_left_text
-from beatneat.application.static_plex_playlist import MAX_STATIC_PLAYLIST_ITEMS
 from beatneat.automation.desktop_server import DesktopRunUnconfirmed
 from beatneat.db.engine import SessionFactory
 from beatneat.db.inventory_scope import normalize_path
@@ -51,9 +51,11 @@ from beatneat.domain.playlist_recipe_fields import PlaylistRecipeSort
 from beatneat.domain.playlist_source_filters import PlaylistSourceFilter
 from beatneat.domain.plex_playlist_recipe import RECIPE_LIMIT, PlaylistRecipeInput, PlexTrackKeys
 from beatneat.messages import current_catalog, using_catalog, viewing_draft
+from beatneat.ui import messages_tools_plex as menus
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import set_action_blocker, waits_for
 from beatneat.ui.action_icons import state_glyph_pixmap
+from beatneat.ui.closing import window_closing
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.m3u_playlist_panel import M3uPanel, m3u_confirmation, skipped_lines
@@ -69,13 +71,14 @@ from beatneat.ui.playlist_builder_parts import (
     ask_to_leave,
     heading,
     note,
+    searchable,
     shrinking,
 )
 from beatneat.ui.playlist_comparison import PlaylistComparison, compare_orders, ordering_words
 from beatneat.ui.playlist_history import PlaylistHistory, can_keep, playlist_title, unfinished
 from beatneat.ui.playlist_rule_rows import AXES, PlaylistRules
 from beatneat.ui.program_undo import playlist_answer, playlist_question
-from beatneat.ui.segmented_choice import SegmentedChoice
+from beatneat.ui.segmented_choice import SourceChoice
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.theme import THEME_TOKENS
 from beatneat.ui.theme_restyle import restyle
@@ -125,11 +128,12 @@ _BUSY: Final = {
 def _playlist_note(original: str) -> str:
     """Only the built-in recipe notices have translations. Keep other evidence verbatim."""
 
-    if original == words.SYNC_DIALOG_TOO_MANY.text:
-        return words.PLEX_PLAYLISTS_FILE_LIMIT()
+    if original in {words.SYNC_DIALOG_TOO_MANY.text, words.PLEX_PLAYLISTS_RECIPE_LIMIT.text}:
+        return words.PLEX_PLAYLISTS_RECIPE_LIMIT()
     if original == "The recipe matches more songs than Plex can check in one list.":
         return words.PLEX_PLAYLISTS_RECIPE_LIMIT()
     for message in (
+        words.LISTS_NONE_IN_PLEX,
         words.SYNC_DIALOG_FILE_NOTE,
         words.SYNC_DIALOG_FILE_TAGS,
         words.SYNC_DIALOG_RECIPE_TAGS,
@@ -153,6 +157,7 @@ def _shown_order(report: Mapping[str, Any]) -> tuple[object, ...]:
 
     return (
         report.get("playlist_key"),
+        tuple(row["path"] for row in report.get("unmatched", ())),
         report.get("file_path"),
         report.get("name"),
         report.get("skipped"),
@@ -283,10 +288,13 @@ class _Builder(QWidget):
 class PlexPlaylistsDialog(ToolShell):
     """The recipe builder. (Its name is from the time it was a window of its own.)"""
 
+    history_chosen = Signal(bool)
+
     # The Plex panel's buttons: open Settings at this field.
     settings_requested = Signal(str)
     library_requested = Signal()
     repeats_requested = Signal(str)
+    sync_requested = Signal()
 
     def __init__(
         self,
@@ -314,6 +322,7 @@ class PlexPlaylistsDialog(ToolShell):
         self._music_folder = ""
         self._started_at = monotonic()
         self._last_position = (0, 0)
+        self.current_selection: Callable[[], tuple[Path, ...] | None] = tuple
         self._paths = paths
         self._from_selection = from_selection
         self._initial_filter = source_filter
@@ -321,6 +330,7 @@ class PlexPlaylistsDialog(ToolShell):
         self._pending_scope: Scope | None = None
         self._shuffle_seed = shuffle_seed
         self._seed: int | None = None
+        self.default_order: Callable[[], str] = lambda: LISTED
         self._confirm = confirm
         self._leave = leave
         self._after_save: Callable[[], None] | None = None
@@ -339,6 +349,7 @@ class PlexPlaylistsDialog(ToolShell):
         self._notice = ""
         # Any edit; and the edits the preview belongs to (a new name is not one of those).
         self._revision = self._look_revision = 0
+        self._check_revision: int | None = None
         self._look_stop = Event()
         self._look_note = ""
         self._look_later = False
@@ -398,6 +409,14 @@ class PlexPlaylistsDialog(ToolShell):
         self._results.setSpacing(10)
         self.warning = WarningRow(self.builder.results)
         self._results.addWidget(self.warning)
+        self.unmatched = QPlainTextEdit()
+        self.unmatched.setReadOnly(True)
+        self.unmatched.setMaximumHeight(104)
+        self.unmatched.setAccessibleName(words.LISTS_OMITTED())
+        self.go_sync = QPushButton(words.LISTS_SYNC())
+        self.go_sync.clicked.connect(lambda: self.sync_requested.emit())
+        self._results.addWidget(self.unmatched)
+        self._results.addWidget(self.go_sync)
         self.comparison = PlaylistComparison(session_factory, self.builder.results)
         self._results.addWidget(self.comparison, 1)
         self.history = PlaylistHistory(session_factory, body, named=self._playlist_name)
@@ -462,7 +481,7 @@ class PlexPlaylistsDialog(ToolShell):
         self.recipe_label = QLabel(words.RECIPE_EDITOR_RECIPE())
         self.recipe_label.setProperty("typeStyle", "bodyStrong")
         row.addWidget(self.recipe_label)
-        self.recipe = shrinking(QComboBox())
+        self.recipe = searchable(shrinking(QComboBox()))
         self.recipe.setMinimumContentsLength(18)
         self.recipe.setAccessibleName(words.RECIPE_EDITOR_SAVED())
         self.recipe.setPlaceholderText(words.RECIPE_EDITOR_CHOOSE_SAVED())
@@ -483,7 +502,7 @@ class PlexPlaylistsDialog(ToolShell):
         self.delete_button.setAutoDefault(False)
         row.addWidget(self.delete_button)
         row.addStretch()
-        self.view = SegmentedChoice(
+        self.view = SourceChoice(
             words.PLEX_PLAYLISTS_VIEW(),
             (
                 (_BUILDER, words.PLEX_PLAYLISTS_BUILDER()),
@@ -494,6 +513,10 @@ class PlexPlaylistsDialog(ToolShell):
         row.addWidget(self.view)
         self.add_scope(bar)
 
+    def _set_view(self, value: str) -> None:
+        self.view.set_value(value)
+        self.history_chosen.emit(value == _HISTORY)
+
     def _build_recipe(self) -> None:
         self.recipe_panel = self.builder.recipe
         self.recipe_panel.setObjectName("toolPageWhy")
@@ -501,8 +524,9 @@ class PlexPlaylistsDialog(ToolShell):
         self._recipe_column = column = QVBoxLayout(self.recipe_panel)
         column.setContentsMargins(14, 12, 14, 14)
         column.setSpacing(8)
-        column.addWidget(heading(words.PLEX_PLAYLISTS_SOURCE()))
-        self.source = SegmentedChoice(
+        self.source_heading = heading(menus.LIST_SOURCE())
+        column.addWidget(self.source_heading)
+        self.source = SourceChoice(
             words.RECIPE_EDITOR_SOURCE(),
             (
                 (RULES, words.PLEX_PLAYLISTS_SOURCE_RULES()),
@@ -512,12 +536,16 @@ class PlexPlaylistsDialog(ToolShell):
         )
         self.source.chosen.connect(self._choose_source)
         column.addWidget(self.source)
+        self.use_current = QPushButton(words.LISTS_USE_CURRENT())
+        self.use_current.clicked.connect(self._use_current)
+        column.addWidget(self.use_current)
+        column.addWidget(note(words.LISTS_SNAPSHOT()))
         self.source_note = note()
         column.addWidget(self.source_note)
         self.library_button = QPushButton(words.NAV_LIBRARY())
         self.library_button.clicked.connect(self.library_requested)
         column.addWidget(self.library_button)
-        self.rules_heading = heading(words.PLEX_PLAYLISTS_RULES_HEADING())
+        self.rules_heading = heading(menus.LIST_ALL_RULES())
         column.addWidget(self.rules_heading)
         self.rules = PlaylistRules(self.recipe_panel)
         self.rules.changed.connect(self._edited)
@@ -528,6 +556,12 @@ class PlexPlaylistsDialog(ToolShell):
         self.order.changed.connect(self._edited)
         self.order.shuffled.connect(self._shuffle)
         column.addWidget(self.order)
+        self.order_settings = QPushButton(menus.LIST_NEW_ORDER())
+        self.order_settings.setProperty("kind", "quiet")
+        self.order_settings.clicked.connect(
+            lambda: self.settings_requested.emit("tool_playlist_order")
+        )
+        column.addWidget(self.order_settings)
         self.order_help = note(words.PLAYLIST_ORDER_HINT())
         self.order_help.hide()
         column.addWidget(self.order_help)
@@ -535,15 +569,18 @@ class PlexPlaylistsDialog(ToolShell):
             lambda: self.order_help.setVisible(self.order_help.isHidden())
         )
         self.save_heading = heading(words.PLEX_PLAYLISTS_SAVE_TO())
-        column.addWidget(self.save_heading)
+        column.insertWidget(0, self.save_heading)
         self.destination = PlaylistDestination(parent=self.recipe_panel)
-        self.destination.changed.connect(self._edited)
-        self.destination.renamed.connect(self._renamed)
-        column.addWidget(self.destination)
-        self.file_settings = self.destination.file_settings
-        self.file_settings.clicked.connect(
+        self.destination.plex_setup.clicked.connect(
+            lambda: self.settings_requested.emit("plex_playlist_refresh_existing")
+        )
+        self.destination.file_setup.clicked.connect(
             lambda: self.settings_requested.emit("media_server_navidrome")
         )
+        self.destination.changed.connect(self._edited)
+        self.destination.renamed.connect(self._renamed)
+        column.insertWidget(1, self.destination)
+        self.file_settings = self.destination.file_setup
         self.name_button = QPushButton(words.PLAYLIST_GO_NAME())
         self.name_button.clicked.connect(self._focus_name)
         self._m3u: M3uPanel | None = None
@@ -719,7 +756,25 @@ class PlexPlaylistsDialog(ToolShell):
     def _load(self) -> None:
         self._read_lists()
 
-    def _read_lists(self) -> None:
+    def _use_current(self) -> None:
+        if not self.available:
+            return
+        paths = self.current_selection()
+        if paths is None:  # The Library already explained why it cannot supply the selection.
+            return
+        if not paths:
+            self.outcome.show_outcome(words.LISTS_SELECT_FIRST())
+            return
+        self._paths, self._selection, self._fixed_ids = paths, (), ()
+        self._track_keys = PlexTrackKeys()
+        self._recipe_source = SELECTED
+        self.source.set_value(SELECTED)
+        self._dirty = True
+        self._outdate()
+        self._read_lists()
+
+    def _read_lists(self, *, check: bool = False) -> None:
+        self._check_revision = self._look_revision if check else None
         self._invoke("list", _OPERATIONS + "list", {"include_targets": True})
 
     @property
@@ -785,7 +840,7 @@ class PlexPlaylistsDialog(ToolShell):
         self._run = {}
         self._forget_done()
         self._open_again()
-        self.view.set_value(_BUILDER)
+        self._set_view(_BUILDER)
         self._load_recipe(None)
         self._read_lists()
 
@@ -797,6 +852,8 @@ class PlexPlaylistsDialog(ToolShell):
         self.outcome.show_outcome(text)
 
     def _fill_lists(self, result: Document) -> None:
+        check = self._check_revision == self._look_revision
+        self._check_revision = None
         if self._list_failed:
             self.outcome.show_outcome("")
         self._loaded, self._needs_setup, self._list_failed = True, False, False
@@ -811,6 +868,7 @@ class PlexPlaylistsDialog(ToolShell):
             self.recipe.setCurrentIndex(self.recipe.findData(self._recipe_id))
         self._updating = True
         self._music_folder = result.get("music_folder", "")
+        self.rules.music_folder = self._music_folder
         if "rule_counts" in result:
             self.rules.set_counts(result["rule_counts"])
         else:
@@ -865,7 +923,8 @@ class PlexPlaylistsDialog(ToolShell):
             elif problem := result.get("selection_problem"):
                 self.outcome.show_outcome(str(problem), "danger")
         self._announce_unfinished()
-        self._look_soon(now=True)
+        self._live_timer.stop()
+        self._look(at_once=check)
 
     def _announce_unfinished(self) -> None:
         """An unfinished change waits for Undo or Keep. Say so once whenever the page opens, and
@@ -877,6 +936,15 @@ class PlexPlaylistsDialog(ToolShell):
             return
         self._announced.update(str(item["id"]) for item in waiting)
         change = str(item["id"])
+        if item.get("unconfirmed_add") and self._choice_index(change) >= 0:
+            # Ordinary Undo cannot identify this entry. Take the person to the two
+            # separately previewed choices, even if several lists were interrupted.
+            self.outcome.show_outcome(
+                words.PLAYLIST_ADD_UNCONFIRMED(),
+                "danger",
+                ((words.PLAYLIST_SHOW_CHOICES(), lambda: self._focus_choices(change)),),
+            )
+            return
         actions: list[tuple[str, Callable[[], object]]] = [
             (words.PLEX_PLAYLISTS_UNDO(), lambda: self._settle_unfinished(change, keep=False))
         ]
@@ -889,8 +957,24 @@ class PlexPlaylistsDialog(ToolShell):
             text = f"{self.outcome.message_label.text()}\n{text}"
         self.outcome.show_outcome(text, "danger", tuple(actions))
 
+    def _choice_index(self, change: str) -> int:
+        for index in range(self.recovery_row.count()):
+            row = self.recovery_row.itemData(index)
+            if row.get("carry_id") == change and row.get("unconfirmed_add"):
+                return index
+        return -1
+
+    def _focus_choices(self, change: str) -> None:
+        index = self._choice_index(change)
+        if index < 0:
+            self._read_lists()
+            return
+        self.recovery_row.setCurrentIndex(index)
+        self.page_scroll.ensureWidgetVisible(self.recovery)
+        self.leave.setFocus()
+
     def _settle_unfinished(self, change: str, *, keep: bool) -> None:
-        self.view.set_value(_HISTORY)
+        self._set_view(_HISTORY)
         self.history.select(change)
         button = self.history.keep_button if keep else self.history.undo_button
         button.click()
@@ -1036,7 +1120,10 @@ class PlexPlaylistsDialog(ToolShell):
         sort = data.get("sort") or {}
         self._seed = sort.get("seed")
         self.order.set_value(
-            sort.get("field") or rule.get("order"), descending=bool(sort.get("descending"))
+            (sort.get("field") or rule.get("order")) if data else self.default_order(),
+            descending=bool(sort.get("descending")),
+            then_by=sort.get("then_by"),
+            then_descending=bool(sort.get("then_descending")),
         )
         self.destination.set_value(
             playlist_key=data.get("playlist_key"),
@@ -1128,6 +1215,8 @@ class PlexPlaylistsDialog(ToolShell):
             data["playlist_key"] = self.destination.playlist_key
             if data["playlist_key"]:
                 data["review_existing"] = True
+        if self.order.incomplete():
+            raise ValueError(menus.LIST_PICK_FIELD())
         order, descending = self.order.value()
         if order not in {LISTED, BY_KEY}:
             if order == RANDOM and self._seed is None:
@@ -1135,6 +1224,7 @@ class PlexPlaylistsDialog(ToolShell):
             data["sort"] = PlaylistRecipeSort.model_validate(
                 {
                     "field": order,
+                    **self.order.secondary(),
                     "descending": descending,
                     "seed": self._seed if order == RANDOM else None,
                 }
@@ -1143,8 +1233,6 @@ class PlexPlaylistsDialog(ToolShell):
             ids = self._track_ids
             if not ids:
                 raise ValueError(words.RECIPE_EDITOR_SELECT())
-            if self.destination.kind == TO_FILE and len(ids) > MAX_STATIC_PLAYLIST_ITEMS:
-                raise ValueError(words.PLEX_PLAYLISTS_FILE_LIMIT())
             if len(ids) > RECIPE_LIMIT:
                 raise ValueError(words.PLEX_PLAYLISTS_RECIPE_LIMIT())
             data["track_ids"] = list(ids)
@@ -1298,8 +1386,16 @@ class PlexPlaylistsDialog(ToolShell):
         if event.spontaneous():
             return
         self._on_screen = True
-        # Plex may have scanned meanwhile.
+        # Plex may have scanned while this page was hidden, even on a list refresh.
         self._track_keys.forget_missing()
+        if (
+            (self._loaded or self._list_failed)
+            and self.available
+            and self.source.value() != M3U_FILE
+        ):
+            self._outdate()
+            self._read_lists()
+            return
         if self._look_later:
             self._look_later = False
             self._look_soon(now=True)
@@ -1334,7 +1430,7 @@ class PlexPlaylistsDialog(ToolShell):
             self._track_keys = PlexTrackKeys()
             self._outdate()
             if self._loaded and not self._needs_setup:
-                self._look(at_once=True)
+                self._read_lists(check=True)
 
     def _show_orders(self) -> None:
         report = self._preview
@@ -1364,6 +1460,11 @@ class PlexPlaylistsDialog(ToolShell):
             ),
         )
 
+        if "missing_bpm" in report:
+            from beatneat.ui.playlist_comparison import BPM
+
+            self.comparison.table.setColumnHidden(BPM, False)
+
     # Steps on a worker --------------------------------------------------------------------------
 
     def _invoke(
@@ -1377,6 +1478,8 @@ class PlexPlaylistsDialog(ToolShell):
         """One call off the GUI thread (``then``: a second call after it, whose answer is
         shown)."""
 
+        if window_closing(self):
+            return
         catalog, factory, paths = current_catalog(), self._factory, self._paths
         saved = self._run_service if phase == "run" else None
         cancel, can_cancel, closing = self._cancel, self._can_cancel, self._closing
@@ -1506,6 +1609,8 @@ class PlexPlaylistsDialog(ToolShell):
         )
 
     def _start_apply(self, data: Document | None, shown: Document) -> None:
+        if window_closing(self):
+            return
         factory, recipe_id, catalog = self._factory, self._recipe_id, current_catalog()
         cancel, can_cancel, closing = self._cancel, self._can_cancel, self._closing
         cancel.clear()
@@ -1706,7 +1811,7 @@ class PlexPlaylistsDialog(ToolShell):
             self.m3u.choose_file()
 
     def _show_file_source(self) -> None:
-        self.view.set_value(_BUILDER)
+        self._set_view(_BUILDER)
         self.source.set_value(M3U_FILE)
         self._choose_source(M3U_FILE)
 
@@ -2157,6 +2262,8 @@ class PlexPlaylistsDialog(ToolShell):
                 )
         else:
             self._after_save = None
+            if phase == "undo" and words.PLAYLIST_ADD_UNCONFIRMED.text in message:
+                message = words.PLAYLIST_ADD_UNCONFIRMED()
             self.outcome.show_outcome(message, "danger")
         if phase in {"execute", "undo", "recover"}:
             self._outdate()
@@ -2241,6 +2348,7 @@ class PlexPlaylistsDialog(ToolShell):
     def _show_sources(self, source: str) -> None:
         if not self._loaded or self._list_failed or self._needs_setup:
             self.destination.existing_note.hide()
+        self.use_current.setEnabled(self.available)
         count = len(self._track_ids) or len(self._paths)
         self.source.set_words(
             SELECTED,
@@ -2275,13 +2383,15 @@ class PlexPlaylistsDialog(ToolShell):
         by_rule, from_file = source == RULES, source == M3U_FILE
         _show(self.rules_heading, by_rule)
         _show(self.rules, by_rule)
-        self.order_heading.setText(
-            words.PLEX_PLAYLISTS_ORDER() if by_rule else words.PLEX_PLAYLISTS_FIXED_ORDER()
-        )
-        self.save_heading.setText(
-            words.PLEX_PLAYLISTS_SAVE_TO() if by_rule else words.PLEX_PLAYLISTS_FIXED_SAVE_TO()
-        )
         self.order.allow_by_key(by_rule)
+        self.save_heading.setText(menus.LIST_DESTINATION())
+        self.source_heading.setText(
+            words.PLEX_PLAYLISTS_SOURCE() if from_file else menus.LIST_SOURCE()
+        )
+        self.order_heading.setText(
+            menus.LIST_RULE_ORDER() if by_rule else words.PLEX_PLAYLISTS_ORDER()
+        )
+        self.order_settings.setVisible(not from_file)
         for part in (self.order_heading, self.order, self.save_heading, self.destination):
             _show(part, not from_file)
         _show(self.comparison, not from_file)
@@ -2344,7 +2454,14 @@ class PlexPlaylistsDialog(ToolShell):
                 else ""
             )
         unread = int(report.get("unindexed") or 0)
-        untimed = int(report.get("missing_order_tags") or 0)
+        missing = report.get("unmatched") or []
+        self.unmatched.setVisible(bool(missing) and source != M3U_FILE)
+        self.go_sync.setVisible(bool(missing) and source != M3U_FILE)
+        if missing:
+            detail = "\n".join([words.LISTS_OMITTED(), *(row["path"] for row in missing)])
+            if detail != self.unmatched.toPlainText():
+                self.unmatched.setPlainText(detail)
+        untimed = int(report.get("missing_order_tags") or report.get("missing_bpm") or 0)
         self.warning.setVisible(source != M3U_FILE and bool(unread or untimed))
         if unread or untimed:
             # The attention style (amber is only for controls that change files). 0.9.7: the
@@ -2355,6 +2472,8 @@ class PlexPlaylistsDialog(ToolShell):
             self.warning.text.setText(
                 words.RECIPE_PREVIEW_UNREAD(n=unread, button=words.RECIPE_EDITOR_READ_BUTTON())
                 if unread
+                else words.LISTS_TEMPO(count=str(untimed))
+                if report.get("missing_bpm")
                 else words.RECIPE_PREVIEW_MISSING_ORDER(n=untimed)
             )
             self.warning.button.setEnabled(available and not self._from_selection)
@@ -2400,6 +2519,14 @@ class PlexPlaylistsDialog(ToolShell):
         listed = self.source.value() == SELECTED
         head = [(words.PLEX_PLAYLISTS_LISTED if listed else words.PLEX_PLAYLISTS_MATCH)(n=found)]
         parts: list[str] = []
+        if (
+            self.source.value() == RULES
+            and report.get("match_count") == 0
+            and not report.get("unindexed")
+            and "bpm" in self.rules.shown
+            and not self.rules.bpm_variants.isChecked()
+        ):
+            parts.append(words.PLAYLIST_BPM_HINT())
         good = len(report.get("after", ()))
         if skipped := report.get("skipped"):
             head = [words.PLAYLIST_SKIPPED(good=f"{good:,}", other=f"{len(skipped):,}")]
@@ -2508,6 +2635,8 @@ class PlexPlaylistsDialog(ToolShell):
         report = self._preview
         if busy := self._busy_reason():
             return busy
+        if self.order.incomplete():
+            return menus.LIST_PICK_FIELD()
         if self.source.value() == RULES and self.rules.incomplete:
             return self.rules.incomplete
         if self._nothing_to_look_at:

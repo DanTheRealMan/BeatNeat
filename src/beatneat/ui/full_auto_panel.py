@@ -70,7 +70,7 @@ class _Queue(QAbstractTableModel):
 
     def __init__(self, parent: QWidget, rows: dict[str, int]) -> None:
         super().__init__(parent)
-        self.headers = ("#", auto.SONG(), auto.SORT(), auto.WHY(), "Confidence", "State")
+        self.headers = ("#", auto.SONG(), auto.SORT(), auto.AUTO_WHY(), "Confidence", "State")
         self._rows = rows
         self._paths: list[str] = []
         self._order: list[int] = []
@@ -231,6 +231,11 @@ class FullAutoDecisionPanel(QFrame):
         self.pause_button = self._button("Pause", "pause", "Pause before the next track begins.")
         self.pause_button.clicked.connect(self.pause_requested.emit)
         controls.addWidget(self.pause_button)
+        self.continue_button = self._button(
+            "Continue", "play", "Continue with the remaining tracks after a pause or undo."
+        )
+        self.continue_button.clicked.connect(self.continue_requested.emit)
+        controls.addWidget(self.continue_button)
         self.rewind_button = self._button(auto.BACK(), "back", auto.BACK())
         self.rewind_button.clicked.connect(self.rewind)
         controls.addWidget(self.rewind_button)
@@ -243,8 +248,7 @@ class FullAutoDecisionPanel(QFrame):
         self.undo_button.setProperty("writeAction", True)
         self.undo_button.setProperty("kind", "write")
         self.undo_button.clicked.connect(self._request_selected_undo)
-        controls.addWidget(self.undo_button)
-        self.run_undo_button = self._button(auto.UNDO_RUN(), "undo", auto.UNDO_INFO())
+        self.run_undo_button = self._button(auto.UNDO_RUN(), "undo", auto.AUTO_UNDO_INFO())
         self.run_undo_button.setProperty("writeAction", True)
         self.run_undo_button.hide()
         controls.addWidget(self.run_undo_button)
@@ -256,11 +260,6 @@ class FullAutoDecisionPanel(QFrame):
         self.album_undo_button.setProperty("kind", "write")
         self.album_undo_button.clicked.connect(self._request_selected_album_undo)
         controls.addWidget(self.album_undo_button)
-        self.continue_button = self._button(
-            "Continue", "play", "Continue with the remaining tracks after a pause or undo."
-        )
-        self.continue_button.clicked.connect(self.continue_requested.emit)
-        controls.addWidget(self.continue_button)
         # 0.8.61: Cancel (it asks first) replaces Stop, whose keep-the-rest is Pause's now.
         self.cancel_button = self._button(
             "Cancel…",
@@ -282,6 +281,7 @@ class FullAutoDecisionPanel(QFrame):
         self.preview_button.hide()
         controls.addWidget(self.preview_button)
         controls.addStretch(1)
+        controls.addWidget(self.undo_button)
         layout.addLayout(controls)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -473,7 +473,7 @@ class FullAutoDecisionPanel(QFrame):
                 self.summary_label.setText(reason)
             return
         if self._controls_mode == "blocked":
-            self._set_state(auto.READY(), "ready")
+            self._set_state(auto.AUTO_READY(), "ready")
             self.summary_label.setText(auto.READY_NOTE())
             self.activity_feed.clear()
             self._set_controls("ready")
@@ -962,6 +962,12 @@ class FullAutoDecisionPanel(QFrame):
         current: dict[str, Any] = raw_current if isinstance(raw_current, dict) else {}
         proposed: dict[str, Any] = raw_proposed if isinstance(raw_proposed, dict) else {}
         decision_state = str(state.get("decision_state", state.get("state", "proposed")))
+        classification = state.get("recovery_classification") or {}
+        if classification.get("reason") == "reviewed_metadata_suggestion":
+            changes = classification.get("suggestion") or {}
+            current = {field: pair["current"] for field, pair in changes.items()}
+            proposed = {field: pair["proposed"] for field, pair in changes.items()}
+            decision_state = "proposed"
         if decision_state in {"approved", "applied", "completed"}:
             visual_state = "approved"
         elif decision_state == "undone":
@@ -1099,6 +1105,11 @@ class FullAutoDecisionPanel(QFrame):
                 str(event.get("action", "")), ("Artwork", "Store graphic · not embedded", "")
             )
         if kind in {"track_completed", "track_deferred"}:
+            reason = (event.get("recovery_classification") or {}).get("reason")
+            if reason == "reviewed_metadata_suggestion":
+                return auto.SKIPPED(), auto.REVIEW_SUGGESTION(), auto.WAIT_FOR_YOU()
+            if reason == "review_apply_undone":
+                return auto.SKIPPED(), auto.REVIEW_UNDONE(), auto.WAIT_FOR_YOU()
             if event.get("path_kept"):
                 status = {
                     "written": auto.WRITTEN(),
@@ -1117,6 +1128,7 @@ class FullAutoDecisionPanel(QFrame):
                 return "Numbering Review", "Album changed · verify retained numbering", "Attention"
             outcome = str(event.get("outcome", ""))
             return {
+                "moderate_evidence_skipped": (auto.SKIPPED(), auto.SKIP_REASON(), auto.SKIPPED()),
                 "provider_retry_queued": (auto.SKIPPED(), auto.TRY_LATER(), "Retry Queued"),
                 "manual_release_review": (auto.SKIPPED(), auto.PICK_RELEASE(), auto.WAIT_FOR_YOU()),
                 "unresolved_after_complete_research": (
@@ -1172,7 +1184,7 @@ class FullAutoDecisionPanel(QFrame):
             or bool(selected.get("filename_operation_id"))
             or bool(selected.get("artwork_operation_ids"))
         )
-        self.pause_button.setVisible(active or paused)
+        self.pause_button.setVisible(active)
         self.continue_button.setVisible(paused)
         self.undo_button.setVisible(paused)
         self.rewind_button.setVisible(paused)

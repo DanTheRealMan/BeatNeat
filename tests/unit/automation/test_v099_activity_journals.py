@@ -229,7 +229,9 @@ def test_a_clean_that_stopped_after_kodi_was_asked_is_not_finished(
         _gone(setup, kodi, "2.mp3")
         setup.library.preview_clean()  # nobody counts the songs of the first one any more
         assert _steps(setup, ready["follow_up_id"])[-1] == "COMPLETED"
-        assert _row(factory).detail == row.detail
+        replaced = _row(factory)
+        assert replaced.detail == "A newer check took its place" + NO_UNDO
+        assert replaced.outcome == "done"
 
 
 def test_cached_pictures_are_a_row_from_the_first_one_kodi_forgot(

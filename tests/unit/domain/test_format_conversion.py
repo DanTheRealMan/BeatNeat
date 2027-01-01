@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from beatneat.domain.format_conversion import (
@@ -11,6 +13,7 @@ from beatneat.domain.format_conversion import (
     Mp3Preset,
     conversion_error,
     plan_conversion_audio,
+    plan_saved_audio,
 )
 
 
@@ -175,6 +178,64 @@ def test_opus_keeps_treble_unless_a_cap_prevents_it(source_rate, cap, rate):
     assert plan.bitrate_kbps == 96
     assert plan.verification == "duration_and_fingerprint"
     assert "48 kHz" in plan.playback_note
+
+
+def test_a_lossless_file_from_a_lossy_song_has_the_chosen_bits_and_no_more():
+    song = ConversionSourceAudio(44_100, 2, None, False)
+    flac = ConversionOptions(ConversionTarget.FLAC)
+    assert plan_saved_audio(song, flac).encoded_sample_bits == 16
+    assert plan_saved_audio(song, flac, lossy_source_bits=24).encoded_sample_bits == 24
+    capped = replace(flac, sample_bits_cap=16)
+    assert plan_saved_audio(song, capped, lossy_source_bits=24).encoded_sample_bits == 16
+    # A lossless song and a lossy file are planned as in Format conversion.
+    fine = ConversionSourceAudio(96_000, 2, 24, True)
+    assert plan_saved_audio(fine, flac) == plan_conversion_audio(fine, flac)
+    mp3 = ConversionOptions(ConversionTarget.MP3)
+    assert plan_saved_audio(song, mp3) == plan_conversion_audio(song, mp3)
+
+
+def test_mono_or_stereo_lets_a_surround_song_into_a_format_for_two_channels():
+    surround = ConversionSourceAudio(48_000, 6, 16, True)
+    mp3 = ConversionOptions(ConversionTarget.MP3)
+    with pytest.raises(ConversionPlanningError, match=r"has 6\. Add “Mono or stereo”"):
+        plan_saved_audio(surround, mp3)
+    assert plan_saved_audio(surround, mp3, channels=2).channels == 2
+    assert (
+        plan_saved_audio(ConversionSourceAudio(48_000, 1, 16, True), mp3, channels=2).channels == 1
+    )
+
+
+@pytest.mark.parametrize("preset", [None, Mp3Preset.V0, Mp3Preset.CBR_320])
+@pytest.mark.parametrize(
+    ("rate", "made"),
+    [(48_000, 48_000), (88_200, 44_100), (96_000, 48_000), (176_400, 44_100), (192_000, 48_000)],
+)
+def test_a_song_finer_than_an_mp3_gets_the_highest_rate_that_fits_it(preset, rate, made):
+    mp3 = ConversionOptions(ConversionTarget.MP3, mp3_preset=preset)
+    song = ConversionSourceAudio(rate, 2, 24, True)
+    assert plan_saved_audio(song, mp3).sample_rate_hz == made
+    # What the person chose as the highest rate stays, and a lossless file keeps its rate.
+    assert plan_saved_audio(song, replace(mp3, sample_rate_cap_hz=32_000)).sample_rate_hz == 32_000
+    assert plan_saved_audio(song, ConversionOptions(ConversionTarget.FLAC)).sample_rate_hz == rate
+
+
+def test_a_song_finer_than_an_aac_file_gets_half_its_rate():
+    aac = ConversionOptions(ConversionTarget.AAC)
+    for rate, made in ((96_000, 96_000), (176_400, 88_200), (192_000, 96_000), (384_000, 96_000)):
+        song = ConversionSourceAudio(rate, 2, 24, True)
+        assert plan_saved_audio(song, aac).sample_rate_hz == made
+
+
+def test_only_a_lossless_file_takes_a_higher_sample_rate_and_never_a_lower_one_by_that():
+    song = ConversionSourceAudio(44_100, 2, 16, True)
+    flac = ConversionOptions(ConversionTarget.FLAC)
+    plan = plan_saved_audio(song, flac, raise_rate_to_hz=96_000)
+    assert (plan.sample_rate_hz, plan.decoded_sample_rate_hz) == (96_000, 96_000)
+    assert plan.verification == "identical_transformed_pcm"
+    finer = replace(song, sample_rate_hz=192_000)
+    assert plan_saved_audio(finer, flac, raise_rate_to_hz=96_000).sample_rate_hz == 192_000
+    with pytest.raises(ConversionPlanningError, match="higher sample rate"):
+        plan_saved_audio(song, ConversionOptions(ConversionTarget.MP3), raise_rate_to_hz=96_000)
 
 
 @pytest.mark.parametrize(

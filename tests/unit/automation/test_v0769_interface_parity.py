@@ -41,6 +41,7 @@ from beatneat.application.settings_profile import _MACHINE_LOCAL_FIELDS, PROFILE
 from beatneat.automation import interface_map
 from beatneat.automation.ai_app_limits import NOT_JUST_LOOKING
 from beatneat.automation.api import create_api_app
+from beatneat.automation.argument_rules import check_arguments
 from beatneat.automation.service import _CAPABILITIES, _DESKTOP_ONLY_INTERACTIONS
 from beatneat.automation.tag_import import TAG_IMPORT_PREVIEW
 from beatneat.cli import build_parser
@@ -408,6 +409,7 @@ def test_every_terminal_example_names_a_real_operation_and_its_arguments() -> No
             arguments = json.loads(inline.group(1))
             assert isinstance(arguments, dict)
             assert set(arguments) <= set(DISPATCH[operation].all), f"{path.name}: {operation}"
+            check_arguments(operation, arguments)
 
 
 _HTTP_EXAMPLE = re.compile(
@@ -432,6 +434,9 @@ def test_every_inline_http_and_mcp_json_example_is_a_valid_request() -> None:
             assert spec is not None, f"{path.name}: {method} {route}"
             document = json.loads(body)
             assert set(document) <= _route_parameters(spec, schemas), f"{path.name}: {route}"
+            operation = interface_map.route_operation(method, route, CATALOG)
+            if operation is not None:
+                check_arguments(operation, document)
             seen += 1
         for match in _MCP_EXAMPLE.finditer(text):
             name, body = match.groups()
@@ -440,6 +445,9 @@ def test_every_inline_http_and_mcp_json_example_is_a_valid_request() -> None:
             document = json.loads(body)
             properties = set((tools[name].parameters or {}).get("properties", {}))
             assert set(document) <= properties, f"{path.name}: {name}"
+            operation = interface_map.tool_operation(name, CATALOG)
+            if operation is not None:
+                check_arguments(operation, document)
             seen += 1
     assert seen >= 2
 

@@ -596,6 +596,7 @@ class InventoryTableModel(TextTableModel):
         *,
         page_size: int = 500,
         duration_display: Literal["seconds", "minutes_seconds"] = "seconds",
+        trusted_tag_folders: Sequence[str] = (),
         inventory_filter: InventoryFilter | None = None,
         parent: QObject | None = None,
         first_read_batched: bool = False,
@@ -620,6 +621,7 @@ class InventoryTableModel(TextTableModel):
         self._shift = 0
         self._stale = False
         self._duration_display = duration_display
+        self._trusted_tag_folders = tuple(trusted_tag_folders)
         self._row_selection: QItemSelectionModel | None = None
         self._cover_provider: Callable[[InventoryRecord], QPixmap | None] | None = None
         self._live_stages: dict[Path, tuple[int, str]] = {}
@@ -631,6 +633,7 @@ class InventoryTableModel(TextTableModel):
         # starts a new one; a result of an older one is dropped), the reload asked while one
         # runs, the steps waiting for the next shown reload, and how many reloads were shown.
         self._background_reads: Callable[[], bool] = lambda: False
+        self.background_reload = False
         self._generation = 0
         # 0.8.36 (part RB, U-01): the reload reads in flight (a runner each, with its request).
         self._reload_runners: dict[TaskRunner, _PageRead | None] = {}
@@ -686,17 +689,36 @@ class InventoryTableModel(TextTableModel):
                 self.index(len(self._rows) - 1, INVENTORY_FOLDER_COLUMN),
             )
 
+    def set_trusted_tag_folders(self, rules: Sequence[str]) -> None:
+        if self._trusted_tag_folders == tuple(rules):
+            return
+        self._trusted_tag_folders = tuple(rules)
+        self._paint_rows.clear()
+        if self._rows:
+            self.dataChanged.emit(
+                self.index(0, INVENTORY_FOLDER_COLUMN),
+                self.index(len(self._rows) - 1, INVENTORY_FOLDER_COLUMN),
+            )
+
     def folder_text(self, path: Path) -> str:
         """A file's folder relative to its library folder (the folder's name at its top)."""
 
+        from beatneat.domain.folder_trust import trusted_folder
+        from beatneat.ui.messages_folder_trust import FOLDER_TRUST_LIBRARY
+
+        badge = (
+            f" · {FOLDER_TRUST_LIBRARY()}"
+            if trusted_folder(path, self._trusted_tag_folders)
+            else ""
+        )
         parent = path.parent
         for root in self._library_roots:
             try:
                 relative = parent.relative_to(root)
             except ValueError:
                 continue
-            return root.name or str(root) if str(relative) == "." else str(relative)
-        return str(parent)
+            return (root.name or str(root) if str(relative) == "." else str(relative)) + badge
+        return str(parent) + badge
 
     def set_duration_display(self, display: Literal["seconds", "minutes_seconds"]) -> None:
         self._duration_display = display
@@ -752,7 +774,7 @@ class InventoryTableModel(TextTableModel):
             return
         step()
 
-    def reload(self, *, inventory_changed: bool = True) -> None:
+    def reload(self, *, inventory_changed: bool = True, background: bool = False) -> None:
         """Reload the first bounded page from the database."""
         if inventory_changed:
             self._inventory_revision += 1
@@ -762,7 +784,8 @@ class InventoryTableModel(TextTableModel):
         self._generation += 1
         if self._page_request is not None:
             self._page_request.superseded.set()
-        if self._background_reads():
+        self.background_reload = background or self._background_reads()
+        if self.background_reload:
             self._request_background_reload()
             self.loading_changed.emit()
             return

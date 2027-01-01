@@ -300,6 +300,15 @@ class UserSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, hide_input_in_errors=True)
 
     default_recursive: bool = True
+    tool_sync_compare: Literal["both", "tags", "covers", "custom"] = "both"
+    tool_deep_after: bool = False
+    tool_folder_depth: Literal["here", "below", "library"] = "below"
+    tool_check_final_frames: bool = True
+    tool_check_duration_header: bool = True
+    tool_check_flac_rebuild: bool = True
+    tool_check_mp4_container: bool = True
+    tool_trim_seconds: Literal[5, 10, 20] = 10
+    tool_playlist_order: Literal["as_listed", "random", "field", "key_and_energy"] = "as_listed"
     scan_hidden_folders: bool = False
     default_library_location: str | None = None
     scan_batch_size: int = Field(default=500, ge=1, le=10_000)
@@ -364,9 +373,10 @@ class UserSettings(BaseModel):
     full_auto_media_server_history: Literal["review", "change_anyway"] = "review"
     full_auto_cue_sheets: Literal["review", "change_anyway"] = "review"
     confirm_full_auto_processing: bool = True
+    full_auto_reviewed_metadata: Literal["protect", "suggest", "automatic"] = "protect"
     # Moderate evidence: write the fields the evidence supports and keep (lock) the uncertain
     # ones, or hold the whole track for Review (hold_track).
-    full_auto_moderate_evidence: Literal["apply_confident_fields", "hold_track"] = (
+    full_auto_moderate_evidence: Literal["apply_confident_fields", "hold_track", "skip"] = (
         "apply_confident_fields"
     )
     # 0.8.x (unreleased; example: "There's a Kind of Hush" under a Various Artists
@@ -631,7 +641,7 @@ class UserSettings(BaseModel):
     plex_library_key: str | None = None
     plex_windows_root: str | None = None
     plex_server_root: str | None = None
-    plex_sync_mode: Literal["manual", "automatic"] = "manual"
+    plex_sync_mode: Literal["manual", "automatic", "prepare"] = "manual"
     plex_nightly_followup: bool = True
     plex_refresh_metadata: bool = True
     plex_empty_field_policy: Literal["preserve_plex", "review_plex", "clear_plex"] = "preserve_plex"
@@ -754,7 +764,8 @@ class UserSettings(BaseModel):
     batch_refusal_memory_days: int = Field(default=30, ge=1, le=365)
     # A batch that fails (an error, not a refusal or a change since the preview) stops the
     # planned run ("stop", default); "continue" records it and runs the next batch.
-    batch_failure_policy: Literal["stop", "continue"] = "stop"
+    batch_failure_policy: Literal["stop", "continue", "stop_file", "skip", "pause"] = "stop"
+    batch_failure_limit: int = Field(default=3, ge=1, le=10_000, strict=True)
     # 0.7.70: Full Auto checks the album posters it changed a second time, one more settle delay
     # after the first delayed check, and re-synchronizes any Plex put back (a few posters still
     # differ after the first check, and one more plex.sync fixes them). Off: one delayed check.
@@ -2037,6 +2048,13 @@ class UserSettings(BaseModel):
     )
     embed_artwork: bool = False
     confirm_artwork_replacement: bool = False
+    # Keep existing ranking until the user opts in. Replacement evidence only applies
+    # to unattended high-confidence choices, never to a reviewer's explicit picture.
+    artwork_selection: Literal["ranked", "manual", "high_confidence"] = "ranked"
+    artwork_replacement: Literal["higher_confidence", "better_quality"] = "higher_confidence"
+    # A suggestion for the manual preview. A saved choice never authorizes extra files.
+    artwork_scope: Literal["ask", "selected", "album"] = "ask"
+    write_confirmation_policy: Literal["current", "always", "significant", "approved"] = "current"
     apply_changes_immediately: bool = False
     # 0.8.61: how long one step of the checks before an
     # Apply (reading the file, the rehearsal, the playlist search, the recovery folder count)
@@ -2044,6 +2062,9 @@ class UserSettings(BaseModel):
     apply_checks_stall_minutes: int = Field(default=5, ge=1, le=60)
     backup_strategy: Literal["full_file", "database_history"] = "full_file"
     backup_directory: str | None = None
+    # Full Auto keeps the existing one-run offer until a different response is chosen.
+    full_auto_recovery_response: Literal["current", "pause", "cleanup", "secondary"] = "current"
+    secondary_recovery_directory: str | None = None
     local_removal_destination: Literal["managed_recovery", "windows_recycle_bin"] = (
         "managed_recovery"
     )
@@ -2063,6 +2084,8 @@ class UserSettings(BaseModel):
     # again and the tags are written only when the check passes; other damage is skipped with its
     # reason. "skip": every such file is skipped with its reason.
     approved_damage_handling: Literal["repair_first", "skip"] = "repair_first"
+    # A response to an already refused file. No value authorizes a retry.
+    external_edit_response: Literal["skip", "rescan", "ask"] = "skip"
     # 0.8.63: what Review's Apply does with an approved file of
     # MPEG Layer II audio under an .mp3 name (no damage, but tags under an .mp3 name are written
     # only to Layer III audio). "leave_out" (default): the file is left out and the reason names
@@ -2368,6 +2391,11 @@ class UserSettings(BaseModel):
     # grouped, ranked, kept or removed as a copy of a song; it stays in Library, writable as
     # before (application/video_tracks). include: compared like any other file (0.8.60).
     duplicate_copies_video_tracks: Literal["leave_out", "include"] = "leave_out"
+    # 0.9.11: copies the Sound workshop made of a song that is still there. leave_alone (default):
+    # shown beside it, never ticked by itself; like_any_other: the usual rules decide, and a copy
+    # that was enhanced or made from a lossy song never ranks above its original. Everywhere that
+    # suggests or removes copies.
+    duplicate_copies_sound_workshop: Literal["leave_alone", "like_any_other"] = "leave_alone"
     # 0.8.36 part DQ: the re-audit's swaps go to a reviewed list (library.duplicates.reaudit
     # .propose / .decide) and its execute carries out only approved ones (approved_proposals);
     # confirmed_page: the execute carries out every actionable group of a confirmed preview page
@@ -2581,6 +2609,7 @@ class UserSettings(BaseModel):
     table_row_height_mode: Literal["compact", "standard", "comfortable", "spacious"] = "standard"
     reduced_motion: bool = False
     diagnostics_enabled: bool = True
+    diagnostics_file_kib: int = Field(default=1024, ge=256, le=8192, strict=True)
     # 0.8.33: the built-in responsiveness monitor (ui/responsiveness_monitor.py): each time the
     # desktop window does not answer for longer than the threshold, one line with the GUI
     # thread's sampled stacks goes to responsiveness.jsonl in the Logs folder (off by default;
@@ -2674,6 +2703,10 @@ class UserSettings(BaseModel):
     # month's remaining budgets each cover it), per run and per calendar month (UTC).
     ai_research_report_track_budget_usd: float = Field(default=0.50, ge=0.01, le=10.0)
     ai_research_report_run_budget_usd: float = Field(default=5.0, ge=0.0, le=1000.0)
+    # None leaves the independent caps alone. Zero blocks every paid request in scope.
+    ai_evidence_monthly_ceiling_usd: float | None = Field(
+        default=None, ge=0, le=10_000, multiple_of=0.01, strict=True, allow_inf_nan=False
+    )
     ai_research_report_monthly_budget_usd: float = Field(default=20.0, ge=0.0, le=5000.0)
     # Cover image reading (library.cover_reading.run): nobody (off), a vision model on this
     # computer through Ollama, or Claude.
@@ -2904,7 +2937,7 @@ class UserSettings(BaseModel):
     # A write that changes only the (cl) frames (a tranche frames_only row, Full Auto on a
     # frames-only approval) keeps its verified backup whatever backup_strategy says, so
     # review.undo restores it by its metadata operation id (retain, default); or the backup
-    # follows backup_strategy (backup_strategy: database_history releases it, no Undo).
+    # follows backup_strategy (database_history can restore from saved tags).
     frames_only_backup: Literal["retain", "backup_strategy"] = "retain"
     # Rule (dh): a song title repeated inside one album or show gets "(2)", "(3)" on its later
     # copies so every file gets the standard "{artist} - {title}" name (numbered, default; Saint
@@ -2937,9 +2970,11 @@ class UserSettings(BaseModel):
     # A tranche write whose standardized file name is taken is classified with the duplicate
     # model: the same audio becomes a follow-up duplicates preview, other audio is reported with
     # a numbered name (report_duplicates, default); or attention only (attention_only).
-    tranche_filename_collisions: Literal["report_duplicates", "attention_only"] = (
-        "report_duplicates"
-    )
+    # Keep the two original values for saved profiles. The explicit choices apply to
+    # desktop and automation previews alike, including filename-only changes.
+    tranche_filename_collisions: Literal[
+        "report_duplicates", "attention_only", "skip", "number", "compare", "ask"
+    ] = "report_duplicates"
     # A second approval of one file within this many seconds of the first is flagged
     # (approval_conflict); the later one is the approval.
     approval_conflict_seconds: int = Field(default=5, ge=1, le=60)
@@ -3068,6 +3103,7 @@ class UserSettings(BaseModel):
     # emptied and missing files).
     library_manifest_check_depth: Literal["hashes", "sizes"] = "hashes"
     # The API server prepares proposals from these machine-local folders. No folders means idle.
+    trusted_tag_folders: list[str] = Field(default_factory=list, max_length=64)
     intake_folders: list[str] = Field(default_factory=list, max_length=32)
     intake_check_schedule: Literal["daily", "hourly", "at_start", "off"] = "daily"
     intake_check_time: str = Field(default="03:00", pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
@@ -3562,6 +3598,20 @@ class UserSettings(BaseModel):
     audio_trim_keep_seconds: float = Field(default=0.5, ge=0.0, le=5.0)
     audio_trim_silence_level_db: int = Field(default=-60, ge=-80, le=-40)
 
+    # 0.9.11: the Sound workshop. Bits of a lossless file made from a lossy song: 16, dithered,
+    # or 24. A conversion can choose its own.
+    sound_lossy_source_bits: Literal[16, 24] = 16
+    # A saved recipe on songs that are new in the Library, once their tags are finished: no, only
+    # copies in another folder, or also in the Library itself. It needs a recipe, and copies need
+    # a folder; without them nothing runs. On this computer only: recipe and folder are here.
+    sound_new_songs: Literal["no", "copies", "library"] = "no"
+    sound_new_songs_recipe: str = Field(default="", max_length=128)
+    sound_new_songs_folder: str = Field(default="", max_length=32_767)
+    # Whether a song with sound added to it may take its original's place, asked each time and
+    # with the original in the backup. Enforced, but without a row in Settings until the workshop
+    # has a step that adds sound. On this computer only, so that no profile turns it on unseen.
+    sound_enhanced_may_replace: bool = False
+
     # Settings used by the original loudness-tag audit and writes.
     loudness_tags_enabled: bool = False
     loudness_tags_reference_lufs: int = Field(default=-18, ge=-30, le=-10)
@@ -3796,6 +3846,29 @@ class UserSettings(BaseModel):
     @classmethod
     def _validate_kodi_devices(cls, value: list[KodiConnection]) -> list[KodiConnection]:
         return list(validate_kodi_devices(value))
+
+    @field_validator("trusted_tag_folders")
+    @classmethod
+    def _validate_trusted_tag_folders(cls, value: list[str]) -> list[str]:
+        seen: set[Path] = set()
+        rules: list[str] = []
+        for entry in value:
+            rule = entry.strip()
+            normal = rule.startswith("!")
+            folder = Path(rule.removeprefix("!").strip())
+            if (
+                not folder.is_absolute()
+                or ".." in folder.parts
+                or folder in seen
+                or len(rule) > 4096
+                or any(c in entry for c in "\x00\r\n")
+            ):
+                from beatneat.ui.messages_folder_trust import FOLDER_TRUST_INVALID
+
+                raise ValueError(FOLDER_TRUST_INVALID())
+            seen.add(folder)
+            rules.append(("!" if normal else "") + str(folder))
+        return rules
 
     @field_validator("intake_folders")
     @classmethod

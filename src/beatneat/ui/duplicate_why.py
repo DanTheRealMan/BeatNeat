@@ -22,7 +22,7 @@ from beatneat.domain.duplicate_copies import OTHER_FOLDERS
 from beatneat.domain.source_damage import DURATION_HEADER_CODE, TRUNCATED_FRAME_CODE
 from beatneat.messages import Message, display_number
 from beatneat.ui import review_messages as msg
-from beatneat.ui.duplicate_ranking_text import step_value
+from beatneat.ui.duplicate_ranking_text import sound_text, step_value
 
 # The copies shown at first; "Show N more copies" shows the rest.
 FIRST_COPIES: Final = 5
@@ -158,6 +158,10 @@ class Copy:
         self.made_from = _mapping(self.fact("made_from"))
         self.lossless = bool(self.fact("lossless")) and not self.made_from
         self.kept = bool(member.get("kept"))
+        # 0.9.11: what the Sound workshop did to it, and the song that it is the person's own copy
+        # of ("" when the ranking compared it like any other).
+        self.sound = sound_text(_mapping(self.fact("sound")))
+        self.own_of = str(self.fact("own_copy_of") or "")
         # The step that decided, and the copy it lost to ("" for a kept copy).
         source = member
         if self._stage(member) == "chosen" and self._stage(self.audit) not in {"", "chosen"}:
@@ -657,6 +661,7 @@ STAGES: Final[Mapping[str, Stage]] = {
     "origin": _ORIGINAL,
     "origin.original": _ORIGINAL,
     "origin.source": Stage(msg.DUP_STEP_ORIGIN, msg.DUP_WHY_FROM_KEPT, msg.DUP_WHY_IT_ORIGINAL),
+    "origin.sound": Stage(msg.DUP_STEP_ORIGIN, msg.DUP_WHY_SOUND, msg.DUP_WHY_IT_OWN_SOUND),
     "encoding": _ENCODER,
     "encoding.vbr": Stage(msg.DUP_WHY_STEP_ENCODER, msg.DUP_WHY_VARIABLE, msg.DUP_WHY_IT_VARIABLE),
     "encoding.encoder": _ENCODER,
@@ -688,6 +693,7 @@ STAGES: Final[Mapping[str, Stage]] = {
     # Not a step of the sound: another rule or the person decided.
     "album": Stage(msg.DUP_WHY_ALBUM, msg.DUP_WHY_ALBUMS_FIRST, msg.DUP_WHY_IT_ALBUM),
     "chosen": Stage(msg.DUP_WHY_YOURS, msg.DUP_WHY_NOT_CHOSEN, msg.DUP_PROOF_CHOSEN_REASON),
+    "own_copy": Stage(msg.DUP_PATTERN_OWN_COPIES, msg.DUP_WHY_OWN_GOES, msg.DUP_WHY_OWN_STAYS),
     "format_class": Stage(msg.DUP_WHY_STEP_KIND, msg.DUP_WHY_LOWER, msg.DUP_WHY_IT_KIND),
 }
 
@@ -780,7 +786,8 @@ class _Group:
         self.held = held
         self.album = album_rule in {"whole_album", "album_vs_album"}
         self.rounds = [self._read(entry) for entry in _entries(ranking.get("rounds"))]
-        self.kept = [copy for copy in self.copies if copy.kept]
+        # A copy that the person made stands apart: it was kept for no other one.
+        self.kept = [copy for copy in self.copies if copy.kept and not copy.own_of]
         self.stays = [copy for copy in self.copies if copy.kept or copy.key in self.unchecked]
         self.goes = [copy for copy in self.copies if copy not in self.stays]
         # More than one kept copy: a sentence names the one it means.
@@ -937,10 +944,11 @@ class _Group:
         return (msg.DUP_WHY_ABOUT if about else msg.DUP_WHY_SAME)()
 
     def _made(self, copy: Copy) -> str:
+        sound = f"{_capital(copy.sound)}." if copy.sound else ""
         if not copy.made_from:
-            return ""
+            return sound
         source = _MADE.get(str(copy.made_from.get("codec")), msg.DUP_ORIGIN_LOSSY)
-        return msg.DUP_WHY_MADE(source=source())
+        return _join(sound, msg.DUP_WHY_MADE(source=source()))
 
     def _by_a_third(self, lost: Copy, stage: str) -> str:
         """Why ``lost`` went out, where neither it nor the kept copy had the better value."""
@@ -993,6 +1001,8 @@ class _Group:
 
         kept = self._keeper(copy)
         made = self._made(copy)
+        if copy.own_of:
+            return _join(made, msg.DUP_WHY_OWN_GOES()), None
         chosen = self.by_key.get(self.best) if self.yours else None
         # It goes for the person's copy, unless a kept copy of its own kind stays beside that one.
         own = any(other.lossless == copy.lossless for other in self.kept)
@@ -1038,6 +1048,9 @@ class _Group:
 
         made = self._made(copy)
         repair = msg.DUP_WHY_REPAIR() if copy.fact("repair_planned") and self.goes else ""
+        if copy.own_of and copy.key != self.best:
+            badge = msg.DUP_PROOF_OWN_COPY(name=_parts(copy.own_of)[-1])
+            return badge, _join(made, msg.DUP_WHY_OWN_STAYS()), "yours"
         if self.held:
             badge = msg.DUP_LISTEN_BADGE() if self.mixed_formats else msg.DUP_WHY_BEST()
             if copy.key != self.best or self.yours:
@@ -1080,7 +1093,9 @@ class _Group:
             )
             return msg.DUP_WHY_BOTH(format=on_album.format) if on_album is not None else ""
         alike = [
-            other for other in self.copies if other is not copy and other.lossless == copy.lossless
+            other
+            for other in self.copies
+            if other is not copy and other.lossless == copy.lossless and not other.own_of
         ]
         if not alike and self.several:
             if copy.lossless:
@@ -1328,6 +1343,10 @@ def _join(*sentences: str) -> str:
     return " ".join(sentence for sentence in sentences if sentence)
 
 
+def _capital(words: str) -> str:
+    return words[:1].upper() + words[1:]
+
+
 def _spoken(who: str, value: str, note: str) -> str:
     return f"{who}: {value}, {note}" if note else f"{who}: {value}"
 
@@ -1470,10 +1489,13 @@ def _rate_value(copy: Copy) -> str:
 
 def _origin_value(copy: Copy) -> str:
     if not copy.made_from:
-        return msg.DUP_RANK_YES()
+        return _capital(copy.sound) or msg.DUP_RANK_YES()
     source = _MADE.get(str(copy.made_from.get("codec")), msg.DUP_ORIGIN_LOSSY)
-    words = msg.DUP_ORIGIN_MADE(source=source())
-    return words[:1].upper() + words[1:]
+    return _capital(msg.DUP_ORIGIN_MADE(source=source()))
+
+
+def _sound_value(copy: Copy) -> str:
+    return _capital(copy.sound) or msg.DUP_RANK_YES()
 
 
 def _encoder_value(copy: Copy) -> str:
@@ -1579,6 +1601,7 @@ _ROW_VALUES: Final[Mapping[str, Callable[[Copy], str]]] = {
     "resolution": _detail_value,
     "bitrate": _rate_value,
     "origin": _origin_value,
+    "origin.sound": _sound_value,
     "encoding": _encoder_value,
     "level": _loudness_value,
     "fingerprint": _match_value,
@@ -1647,6 +1670,8 @@ def decided_words(item: _Record) -> str:
         if stage is not None and stage.label() not in names:
             names.append(stage.label())
     if not names and sum(1 for member in members if member.get("kept")) > 1:
+        if any(member.get("own_copy_of") for member in members):
+            return msg.DUP_PATTERN_OWN_COPIES()
         names = [
             (
                 msg.DUP_WHY_ALBUM

@@ -64,7 +64,7 @@ pages in `changelog/`.
 
 | Feature | Where it is in the app | Read |
 |---|---|---|
-| Library health, recent changes, the next step | Home | [Home](user-guide/the-desktop-app.md#home) |
+| Library health, what waits for you, recent changes | Home | [Home](user-guide/the-desktop-app.md#home) |
 | Albums and their covers | Library > **Albums** | [Albums: covers at a glance](user-guide/scanning-and-the-library.md#albums) |
 | Charts of the whole library | Analytics | [Analytics](user-guide/the-desktop-app.md#analytics) |
 | How your genres changed over time, and an artist's album by album | Analytics > **Genre explorer** | [The Genre explorer](user-guide/genre-explorer.md) |

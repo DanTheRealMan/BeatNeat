@@ -354,11 +354,14 @@ def test_calls_wait_for_the_work_and_write_the_terminals_csv_output(
     verified_writer, tmp_path, monkeypatch, capsys
 ):
     monkeypatch.chdir(tmp_path)
-    args = {"tracks": [{"path": str(tmp_path / "one.mp3"), "title": "A/B"}]}
-    for operation in (
-        "artwork.embed.preview",
-        "artwork.cover_only.preview",
-        "library.tags.preview",
+    song = str(tmp_path / "one.mp3")
+    cover = {"path": song, "image_id": 1}
+    action = {"action": "set", "field": "title", "value": "A/B"}
+    tags = {"tracks": [{"inventory_id": 1, "path": song, "actions": [action]}]}
+    for operation, args in (
+        ("artwork.embed.preview", cover),
+        ("artwork.cover_only.preview", cover),
+        ("library.tags.preview", tags),
     ):
         assert main(["automation", "call", operation, "--input", json.dumps(args)]) == 0
         assert verified_writer.pop() == (

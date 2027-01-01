@@ -161,10 +161,8 @@ def test_tools_reselected_while_leveling_opens_stays_on_the_list(
     tools = window.tools_workspace
     monkeypatch.setattr(window, "_defer_startup_work", True)
     window.tools_wiring.open_audio_leveling()
-    assert tools._opening_leveling is not None
-    notice = window.status_label.text()
+    assert tools.pages.currentWidget() is not tools.list_page
     window.navigation_controller.activate_rail(Workspace.TOOLS)
-    qtbot.waitUntil(
-        lambda: tools._opening_leveling is None and window.status_label.text() != notice
-    )
+    qtbot.waitUntil(lambda: tools.pages.currentWidget() is tools.list_page)
+    qtbot.wait(10)  # let deferred layout and navigation callbacks run
     assert tools.pages.currentWidget() is tools.list_page

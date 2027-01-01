@@ -338,8 +338,8 @@ duplicate removal, a lossless conversion or a folder-art move the transaction re
 back is a 409 too (since 0.8.37), with its own code: `artwork_write_failed`,
 `duplicate_removal_refused`, `lossless_conversion_refused` or `folder_art_refused`, and the
 `message` and `cause`. A refusal (`ValueError`) is a 400 on the generic
-`POST /v1/operations/{operation}` route and on the artist-name unify routes; a malformed body is a
-422. MCP returns the same failures as typed tool errors (a JSON object with the HTTP `status`, the
+`POST /v1/operations/{operation}` route and on the artist-name unify routes; a malformed body or an
+[unknown argument](../automation.md#unknown-arguments) is a 422. MCP returns the same failures as typed tool errors (a JSON object with the HTTP `status`, the
 `error` code and the `message`), an operation run records them, and `automation call` prints them
 to stderr and exits 2.
 

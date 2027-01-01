@@ -249,7 +249,7 @@ def test_a_plan_and_a_check_say_whether_the_repair_can_be_undone(
     libraries.append((commented, target, "comment_frames"))
     try:
         for service, path, name in libraries:
-            for strategy, undo in (("database_history", False), ("full_file", True)):
+            for strategy, undo in (("database_history", True), ("full_file", True)):
                 service.update_settings({"backup_strategy": strategy})
                 check = getattr(service, f"audit_{name}")(whole=True)
                 assert check["undo"]["available"] is undo, name
@@ -265,7 +265,7 @@ def test_a_release_id_plan_says_whether_it_can_be_undone(
 ) -> None:
     service, _seeded, files = _written_library(tmp_path, monkeypatch, "undo")
     try:
-        for strategy, undo in (("database_history", False), ("full_file", True)):
+        for strategy, undo in (("database_history", True), ("full_file", True)):
             service.update_settings({"backup_strategy": strategy})
             assert service.audit_release_ids(whole=True)["undo"]["available"] is undo
             plan = service.preview_release_id_repair(paths=[files["set"]])

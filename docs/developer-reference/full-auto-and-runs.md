@@ -13,6 +13,18 @@ and safe to interrupt.
   `run_due_provider_retries`) researches a source whose current-run provider retry is due
   (`_needs_due_retry_research`).
 - Manual approvals and "Verified correct as is" stay closed (`_decision_closes_research`).
+- For new proposals after manual Apply, `full_auto_reviewed_metadata` is shared by
+  `settings.get` and `settings.update` on the CLI, HTTP API and MCP. The v118 profile,
+  plan and confirmation include the choice. `protect` retains manual authority. `suggest`
+  reports changed fields under `hold.classification.suggestion` in the plan and
+  `recovery_classification.suggestion` in the result. `automatic` allows a new proposal
+  through the existing checks only after an unlocked, committed acceptance. The indexed
+  lookup uses the exact decision ID. Missing choices, a standing intent, personal values
+  or a possible Undo keep the song out of automatic updates.
+  With Protect or Suggest only, plan and execution also check committed Undos before
+  preparation. They trace tag writes through their decisions to the inventory record,
+  including automatic updates and other tag tools, and check cover and rename journals.
+  Only a later personal Review approval clears this hold.
 - Full Auto reports word a passed retry time as due now (`service._provider_retry_eligibility`).
 
 </details>
@@ -826,8 +838,17 @@ Tests: `tests/unit/automation/test_v0794_*.py`.
   It reads this scope on the worker and requests a fresh plan before asking for confirmation.
 - Settings `full_auto_batch_size`, `duplicates_batch_max_groups`, `duplicates_batch_max_files`,
   `recovery_restore_batch_size`, `recovery_restore_whole_albums`, `recovery_restore_plex_sync`,
-  `batch_skip_standing_refusals`, `batch_refusal_memory_days`, `batch_failure_policy`; desktop
-  `ui/planned_batch_settings.py` (Library, below the duplicate-copies rows); informationals
+  `batch_skip_standing_refusals`, `batch_refusal_memory_days`, `batch_failure_policy` and
+  `batch_failure_limit`. The shared `automation/batch_failures.py` counts decisions in a
+  segment. Only the pause policy binds the limit to a plan. Full Auto saves remaining
+  paths by batch and the original preview for an unfinished batch. Continue checks
+  the plan and batch digests, hashes the remaining sources again and narrows the
+  confirmed preview to those songs. The ordinary execution check still binds settings,
+  cover choices and shared moves. A changed song stays in `unchecked_paths` and
+  the run reports failure with the receipts for the songs it finished.
+  File policies serialize Plex edits and
+  Full Auto batches. The desktop controls live in `ui/planned_batch_settings.py` under
+  Automation → Batches and runs. See the informationals in
   `ui/setting_details/planned_batches.py`; reference rows in `ui/documentation_business_logic.py`.
 
 </details>

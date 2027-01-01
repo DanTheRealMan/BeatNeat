@@ -49,6 +49,7 @@ from typing import Any, Final, Literal
 from sqlalchemy.exc import SQLAlchemyError
 
 from beatneat.application import exact_files
+from beatneat.application import filesystem_safety as safety
 from beatneat.application import recovery_availability as availability
 from beatneat.application.companion_files import path_present
 from beatneat.application.duplicate_recycle import _copy_to_managed_recovery, _copy_verified
@@ -60,6 +61,7 @@ from beatneat.application.metadata_mutation import (
 from beatneat.db.operation_run_repository import is_busy
 from beatneat.domain.path_limits import bounded_operation_name
 from beatneat.platform_paths import managed_path
+from beatneat.writing_authority import changes_files
 
 type Standing = Literal["old", "new", "halfway", "taken", "gone", "unknown"]
 
@@ -79,7 +81,8 @@ class SongChanged(OSError):
 class Swap:
     """One file put in another's place (see the module). ``old`` and ``new`` are SHA-256 digests.
     An older BeatNeat had no ``aside``: it deleted the song from its place.
-    ``sizes``: what is known of their sizes; a file with another one need not be read."""
+    ``sizes``: what is known of their sizes; a file with another one need not be read.
+    ``visibility``: the song's Hidden and System bits. A start doesn't know them: visible."""
 
     place: Path
     old: str
@@ -87,6 +90,7 @@ class Swap:
     incoming: Path | None = None
     aside: Path | None = None
     sizes: tuple[int, ...] = ()
+    visibility: int = 0
 
     # The second names tell a song that somebody moves or deletes later from one that BeatNeat took
     # away: a stop can come right after a file got the place, before the journal says so.
@@ -378,6 +382,7 @@ def _drop_unfinished(path: Path, sha256: str | None) -> None:
         return
 
 
+@changes_files
 def take_off(swap: Swap) -> None:
     """Give the file at the place its hidden name. If it is another file by now, it goes back."""
 
@@ -394,7 +399,8 @@ def take_off(swap: Swap) -> None:
         raise CannotSee(f"{swap.place} could not be read.")
 
 
-def _publish_without_replace(hidden: Path, place: Path) -> None:
+@changes_files
+def _publish_without_replace(hidden: Path, place: Path, visibility: int = 0) -> None:
     """Give a hidden file the free ``place``, never over another file, by the same means that
     :func:`require_publication_without_replace` asked for. The bytes are looked at before and
     after. So a file that another program has open, or that its drive gives no id, goes back too."""
@@ -403,6 +409,8 @@ def _publish_without_replace(hidden: Path, place: Path) -> None:
     _assert_no_reparse_components(place)
     if os.name == "nt":
         os.rename(hidden, place)
+        with suppress(OSError):  # the bytes are looked at after this
+            safety.finish_file(place, place.lstat(), visibility)
         return
     # A new file can arrive at either name even after the link succeeds. Never
     # remove that file as cleanup. On a drive with no IDs compare the bytes.
@@ -421,6 +429,7 @@ def _publish_without_replace(hidden: Path, place: Path) -> None:
         hidden.unlink()
 
 
+@changes_files
 def give_back(swap: Swap, copy: Path | None = None) -> None:
     """Put the song back at its free place: what :func:`take_off` took, or else a copy of the backup
     ``copy``."""
@@ -438,13 +447,14 @@ def give_back(swap: Swap, copy: Path | None = None) -> None:
     try:
         # A player opens a file again that it had open before: as in put_in_place, but a start
         # waits for nobody.
-        _patiently(lambda: _publish_without_replace(aside, swap.place))
+        _patiently(lambda: _publish_without_replace(aside, swap.place, swap.visibility))
     except OSError:
         if swap.aside is None:
             discard(aside, swap.old, [])  # nobody would look for it
         raise
 
 
+@changes_files
 def put_in_place(swap: Swap) -> None:
     """The new file takes the free place, never over a file, and is proven there."""
 
@@ -452,7 +462,7 @@ def put_in_place(swap: Swap) -> None:
     if incoming is None:  # narrowed: every new swap has one
         raise ValueError("There is no new file for this place.")
     # A scanner that opens the new file at once has it for a moment.
-    _retry_access_denied(lambda: _publish_without_replace(incoming, swap.place))
+    _retry_access_denied(lambda: _publish_without_replace(incoming, swap.place, swap.visibility))
     if aside is not None and replaced is not None:
         with suppress(OSError):
             _retry_access_denied(lambda: os.rename(aside, replaced))

@@ -288,7 +288,12 @@ def test_no_cut_or_failure_loses_or_doubles_anything(
     assert ended["refused"] and ended["goes on"] and ended["finished"], ended
     first, last = (int(ended["refused"][index].split(":")[0]) for index in (0, -1))
     assert {name.split()[0] for name in _names(ended["refused"])} <= {"Plex", "commit"}
-    assert last - first <= 1 + 7 + 3 and len(ended["waits"]) <= 1, ended
+    # Each tag edit now has two durable receipts: intent before the request
+    # and a verified read afterwards. Neither is a second Plex mutation.
+    refused = _names(ended["refused"])
+    assert refused.count("Plex all") <= 3 and refused.count("Plex scrobble") <= 7
+    assert refused.count("Plex rate") <= 1 and refused.count("commit") <= 2 * 3 + 1
+    assert last - first <= 1 + 7 + 3 * 3 and len(ended["waits"]) <= 1, ended
 
 
 @pytest.mark.parametrize("put_back", [False, True], ids=["move", "put-back"])

@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Backups and recovery](safety.md) · Next: [Updates and diagnostics](updates.md)
 
-How the window looks, what shows on Home and which notifications appear. This page explains the 29 settings of **Settings > Appearance**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+How the window looks, what shows on Home and which notifications appear. This page explains the 28 settings of **Settings > Appearance**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 29 Appearance settings at a glance</summary>
+<summary>The 28 Appearance settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -21,7 +21,6 @@ How the window looks, what shows on Home and which notifications appear. This pa
 | `library_checkup` | [Appearance → Appearance → Library check-up](#setting-library-checkup) | When idle, after library changes | `idle_changes` · `never` | Whether Tools refreshes its saved findings automatically. | yes |
 | `library_checkup_deep_schedule` | [Appearance → Appearance → Scheduled deep check-up](#setting-library-checkup-deep-schedule) | Off | `off` | When the background server runs deeper read-only audits every week. | yes |
 | `duplicates_menu_visibility` | [Appearance → Appearance → Show Duplicates in the menu](#setting-duplicates-menu-visibility) | Only when there's something to decide | `when_needed` · `always` | Whether Duplicates shows in the menu when there is nothing to review. | yes |
-| `tools_write_pilot_first` | [Appearance → Appearance → Write a pilot first](#setting-tools-write-pilot-first) | On | On · Off | Preselect a 50-track pilot for eligible writes over 1,000 tracks. | yes |
 | `navigation_history_scope` | [Appearance → Appearance → Back and Forward go through](#setting-navigation-history-scope) | Every place you open | `places` · `workspaces` | What the top bar's Back and Forward step through. | yes |
 | `home_sections` | [Appearance → Home → Home sections](#setting-home-sections) | All sections in dashboard order | Checked sections · Unchecked sections | Which Home sections to show, in the order you choose. | yes |
 | `home_show_approval_pace` | [Appearance → Home → Approval pace](#setting-home-show-approval-pace) | On | On · Off | Show the usual pace of single and bulk decisions on Home when enough history exists. | machine-local |
@@ -299,31 +298,6 @@ How the window looks, what shows on Home and which notifications appear. This pa
 **What never changes.** This setting changes the menu display. Removal and restoration keep their previews.
 
 *Settings → Appearance → Appearance → Show Duplicates in the menu · exported and imported with settings profiles.*
-
-</details>
-
-<a id="setting-tools-write-pilot-first"></a>
-<details>
-<summary><b>Write a pilot first</b> · <code>tools_write_pilot_first</code> · default: On</summary>
-
-**What it decides.** When on, BPM and key or an eligible Format conversion previews just the first 50 candidates of a batch over 1,000 tracks, and the tracks left over need their own Preview and Apply.
-
-**Choices and their effect**
-
-- **On**: Preview the first 50 eligible candidates as a pilot.
-- **Off**: Start the preview with the full selected scope.
-
-**Default.** On for eligible batches over 1,000 tracks.
-
-**Example.** With 1,400 tracks checked, preview and confirm the first 50 as a pilot.
-
-**Works with other settings.** The tool records which tracks remain. Conversions beside or replacing the original can use a pilot for independent tracks. Album scopes and cross-folder copies use one preview.
-
-**When to change it.** Turn it off if you prefer to review the whole checked batch at once.
-
-**What never changes.** The pilot and the remaining tracks each require their own Preview and Apply.
-
-*Settings → Appearance → Appearance → Write a pilot first · exported and imported with settings profiles.*
 
 </details>
 

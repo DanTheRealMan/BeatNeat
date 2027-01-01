@@ -565,6 +565,7 @@ class ContentMismatchTool(FileSelection, RepairTool):
                 (
                     *((words.RELEASE_IDS_OTHER_NOW(n=other),) if other else ()),
                     *warning_lines(preview),
+                    *((str(preview["recovery_notice"]),) if preview.get("recovery_notice") else ()),
                     *refused_lines(left),
                 ),
                 entries(preview.get("playlist_notes")),

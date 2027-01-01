@@ -19,6 +19,31 @@ Si esta comprobación impide que empiece la aplicación por lotes, no se ha escr
 archivo y no hay nada que recuperar. Si un cambio interrumpe un lote en curso, abre
 **Actividad** para ver dónde se detuvo.
 
+En **Ajustes > Copias de seguridad y recuperación > Escrituras**, busca **Cuando otro programa
+cambia un archivo**. **Omitir el archivo** mantiene el comportamiento habitual. **Volver a
+leer y mostrar diferencias** compara el archivo con la vista previa y muestra los cambios del
+título, el artista, el álbum y el género guardados en la Biblioteca si esas etiquetas están
+disponibles. **Preguntar antes de volver a leer** ofrece esta comparación una vez para los
+archivos omitidos. Cierra la ventana para omitirlos.
+
+Por ejemplo, abre la vista previa de las etiquetas nuevas de dos canciones y guarda una de
+ellas en otro programa. Cuando confirmes, BeatNeat puede modificar la otra canción y te indica
+cuál ha omitido. Deshacer solo restaura la canción que modificó BeatNeat. Si después la
+editaste de nuevo, se conserva tu última edición. Revisa las diferencias, analiza la canción y
+abre otra vista previa antes de confirmar un nuevo cambio. Volver a leer no acepta la edición.
+
+Al aplicar en lote, esto funciona con un máximo de 256 canciones si solo cambias etiquetas. El
+modo automático, el cambio de nombre, la escritura de carátulas, la conversión de formato, el
+tratamiento del sonido y la retirada de canciones de la biblioteca también pueden omitir una
+canción modificada si las demás coinciden con la vista previa. Mantén abierta la vista previa
+en la misma sesión. Si hay una lista compartida, un traslado de carpeta, un ajuste de álbum o
+una carátula elegida en común, puede que necesites otra vista previa del grupo. Si BeatNeat no
+puede comprobar un archivo, lee el motivo antes de volver a intentarlo.
+
+Si pones en pausa la escritura en el taller de sonido, al continuar BeatNeat vuelve a comprobar
+las canciones pendientes. Las ya procesadas siguen marcadas como terminadas. Los cambios que
+hayas hecho durante la pausa se conservan.
+
 En el modo de álbum, si guardaste etiquetas en otro programa antes de solicitar la vista
 previa, esta muestra las etiquetas actuales. Al confirmar, Aplicar vuelve a comprobar la
 grabación y guarda el resultado si coincide. Puedes usar la primera vista previa mientras

@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -65,6 +66,7 @@ from beatneat.domain.track_list import (
 )
 from beatneat.messages import Message
 from beatneat.ui import review_messages as words
+from beatneat.ui.local_choices import SearchCombo
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.tool_server_service import ToolServerService
@@ -379,7 +381,7 @@ class TrackListDialog(_ServiceDialog):
             name = QTableWidgetItem(self._names[str(Path(song.path))])
             name.setToolTip(song.path)
             self.table.setItem(row, 0, name)
-            combo = QComboBox(self.table)
+            combo = SearchCombo(self.table)
             combo.setObjectName(f"pasteListLine{row}")
             combo.setAccessibleName(self._names[str(Path(song.path))])
             combo.currentIndexChanged.connect(
@@ -453,7 +455,9 @@ class TrackListDialog(_ServiceDialog):
                 combo.clear()
                 combo.addItem(words.PASTE_LIST_NO_LINE(), None)
                 for line, entry in enumerate(entries, start=1):
-                    combo.addItem(line_label(entry, numbers[line - 1]), line)
+                    label = line_label(entry, numbers[line - 1])
+                    combo.addItem(label, line)
+                    combo.setItemData(line, f"{line} · {label}", SearchCombo.detail_role)
                 combo.setCurrentIndex(0 if pair is None or pair.line is None else pair.line)
             how = HOW_WORDS.get(pair.how or "") if pair is not None else None
             cell = self.table.item(row, 2)
@@ -607,26 +611,41 @@ class AlbumDetailsDialog(_ServiceDialog):
         intro.setWordWrap(True)
         layout.addWidget(intro)
         form = QFormLayout()
-        self.source = QComboBox(self)
+        self.source = SearchCombo(self)
         self.source.setObjectName("copyDetailsSource")
         self.source.setAccessibleName(words.COPY_DETAILS_SOURCE())
         for index, song in enumerate(self._songs):
             name = Path(song.path).name
             self.source.addItem(f"{song.title} ({name})" if song.title else name, index)
+            self.source.setItemData(
+                index, " · ".join(filter(None, (song.title, song.path))), SearchCombo.detail_role
+            )
         form.addRow(words.COPY_DETAILS_SOURCE(), self.source)
         layout.addLayout(form)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        rows = QVBoxLayout(content)
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
         self.fields: dict[str, QCheckBox] = {}
+        self.values: dict[str, QLabel] = {}
         for field in ALBUM_DETAIL_FIELDS:
             box = QCheckBox(field_label(field), self)
             box.setObjectName(f"copyDetailsField_{field}")
             box.setChecked(field in DEFAULT_ALBUM_DETAIL_FIELDS)
             box.toggled.connect(lambda _on: self._refresh())
             self.fields[field] = box
-            layout.addWidget(box)
+            rows.addWidget(box)
+            label = self.values[field] = QLabel()
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            label.setIndent(24)
+            rows.addWidget(label)
+        rows.addStretch(1)
         self.targets = QLabel(self)
         self.targets.setObjectName("copyDetailsTargets")
         layout.addWidget(self.targets)
-        layout.addStretch(1)
         self._footer(layout)
         self.source.currentIndexChanged.connect(self._source_changed)
         self.source.setCurrentIndex(self._default_source())
@@ -647,11 +666,9 @@ class AlbumDetailsDialog(_ServiceDialog):
         values = song.values or {}
         for field, box in self.fields.items():
             value = values.get(field) if field != "cover" else None
-            box.setText(
-                words.COPY_DETAILS_VALUE(field=field_label(field), value=value)
-                if value
-                else field_label(field)
-            )
+            box.setAccessibleDescription(value or "")
+            self.values[field].setText(value or "")
+            self.values[field].setVisible(bool(value))
         self.targets.setText(words.COPY_DETAILS_TARGETS(n=max(0, len(self._songs) - 1)))
         self.status.clear()
         self._refresh()

@@ -13,7 +13,7 @@ from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.models import InventoryRecordModel
 
 
-def _service(tmp_path: Path) -> LibraryExportService:
+def _service(tmp_path: Path, name: str = "Song.mp3") -> LibraryExportService:
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     now = datetime(2026, 8, 2, tzinfo=UTC)
     with session_factory.begin() as session:
@@ -21,9 +21,9 @@ def _service(tmp_path: Path) -> LibraryExportService:
             insert(InventoryRecordModel),
             [
                 {
-                    "path": str(tmp_path / "Music" / "Artist" / "Song.mp3"),
-                    "normalized_path": str(tmp_path / "Music" / "Artist" / "Song.mp3").casefold(),
-                    "filename": "Song.mp3",
+                    "path": str(tmp_path / "Music" / "Artist" / name),
+                    "normalized_path": str(tmp_path / "Music" / "Artist" / name).casefold(),
+                    "filename": name,
                     "size_bytes": 123,
                     "modified_time_ns": 456,
                     "status": "ok",
@@ -91,6 +91,15 @@ def test_m3u8_export_includes_bounded_metadata_and_selected_absolute_path(
     text = target.read_text(encoding="utf-8")
     assert text.startswith("#EXTM3U\n#EXTINF:182,Artist - Song title\n")
     assert str(tmp_path / "Music" / "Artist" / "Song.mp3") in text
+
+
+@pytest.mark.parametrize("name", ["#1 Song.mp3", " Song.mp3"])
+def test_m3u8_export_names_every_song_so_that_players_find_it(tmp_path: Path, name: str) -> None:
+    target = tmp_path / "playlist.m3u8"
+
+    _service(tmp_path, name).export(target=target, export_format="m3u8")
+
+    assert target.read_text(encoding="utf-8-sig").splitlines()[2] == f"./{name}"
 
 
 def test_export_refuses_overwrite_without_separate_authorization(tmp_path: Path) -> None:

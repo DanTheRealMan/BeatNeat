@@ -873,11 +873,14 @@ def _holding_writer(session_factory: SessionFactory, what: str) -> Iterator[Call
     Yields the same check, for the start of each playlist."""
 
     from beatneat.application.playlist_file_transactions import fenced
-    from beatneat.db.writer_lease import WriterLease, started_lease
+    from beatneat.db.writer_lease import WriterLease, started_lease, writing_has_ended
 
     engine = session_factory.kw.get("bind")
     if engine is None:
         raise ValueError("The library database is not open.")
+    if writing_has_ended(engine):
+        # 0.9.11: this program closes: its missing lease is no reason to take one of its own.
+        raise CatchUpWriterBusy(f"BeatNeat is closing, so the {what} didn't start.")
     lease = started_lease(engine)
     temporary: WriterLease | None = None
     if lease is None:
@@ -889,7 +892,7 @@ def _holding_writer(session_factory: SessionFactory, what: str) -> Iterator[Call
     admission = _admitted(session_factory, lease) if held else None
     if admission is None:
         if temporary is not None:
-            temporary.stop()
+            temporary.stop(for_good=False)
         raise CatchUpWriterBusy(
             "Another BeatNeat window or the background server is writing to this library, so "
             f"the {what} didn't start. Nothing was changed; try again when it has finished."
@@ -899,7 +902,7 @@ def _holding_writer(session_factory: SessionFactory, what: str) -> Iterator[Call
             yield admission.holds
     finally:
         if temporary is not None:
-            temporary.stop()
+            temporary.stop(for_good=False)
 
 
 def _check_writer() -> None:

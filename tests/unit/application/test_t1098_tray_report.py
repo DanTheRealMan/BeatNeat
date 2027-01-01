@@ -55,7 +55,7 @@ def test_report_uses_specific_facts_and_no_free_text(tmp_path):
     facts = HealthFacts(11, 17, minimum_percent=4, checked=5, folders=6, reached=4)
     text = make_report(View("ready", health=facts), tail)
     assert "Made" in text and "No music names, no folders, no keys, no accounts." in text
-    assert "11 days" in text and "17 %" in text and "4 %" in text
+    assert "11 days" not in text and "17 %" not in text and "4 %" not in text
     assert "4 of 6" in text and "5 checked" in text
     assert "PermissionError" in text and "Windows error 5" in text
     assert "short summaries" in text and "before filtering" in text
@@ -101,7 +101,7 @@ def test_invalid_destinations_need_no_drive_probe(tmp_path, monkeypatch):
             tray_report.save_report(path, "preview")
 
 
-def test_shared_drive_and_backup_reminder_keep_their_health_meaning():
+def test_shared_drive_is_counted_once_without_the_reminder_setting():
     from beatneat.application.tray_report import make_report
 
     facts = HealthFacts(
@@ -114,7 +114,7 @@ def test_shared_drive_and_backup_reminder_keep_their_health_meaning():
         recovery_drive=1,
     )
     report = make_report(View("ready", health=facts), LogTail(()))
-    assert "Backup reminder after 7 days" in report
+    assert "Backup reminder" not in report
     assert "Data, Recovery" in report and report.count("5 of 15 bytes free") == 1
 
 

@@ -30,7 +30,7 @@ from typing import Any, Final, Literal
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application.gui_yield import pause_for_gui
-from beatneat.application.parallel_work import configured_worker_processes, ordered_map
+from beatneat.application.parallel_work import configured_worker_processes, ordered_map, read_slot
 from beatneat.audio.quality_analysis import analyse_detached, analyse_file, resolve_ffmpeg
 from beatneat.config import UserSettings
 from beatneat.db.audio_quality_repository import AudioQualityStore, profile_key
@@ -246,6 +246,7 @@ class QualityProfiles:
                     [path for path, _size, _mtime in unread],
                     processes=processes,
                     window=processes,
+                    shared_reads=True,
                     chunk_size=1,
                     minimum_items=2,
                     pause=pause_for_gui,
@@ -319,12 +320,13 @@ class QualityProfiles:
 
     def _read(self, path: Path, *, decode: bool) -> QualityProfile | None:
         try:
-            return self._analyser(
-                path,
-                ffmpeg=self._resolve_ffmpeg() if decode else None,
-                seconds=self.settings.seconds,
-                decode=decode,
-            )
+            with read_slot():
+                return self._analyser(
+                    path,
+                    ffmpeg=self._resolve_ffmpeg() if decode else None,
+                    seconds=self.settings.seconds,
+                    decode=decode,
+                )
         except Exception:
             return None
 

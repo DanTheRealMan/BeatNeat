@@ -23,6 +23,11 @@
 <details>
 <summary>Sync, scans and verification</summary>
 
+- **Undo in Activity.** A sync keeps the previous value and lock for each field and checks
+  the result in Plex. Undo rechecks the same item and preserves earlier locks and later changes.
+  Before moving a song, BeatNeat rechecks the album and album artist Plex showed during
+  comparison, even if only one differed. A change to either stops the move.
+  Old syncs without a field history, covers and merges cannot be reversed this way.
 - **Matching.** A visible **Plex Setup** indicator links to Integrations while blocked. Matching
   requests nested Media/Part/file data. Over 2,000 unknown paths can trigger one catalog read
   for all parts of a comparison. Up to 500,000 identities are kept. For 30 minutes a complete
@@ -68,7 +73,7 @@
   merged only when the confirmation named it, or inside one folder. Plex artist items also merges
   artists that Plex lists twice. A random playlist keeps its order when songs come or go.
   0.9.10: Sync to Plex tests the saved Plex settings on its own page. Activity says in plain words
-  what a sync did, and that it has no Undo. The desktop checks scan neighbors outside the
+  what a sync did. Its Undo came with 0.9.11. The desktop checks scan neighbors outside the
   current selection with all fields excluded for that pass. Each comparison can repeat twice.
   If the selection still changes, the result distinguishes changed songs from unconfirmed ones.
   Verification keeps the field names from `full_comparison_differences` across parts. Differences

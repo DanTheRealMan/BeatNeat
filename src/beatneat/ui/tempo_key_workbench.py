@@ -151,7 +151,6 @@ class TempoKeyWorkbench(FillsPage):
     measure_action = "measure tempo and key"
     write_action = "write tempo and key tags"
     undo_action = "undo the tempo and key tags"
-    pilot_from = 1_000
     page_rows = 1_000
     reason_words: Mapping[str, Message] = {
         **FillsPage.reason_words,

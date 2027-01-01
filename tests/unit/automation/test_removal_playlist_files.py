@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import stat
 from pathlib import Path
 from shutil import copy2
 
@@ -103,6 +104,14 @@ def test_managed_removal_undo_restores_audio_and_playlist_together(tmp_path: Pat
         assert receipt["completed_count"] == 1
         assert not source.exists()
         assert playlist.read_bytes() == b"#EXTM3U\r\nOther.mp3\r\n"
+        playlist.chmod(stat.S_IREAD)
+        try:
+            held = service.preview_recovery_restore(run_ids=[receipt["run_id"]])
+            assert not held["confirmation_id"]
+            assert held["playlists_waiting"][0]["code"] == "playlist_read_only"
+            assert not source.exists()
+        finally:
+            playlist.chmod(stat.S_IREAD | stat.S_IWRITE)
         restore = service.preview_recovery_restore(run_ids=[receipt["run_id"]])
         assert restore["confirmation_id"]
         service.execute_recovery_restore(

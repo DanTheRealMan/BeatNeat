@@ -437,6 +437,9 @@ class AlbumRules:
     # compilation album (album artist Various Artists) out of Mixed covers; "include" counts it.
     mixed_covers_compilations: Literal["leave", "include"] = "leave"
 
+    def small_cover(self, short_side: int | None) -> bool:
+        return short_side is not None and short_side < self.small_cover_min_pixels
+
     @classmethod
     def from_settings(cls, settings: Any) -> AlbumRules:
         detection = str(getattr(settings, "albums_live_show_detection", "genre"))
@@ -592,7 +595,7 @@ def _classify_album(
         0 < with_cover < tracks,
         bool(facts.check.get(key)),
         mixed and not mixed_compilation,
-        short_side is not None and short_side < rules.small_cover_min_pixels,
+        rules.small_cover(short_side),
         _is_live_show(title, live_genre_tracks, tracks, rules.live_show_detection),
         key in facts.approved,
         in_review > 0,

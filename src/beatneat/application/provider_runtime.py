@@ -710,6 +710,17 @@ def _shared_circuit_breaker(
         return breaker
 
 
+def _other_service_reached(session_factory: SessionFactory) -> bool:
+    # No extra requests. Only trust a recent answer in this library.
+    with _SHARED_CIRCUIT_BREAKERS_LOCK:
+        others = tuple(
+            breaker
+            for (name, factory), breaker in _SHARED_CIRCUIT_BREAKERS.items()
+            if factory == id(session_factory) and name != "deezer"
+        )
+    return any(breaker.answered_recently(60) for breaker in others)
+
+
 def _deezer_presence(session_factory: SessionFactory) -> ProviderPresence:
     """The process's one view of whether Deezer still answers (``providers.presence``)."""
 
@@ -720,6 +731,7 @@ def _deezer_presence(session_factory: SessionFactory) -> ProviderPresence:
                 "Deezer",
                 cache=TransactionalProviderCache(session_factory),
                 refuses=deezer_refuses,
+                other_service_reached=partial(_other_service_reached, session_factory),
             )
             _DEEZER_PRESENCE[id(session_factory)] = presence
         return presence
@@ -1843,6 +1855,7 @@ def create_deep_research_service(
         album_choice_policy=album_choice_policy(settings),
         written_twin_checks=settings.written_twin_checks,
         embedded_identity_conflict=settings.research_embedded_identity_conflict,
+        trusted_tag_folders=settings.trusted_tag_folders,
         plain_punctuation=settings.research_punctuation == "plain",
         generic_folders=generic_folder_names(
             settings.library_container_folders, settings.intake_folders

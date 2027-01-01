@@ -604,8 +604,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         when_to_change="Turn this on if names look garbled after moving music between programs.",
         safety=(
-            "One confirmation and one Undo. BeatNeat keeps the originals even with "
-            "Database history only. Full Auto and bulk approvals never run this repair."
+            "One confirmation and one Undo with either backup setting. "
+            "Full Auto and bulk approvals never run this repair."
         ),
     ),
     "tag_import_blank_cells": SettingDetails(

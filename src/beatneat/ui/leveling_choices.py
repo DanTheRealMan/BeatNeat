@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.domain.audio_leveling import TARGETS_LUFS
+from beatneat.ui import messages_settings as defaults
 from beatneat.ui import review_messages as labels
 from beatneat.ui.genres_segmented import Segmented
 from beatneat.ui.measuring_page import setting_name
@@ -99,10 +100,10 @@ class LevelingChoices(QWidget):
         self.mode.changed.connect(lambda _value: self.changed.emit("mode"))
         column.addWidget(self.mode, 0, Qt.AlignmentFlag.AlignLeft)
 
-        column.addWidget(setting_name(labels.AUDIO_LEVEL_TARGET()))
+        column.addWidget(setting_name(defaults.TOOL_AUDIO_TARGET()))
         self.target = QComboBox()
         self.target.setObjectName("levelTarget")
-        self.target.setAccessibleName(labels.AUDIO_LEVEL_TARGET())
+        self.target.setAccessibleName(defaults.TOOL_AUDIO_TARGET())
         for target in TARGETS_LUFS:
             words = labels.TOOL_LEVEL_USUAL_TARGET if target == -18 else labels.TOOL_LEVEL_TARGET
             self.target.addItem(words(number=str(target)), target)

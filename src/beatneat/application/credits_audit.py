@@ -82,6 +82,7 @@ from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import normalize_path
 from beatneat.filesystem.path_identity import mapped_drive_roots
 from beatneat.filesystem.path_identity import path_key as shared_path_key
+from beatneat.media_reads import read_slot
 
 CREDITS_AUDIT_VERSION: Final = "credits-audit-v2"
 type CreditStatus = Literal[
@@ -1171,6 +1172,7 @@ def chain_of(journal: WriteJournal, path: Path) -> list[JournalWrite]:
 type Hasher = Callable[[str], str | None]
 
 
+@read_slot()
 def sha256_file(path: str) -> str | None:
     try:
         digest = hashlib.sha256()

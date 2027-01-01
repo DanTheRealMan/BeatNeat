@@ -160,11 +160,10 @@ def test_mixed_cover_binds_backup_at_preview(
         assert Path(receipt["backup_path"]).exists() is keep
         assert result["backup_retained"] is preview["backup_retained"] is keep
         assert preview["confirmation_id"] != other["confirmation_id"]
-        assert ("Undo" in preview["warning"]) is keep
-        assert result["undo"]["operation_ids"] == ([receipt["operation_id"]] if keep else [])
-        if keep:
-            writer.undo_artwork(receipt["operation_id"])
-            assert source.read_bytes() == before
+        assert "Undo" in preview["warning"]
+        assert result["undo"]["operation_ids"] == [receipt["operation_id"]]
+        writer.undo_artwork(receipt["operation_id"])
+        assert source.read_bytes() == before
     finally:
         if rebuild:
             writer.close()
@@ -298,7 +297,7 @@ def test_the_preview_leaves_out_an_album_most_of_whose_tracks_carry_the_compilat
     assert flagged.preview(keys=[_key()])["albums_offered"] == 1
 
 
-def test_a_reviewed_cover_is_offered_unchecked(
+def test_a_reviewed_cover_cannot_be_replaced_by_a_majority(
     library: tuple[AutomationService, Path], tmp_path: Path
 ) -> None:
     service, music = library
@@ -311,21 +310,12 @@ def test_a_reviewed_cover_is_offered_unchecked(
     album = service.plan_mixed_covers(keys=[_key()])["albums"][0]
     (offered,) = album["odd_tracks"]
     assert offered["protection"] == "reviewed" and offered["checked"] is False
-    assert "unchecked" in offered["why"]
+    assert "saved cover" in offered["why"]
     preview = service.preview_mixed_covers(keys=[_key()])
-    assert preview["tracks_checked"] == 0 and preview["tracks_offered"] == 1
-    # Executed without naming it, nothing is written; named explicitly, it is.
-    result = service.execute_mixed_covers(
-        confirmation_id=preview["confirmation_id"], synchronize_plex=False
-    )
-    assert result["tracks_written"] == 0 and _cover(odd) == OTHER
-    preview = service.preview_mixed_covers(keys=[_key()])
-    result = service.execute_mixed_covers(
-        confirmation_id=preview["confirmation_id"],
-        record_ids=[offered["record_id"]],
-        synchronize_plex=False,
-    )
-    assert result["tracks_written"] == 1 and _cover(odd) == MAIN
+    assert preview["tracks_checked"] == 0 and preview["tracks_offered"] == 0
+    assert preview["albums"][0]["skipped"] == "pinned"
+    assert preview["confirmation_id"] is None
+    assert _cover(odd) == OTHER
 
 
 def test_a_kept_cover_is_offered_unchecked(library: tuple[AutomationService, Path]) -> None:
