@@ -187,7 +187,7 @@ Exact   spaces
             "https://github.com:8765/",
             "///localhost/example",
         ]:
-            with self.subTest(url=url), self.assertRaises(ValueError):
+            with self.assertRaises(ValueError, msg=url):
                 audit_resources(f'<a href="{url}">Private</a>')
 
     def test_only_local_theme_scripts_can_load(self) -> None:

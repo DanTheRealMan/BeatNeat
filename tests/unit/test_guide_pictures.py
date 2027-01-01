@@ -46,13 +46,13 @@ class GuidePicturesTest(unittest.TestCase):
         self.assertEqual(pictures.caption(str(song), root), r"C:\Music\Dawn.mp3")
         self.assertEqual(pictures.caption("The Paper Lanterns", root), "The Paper Lanterns")
         for bad in (root / "other", root / "library-old", root / "library" / ".." / "away"):
-            with self.subTest(bad=bad), self.assertRaises(ValueError):
+            with self.assertRaises(ValueError, msg=str(bad)):
                 pictures.caption(str(bad), root)
 
     def test_no_network_or_external_process_is_allowed(self) -> None:
         guard = pictures.CaptureGuard(Path.cwd())
         for event in ("socket.connect", "socket.getaddrinfo", "socket.sendto", "subprocess.Popen"):
-            with self.subTest(event=event), self.assertRaises(PermissionError):
+            with self.assertRaises(PermissionError, msg=event):
                 guard.hook(event, (None, ("localhost", 12345)))
 
     def test_databases_and_writes_stay_in_the_new_folder(self) -> None:
@@ -74,10 +74,7 @@ class GuidePicturesTest(unittest.TestCase):
                     ("open", (os.fsencode(outside.with_suffix(".flac")), "rb", os.O_RDONLY)),
                     ("os.truncate", (outside, 0)),
                 ):
-                    with (
-                        self.subTest(event=event, path=outside),
-                        self.assertRaises(PermissionError),
-                    ):
+                    with self.assertRaises(PermissionError, msg=f"{event} {outside}"):
                         guard.hook(event, args)
 
     def test_every_attempt_gets_a_fresh_staging_folder(self) -> None:

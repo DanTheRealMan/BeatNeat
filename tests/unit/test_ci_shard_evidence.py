@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -250,3 +251,17 @@ def test_noncoverage_database_is_never_initialized_in_place(checkout: Path) -> N
     with pytest.raises(SystemExit):
         ci_shard_evidence.main(["seal", "unit"])
     assert path.read_bytes() == original
+
+
+def test_no_test_uses_subtests() -> None:
+    """pytest adds each subtest to a report's total but names no case for it, and the closing
+    check refuses a lane whose total and cases differ. A message or a parameter says the same."""
+
+    here = Path(__file__).resolve()
+    used = re.compile(r"\.subTest\(|\bsubtests\b")
+    found = [
+        path.name
+        for path in here.parents[1].rglob("test_*.py")
+        if path != here and used.search(path.read_text(encoding="utf-8"))
+    ]
+    assert not found
