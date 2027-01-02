@@ -13,6 +13,9 @@ whether to switch this window to writing. A status-bar line alone is not enough.
   asks its own confirmations); any other ending says that it did not start.
 * A retry bound to what was clicked (``SameClick``: the selection, a preview, the dialog) runs
   only when that is still what is selected; else the window says to click again.
+* 0.9.13 (owner, 2 Jan 2027): a click whose change the background server would make asks the
+  same before anything starts (``WriterLeaseController.server_click``), with a third answer,
+  **Let the server do it**. That answer counts until this window writes, so it is asked once.
 * When this window cannot take writing over (another BeatNeat window, an AI app's helper, a
   server on another computer, a server whose status cannot be read, another program), the box
   says who writes and how writing is freed, with one OK button.
@@ -29,7 +32,7 @@ from __future__ import annotations
 import socket
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, Protocol
+from typing import TYPE_CHECKING, Final, Literal, Protocol
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractButton, QMessageBox, QWidget
@@ -44,6 +47,9 @@ from beatneat.ui.writer_takeover import API_SERVER_KIND, MCP_SERVER_KIND
 
 if TYPE_CHECKING:
     from beatneat.ui.writer_takeover_dialog import TakeoverChoice
+
+    # How the box was answered: the way to switch, or the server makes the change.
+    type WriteAnswer = TakeoverChoice | Literal["server"]
 
 __all__ = [
     "GONE",
@@ -129,6 +135,7 @@ class WriteAccessAsk:
     waits: bool = False
     running: bool = False  # an operation runs on the server now
     unreadable: str = ""  # why the server's status could not be read (no switch offered)
+    server_can: bool = False  # the background server can make this change itself (0.9.13)
 
     @property
     def text(self) -> str:
@@ -146,7 +153,16 @@ class WriteAccessAsk:
             # The details name the two ways to switch when the server has work in flight.
             how = "" if self.waits else f"{words.WRITE_ASK_YES()} "
             details = f"{self.details}\n\n" if self.details else ""
-            return f"{SWITCH_QUESTION()}\n\n{details}{how}{then}\n{words.WRITE_ASK_NO()}"
+            server = f"{words.WRITE_ASK_SERVER_DOES()}\n" if self.server_can else ""
+            return f"{SWITCH_QUESTION()}\n\n{details}{how}{then}\n{server}{words.WRITE_ASK_NO()}"
+        if self.server_can:
+            return (
+                f"{self._why_no_switch}\n\n{words.WRITE_ASK_SERVER_DOES()}\n{words.WRITE_ASK_NO()}"
+            )
+        return self._why_no_switch
+
+    @property
+    def _why_no_switch(self) -> str:
         if self.unreadable:
             return words.WRITE_ASK_UNREADABLE(reason=self.unreadable)
         return {
@@ -234,17 +250,28 @@ class WriteAccessDialogs:
             # As the take-over's confirmation: Enter asks nothing of the server.
             box.setDefaultButton(QMessageBox.StandardButton.No)
             box.setEscapeButton(QMessageBox.StandardButton.No)
+        elif ask.server_can:
+            box.setStandardButtons(QMessageBox.StandardButton.No)
+            box.button(QMessageBox.StandardButton.No).setObjectName("writeAccessKeepButton")
+            box.button(QMessageBox.StandardButton.No).setText(f"&{words.WRITE_ASK_NO_BUTTON()}")
+            box.setDefaultButton(QMessageBox.StandardButton.No)
+            box.setEscapeButton(QMessageBox.StandardButton.No)
         else:
             box.setStandardButtons(QMessageBox.StandardButton.Ok)
+        if ask.server_can:
+            server = box.addButton(
+                words.WRITE_ASK_SERVER_BUTTON(), QMessageBox.ButtonRole.AcceptRole
+            )
+            server.setObjectName("writeAccessServerButton")
         box.setAccessibleName(QUESTION_TITLE())
         box.setAccessibleDescription(f"{ask.text} {ask.informative}")
         return box
 
     @staticmethod
-    def choice(box: QMessageBox, ask: WriteAccessAsk) -> TakeoverChoice | None:
-        """``wait`` or ``now`` as the box was answered; ``None`` for No (or OK)."""
+    def choice(box: QMessageBox, ask: WriteAccessAsk) -> WriteAnswer | None:
+        """``wait``, ``now`` or ``server`` as the box was answered; ``None`` for No (or OK)."""
 
-        if not ask.can_switch:
+        if not ask.can_switch and not ask.server_can:
             return None
         # No button when the box closed with its window (the window's close): nothing.
         clicked: object = box.clickedButton()
@@ -253,6 +280,8 @@ class WriteAccessDialogs:
             return "wait"
         if name == "writeAccessNowButton":
             return "now"
+        if name == "writeAccessServerButton":
+            return "server"
         # Yes while the server has no work in flight: the take-over's idle wait passes at once.
         return "wait" if name == "writeAccessSwitchButton" else None
 
@@ -261,7 +290,7 @@ class WriteAccessDialogs:
         cls,
         parent: QWidget | None,
         ask: WriteAccessAsk,
-        answered: Callable[[TakeoverChoice | None], None],
+        answered: Callable[[WriteAnswer | None], None],
     ) -> QMessageBox:
         """Open the box without blocking; ``answered`` gets the way to switch, else ``None``."""
 

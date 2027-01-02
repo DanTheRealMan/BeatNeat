@@ -72,6 +72,7 @@ _DISPLAY = frozenset(
         "critical",
         "question",
         "announce",
+        "say_progress",
     ]
 )
 _LABEL_READS = frozenset(

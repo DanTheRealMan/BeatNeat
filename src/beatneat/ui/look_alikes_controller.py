@@ -77,10 +77,11 @@ from beatneat.db.duplicate_recovery_repository import (
 )
 from beatneat.db.plex_facts import PlexFact
 from beatneat.db.ui_state_repository import ToolAuditRepository
+from beatneat.db.workflow_activity_repository import usual_seconds
 from beatneat.ui import look_alikes_answer as answer
 from beatneat.ui import review_messages as msg
 from beatneat.ui import thread_lifetime
-from beatneat.ui.action_availability import waits_for
+from beatneat.ui.action_availability import ReadOnlyReason, waits_for
 from beatneat.ui.audio_progress import run_line
 from beatneat.ui.background_workers import (
     ExactDuplicateWorker,
@@ -361,6 +362,8 @@ class LookAlikesController(JobController):
         self._facts.succeeded.connect(self._on_copy_facts)
         self._facts_request = 0
         self._copies_coverage = TaskRunner(window, asked=False)
+        # How long a fingerprint took in earlier runs, read by the count (0.9.13).
+        self._paces: dict[str, float | None] = {}
         self._copies_coverage.succeeded.connect(self._copies_counted)
         self._copies_coverage.failed.connect(self._waiting_failed)
         self._coverage = TaskRunner(window, asked=False)
@@ -572,7 +575,18 @@ class LookAlikesController(JobController):
         self._window.writer_lease_controller.change_refused(
             refused.append, action=action, ask=ask, retry=retry
         )
-        return next(iter(refused), None)
+        reason = next(iter(refused), None)
+        if reason is not None and self._window.database_writer_state == "read_only":
+            return ReadOnlyReason(reason, action)
+        return reason
+
+    def refresh_duplicate_write_access(self) -> None:
+        """Who writes changed, or a job ended: Duplicates takes back what it refused before.
+        Never while this window is read-only: asking would take a free role without a click."""
+
+        duplicates = getattr(self._window, "duplicates_controller", None)
+        if duplicates is not None and self._window.database_writer_state == "ready":
+            duplicates.refresh_write_access()
 
     def _open_duplicate_tool(self, key: str) -> None:
         if key in {"broken_albums", "repair_playlists"}:
@@ -805,8 +819,13 @@ class LookAlikesController(JobController):
         if self._closed:
             return
         self._window.duplicates_workspace.set_missing_prints(None, None)
-        service = self._service()
-        self._read(self._copies_coverage, "copies", lambda _step: service.fingerprint_coverage())
+        service, factory, paces = self._service(), self._window._session_factory, self._paces
+
+        def count(_step: Callable[..., None]) -> object:
+            paces.update(usual_seconds(factory, "fingerprint"))
+            return service.fingerprint_coverage()
+
+        self._read(self._copies_coverage, "copies", count)
 
     def _copies_counted(self, _phase: str, result: object) -> None:
         if self._closed:
@@ -814,7 +833,7 @@ class LookAlikesController(JobController):
         waiting = cast("LookAlikeCoverage", result).gaps.get("waiting", 0)
         self._window.duplicates_workspace.set_missing_prints(
             waiting,
-            self._window._historical_eta_seconds_per_item("fingerprint") if waiting else None,
+            self._paces.get("fingerprint") if waiting else None,
         )
 
     def _copies_waiting(self) -> None:

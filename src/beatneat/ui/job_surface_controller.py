@@ -434,6 +434,9 @@ class JobSurfaceController(WindowController):
         playlist_check = getattr(self._window, "playlist_check_controller", None)
         if playlist_check is not None:
             playlist_check.refresh_busy_control()
+        look_alikes = getattr(self._window, "look_alikes_controller", None)
+        if look_alikes is not None:
+            look_alikes.refresh_duplicate_write_access()
         tool_bars: list[object] = list(getattr(self._window, "tool_bars", list)())
         for bar in [*getattr(self, "job_bars", ()), *tool_bars]:
             if shiboken6.isValid(bar) and isinstance(bar, JobControlBar):

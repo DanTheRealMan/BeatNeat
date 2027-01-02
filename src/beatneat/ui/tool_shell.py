@@ -430,8 +430,9 @@ class ToolShell(QWidget):
             self.inspector.setParent(None)
         self.inspector = inspector
         if inspector is not None:
-            self.splitter.addWidget(inspector)
-            inspector.installEventFilter(self)
+            if self.splitter.indexOf(inspector) < 0:
+                self.splitter.addWidget(inspector)
+                inspector.installEventFilter(self)
             show_with_page(inspector, True)
         self._share()
         self._reorder.start()

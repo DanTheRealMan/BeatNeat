@@ -179,6 +179,8 @@ class NavigationController(WindowController):
             self._mark_tool_owner()
             self._window.tools_workspace.refresh_states()
             self._window.tools_wiring.queue_checkup_refresh()
+            if self._window._defer_startup_work:
+                self._window.lazy_pages.tools_opened()
         elif index == Workspace.ANALYTICS:
             self._window.analytics_workspace.workspace_shown()
         if index == Workspace.LIBRARY and hasattr(self._window, "library_page"):

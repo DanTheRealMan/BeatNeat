@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import ctypes
 import gc
+import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -22,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QEventLoop, QThread, QTimer
+from PySide6.QtCore import QEventLoop, Qt, QThread, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLineEdit
 from sqlalchemy import event, text
@@ -503,6 +505,42 @@ PAGES = {
 }
 
 
+# The program's own look and its workers are missing in the tests below. So they passed while
+# Tools stood still for up to 0.65 s on a person's screen.
+@pytest.mark.no_cover
+@pytest.mark.parametrize("name", ["tools", "activity again"])
+def test_a_page_opens_without_a_freeze_as_the_program_shows_it(
+    base: Path, tmp_path: Path, name: str
+) -> None:
+    """Each round is one opening in a process of its own. The computer's own work can delay one,
+    so the best of three rounds counts. The window's own work has to fit in each."""
+
+    answers = tmp_path / "figures.json"
+    asked = {
+        **{key: value for key, value in os.environ.items() if not key.startswith("COVERAGE_")},
+        "BEATNEAT_PROOF_LIBRARY": str(base),
+        "BEATNEAT_PROOF_OPENING": name,
+        "BEATNEAT_PROOF_FIGURES": str(answers),
+    }
+    command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    command += [f"--basetemp={tmp_path / 'own'}", str(Path(__file__).with_name("first_opening.py"))]
+    longest = []
+    for _round in range(ROUNDS):
+        answers.unlink(missing_ok=True)
+        # Inside this process pytest would open every page in the same one.
+        ended = subprocess.run(
+            command, env=asked, capture_output=True, text=True, encoding="utf-8", check=False
+        )
+        assert ended.returncode == 0 and answers.is_file(), ended.stdout[-4_000:]
+        found = json.loads(answers.read_text(encoding="utf-8"))
+        print(name, found, flush=True)
+        assert found["rules"] > 1_000, "without the look of the program"
+        assert not found["slow"] or found["slow"][0][0] < LONGEST, found
+        assert found["hardest"] < LONGEST, found
+        longest.append(found["longest"])
+    assert min(longest) < LONGEST, longest
+
+
 # Without the coverage recorder: nobody's window runs with it, and it took up to four fifths of the
 # measured time. Other tests open the same pages with it.
 @pytest.mark.no_cover
@@ -516,6 +554,9 @@ def test_a_new_page_opens_without_a_freeze(
     for _round in range(ROUNDS):
         window.navigation.setCurrentRow(Workspace.HOME)
         _turns(500)
+        # A person opens a page with the mouse or a key. Without it the desktop takes these
+        # seconds for a break and does its full clean-up in the middle of a round.
+        QTest.keyClick(window.windowHandle(), Qt.Key.Key_Shift)
         with Beats() as beats:
             PAGES[name](window)
             beats.beat()

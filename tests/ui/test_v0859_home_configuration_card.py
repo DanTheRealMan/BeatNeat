@@ -219,6 +219,30 @@ def test_the_writing_need_keeps_the_version_refusal(version: str, older: str) ->
     assert len([row for row in rows if "Update both" in row.why]) == 1
 
 
+def test_a_server_this_window_stopped_is_no_trouble() -> None:
+    """0.9.13: after Take over writing, Home said in red that the background server stopped."""
+
+    runtime = replace(RUNTIME, writer="desktop", api_seen=True)
+
+    def server(here: bool) -> StatusRow:
+        return _row(
+            configuration_rows(
+                _configuration(),
+                runtime,
+                None,
+                read_only=False,
+                recovery_configured=True,
+                stopped_here=here,
+            ),
+            "Server",
+        )
+
+    gone, taken = server(False), server(True)
+    assert gone.need == "The background server stopped" and gone.failing
+    assert not (taken.need or taken.failing or taken.action) and taken.tone == "neutral"
+    assert "took writing over" in taken.detail and "Give writing back" in taken.detail
+
+
 def test_each_need_says_what_why_when_and_how_to_fix_it() -> None:
     rows = _rows()
     backup = _row(rows, "Database backup")

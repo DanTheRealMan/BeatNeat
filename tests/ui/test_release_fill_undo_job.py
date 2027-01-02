@@ -30,6 +30,7 @@ def test_server_undo_reports_progress_can_stop_and_restores_job_controls(monkeyp
     window = controller._window
     window.shell.undo_blocked_reason.return_value = ""
     lease = window.writer_lease_controller
+    lease.server_click.return_value = False
     server = lease.connect_tool_server.return_value
     window._create_ui_automation_service.side_effect = AssertionError("never use a local writer")
     monkeypatch.setattr(activity, "confirm_write", lambda *a, **k: True)

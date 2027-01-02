@@ -1261,7 +1261,7 @@ Diese Liste hat 2 Teile. So finden Sie eine Satznummer:
 | 3710 | The preview could not be completed: {detail} | Vorschau nicht abgeschlossen: {detail} |
 | 3711 | Recovery space cleanup could not finish | Bereinigung nicht abgeschlossen |
 
-## 2. Übrige Texte nach Seite (16360)
+## 2. Übrige Texte nach Seite (16365)
 
 | Seite | Anzahl |
 | --- | ---: |
@@ -1270,10 +1270,10 @@ Diese Liste hat 2 Teile. So finden Sie eine Satznummer:
 | [Bibliothek](../de.po) | 1450 |
 | [Duplikate](../de.po) | 1004 |
 | [Aktivität](../de.po) | 856 |
-| [Werkzeuge](../de.po) | 6923 |
+| [Werkzeuge](../de.po) | 6925 |
 | [Analysen](../de.po) | 1244 |
 | [Einstellungen](../de.po) | 1079 |
 | [Einrichtung](../de.po) | 386 |
 | [Vollautomatik](../de.po) | 158 |
 | [Eingang](../de.po) | 4 |
-| [Menüs, Dialoge und Hilfe](../de.po) | 633 |
+| [Menüs, Dialoge und Hilfe](../de.po) | 636 |

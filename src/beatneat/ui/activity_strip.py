@@ -16,6 +16,7 @@ closes. The line opens Activity on a click, as the strip's Activity button does.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Final
@@ -34,12 +35,16 @@ from beatneat.ui.page_parts import show_part
 
 # How often the line follows the window's jobs.
 POLL_MS: Final = 500
+# 0.9.13: how long a notice said beside a running job stays before the job's line comes back.
+NOTICE_SECONDS: Final = 5.0
 
 
 class StripStatusLabel(QLabel):
     """A successful retry can clear its own layout warning, never a later job notice."""
 
     changed = Signal()
+    # 0.9.13: what a running job does now (``show_progress``).
+    progressed = Signal()
     _layout_warning = False
     # A delayed completion can replace only its own notice, even if two have equal text.
     revision = 0
@@ -50,6 +55,16 @@ class StripStatusLabel(QLabel):
         self._layout_warning = False
         super().setText(text)
         self.changed.emit()
+
+    def show_progress(self, text: str) -> None:
+        """What a running job does now (0.9.13). The job's own line in the strip says it with its
+        share and its controls, so this never takes that line's place: as ``setText`` it did, and
+        the strip's timer put the line back, several times a second for as long as the job ran."""
+
+        self.revision += 1
+        self._layout_warning = False
+        super().setText(text)
+        self.progressed.emit()
 
     def clear(self) -> None:
         self.revision += 1
@@ -67,17 +82,28 @@ class StripStatusLabel(QLabel):
             self.setText(msg.ACTIVITY_STRIP_LAYOUT_SAVED())
 
 
+def say_progress(label: QLabel, text: str) -> None:
+    """A running job's words: the job's own line stays in the strip (``show_progress``)."""
+
+    if isinstance(label, StripStatusLabel):
+        label.show_progress(text)
+    else:
+        label.setText(text)
+
+
 def running_line(jobs: Sequence[RunningJob]) -> str:
     """The line for the running ``jobs``: the first one's name and detail, then "N more"."""
 
     if not jobs:
         return ""
     first = jobs[0]
-    parts = [job_name(first.label)]
+    name = job_name(first.label)
+    parts = [name]
     if first.total and first.done is not None:
         parts.append(msg.ACTIVITY_STRIP_OF(done=first.done, total=first.total))
-    if first.detail:
-        parts.append(first.detail)
+    # A job of the server names itself in its own line too: the strip says the name once.
+    if detail := f"{first.detail} · ".removeprefix(f"{name} · ").removesuffix(" · "):
+        parts.append(detail)
     text = " · ".join(parts)
     if len(jobs) > 1:
         text += " · " + msg.ACTIVITY_STRIP_MORE(
@@ -114,9 +140,12 @@ class ActivityStripJobs(QObject):
         thread_for: Callable[[str], object] | None = None,
         parent: QObject | None = None,
         clock: Callable[[], datetime] = datetime.now,
+        seconds: Callable[[], float] = time.monotonic,
     ) -> None:
         super().__init__(parent)
         self._jobs = jobs
+        self._seconds = seconds
+        self._notice_until = 0.0
         self._paused_line = paused_line
         self._clock = clock
         self._open_activity = open_activity
@@ -125,6 +154,7 @@ class ActivityStripJobs(QObject):
         self.activity_button: QPushButton | None = None
         if status is not None:
             status.changed.connect(self._status_changed)
+            status.progressed.connect(self._status_progressed)
         self._view: Callable[[], None] | None = None
         self._undo: Callable[[], None] | None = None
         self.label: QLabel = _ClickableLabel(self.open_result)
@@ -185,9 +215,12 @@ class ActivityStripJobs(QObject):
                 return
             self._tell(jobs)
             self._last_labels = tuple(job.label for job in jobs)
+            if self._seconds() < self._notice_until:
+                return  # A notice was just said beside this job: leave time to read it.
             self._clear_result()
             self._show(running_line(jobs), running=True, every=jobs)
             return
+        self._notice_until = 0.0
         self._ending = ()
         self._tell(())
         if paused:
@@ -224,7 +257,15 @@ class ActivityStripJobs(QObject):
         self.view_button.hide()
         self.undo_button.hide()
 
+    def _status_progressed(self) -> None:
+        if not self._running:
+            self._status_changed()
+
     def _status_changed(self) -> None:
+        now = self._seconds()
+        if self._running or now < self._notice_until:
+            # Said beside a running job: every further text keeps it, so the two never alternate.
+            self._notice_until = now + NOTICE_SECONDS
         if self._running:
             # A terminal failure may arrive before the worker releases its thread.
             self._running = ()
@@ -350,4 +391,4 @@ class ActivityStripJobs(QObject):
         show_part(self.label, True)
 
 
-__all__ = ["POLL_MS", "ActivityStripJobs", "running_line"]
+__all__ = ["NOTICE_SECONDS", "POLL_MS", "ActivityStripJobs", "running_line", "say_progress"]

@@ -47,6 +47,7 @@ from beatneat.ui import messages_pages as msg
 from beatneat.ui import messages_progress as timing
 from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
+from beatneat.ui.activity_strip import say_progress
 from beatneat.ui.background_workers import ScanCancellationToken, ScanWorker
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
 from beatneat.ui.home_workspace import plural
@@ -240,6 +241,7 @@ class ScanController(JobController):
             dialog = MovedFolderDialog(
                 window._create_ui_automation_service,
                 server_factory=lease.connect_tool_server,
+                refused=lambda action, retry: lease.refuse_without_server(action, retry=retry),
                 parent=window,
             )
             window.register_tool_job(dialog.job.job)
@@ -651,7 +653,7 @@ class ScanController(JobController):
             bar = self._window.progress_bar
             set_counted_progress(bar, step.done, step.total, live=True)
             bar.setFormat("%p%")
-            self._window.status_label.setText(self.job.line())
+            say_progress(self._window.status_label, self.job.line())
             return
         total = self.job.total
         self.job.advance(self._scan_files_seen, total or None)
@@ -660,8 +662,9 @@ class ScanController(JobController):
             self._window.progress_bar.setRange(0, 0)
             files = words.LIBRARY_SCAN_SEEN(n=self._scan_files_seen)
             counting = f" · {words.LIBRARY_SCAN_COUNTING()}" if self._count_stop else ""
-            self._window.status_label.setText(
-                f"{self._scan_action_label} {self._scan_scope_label} · {files}{current}{counting}"
+            say_progress(
+                self._window.status_label,
+                f"{self._scan_action_label} {self._scan_scope_label} · {files}{current}{counting}",
             )
             return
         eta = measured_time_left(self.job.progress)
@@ -671,9 +674,10 @@ class ScanController(JobController):
             current = f" · {self._scan_file}" if self._scan_file else ""
         set_counted_progress(self._window.progress_bar, self._scan_files_seen, total, live=True)
         self._window.progress_bar.setFormat(f"%p% · {eta}")
-        self._window.status_label.setText(
+        say_progress(
+            self._window.status_label,
             f"{self._scan_action_label} {self._scan_scope_label} · {self._scan_files_seen:,} / "
-            f"{approximate}{total:,} files · {eta}{current}"
+            f"{approximate}{total:,} files · {eta}{current}",
         )
         self._window.status_label.setToolTip(timing.WORK_SCAN())
 

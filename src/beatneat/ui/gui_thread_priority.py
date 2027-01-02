@@ -26,6 +26,10 @@ has its turn.
 (3.5-7 s stalls when it was). Desktop windows opened directly share a temporary collector
 without freezing anything. The GIL's hand-over itself is ``launch_app``'s (a 1 ms switch
 interval with a 1 ms timer resolution).
+
+0.9.13: what a person does is seen on the windows, no longer on the whole application. There the
+filter got every event of every widget: opening a page styles, lays out and paints its parts with
+thousands of them, and each one went through Python and waited for the GIL while workers read.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ from contextlib import ExitStack, contextmanager, suppress
 from time import monotonic
 from typing import Final, cast
 
+import shiboken6
 from PySide6.QtCore import (
     QAbstractEventDispatcher,
     QCoreApplication,
@@ -45,6 +50,7 @@ from PySide6.QtCore import (
     QThread,
     QTimer,
 )
+from PySide6.QtGui import QGuiApplication, QWindow
 from PySide6.QtWidgets import QApplication
 
 from beatneat.application import gui_yield, interpreter_lock
@@ -140,11 +146,14 @@ _WITHOUT_A_TURN: Final = 3_000_000
 # No quiet interval came for this long (s) and this many middle collections: collect everything now.
 _OVERDUE_SECONDS: Final = 300.0
 _OVERDUE_COLLECTIONS: Final = 100
+# What reaches a window itself (a menu, an open list and a dialog are windows too), before the
+# widget it is meant for.
 _ACTIVITY_EVENTS: Final = frozenset(
     {
-        QEvent.Type.ActivationChange,
         QEvent.Type.DragMove,
         QEvent.Type.Drop,
+        QEvent.Type.FocusIn,
+        QEvent.Type.FocusOut,
         QEvent.Type.KeyPress,
         QEvent.Type.KeyRelease,
         QEvent.Type.MouseButtonDblClick,
@@ -165,12 +174,12 @@ class _IdleCollection(QObject):
 
     def __init__(self, application: QCoreApplication) -> None:
         super().__init__(application)
-        self._application = application
         self._last_activity = monotonic()
         self._last_collection = self._last_activity - _MIN_FULL_COLLECTION_INTERVAL
         _young, self._middle, self._threshold = gc.get_threshold()
         self._young_wanted = False
         self.windows = 0
+        self._watched: list[QWindow] = []
         self._lifetime = ExitStack()
         _COLLECTOR.append(self)
         self._lifetime.enter_context(full_collections_paused())
@@ -178,18 +187,34 @@ class _IdleCollection(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(_LOOK_EVERY)
         self._timer.timeout.connect(self.look)
-        application.installEventFilter(self)
+        self.watch_windows()
         self._timer.start()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() in _ACTIVITY_EVENTS:
-            self._last_activity = monotonic()
-            gui_yield.note_desktop_activity()
+            self._note_activity()
         return False
+
+    def _note_activity(self) -> None:
+        self._last_activity = monotonic()
+        gui_yield.note_desktop_activity()
+
+    def watch_windows(self) -> None:
+        """See what happens on each window from now on. One that came since the last turn (a menu
+        opened a moment ago) counts as activity itself: its own Show was not seen."""
+
+        self._watched = [window for window in self._watched if shiboken6.isValid(window)]
+        for window in QGuiApplication.allWindows():
+            if window not in self._watched:
+                window.installEventFilter(self)
+                self._watched.append(window)
+                if window.isVisible():
+                    self._note_activity()
 
     def look(self) -> None:
         """The timer's turn: the young generations if there is enough, and everything if quiet."""
 
+        self.watch_windows()
         self.collect_young()
         self.collect_if_idle()
 
@@ -236,7 +261,9 @@ class _IdleCollection(QObject):
         if self in _COLLECTOR:
             _COLLECTOR.remove(self)
         self._timer.stop()
-        self._application.removeEventFilter(self)
+        for window in QGuiApplication.allWindows():
+            window.removeEventFilter(self)
+        self._watched.clear()
         self._lifetime.close()
         self.deleteLater()
 

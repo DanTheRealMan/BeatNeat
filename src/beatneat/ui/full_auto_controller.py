@@ -51,6 +51,7 @@ from beatneat.ui import messages_pages as pages
 from beatneat.ui import messages_review as review
 from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime, write_questions
+from beatneat.ui.activity_strip import say_progress
 from beatneat.ui.album_notes import full_auto_album_notes
 from beatneat.ui.background_workers import (
     FilePreflightWorker,
@@ -566,6 +567,10 @@ class FullAutoController(JobController):
                 self._end_paused_full_auto(old_run, start_after=paths)
             return
         server = old_run if carried else None
+        if not carried and self._window.writer_lease_controller.server_click(
+            "run Full Auto", lambda: self._start_full_auto(paths)
+        ):
+            return
         if not carried and self._window.writer_lease_controller.tool_server_connected():
             holder = self._window.writer_lease_controller.tool_server_holder()
             if holder is not None:
@@ -954,6 +959,10 @@ class FullAutoController(JobController):
         if blocker := self._window._blocking_job_key(ignore_cover_discovery=True):
             self._window.status_label.setText(self._window._retry_after_job(blocker))
             return
+        if self._window.writer_lease_controller.refuse_without_server(
+            "undo this change", retry=lambda: self.undo_full_auto_album(group_id)
+        ):
+            return
 
         server = self._full_auto_server
 
@@ -1070,8 +1079,9 @@ class FullAutoController(JobController):
         self._window.progress_bar.setRange(0, total)
         self._window.progress_bar.setValue(completed)
         detail = path if self._full_auto_server is not None else Path(path).name
-        self._window.status_label.setText(
-            f"Full Auto Process · {completed:,} of {total:,} complete · {detail}"
+        say_progress(
+            self._window.status_label,
+            f"Full Auto Process · {completed:,} of {total:,} complete · {detail}",
         )
 
     @Slot(object)

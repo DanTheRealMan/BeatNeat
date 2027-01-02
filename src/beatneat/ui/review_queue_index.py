@@ -28,12 +28,12 @@ import bisect
 import itertools
 import os
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from functools import partial
 from operator import attrgetter
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast, overload
 
 from beatneat.application.confidence_calibration import displayed_confidence
 from beatneat.application.evidence_confidence import confidence_threshold_of
@@ -981,6 +981,38 @@ class _ColumnSort:
         return sort
 
 
+_ITEM_VALUES = attrgetter(*(part.name for part in fields(ReviewQueueItem)))
+_ROW_VALUES = attrgetter(*(part.name for part in fields(_Row)))
+
+
+class _ItemsToSend(Sequence[tuple[Any, ...]]):
+    """The queue's rows as plain values, made when a chunk of them leaves for a worker.
+
+    0.9.13: the pool packs and unpacks in threads of its own, which never wait for a busy
+    window, and a frozen dataclass with slots is packed and unpacked by Python code."""
+
+    def __init__(self, items: Sequence[ReviewQueueItem]) -> None:
+        self._items = items
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    @overload
+    def __getitem__(self, at: int) -> tuple[Any, ...]: ...
+    @overload
+    def __getitem__(self, at: slice) -> list[tuple[Any, ...]]: ...
+    def __getitem__(self, at: int | slice) -> tuple[Any, ...] | list[tuple[Any, ...]]:
+        if isinstance(at, slice):
+            return [_ITEM_VALUES(item) for item in self._items[at]]
+        return _ITEM_VALUES(self._items[at])
+
+
+def _sent_row(values: tuple[Any, ...], **options: Any) -> tuple[Any, ...]:
+    """In a worker: one row's values, both ways without their classes (``_ItemsToSend``)."""
+
+    return _ROW_VALUES(_row_values(ReviewQueueItem(*values), **options))
+
+
 def _prepare_fresh_rows(
     rows: Sequence[ReviewQueueItem],
     sources: Sequence[int],
@@ -997,20 +1029,25 @@ def _prepare_fresh_rows(
     fresh = [item for item, source in zip(rows, sources, strict=True) if source < 0]
     if not fresh:
         return
-    prepare = partial(
-        _row_values,
-        settings=settings,
-        roots=roots,
-        artwork_path=artwork_path,
-        confidence_threshold=confidence_threshold,
-    )
-    if path_kinds is not None:
-        for item, kind in zip(fresh, path_kinds(fresh), strict=True):
-            yield prepare(item, kind=kind)
+    options: dict[str, Any] = {
+        "settings": settings,
+        "roots": roots,
+        "artwork_path": artwork_path,
+        "confidence_threshold": confidence_threshold,
+    }
+    if path_kinds is not None or processes <= 1:
+        kinds = itertools.repeat(None, len(fresh)) if path_kinds is None else path_kinds(fresh)
+        for item, kind in zip(fresh, kinds, strict=True):
+            yield _row_values(item, kind=kind, **options)
         return
-    yield from ordered_map(
-        prepare, fresh, processes=processes, chunk_size=96, minimum_items=PARALLEL_ROWS
-    )
+    for values in ordered_map(
+        partial(_sent_row, **options),
+        _ItemsToSend(fresh),
+        processes=processes,
+        chunk_size=96,
+        minimum_items=PARALLEL_ROWS,
+    ):
+        yield _Row(*values)
 
 
 def build_review_queue_index(

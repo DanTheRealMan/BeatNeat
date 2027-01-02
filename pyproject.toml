@@ -121,6 +121,7 @@ markers = [
   "default_compression_threshold: keep the document threshold under MP3_CLEANER_TEST_COMPRESS_ALL",
   "performance: slow scale proofs under tests/performance; deselect with -m \"not performance\"",
   "real_migrations: exercise the packaged Alembic upgrade/downgrade chain without the test schema template",
+  "server_question: the click asks who shall make a change (tests/conftest.py gives the answer otherwise)",
   "migration_round_trip: a full Alembic upgrade/downgrade round trip; 480 s timeout (tests/conftest.py)",
   "installer_e2e: the guided installer end to end with uv --offline (slow, serial lane); deselect with -m 'not installer_e2e'",
 ]

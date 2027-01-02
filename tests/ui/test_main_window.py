@@ -12605,7 +12605,11 @@ def test_job_refusal_names_the_job_and_home_reports_empty_actions(qtbot, tmp_pat
         window.shell,
         "running_jobs",
         # The activity strip can look at the jobs while this test runs.
-        lambda: (SimpleNamespace(key="scan", label="Library scan", running=False),),
+        lambda: (
+            SimpleNamespace(
+                key="scan", label="Library scan", running=False, total=0, done=None, detail=""
+            ),
+        ),
     )
     monkeypatch.setattr(window.library_actions_controller, "update_library_actions", lambda: None)
 

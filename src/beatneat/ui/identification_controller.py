@@ -45,10 +45,12 @@ from beatneat.application.research_outcomes import (
     read_tracks,
 )
 from beatneat.config import UserSettings
+from beatneat.db.workflow_activity_repository import usual_seconds
 from beatneat.domain.library import InventoryFilter
 from beatneat.domain.scope import ScanRoot
 from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
+from beatneat.ui.activity_strip import say_progress
 from beatneat.ui.background_workers import IdentificationWorker, ScanCancellationToken
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
 from beatneat.ui.gui_thread_priority import long_lived_build
@@ -122,6 +124,8 @@ class IdentificationController(JobController):
         # 0.9.9: which tracks the Research page would research (its drop-down), and whether
         # they start as soon as they are counted.
         self._scope_kind: str | None = None
+        # How long a track took in earlier runs, read by each count (0.9.13).
+        self._paces: dict[str, float | None] = {}
         self._scope_folder: Path | None = None
         self._scope: ResearchScope | None = None
         # The exact tracks the page was opened with (its "3 chosen tracks").
@@ -307,6 +311,12 @@ class IdentificationController(JobController):
         job = self._followed
         return job if job is not None and (job.active() or job.can_continue()) else None
 
+    @property
+    def research_page_opened(self) -> bool:
+        """Whether the page has its choice of tracks. Built ahead, it waits for its opening."""
+
+        return self._scope_kind is not None
+
     def research_page_shown(self) -> None:
         """The page opened: count the tracks it would research again (the Library's selection may
         have changed), and read the results."""
@@ -387,8 +397,12 @@ class IdentificationController(JobController):
             )
         # A synchronous embedder can also have a library larger than the first page.
         if not window._defer_startup_work and window.inventory_model.total_rows <= 500:
-            self._research_scope_ready(_SCOPE, (kind, read()))
+            scope = read()
+            self._paces.update(usual_seconds(factory, "identify", "fingerprint"))
+            self._research_scope_ready(_SCOPE, (kind, scope))
             return
+
+        paces = self._paces
 
         def count(report: Progress) -> tuple[str, ResearchScope]:
             def progress(done: int) -> None:
@@ -397,7 +411,9 @@ class IdentificationController(JobController):
                 report(done, 0, "")
 
             with long_lived_build():
-                return kind, read(progress=progress)
+                scope = read(progress=progress)
+            paces.update(usual_seconds(factory, "identify", "fingerprint"))
+            return kind, scope
 
         def start() -> None:
             self._scope_runner.start(_SCOPE, count)
@@ -432,8 +448,8 @@ class IdentificationController(JobController):
             kind,
             scope,
             folder=self._scope_folder,
-            seconds_each=window._historical_eta_seconds_per_item("identify"),
-            print_seconds=window._historical_eta_seconds_per_item("fingerprint"),
+            seconds_each=self._paces.get("identify"),
+            print_seconds=self._paces.get("fingerprint"),
         )
         start, self._start_when_read = self._start_when_read, False
         if start:
@@ -635,6 +651,8 @@ class IdentificationController(JobController):
         busy = runs is not None and runs.job.active()
         if busy and menu.server_change_blocker("records") is not None:
             busy = False  # the server let go of the writer: the click asks instead
+        if self._window.writer_lease_controller.server_click(words.RESEARCH_ACTION(), again):
+            return True
         if not menu.run_selected_on_server(
             operation, paths, action=words.RESEARCH_ACTION(), retry=again
         ):
@@ -993,8 +1011,9 @@ class IdentificationController(JobController):
         activity_name = (
             "Deep Research" if self._identification_mode == "deep_research" else "Identifying"
         )
-        self._window.status_label.setText(
-            f"{activity_name} {completed} of {total} · {Path(path_text).name} · {eta}"
+        say_progress(
+            self._window.status_label,
+            f"{activity_name} {completed} of {total} · {Path(path_text).name} · {eta}",
         )
         if self._window._review_research_purpose is not None:
             self._window.review_page.review_action_status.setText(

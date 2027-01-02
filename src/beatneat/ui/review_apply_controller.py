@@ -2113,6 +2113,15 @@ class ReviewApplyController(JobController):
                 "Wait for the active read of the selected file to finish."
             )
             return
+        if window.writer_lease_controller.server_click(
+            "apply",
+            SameClick(
+                self.apply_review_selection,
+                window.review_approvals_controller.selected_review_targets,
+                "Apply",
+            ),
+        ):
+            return
         self._job_paths = frozenset(paths)
         self._server_changes().start(
             tuple((target.path, target.candidate_id) for target in targets),
@@ -4879,6 +4888,8 @@ class ReviewApplyController(JobController):
             )
             return
         lease = self._window.writer_lease_controller
+        if lease.server_click("undo the Apply", lambda: self._undo_bulk_receipt(receipt)):
+            return
         holder = lease.tool_server_holder()
         if holder is not None and (reason := lease.review_request_blocker()):
             page.review_action_status.setText(reason)
@@ -5093,6 +5104,10 @@ class ReviewApplyController(JobController):
             )
             return
         lease = self._window.writer_lease_controller
+        if lease.server_click(
+            "undo the Apply", partial(self.preview_last_change, apply_id=receipt.operation_id)
+        ):
+            return
         holder = lease.tool_server_holder()
         if holder is not None and (reason := lease.review_request_blocker()):
             status.setText(reason)

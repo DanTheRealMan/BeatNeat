@@ -94,7 +94,9 @@ def test_the_workshop_and_playlists_load_on_a_worker_after_show(
     assert all(thread is not threading.main_thread() for thread in seen.values())
     qtbot.waitUntil(lambda: window.lazy_pages._sound_ready, timeout=10000)
     assert window.tools_workspace._sound_workshop is None
-    assert window.tools_workspace._sound_steps_page is None
+    # Research and the workshop's page stand ready, out of view (0.9.13).
+    assert window.tools_workspace._sound_steps_page.isHidden()
+    assert window._research_workspace.isHidden()
     window.tools_wiring.open_tool("sound_workshop")
     assert window.tools_workspace._sound_steps_page.isVisible()
     assert window.tools_wiring._playlists_page is None

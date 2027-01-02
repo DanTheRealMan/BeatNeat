@@ -1064,6 +1064,7 @@ class ShellWiring(QObject):
                 recovery_configured=bool(window._user_settings.backup_directory),
                 plex_updates_waiting=window.plex_sync_controller.pending_automatic_count,
                 backup_phase=window.maintenance_controller.backup_phase,
+                stopped_here=window.writer_lease_controller.drained_server is not None,
             )
         # 0.8.60: the Library page's coverage notice is a need here.
         rows += self._inbox_needs
@@ -1588,7 +1589,7 @@ class ShellWiring(QObject):
                 line = getattr(window.review_page, "review_progress", None)
                 status = getattr(window.review_page, "review_action_status", None)
                 detail = (
-                    line.step_text()
+                    line.step_text(counts=not job_line)
                     if line is not None and line.busy
                     else status.text()
                     if status is not None

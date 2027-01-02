@@ -252,10 +252,12 @@ class ReviewProgressLine(QFrame):
 
         return self.step_label.text()
 
-    def step_text(self) -> str:
-        """The count and the step, without the title (the activity strip names the job)."""
+    def step_text(self, *, counts: bool = True) -> str:
+        """The count and the step, without the title (the activity strip names the job).
+        ``counts`` is off where the job's own line already says how far and how long."""
 
-        return " · ".join(part for part in (self._counts, self._step) if part)
+        parts = (self._counts if counts else "", self._step)
+        return " · ".join(part for part in parts if part)
 
     def start(self, title: str, step: str, *, cancellable: bool = False) -> None:
         """A job starts: ``title`` names it ("Applying 1 change"), ``step`` what it does first."""

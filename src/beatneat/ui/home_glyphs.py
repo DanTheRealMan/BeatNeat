@@ -306,6 +306,8 @@ class HomeGlyph(QLabel):
     def set_tone(self, tone: str) -> None:
         if self.property("tone") != tone:
             self.setProperty("tone", tone)
+            if not self.testAttribute(Qt.WidgetAttribute.WA_WState_Polished):
+                return  # Qt styles it once, when it comes into view
             style = self.style()
             style.unpolish(self)
             style.polish(self)

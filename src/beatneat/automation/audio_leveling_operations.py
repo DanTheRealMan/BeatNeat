@@ -19,6 +19,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from beatneat.application import run_capacity
 from beatneat.application.companion_files import path_present
+from beatneat.application.gui_yield import pause_for_gui
 from beatneat.application.library_boundaries import available_mutation_roots
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
@@ -271,6 +272,7 @@ class AudioLevelingOperations:
         endings: dict[str, tuple[bool, bool]] = {}
         with self.sessions() as session:
             for name in session.scalars(query.order_by(None).execution_options(yield_per=4000)):
+                pause_for_gui()  # every row takes Python's lock again (0.9.13)
                 if is_hidden_or_staging_name(name):
                     continue
                 ending = os.path.splitext(name)[1]

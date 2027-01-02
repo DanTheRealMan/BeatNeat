@@ -9,13 +9,18 @@ its results; Enter opens the chosen one.
 runs. What a visit may never need is built when it is: in the desktop application the groups follow
 the first frame, a group's rows come when it unfolds, and the search's results, the running tool's
 line and the notes with their first use (``rows`` builds what is missing).
+
+0.9.13: a group comes a few rows at a time, each in a turn of the window that ends after
+``BUILD_SECONDS``. What stands on the page stays where it is: the next row comes below it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from time import perf_counter
 from typing import Final, Literal
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
@@ -70,6 +75,8 @@ from beatneat.ui.tools_search import ToolMatch, closest_tools, find_tools
 from beatneat.ui.words_first_layout import WordsFirstLayout
 
 _RUNNING_REFRESH_MS: Final = 1000
+# How long one turn of the window builds parts of the page. Each turn builds at least one.
+BUILD_SECONDS: Final = 0.02
 # The count controls the attention badge. The tool stays available after Undo.
 APPROVALS: Final = "rolled_back_approvals"
 
@@ -125,6 +132,7 @@ class ToolsListPage(QWidget):
         self._actions = actions
         self._plex_enabled = plex_enabled
         self._running = running
+        self._progressive = progressive
         self._closed = False
         self._reading = True
         self._states: Mapping[str, ToolState] = {}
@@ -391,7 +399,7 @@ class ToolsListPage(QWidget):
 
     @property
     def waiting_groups(self) -> int:
-        """How many groups are still to be built."""
+        """How many groups are still to be built, or wait for some of their rows."""
 
         return len(self._to_build)
 
@@ -406,25 +414,38 @@ class ToolsListPage(QWidget):
     def finish(self) -> None:
         """Build every group now (their rows when they unfold)."""
 
-        if not self._to_build:
+        if not self.waiting_groups:
             return
         while self._to_build:
             self._build_group()
         self._refresh()
+        self._fill()
 
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
         # Reserve the first frame for the title and check-up.
-        if self._to_build and not self._closed and not self._timer.isActive():
+        if self.waiting_groups and not self._closed and not self._timer.isActive():
             self._timer.start()
 
     def _build_next(self) -> None:
-        if self._closed or not self._to_build or not self.isVisible():
+        """One turn: some of the rows that wait, else the next group and its first rows."""
+
+        if self._closed or not self.waiting_groups or not self.isVisible():
             return
-        self._build_group()
-        self._refresh()
-        if self._to_build:
+        if not self._fill(perf_counter() + BUILD_SECONDS):
+            self._build_group()
+            self._show_new_group()
+        if self.waiting_groups:
             self._timer.start()
+
+    def _show_new_group(self) -> None:
+        self._refresh()
+
+    def _fill(self, until: float | None = None) -> bool:
+        """Finish the rows that wait, up to the one during which ``until`` passes. Whether there
+        was any."""
+
+        return False
 
     def _build_group(self) -> None:
         # In a wide window paint the top panel of both columns first.
@@ -438,7 +459,7 @@ class ToolsListPage(QWidget):
             group = next_group
         else:
             group = self._to_build.pop(0)
-        panel = ToolGroupPanel(group.key, tool_name(group.key, group.name))
+        panel = ToolGroupPanel(group.key, tool_name(group.key, group.name), self.everything)
         panel.fold_asked.connect(self._fold_asked)
         panel.header.stepped.connect(self._step)
         self._groups[group.key] = panel
@@ -574,14 +595,25 @@ class ToolsListPage(QWidget):
             self._search(self._query)
 
     def _refresh(self) -> None:
-        """Show the rows of the chosen filter. One layout pass at the end answers for all of
-        them; without this every group and row that shows would ask for its own."""
+        """Show the rows of the chosen filter."""
 
-        layouts = [layout for layout in (self._column, self.everything.layout()) if layout]
+        with self._one_layout():
+            self._show_rows()
+
+    @contextmanager
+    def _one_layout(self) -> Iterator[None]:
+        """One layout pass at the end answers for all that changes meanwhile; without this every
+        group and row that shows would ask for its own."""
+
+        layouts = [
+            layout
+            for layout in (self._column, self.everything.layout())
+            if layout and layout.isEnabled()
+        ]
         for layout in layouts:
             layout.setEnabled(False)
         try:
-            self._show_rows()
+            yield
         finally:
             for layout in reversed(layouts):
                 layout.setEnabled(True)

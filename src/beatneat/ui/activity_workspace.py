@@ -40,7 +40,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from html import escape
 from itertools import pairwise
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from PySide6.QtCore import (
     QEvent,
@@ -53,7 +53,15 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QMouseEvent, QPainter, QPaintEvent, QPen, QResizeEvent
+from PySide6.QtGui import (
+    QHideEvent,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPen,
+    QResizeEvent,
+    QShowEvent,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -127,6 +135,7 @@ from beatneat.ui.page_controls import PageControls
 from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.widget_paint import widget_painter
 from beatneat.ui.window_text import local_stamp
+from beatneat.ui.window_widgets import WorkspaceStack
 from beatneat.ui.wrapping_row import WrappingRowLayout
 from beatneat.ui.write_access_question import ReadOnlyReason
 
@@ -142,6 +151,12 @@ RENDER_BUDGET_MS: Final = 8.0
 # layout (a row's wrapped labels measured again for the whole list), and scrolling while the rows
 # filled in stalled for as long.
 BLOCK_ROWS: Final = 25
+# 0.9.13: behind another page one row is built in a turn of the window, with this pause (ms) before
+# the next one. When a turn came late by this much (ms), something else is going on in the window
+# (another page opens): the rows wait until it was calm for so long (s).
+BEHIND_PAUSE_MS: Final = 16
+BEHIND_LATE_MS: Final = 25
+BEHIND_CALM_S: Final = 0.2
 # 0.8.69: more new rows than this are built a few at a time with the whole list.
 ROWS_AT_ONCE: Final = 8
 # A row's glyph: a painted shape (``action_icons.ACTIVITY_GLYPH_SHAPES``) in a small rounded
@@ -503,6 +518,51 @@ class _JournalFold(QPushButton):
         option.text = option.text.removeprefix("▸ ").removeprefix("▾ ")
 
 
+class _RowDetails(QFrame):
+    """What a row shows while it is open: its chunks, its tracks and its journal."""
+
+    def __init__(self, row: ActivityRow) -> None:
+        # Parented at once: shown without a parent, a widget is a window of its own, and every
+        # row flashed one on Windows while Activity built its page (0.8.12).
+        super().__init__(row)
+        self.hide()
+        self.setObjectName("activityRowDetails")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(4)
+        self.tracks_box = QVBoxLayout()
+        self.tracks_box.setSpacing(8)
+        layout.addLayout(self.tracks_box)
+        pager = QHBoxLayout()
+        self.previous_songs = QPushButton(pages.ACTIVITY_SONGS_BACK(), self)
+        self.next_songs = QPushButton(pages.ACTIVITY_SONGS_NEXT(), self)
+        self.previous_songs.setObjectName("activitySongsPrevious")
+        self.next_songs.setObjectName("activitySongsNext")
+        for control in (self.previous_songs, self.next_songs):
+            control.hide()
+            pager.addWidget(control)
+        pager.addStretch()
+        layout.addLayout(pager)
+        # 0.8.23: a chunked run's chunks, each with its own Undo (a run stopped
+        # part-way can be undone a chunk at a time; the row's Undo reverses them all).
+        self.chunks_box = QVBoxLayout()
+        self.chunks_box.setSpacing(4)
+        layout.addLayout(self.chunks_box)
+        self.journal_button = _JournalFold("", self)
+        self.journal_button.setObjectName("activityJournalFold")
+        self.journal_button.setProperty("kind", "quiet")
+        self.journal_button.setCheckable(True)
+        self.journal_button.setVisible(row.entry.journal in STEP_JOURNALS)
+        layout.addWidget(self.journal_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.steps_box = QFrame(self)
+        self.steps_box.setObjectName("activityJournalSteps")
+        self.steps_layout = QVBoxLayout(self.steps_box)
+        self.steps_layout.setContentsMargins(16, 0, 0, 0)
+        self.steps_layout.setSpacing(4)
+        self.steps_box.hide()
+        layout.addWidget(self.steps_box)
+
+
 class ActivityRow(QFrame):
     """One thing you did: glyph, sentence, what it touched, its action; expands to its tracks."""
 
@@ -610,63 +670,14 @@ class ActivityRow(QFrame):
         line.addWidget(self.expand_button, 0, Qt.AlignmentFlag.AlignTop)
         outer.addLayout(line)
 
-        self.details = QFrame()
-        self.details.setObjectName("activityRowDetails")
-        details_layout = QVBoxLayout(self.details)
-        details_layout.setContentsMargins(12, 8, 12, 8)
-        details_layout.setSpacing(4)
-        self.tracks_box = QVBoxLayout()
-        self.tracks_box.setSpacing(8)
-        details_layout.addLayout(self.tracks_box)
-        pager = QHBoxLayout()
-        self._previous_songs = QPushButton(pages.ACTIVITY_SONGS_BACK(), self.details)
-        self._next_songs = QPushButton(pages.ACTIVITY_SONGS_NEXT(), self.details)
-        self._previous_songs.setObjectName("activitySongsPrevious")
-        self._next_songs.setObjectName("activitySongsNext")
-        for control in (self._previous_songs, self._next_songs):
-            control.hide()
-            pager.addWidget(control)
-        self._previous_songs.clicked.connect(lambda: self._page_songs(-50))
-        self._next_songs.clicked.connect(lambda: self._page_songs(50))
-        pager.addStretch()
-        details_layout.addLayout(pager)
-        # 0.8.23: a chunked run's chunks, each with its own Undo (a run stopped
-        # part-way can be undone a chunk at a time; the row's Undo reverses them all).
-        self.chunks_box = QVBoxLayout()
-        self.chunks_box.setSpacing(4)
-        details_layout.addLayout(self.chunks_box)
+        # 0.9.13: what the row shows when it is opened is made then (``details``).
+        self._details: _RowDetails | None = None
+        self._details_at = time_label.minimumWidth() + self.glyph.width() + 24
         # 0.8.33: the chunks, tracks and journal steps are built when the row is first expanded
-        # (``_show_contents``); the details are hidden until then.
+        # (``_show_contents``).
         self._contents_shown = False
-        # Parented at once: shown without a parent, a widget is a window of its own, and every
-        # row flashed one on Windows while Activity built its page (0.8.12).
         self._journal_caption = msg.ACTIVITY_ROW_JOURNAL()
-        self.journal_button = _JournalFold(f"▸ {self._journal_caption}", self.details)
-        self.journal_button.setObjectName("activityJournalFold")
-        self.journal_button.setProperty("kind", "quiet")
-        set_action_icon(self.journal_button, "play", size=14)
-        self.journal_button.setCheckable(True)
-        self.journal_button.setVisible(entry.journal in STEP_JOURNALS)
-        self.journal_button.toggled.connect(self._show_steps)
-        details_layout.addWidget(self.journal_button, 0, Qt.AlignmentFlag.AlignLeft)
-        self.steps_box = QFrame()
-        self.steps_box.setObjectName("activityJournalSteps")
-        self.steps_layout = QVBoxLayout(self.steps_box)
-        self.steps_layout.setContentsMargins(16, 0, 0, 0)
-        self.steps_layout.setSpacing(4)
-        self.steps_box.hide()
-        details_layout.addWidget(self.steps_box)
-        tab = JOURNAL_TABS.get(entry.journal)
-        if tab is not None and entry.journal not in STEP_JOURNALS:
-            # A decision, scan or workflow row: its journal is one tab of all journal entries.
-            details_layout.addWidget(self._journal_link(tab), 0, Qt.AlignmentFlag.AlignLeft)
-        details_line = QHBoxLayout()
-        details_line.setSpacing(0)
-        if entry.journal in {"bulk", "file"}:
-            details_line.addSpacing(time_label.minimumWidth() + self.glyph.width() + 24)
-        details_line.addWidget(self.details)
-        outer.addLayout(details_line)
-        self.details.hide()
+        self._journal_name = ""
         self._detail: ActivityDetail | None = None
         self._pending_song = 0
         self._detail_requested = False
@@ -699,6 +710,14 @@ class ActivityRow(QFrame):
         if event.type() == QEvent.Type.LayoutRequest:
             self._height_timer.start()
         return super().event(event)
+
+    def fit(self, width: int) -> None:
+        """Take the look, the width and the height of the list while the row is out of view."""
+
+        for part in (self, *self.findChildren(QWidget)):
+            part.ensurePolished()
+        self.resize(width, self.height())
+        self._fit_height()
 
     def _fit_height(self) -> None:
         width = self.width()
@@ -875,8 +894,53 @@ class ActivityRow(QFrame):
     # Expanding -------------------------------------------------------------------------------
 
     @property
+    def details(self) -> _RowDetails:
+        """What the open row shows, made by the first one who asks. A closed row has five
+        widgets less without it (0.9.13)."""
+
+        if (made := self._details) is not None:
+            return made
+        details = self._details = _RowDetails(self)
+        details.previous_songs.clicked.connect(lambda: self._page_songs(-50))
+        details.next_songs.clicked.connect(lambda: self._page_songs(50))
+        details.journal_button.toggled.connect(self._show_steps)
+        self._set_journal_caption(self._journal_caption)
+        stops: list[QWidget] = [
+            self.expand_button,
+            details.previous_songs,
+            details.next_songs,
+            details.journal_button,
+        ]
+        tab = JOURNAL_TABS.get(self.entry.journal)
+        if tab is not None and self.entry.journal not in STEP_JOURNALS:
+            # A decision, scan or workflow row: its journal is one tab of all journal entries.
+            stops.append(link := self._journal_link(tab))
+            cast(QVBoxLayout, details.layout()).addWidget(link, 0, Qt.AlignmentFlag.AlignLeft)
+        for before, after in pairwise(stops):
+            QWidget.setTabOrder(before, after)
+        line = QHBoxLayout()
+        line.setSpacing(0)
+        if self.entry.journal in {"bulk", "file"}:
+            line.addSpacing(self._details_at)
+        line.addWidget(details)
+        cast(QVBoxLayout, self.layout()).addLayout(line)
+        return details
+
+    @property
+    def tracks_box(self) -> QVBoxLayout:
+        return self.details.tracks_box
+
+    @property
+    def journal_button(self) -> QPushButton:
+        return self.details.journal_button
+
+    @property
+    def steps_box(self) -> QFrame:
+        return self.details.steps_box
+
+    @property
     def expanded(self) -> bool:
-        return not self.details.isHidden()
+        return self._details is not None and not self._details.isHidden()
 
     @property
     def _reads_detail(self) -> bool:
@@ -898,7 +962,8 @@ class ActivityRow(QFrame):
             self._show_contents()
             if self.always_show_journal:
                 self.show_journal()
-        self.details.setVisible(expanded)
+        if expanded or self._details is not None:
+            self.details.setVisible(expanded)
         self.expand_button.setArrowType(
             Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
         )
@@ -928,8 +993,7 @@ class ActivityRow(QFrame):
         self._detail_requested = True
         count = detail.verified_steps
         caption = activity.LINK_DETAILS if self.entry.links else msg.ACTIVITY_ROW_VERIFIED
-        self._set_journal_caption(caption(n=count))
-        self.journal_button.setAccessibleName(self._journal_caption)
+        self._set_journal_caption(caption(n=count), name=True)
         if self._contents_shown:
             self._show_tracks(
                 detail.tracks, detail.track_count, max(0, self._pending_song - detail.track_offset)
@@ -986,7 +1050,7 @@ class ActivityRow(QFrame):
             start = self._undo_start if self._undo_start < len(items) else 0
         self._undo_start = start
         for line in self._undo_lines:
-            self.chunks_box.removeWidget(line)
+            self.details.chunks_box.removeWidget(line)
             line.hide()
             line.deleteLater()
         self._undo_lines = []
@@ -1053,7 +1117,7 @@ class ActivityRow(QFrame):
                     )
                 )
                 layout.addWidget(button)
-            self.chunks_box.addWidget(line)
+            self.details.chunks_box.addWidget(line)
             self._undo_lines.append(line)
         if len(items) > UNDO_ITEM_LIMIT:
             page = QWidget(self.details)
@@ -1069,7 +1133,7 @@ class ActivityRow(QFrame):
                     lambda _checked=False, offset=target: self._show_undo_items(detail, offset)
                 )
                 controls.addWidget(button)
-            self.chunks_box.addWidget(page)
+            self.details.chunks_box.addWidget(page)
             self._undo_lines.append(page)
         if focused:
             self._focus_undo_item([item.operation_id for item in items], was_at)
@@ -1166,15 +1230,15 @@ class ActivityRow(QFrame):
                     lambda _checked=False, item=chunk: self._callbacks.undo_chunk(self.entry, item)
                 )
                 layout.addWidget(button)
-            self.chunks_box.addWidget(line)
+            self.details.chunks_box.addWidget(line)
 
     def _page_songs(self, delta: int) -> None:
         next_start = self._song_start + delta
         if next_start < 0 or next_start >= len(self._songs):
             offset = self._detail.track_offset if self._detail else 0
             self._pending_song = offset + next_start
-            self._previous_songs.setEnabled(False)
-            self._next_songs.setEnabled(False)
+            self.details.previous_songs.setEnabled(False)
+            self.details.next_songs.setEnabled(False)
             self._set_journal_caption(msg.ACTIVITY_ROW_READING())
             self._callbacks.load_detail(replace(self.entry, detail_offset=self._pending_song))
             return
@@ -1239,10 +1303,10 @@ class ActivityRow(QFrame):
             self.entry.key.startswith(f"{CHUNK_RUN_PREFIX}:") and self.entry.journal == "file"
         )
         available = max(len(tracks), total if can_read else 0)
-        self._previous_songs.setVisible(available > 50)
-        self._next_songs.setVisible(available > 50)
-        self._previous_songs.setEnabled(offset + start > 0)
-        self._next_songs.setEnabled(offset + start + 50 < available)
+        self.details.previous_songs.setVisible(available > 50)
+        self.details.next_songs.setVisible(available > 50)
+        self.details.previous_songs.setEnabled(offset + start > 0)
+        self.details.next_songs.setEnabled(offset + start + 50 < available)
         while self.tracks_box.count():
             item = self.tracks_box.takeAt(0)
             widget = item.widget() if item is not None else None
@@ -1302,8 +1366,15 @@ class ActivityRow(QFrame):
             empty.setVisible(workflow)
             self.tracks_box.addWidget(empty)
 
-    def _set_journal_caption(self, caption: str, *, opened: bool | None = None) -> None:
+    def _set_journal_caption(
+        self, caption: str, *, opened: bool | None = None, name: bool = False
+    ) -> None:
         self._journal_caption = caption
+        if name:
+            self._journal_name = caption
+        if self._details is None:
+            return
+        self.journal_button.setAccessibleName(self._journal_name)
         expanded = self.journal_button.isChecked() if opened is None else opened
         self.journal_button.setText(("▾ " if expanded else "▸ ") + caption)
         set_action_icon(self.journal_button, "caret-down" if expanded else "play", size=14)
@@ -1313,8 +1384,8 @@ class ActivityRow(QFrame):
         self._set_journal_caption(self._journal_caption, opened=shown)
 
     def _fill_steps(self, steps: Sequence[JournalStep], total: int) -> None:
-        while self.steps_layout.count():
-            item = self.steps_layout.takeAt(0)
+        while self.details.steps_layout.count():
+            item = self.details.steps_layout.takeAt(0)
             widget = item.widget() if item is not None else None
             if widget is not None:
                 widget.hide()
@@ -1366,14 +1437,16 @@ class ActivityRow(QFrame):
             label.set_words(caption)
             label.setAccessibleName(caption)
             label.setToolTip(f"{step.journal} · {step.operation_id} · {step.event_type}")
-            self.steps_layout.addWidget(label)
+            self.details.steps_layout.addWidget(label)
         if total > 200:
             more = QLabel(msg.ACTIVITY_ROW_MORE_STEPS(n=total - 200))
             more.setProperty("typeStyle", "caption")
-            self.steps_layout.addWidget(more)
+            self.details.steps_layout.addWidget(more)
         tab = JOURNAL_TABS.get(self.entry.journal)
         if tab is not None:
-            self.steps_layout.addWidget(self._journal_link(tab), 0, Qt.AlignmentFlag.AlignLeft)
+            self.details.steps_layout.addWidget(
+                self._journal_link(tab), 0, Qt.AlignmentFlag.AlignLeft
+            )
 
     def _journal_link(self, tab: str) -> QPushButton:
         link = QPushButton(msg.ACTIVITY_ROW_OPEN_ALL())
@@ -1392,6 +1465,75 @@ class _Day:
     day: date
     today: date
     caption: str = field(compare=False)
+
+
+class _RowBlock(QWidget):
+    """Up to ``BLOCK_ROWS`` headings and rows of the list.
+
+    0.9.13: when a page is opened, Qt gives every widget on it its look, its place and a show
+    event in one turn of the window. With 250 rows that took 0.6 s in 0.9.12, and 1.4 s since a
+    row has more to say. So the blocks put their rows away when Activity is left, and stay as
+    high as they were. Opened again, the blocks that the view reaches bring their rows back at
+    once, and the others in the turns after, one by one. Nothing in view moves."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.rows = QWidget(self)
+        self.rows.setObjectName("activityBlock")
+        self.lines = QVBoxLayout(self.rows)
+        self.lines.setContentsMargins(0, 0, 0, 0)
+        self.lines.setSpacing(0)
+        outer.addWidget(self.rows)
+        self.away = False
+        # The width that the rows have while they are away.
+        self.measured = 0
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if self.away and event.type() == QEvent.Type.LayoutRequest:
+            self.keep_room()  # a row got its details, or another button
+        return super().eventFilter(watched, event)
+
+    def put_away(self, width: int) -> None:
+        """Take the rows, which were measured for this width, out of view."""
+
+        if not self.away:
+            self.away = True
+            self.measured = width
+            self.setFixedHeight(self.height())
+            self.rows.hide()
+            self.rows.installEventFilter(self)
+
+    def measure(self, width: int) -> None:
+        """Measure the rows that are away again, when the list has another width."""
+
+        if self.measured != width:
+            self.measured = width
+            for line in layout_widgets(self.lines):
+                if isinstance(line, ActivityRow):
+                    line.fit(width)
+            self.keep_room()
+
+    def keep_room(self) -> None:
+        """Rows that are away have their places too, and the block is as high as they are."""
+
+        height = self.lines.totalSizeHint().height()
+        self.rows.resize(self.measured, height)
+        self.lines.activate()
+        self.setFixedHeight(height)
+
+    def bring(self, width: int) -> None:
+        """The rows come back into view, or will with their page."""
+
+        if not self.away:
+            return
+        self.measure(width)
+        self.away = False
+        self.rows.removeEventFilter(self)
+        self.setMinimumHeight(0)
+        self.setMaximumHeight(16_777_215)  # QWIDGETSIZE_MAX
+        self.rows.show()
 
 
 class _DayHeading(QLabel):
@@ -1481,10 +1623,12 @@ class ActivityWorkspace(QWidget):
         self._render_timer.setSingleShot(True)
         self._render_timer.setInterval(0)
         self._render_timer.timeout.connect(self._continue_render)
-        # 0.8.34 (part SB): the block the next row goes into, and how many it holds.
-        self._block_layout: QVBoxLayout | None = None
+        # 0.9.13: when the next turn behind another page is due, and from when the window was
+        # calm for long enough to build a row.
+        self._turn_due = self._calm_from = 0.0
+        # 0.8.34 (part SB): the blocks of rows, and how many rows the last one holds.
+        self._shelves: list[_RowBlock] = []
         self._block_fill = 0
-        self._blocks: list[QWidget] = []
         self._expanded: set[str] = set()
         # 0.9.1: the first row in view (key, y) and the focus (key, part) to give back while
         # the list is built anew (``_hold_view``).
@@ -1507,7 +1651,7 @@ class ActivityWorkspace(QWidget):
         layout.setContentsMargins(24, 16, 24, 12)
         layout.setSpacing(12)
 
-        self.pages = QStackedWidget()
+        self.pages: QStackedWidget = WorkspaceStack()
         self.pages.setObjectName("activityPages")
         layout.addWidget(self.pages, 1)
 
@@ -1674,6 +1818,7 @@ class ActivityWorkspace(QWidget):
         self.list_layout.addWidget(self.sample_row)
         self.list_layout.addStretch(1)
         self.scroll_area.setWidget(self.list_panel)
+        self.scroll_area.verticalScrollBar().valueChanged.connect(lambda _: self._follow_view())
         from beatneat.ui.service_task import TaskRunner
 
         self._inbox_reader = TaskRunner(self)
@@ -2120,8 +2265,7 @@ class ActivityWorkspace(QWidget):
                 widget.hide()
                 widget.deleteLater()
         self._rows = {}
-        self._blocks = []
-        self._block_layout = None
+        self._shelves = []
         self._block_fill = 0
 
     def _render(self) -> None:
@@ -2186,13 +2330,10 @@ class ActivityWorkspace(QWidget):
         plan = self._rows_planned(self._matching_entries())
         shown: list[QWidget] = []
         column: dict[int, QVBoxLayout] = {}
-        for block in self._blocks:
-            layout = block.layout()
-            if not isinstance(layout, QVBoxLayout):
-                return False
-            for widget in layout_widgets(layout):
+        for shelf in self._shelves:
+            for widget in layout_widgets(shelf.lines):
                 shown.append(widget)
-                column[id(widget)] = layout
+                column[id(widget)] = shelf.lines
         if any(id(row) not in column for row in self._rows.values()):
             return False
 
@@ -2311,6 +2452,7 @@ class ActivityWorkspace(QWidget):
         row = self._rows.get(key)
         if row is None:
             return False
+        self._bring_row(row)
         part = row.findChild(QWidget, name) if name and name != row.objectName() else None
         (part if part is not None and not part.isHidden() else row).setFocus(
             Qt.FocusReason.OtherFocusReason
@@ -2368,10 +2510,13 @@ class ActivityWorkspace(QWidget):
     def _settle_layout(self) -> None:
         """Give the rows their places now, not on the next turn of the event loop."""
 
-        for block in self._blocks:
-            layout = block.layout()
-            if layout is not None:
-                layout.activate()
+        for shelf in self._shelves:
+            if shelf.away:
+                shelf.keep_room()
+                continue
+            shelf.lines.activate()
+            if (outer := shelf.layout()) is not None:
+                outer.activate()
         self.list_layout.activate()
         content = self.scroll_area.widget()
         if content is not None:
@@ -2389,7 +2534,34 @@ class ActivityWorkspace(QWidget):
         self._build_rows(None, until_key=until_key)
 
     def _continue_render(self) -> None:
-        self._build_rows(RENDER_BUDGET_MS)
+        """One turn of the window: the next block that is away, or the next rows."""
+
+        if not self.isVisible():
+            self._render_behind()
+        elif (shelf := self._next_away()) is not None:
+            self._bring(shelf)
+            self._render_on()
+        else:
+            self._build_rows(RENDER_BUDGET_MS)
+
+    def _render_behind(self) -> None:
+        """One row behind another page, unless the window has something else to do. Or one block
+        that the scroll bar made narrower."""
+
+        now = time.perf_counter()
+        if (now - self._turn_due) * 1000 > BEHIND_LATE_MS:
+            self._calm_from = now + BEHIND_CALM_S
+        if now >= self._calm_from:
+            if (shelf := self._unmeasured()) is not None:
+                shelf.measure(self.list_panel.width())
+            else:
+                self._build_rows(0.0)
+            self._settle_layout()  # Qt does it by itself only for what shows
+        self._render_on()
+
+    def _unmeasured(self) -> _RowBlock | None:
+        width = self.list_panel.width()
+        return next((s for s in self._shelves if s.away and s.measured != width), None)
 
     def _build_rows(self, budget_ms: float | None, *, until_key: str | None = None) -> None:
         started = time.perf_counter()
@@ -2406,8 +2578,15 @@ class ActivityWorkspace(QWidget):
                 # rebuilding its details or losing its expanded state.
                 self._place(ready)
                 self._rows[entry.key] = ready
+                self._bring_row(ready)
             else:
-                self._entry_row(entry, self._place)
+                ready = self._entry_row(entry, self._place)
+            if self.incremental and not self.isVisible():
+                # Nothing is left to do for this row when the page is opened.
+                shelf = self._shelves[-1]
+                ready.fit(shelf.measured if shelf.away else self.list_panel.width())
+                if shelf.away:
+                    shelf.keep_room()
             if until_key is not None and entry.key == until_key:
                 break
             if budget_ms is not None and (time.perf_counter() - started) * 1000 >= budget_ms:
@@ -2420,8 +2599,88 @@ class ActivityWorkspace(QWidget):
             self._jump = None
             if QApplication.focusWidget() is previous_focus:
                 self._reveal(row)
-        if self._plan_index < len(plan):
-            self._render_timer.start()
+        self._render_on()
+
+    def _render_on(self) -> None:
+        """Go on in the next turn of the window, and behind another page after a pause."""
+
+        if self.isVisible():
+            if self.rendering() or self._next_away() is not None:
+                self._render_timer.start(0)
+        elif self.rendering() or self._unmeasured() is not None:
+            self._turn_due = time.perf_counter() + BEHIND_PAUSE_MS / 1000
+            self._render_timer.start(BEHIND_PAUSE_MS)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._follow_view()
+        self._render_on()
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        super().hideEvent(event)
+        if event.spontaneous():  # the window went to the task bar
+            return
+        if self.incremental:
+            focus = self.focusWidget()
+            for shelf in self._shelves:
+                if focus is None or not shelf.isAncestorOf(focus):
+                    shelf.put_away(shelf.width())
+        self._calm_from = time.perf_counter() + BEHIND_CALM_S
+        self._render_on()
+
+    # Blocks that are away --------------------------------------------------------------------
+
+    def _from_view(self, shelf: _RowBlock) -> int:
+        """How far the block is from what the view shows (up to 0: it is in view)."""
+
+        top = self.scroll_area.verticalScrollBar().value()
+        below = shelf.y() - top - self.scroll_area.viewport().height()
+        return max(below, top - shelf.y() - shelf.height())
+
+    def _reached(self, shelf: _RowBlock) -> bool:
+        return self._from_view(shelf) <= 0
+
+    def _next_away(self) -> _RowBlock | None:
+        return min(
+            (shelf for shelf in self._shelves if shelf.away), key=self._from_view, default=None
+        )
+
+    def _bring(self, shelf: _RowBlock) -> None:
+        """Bring the rows of a block back. What the view shows stays where it is, also when the
+        rows above it need another height because the window's width changed meanwhile."""
+
+        bar = self.scroll_area.verticalScrollBar()
+        height = shelf.height()
+        above = shelf.y() + height <= bar.value()
+        shelf.bring(self.list_panel.width())
+        if above and (more := shelf.lines.totalSizeHint().height() - height):
+            self._settle_layout()
+            bar.setValue(bar.value() + more)
+
+    def _bring_row(self, row: QWidget) -> None:
+        """A row that gets the keyboard focus, or that a link leads to, comes back at once."""
+
+        for shelf in self._shelves:
+            if shelf.away and shelf.isAncestorOf(row):
+                self._bring(shelf)
+
+    def _follow_view(self) -> None:
+        """What is scrolled into view shows its rows before it is painted."""
+
+        if self.isVisible():
+            for shelf in self._shelves:
+                if shelf.away and self._reached(shelf):
+                    self._bring(shelf)
+
+    def focusNextPrevChild(self, next_: bool) -> bool:
+        """Tab and Shift+Tab also reach the rows of the next block while it is away."""
+
+        focus = QApplication.focusWidget()
+        for place, shelf in enumerate(self._shelves):
+            if focus is not None and shelf.isAncestorOf(focus):
+                for beside in self._shelves[max(0, place - 1) : place + 2]:
+                    self._bring(beside)
+        return super().focusNextPrevChild(next_)
 
     def _entry_row(
         self, entry: ActivityEntry, place: Callable[[QWidget], None] | None = None
@@ -2455,20 +2714,16 @@ class ActivityWorkspace(QWidget):
         """Add a heading or a row at the end of the rows built so far: in the last block, or
         in a new block when that one is full (0.8.34, ``BLOCK_ROWS``)."""
 
-        block_layout = self._block_layout
-        if block_layout is None or self._block_fill >= BLOCK_ROWS:
-            block = QWidget()
-            block.setObjectName("activityBlock")
-            block_layout = QVBoxLayout(block)
-            block_layout.setContentsMargins(0, 0, 0, 0)
-            block_layout.setSpacing(0)
-            self.list_layout.insertWidget(self._plan_position, block)
-            block.show()  # 0.9.1: counted in the list's height now, not a turn later
+        if not self._shelves or self._block_fill >= BLOCK_ROWS:
+            shelf = _RowBlock()
+            self.list_layout.insertWidget(self._plan_position, shelf)
+            shelf.show()  # 0.9.1: counted in the list's height now, not a turn later
             self._plan_position += 1
-            self._blocks.append(block)
-            self._block_layout = block_layout
+            self._shelves.append(shelf)
             self._block_fill = 0
-        block_layout.addWidget(widget)
+            if self.incremental and not self.isVisible():
+                shelf.put_away(self.list_panel.width())
+        self._shelves[-1].lines.addWidget(widget)
         widget.show()  # 0.9.1: as the block; the scroll bar's range follows the rows built
         self._block_fill += 1
 
@@ -2553,6 +2808,7 @@ class ActivityWorkspace(QWidget):
         return False
 
     def _reveal(self, row: ActivityRow) -> None:
+        self._bring_row(row)
         row.set_expanded(True)
         self._plan_scroll = None
         self.scroll_area.ensureWidgetVisible(row, 0, 40)

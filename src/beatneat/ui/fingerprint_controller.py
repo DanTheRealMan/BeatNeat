@@ -28,6 +28,7 @@ from beatneat.application.job_checkpoints import JobCheckpoint
 from beatneat.application.unreadable_files import unreadable_summary
 from beatneat.db.repositories import InventoryRepository
 from beatneat.ui import thread_lifetime
+from beatneat.ui.activity_strip import say_progress
 from beatneat.ui.background_workers import FingerprintWorker, ScanCancellationToken
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
 from beatneat.ui.home_workspace import plural
@@ -183,8 +184,9 @@ class FingerprintController(JobController):
         self.job.advance(completed, total)
         self._window._queue_live_list_refresh(Path(path_text), review=True, duplicates=True)
         eta = measured_time_left(self.job.progress)
-        self._window.status_label.setText(
-            f"Fingerprinting {completed} of {total} · {Path(path_text).name} · {eta}"
+        say_progress(
+            self._window.status_label,
+            f"Fingerprinting {completed} of {total} · {Path(path_text).name} · {eta}",
         )
 
     @Slot(int, int, int, bool)

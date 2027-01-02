@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtGui import QPixmap
@@ -30,6 +30,9 @@ if TYPE_CHECKING:
     from beatneat.domain.identification import ReviewQueueItem
     from beatneat.ui.main_window import MainWindow
 
+# Milliseconds of reading an album's covers after which the activity strip says so.
+READING_SAID_AFTER: Final = 700
+
 
 class ReviewAlbumController(QObject):
     def __init__(self, window: MainWindow) -> None:
@@ -53,6 +56,12 @@ class ReviewAlbumController(QObject):
         self._delay.setSingleShot(True)
         self._delay.setInterval(120)
         self._delay.timeout.connect(self._check)
+        # A read of some milliseconds says nothing: its words took the place of the line before
+        # ("Finished · Wrote 1 track", with Undo) each time the next song was selected.
+        self._reading = QTimer(self)
+        self._reading.setSingleShot(True)
+        self._reading.setInterval(READING_SAID_AFTER)
+        self._reading.timeout.connect(lambda: self._activity(shared.CHOOSER_CHECKING()))
         self.strip = QFrame()
         self.strip.setObjectName("reviewAlbumCoverStrip")
         layout = QVBoxLayout(self.strip)
@@ -92,6 +101,7 @@ class ReviewAlbumController(QObject):
         self.strip.hide()
 
     def _activity(self, text: str) -> None:
+        self._reading.stop()
         if not text and self._activity_revision is None:
             return
         label = self.window.status_label
@@ -152,7 +162,7 @@ class ReviewAlbumController(QObject):
             ]
             return album, tuple(keys), icons
 
-        self._activity(shared.CHOOSER_CHECKING())
+        self._reading.start()
 
         def start() -> None:
             self._reader.start("song", check)
@@ -241,7 +251,7 @@ class ReviewAlbumController(QObject):
         view.position.setText(words.ALBUM_POSITION(index=self.index + 1, total=len(self.keys)))
         view.previous.setEnabled(self.index > 0)
         view.next.setEnabled(self.index + 1 < len(self.keys))
-        self._activity(shared.CHOOSER_CHECKING())
+        self._reading.start()
 
         def load(progress: Progress) -> object:
             entry = read_album_index(service.session_factory).by_key[key]

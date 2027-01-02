@@ -304,3 +304,29 @@ def _group_settled(qtbot: Any, docs: DocumentationWorkspace, group: CollapsibleW
     qtbot.waitUntil(idle, timeout=60_000)
     QApplication.processEvents()
     qtbot.waitUntil(idle, timeout=60_000)
+
+
+def test_the_guide_asks_once_how_wide_its_lines_are(
+    qtbot: Any, window: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.13: the guide's first opening sized a placeholder for each section not built yet, and
+    asked Qt for the column's width and the font again for each of their blocks: a tenth of a
+    second beside busy workers, before the first page was to be seen."""
+
+    docs = window.documentation_workspace
+    assert not docs._started
+    asked = 0
+    measured = DocumentationWorkspace._column_width
+
+    def counted(self: DocumentationWorkspace) -> int:
+        nonlocal asked
+        asked += 1
+        return measured(self)
+
+    monkeypatch.setattr(DocumentationWorkspace, "_column_width", counted)
+    docs._start()
+    blocks = sum(len(build.pieces) for build in docs._sections)
+    assert blocks > 500 and asked < 10, (asked, blocks)
+    heights = {piece: holder.height() for piece, holder in docs._placeholders()}
+    docs._lines = {}  # each piece asks for itself again, and finds the same height
+    assert heights == {piece: docs._placeholder_height(piece) for piece in heights}

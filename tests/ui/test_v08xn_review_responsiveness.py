@@ -370,6 +370,22 @@ def test_running_line_counts_a_batch() -> None:
     assert running_line((RunningJob("Renaming files", "", 2, 5),)) == "Renaming files · 2 of 5"
 
 
+@pytest.mark.parametrize(
+    ("detail", "rest"),
+    [
+        ("Applying Review changes · 0 of 1 tracks done", " · 0 of 1 tracks done"),
+        ("Applying Review changes", ""),
+        ("Applying Review changes now · 3 files", " · Applying Review changes now · 3 files"),
+        ("2 of 5 files done", " · 2 of 5 files done"),
+    ],
+)
+def test_the_strip_names_a_servers_job_once(detail: str, rest: str) -> None:
+    """0.9.13: the server's line starts with the job's name, and the strip said it twice."""
+
+    job = RunningJob("Applying Review changes", detail)
+    assert running_line((job,)) == f"Applying Review changes{rest}"
+
+
 def test_the_strip_follows_the_windows_jobs_and_stops_when_it_closes(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

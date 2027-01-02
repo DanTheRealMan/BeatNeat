@@ -126,6 +126,31 @@ def test_cover_save_failure_after_switching_songs_stays_in_the_strip(qtbot):
     assert controller.view.isEnabled()
 
 
+def test_a_short_read_of_the_covers_leaves_the_last_result_in_the_strip(qtbot):
+    """0.9.13: after an Apply the next song is selected. Its read took a few milliseconds, and its
+    words took away "Finished · Wrote 1 track" with Undo."""
+
+    from beatneat.ui import review_messages as shared
+    from beatneat.ui.activity_strip import StripStatusLabel
+
+    window = QWidget()
+    qtbot.addWidget(window)
+    window.status_label = StripStatusLabel(window)
+    window.status_label.setText("Ready")
+    controller = ReviewAlbumController(window)
+    qtbot.addWidget(controller.strip)
+    said = window.status_label.revision
+    controller._reading.start()
+    controller._loaded("song", None)
+    qtbot.wait(controller._reading.interval() + 100)
+    assert window.status_label.revision == said
+
+    controller._reading.start()
+    qtbot.waitUntil(lambda: window.status_label.text() == shared.CHOOSER_CHECKING(), timeout=5000)
+    controller._loaded("song", None)
+    assert window.status_label.text() == "Ready"
+
+
 def test_strip_counts_stay_with_their_own_pictures(qtbot):
     window = QWidget()
     qtbot.addWidget(window)

@@ -153,7 +153,9 @@ class ToolPageView:
         self.receipt_picker: Suggestions | None = None
         self._drafts: dict[str, str] = {}
         self._receipt_scope = ""
-        self.shell = shell = ToolShell(writing=lambda: page.writing, running=lambda: page.busy)
+        self.shell = shell = ToolShell(
+            writing=lambda: page.writing, running=lambda: page.busy, parent=page
+        )
         # Its own name: the tour points at these steps, not at another tool page's.
         shell.steps.setObjectName("toolRunPageSteps")
         shell.back_requested.connect(page.back_requested)

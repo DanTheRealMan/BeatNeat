@@ -111725,6 +111725,18 @@ msgctxt "tools.write_ask.server"
 msgid "The background server ({process})"
 msgstr "El servidor en segundo plano ({process})"
 
+#. The question at a click while this window only reads. Button; tools.write_ask.server_does quotes it.
+#: src/beatneat/ui/messages_tools_shared.py:WRITE_ASK_SERVER_BUTTON
+msgctxt "tools.write_ask.server_button"
+msgid "Let the server do it"
+msgstr "Que lo haga el servidor"
+
+#. The question at a click while this window only reads. “Let the server do it” is the button. It: the background server.
+#: src/beatneat/ui/messages_tools_shared.py:WRITE_ASK_SERVER_DOES
+msgctxt "tools.write_ask.server_does"
+msgid "Let the server do it: it makes this change and the later ones, until this window writes. A change can wait there for other work."
+msgstr "Que lo haga el servidor: hace este cambio y los siguientes, hasta que esta ventana escriba. Un cambio puede esperar allí a otro trabajo."
+
 #. The program that writes the library now. In: … writes it now, so this window only reads. It runs on another computer.
 #: src/beatneat/ui/messages_tools_shared.py:WRITE_ASK_SERVER_ON
 msgctxt "tools.write_ask.server_on"
@@ -119448,6 +119460,18 @@ msgid "reading what the background server is doing"
 msgstr "leyendo la actividad del servidor en segundo plano"
 
 #. Who writes the library database, status and actions in this window.
+#: src/beatneat/ui/messages_writer_access.py:WRITER_ACCESS_SERVER_AGAIN
+msgctxt "window.writer_access.server_again"
+msgid "The background server makes the changes now · start it again here: {action}"
+msgstr "El servidor en segundo plano hace ahora los cambios · iníciela de nuevo aquí: {action}"
+
+#. Who writes the library database, status and actions in this window.
+#: src/beatneat/ui/messages_writer_access.py:WRITER_ACCESS_SERVER_MAKES
+msgctxt "window.writer_access.server_makes"
+msgid "The background server makes the changes now · continuing: {action}"
+msgstr "El servidor en segundo plano hace ahora los cambios · se continúa: {action}"
+
+#. Who writes the library database, status and actions in this window.
 #: src/beatneat/ui/messages_writer_access.py:WRITER_ACCESS_SETTLE
 msgctxt "window.writer_access.settle"
 msgid "settling an interrupted file change"
@@ -119644,6 +119668,12 @@ msgstr "Asumiendo el control · esperando al servidor"
 msgctxt "window.writer_access.waiting_answer"
 msgid "The background server runs again, read-only; this window keeps writing. Once it answers, {button} (the writer chip's menu) hands writing to it."
 msgstr "El servidor vuelve a funcionar en modo de solo lectura. Esta ventana sigue escribiendo. Cuando responda, usa {button} en el menú de escritura para darle el control."
+
+#. Who writes the library database, status and actions in this window.
+#: src/beatneat/ui/messages_writer_access.py:WRITER_ACCESS_WHO
+msgctxt "window.writer_access.who"
+msgid "Not started yet · checking what the background server is doing"
+msgstr "Aún no iniciado · comprobando qué hace el servidor en segundo plano"
 
 #. Who writes the library database, status and actions in this window.
 #: src/beatneat/ui/messages_writer_access.py:WRITER_ACCESS_WORKING

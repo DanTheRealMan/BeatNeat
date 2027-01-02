@@ -1307,7 +1307,7 @@ _STYLESHEET: Final = Template(
         background: $raised;
         border-color: $line_strong;
         min-height: $pointer_min;
-        padding: 5px 10px;
+        padding: 6px 10px;
     }
     QPushButton#activityStripButton:hover {
         color: $text;

@@ -49950,12 +49950,16 @@ class AutomationService(ReviewAlbumArtistRules):
         # check reserves nothing (``reserve=False``): its write's own check reserves.
         if second := full_auto_recovery.folder(self):
             second.require_same(root)
+        # 0.9.13: a write answers from the stored figures too, as its preview and the window's own
+        # writes do. An hour after the last count it walked the whole folder first, saying nothing:
+        # minutes for one song, with a large folder on a network drive.
         if on_reserved is None and reserve:
             return assess_recovery_capacity_for(
                 self._settings(),
                 root,
                 planned_file_count=planned_file_count,
                 planned_bytes=planned_bytes,
+                answer_from_figures=True,
             )
         if reserve:
             return assess_recovery_capacity_for(
@@ -49965,6 +49969,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 planned_bytes=planned_bytes,
                 on_reserved=on_reserved,
                 reserve=reserve,
+                answer_from_figures=True,
             )
         # 0.9.7: a preview lets nothing through (its write checks again), so it answers as the
         # window's checks do: from the figures it has (stored ones included) while the action

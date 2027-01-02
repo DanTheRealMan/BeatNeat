@@ -409,6 +409,11 @@ class LibraryDeleteController(JobController):
                 "remove songs", retry=lambda: self.start_recoverable_library_delete(paths)
             )
             return
+        if self._window.writer_lease_controller.server_click(
+            "remove songs", lambda: self.start_recoverable_library_delete(paths)
+        ):
+            self._clear_library_delete_context()
+            return
         remote = self._window.database_writer_state != "ready"
         if not remote and not self._window.backup_controls.ensure_removal_location(paths):
             self._clear_library_delete_context()
@@ -909,6 +914,11 @@ class LibraryDeleteController(JobController):
                     operation_ids, duplicate_copies=duplicate_copies
                 ),
             )
+            return
+        if window.writer_lease_controller.server_click(
+            removal.REMOVAL_RESTORE_ACTION(),
+            lambda: self.undo_library_removal(operation_ids, duplicate_copies=duplicate_copies),
+        ):
             return
         self._restore_operations = operation_ids
         self._restoring_duplicates = duplicate_copies

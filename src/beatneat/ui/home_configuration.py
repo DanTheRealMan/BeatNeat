@@ -34,6 +34,7 @@ from beatneat.application.upgrade_reservation import API_SERVER_KIND
 from beatneat.automation.desktop_versions import version_refusal
 from beatneat.messages import viewing_draft
 from beatneat.ui import messages_moved_folder as moved_words
+from beatneat.ui import messages_writer_access as access
 from beatneat.ui import review_messages as msg
 from beatneat.ui.acoustid_link_dialog import CONNECT_ACTION, CONNECT_NOTICE
 from beatneat.ui.charts import format_bytes
@@ -88,8 +89,12 @@ def configuration_rows(
     recovery_configured: bool,
     plex_updates_waiting: int = 0,
     backup_phase: str = "",
+    stopped_here: bool = False,
     now: datetime | None = None,
 ) -> tuple[StatusRow, ...]:
+    """Home's rows. ``stopped_here``: this window took writing over and so stopped the server; it
+    starts it again itself, and that is no trouble to report (0.9.13)."""
+
     rows: list[StatusRow] = []
     now = now or datetime.now(UTC)
     if runtime is not None:
@@ -126,7 +131,9 @@ def configuration_rows(
                 detail += " · " + msg.HOME_STARTED(
                     age=freshness(runtime.server_started_at, now=now).lower()
                 )
-        stopped = runtime.api_seen and not api
+        stopped = runtime.api_seen and not api and not stopped_here
+        if stopped_here and not api:
+            detail = access.WRITER_ACCESS_DETAIL(give=access.WRITER_ACCESS_GIVE())
         rows.append(
             StatusRow(
                 "Server",

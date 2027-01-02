@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from time import perf_counter
 from typing import cast
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
@@ -29,6 +30,7 @@ from beatneat.ui import review_messages as m
 from beatneat.ui.action_icons import set_action_icon
 from beatneat.ui.home_glyphs import HOME_GLYPHS, HomeGlyph
 from beatneat.ui.home_health_icons import IconTile
+from beatneat.ui.page_parts import keep_out, show_with_page
 from beatneat.ui.tool_catalog import TOOL_GROUPS, TOOLS_BY_KEY, ToolEntry, ToolGroup
 from beatneat.ui.tool_chips import CountChip
 from beatneat.ui.tool_places import PAGE_NAMES, TOOL_PLACES, row_key
@@ -50,7 +52,7 @@ from beatneat.ui.tools_list import (
     newer_than_check,
     row_touches,
 )
-from beatneat.ui.tools_list_page import ToolsListPage
+from beatneat.ui.tools_list_page import BUILD_SECONDS, ToolsListPage
 from beatneat.ui.tools_search import ToolMatch, closest_tools, find_tools
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
@@ -88,10 +90,10 @@ _PARTS = {
 }
 
 
-def _tile(shape: str) -> HomeGlyph | IconTile:
+def _tile(shape: str, parent: QWidget) -> HomeGlyph | IconTile:
     if shape in HOME_GLYPHS:
-        return HomeGlyph(shape, name="toolsTile", side=36, share=0.50)
-    tile = IconTile(shape, side=36)
+        return HomeGlyph(shape, name="toolsTile", side=36, share=0.50, parent=parent)
+    tile = IconTile(shape, side=36, parent=parent)
     tile.setObjectName("toolsTile")
     return tile
 
@@ -180,8 +182,8 @@ def impact_words(entry: ToolEntry, plex: bool) -> str:
     return " · ".join(labels)
 
 
-def _label(text: str, name: str = "") -> QLabel:
-    label = QLabel(text)
+def _label(text: str, name: str, parent: QWidget) -> QLabel:
+    label = QLabel(text, parent)
     label.setObjectName(name)
     label.setTextFormat(Qt.TextFormat.PlainText)
     label.setWordWrap(True)
@@ -199,19 +201,20 @@ def _tone(facts: RowFacts) -> str:
 class _Block(QFrame):
     """One icon and description shared by consecutive, independently openable rows."""
 
-    def __init__(self, key: str) -> None:
-        super().__init__()
+    def __init__(self, key: str, parent: QWidget) -> None:
+        super().__init__(parent)
+        keep_out(self)  # it comes into view with its first row
         title, note, symbol = _BLOCKS[key]
         self.setObjectName("toolsBlock")
         line = QHBoxLayout(self)
         line.setContentsMargins(12, 5, 10, 0)
         line.setSpacing(10)
-        self.tile = _tile(symbol)
+        self.tile = _tile(symbol, self)
         line.addWidget(self.tile)
-        name = QLabel(title())
+        name = QLabel(title(), self)
         name.setObjectName("toolsBlockTitle")
         line.addWidget(name)
-        self.description = _label(note(), "toolRowWhat")
+        self.description = _label(note(), "toolRowWhat", self)
         line.addWidget(self.description, 1)
 
 
@@ -233,108 +236,184 @@ def _part_name(key: str) -> str:
 
 
 class DirectoryRow(ToolListRow):
-    """Use the list button's key handling with one wrapping label per column."""
+    """Use the list button's key handling with one wrapping label per column.
+
+    0.9.13: with ``later`` it is only a button at first. It has its name, opens its tool and is
+    found by the search. ``fill`` builds what it shows, in its place and each part once. The page
+    does that for a few rows in each turn of the window."""
 
     def __init__(
-        self, entry: ToolEntry, open_tool: Callable[[str], None], *, plex: bool = True
+        self,
+        entry: ToolEntry,
+        open_tool: Callable[[str], None],
+        *,
+        plex: bool = True,
+        parent: QWidget | None = None,
+        later: bool = False,
     ) -> None:
-        RowButton.__init__(self)
+        RowButton.__init__(self, parent)
         self.entry = entry
+        self._open_tool = open_tool
         self.setObjectName(f"toolOpen_{entry.key}")
         self.setProperty("toolRow", True)
         self.setProperty("toolsResult", True)
         self._name = tool_name(entry.key, entry.name)
         self._match: ToolMatch | None = None
-        self._what = tool_description(entry.key, entry.what)
         self.block = TOOL_PLACES[entry.key].block in _BLOCKS
         self.setProperty("inBlock", self.block)
+        self._described = True
+        self.shortcuts: list[QPushButton] = []
+        self.narrow: bool | None = None
+        self.facts = RowFacts()
+        self.badge = None
+        self.filled = False
+        # 0.9.13: what most rows never show is made when a row shows it first.
+        self.parts: QWidget | None = None
+        self._purpose: QLabel | None = None
+        self._mark: HomeGlyph | None = None
+        self._captions: dict[QLabel, QLabel] = {}
+        # Only a paired row has this layout. One kept without a parent would outlive its window.
+        self._pair: QVBoxLayout | None = None
+        self._layout_mode: tuple[str, bool] | None = None
+        self.setToolTip(m.TOOLS_HUB_OPEN_TOOL(name=self._name))
+        self.clicked.connect(lambda: open_tool(entry.key))
+        self.set_plex(plex)
+        if not later:
+            self.fill()
+
+    def fill(self, *, narrow: bool = False, paired: bool = False) -> None:
+        """Build what the row shows, as it is known now."""
+
+        if self.filled:
+            return
+        self.filled = True
+        key = self.entry.key
         self.grid = QGridLayout(self)
         self.grid.setHorizontalSpacing(10)
         self.grid.setVerticalSpacing(0)
         self.grid.setColumnMinimumWidth(0, 36)
         self.grid.setColumnStretch(1, 1)
-        self.tile = None if self.block else _tile(_ICONS.get(entry.key, "history"))
         pad = 2 if self.block else 6
         self.grid.setContentsMargins(12, pad, 10, pad)
         self.setMinimumHeight(28 if self.block else 50)
-        self.words = QWidget()
+        self.tile = None if self.block else _tile(_ICONS.get(key, "history"), self)
+        self.words = QWidget(self)
         self.words.setObjectName("toolRowWords")
         column = QVBoxLayout(self.words)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(2)
-        self.title = _label(self._name, "toolRowName")
+        self.title = _label(self._name, "toolRowName", self.words)
         self.title.setProperty("typeStyle", "bodyStrong")
-        self.purpose = _label(self._what, "toolRowWhat")
-        self.purpose.setProperty("typeStyle", "caption")
         column.addWidget(self.title)
-        column.addWidget(self.purpose)
-        self.parts = QWidget()
-        self.parts.setObjectName("toolsParts")
-        parts = WrappingRowLayout(self.parts)
-        parts.setContentsMargins(0, 0, 0, 0)
-        parts.setSpacing(4)
-        self.shortcuts: list[QPushButton] = []
-        for key in _PARTS.get(entry.key, ()):
-            button = _PartButton(_part_name(key))
-            button.setObjectName(f"toolPart_{key}")
-            button.setProperty("toolPart", True)
-            button.setProperty("actionIcon", "none")
-            button.setMinimumHeight(24)
-            button.clicked.connect(lambda _checked=False, task=key: open_tool(task))
-            self.shortcuts.append(button)
-            parts.addWidget(button)
-        column.addWidget(self.parts)
-        self.impact = _label("", "toolRowImpact")
-        self.chips = [self.impact]
-        self.status = _label("", "toolRowStatus")
-        self.impact_caption = QLabel(m.DIR_IMPACT())
-        self.status_caption = QLabel(m.DIR_STATUS())
-        self.fields = [self.words]
-        for caption, value in (
-            (self.impact_caption, self.impact),
-            (self.status_caption, self.status),
-        ):
-            cell = QWidget()
+        if key in _PARTS:
+            column.addWidget(self._part_buttons(_PARTS[key]))
+        cells: list[tuple[QWidget, QLabel, QHBoxLayout]] = []
+        for name in ("toolRowImpact", "toolRowStatus"):
+            cell = QWidget(self)
             cell.setObjectName("toolRowFacts")
             line = QHBoxLayout(cell)
             line.setContentsMargins(0, 0, 0, 0)
+            cells.append((cell, _label("", name, cell), line))
+        (impact, self.impact, line) = cells[0]
+        line.addWidget(self.impact, 1)
+        self.chips = [self.impact]
+        (status, self.status, line) = cells[1]
+        line.setSpacing(4)
+        line.addWidget(self.status, 1, Qt.AlignmentFlag.AlignVCenter)
+        line.addStretch(0)
+        self.fields = [self.words, impact, status]
+        self._arrow = HomeGlyph(
+            "chevron_right", name="toolRowArrow", side=12, share=1.0, parent=self
+        )
+        self._show_facts()
+        self.reflow(narrow, paired=paired)
+        self._show_description()
+        # The state's words are measured in the font that the style sheet gives them.
+        self.ensurePolished()
+        self.status.ensurePolished()
+        self._describe()
+
+    def _part_buttons(self, keys: Iterable[str]) -> QWidget:
+        """A button for each part of a joined tool."""
+
+        self.parts = QWidget(self.words)
+        self.parts.setObjectName("toolsParts")
+        line = WrappingRowLayout(self.parts)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(4)
+        before: QWidget = self
+        for part in keys:
+            button = _PartButton(_part_name(part), self.parts)
+            button.setObjectName(f"toolPart_{part}")
+            button.setProperty("toolPart", True)
+            button.setProperty("actionIcon", "none")
+            button.setMinimumHeight(24)
+            button.clicked.connect(lambda _checked=False, task=part: self._open_tool(task))
+            self.shortcuts.append(button)
+            line.addWidget(button)
+            QWidget.setTabOrder(before, button)
+            before = button
+        return self.parts
+
+    @property
+    def purpose(self) -> QLabel:
+        """What the tool is for. In a block, and beside buttons, only the search shows it."""
+
+        if self._purpose is None:
+            self._purpose = _label(self._what, "toolRowWhat", self.words)
+            keep_out(self._purpose)
+            self._purpose.setProperty("typeStyle", "caption")
+            cast(QVBoxLayout, self.words.layout()).insertWidget(1, self._purpose)
+        return self._purpose
+
+    @property
+    def impact_caption(self) -> QLabel:
+        return self._caption(self.impact, m.DIR_IMPACT)
+
+    @property
+    def status_caption(self) -> QLabel:
+        return self._caption(self.status, m.DIR_STATUS)
+
+    def _caption(self, value: QLabel, words_of: Callable[[], str]) -> QLabel:
+        """The word before a value. Only a narrow row shows it, which has no columns."""
+
+        caption = self._captions.get(value)
+        if caption is None:
+            cell = cast(QWidget, value.parentWidget())
+            caption = self._captions[value] = QLabel(words_of(), cell)
+            keep_out(caption)
             caption.setObjectName("toolRowCaption")
             caption.setProperty("typeStyle", "caption")
             caption.setBuddy(value)
-            line.addWidget(caption)
-            if value is self.status:
-                line.setSpacing(4)
-                self.mark = HomeGlyph("ring", name="toolsStateMark", side=14, share=0.94)
-                self.mark.hide()
-                line.addWidget(self.mark)
-                line.addWidget(value, 1, Qt.AlignmentFlag.AlignVCenter)
-                line.addStretch(0)
-            else:
-                line.addWidget(value, 1)
-            self.fields.append(cell)
-        self._arrow = HomeGlyph("chevron_right", name="toolRowArrow", side=12, share=1.0)
-        # Only a paired row has this layout. One kept without a parent would outlive its window.
-        self._pair: QVBoxLayout | None = None
-        self.narrow: bool | None = None
-        self.facts = RowFacts()
-        self.badge = None
-        self.setToolTip(m.TOOLS_HUB_OPEN_TOOL(name=self._name))
-        self.setAccessibleDescription(self._what)
-        self.clicked.connect(lambda: open_tool(entry.key))
-        self.set_plex(plex)
-        self._layout_mode: tuple[str, bool] | None = None
-        self.reflow(False)
+            cast(QHBoxLayout, cell.layout()).insertWidget(0, caption)
+        return caption
+
+    def _show_mark(self, mark: str) -> None:
+        """The small sign before the status: checked, or never run."""
+
+        if self._mark is None:
+            if not mark:
+                return
+            cell = cast(QWidget, self.status.parentWidget())
+            self._mark = HomeGlyph("ring", name="toolsStateMark", side=14, share=0.94, parent=cell)
+            keep_out(self._mark)
+            line = cast(QHBoxLayout, cell.layout())
+            line.insertWidget(line.indexOf(self.status), self._mark)
+        self._mark.set_shape("check_circle" if mark == "clear" else "ring")
+        self._mark.set_tone(mark)
+        show_with_page(self._mark, bool(mark))
 
     def reflow(self, narrow: bool, *, paired: bool = False) -> None:
         mode = "stack" if narrow else "pair" if paired and not self.block else "line"
         paired = paired and not narrow
         signature = (mode, paired)
-        if signature == self._layout_mode:
+        if signature == self._layout_mode or not self.filled:
             return
         self._layout_mode = signature
         self.narrow = narrow
-        self.impact_caption.setVisible(narrow)
-        self.status_caption.setVisible(narrow)
+        if narrow or self._captions:
+            show_with_page(self.impact_caption, narrow)
+            show_with_page(self.status_caption, narrow)
         if self.tile:
             self.grid.removeWidget(self.tile)
             self.grid.addWidget(
@@ -368,10 +447,19 @@ class DirectoryRow(ToolListRow):
                 self.grid.addWidget(widget, 0, index + 1)
 
     def show_description(self, enabled: bool) -> None:
+        self._described = enabled
+        if self.filled:
+            self._show_description()
+            self._describe()
+
+    def _show_description(self) -> None:
         searching = self._match is not None
-        self.parts.setVisible(bool(self.shortcuts) and not searching)
-        self.purpose.setVisible(enabled and (searching or not (self.block or self.shortcuts)))
-        self._describe()
+        lone = not (self.block or self.shortcuts)
+        if self.parts is not None:
+            show_with_page(self.parts, not searching)
+        described = self._described and (searching or lone)
+        if described or self._purpose is not None:
+            show_with_page(self.purpose, described)
 
     def set_plex(self, plex: bool) -> None:
         match = self._match
@@ -393,7 +481,8 @@ class DirectoryRow(ToolListRow):
             self._what = _DESCRIPTIONS[key]()
         else:
             self._what = tool_description(key, self.entry.what)
-        self.purpose.setText(self._what)
+        if self._purpose is not None:
+            self._purpose.setText(self._what)
         self.setAccessibleDescription(self._what)
         self._describe()
 
@@ -401,12 +490,16 @@ class DirectoryRow(ToolListRow):
         if facts == self.facts:
             return
         self.facts = facts
+        if self.filled:
+            self._show_facts()
+        self._describe()
+
+    def _show_facts(self) -> None:
+        facts = self.facts
         self.badge = self.status if facts.badge else None
         self.status.setToolTip(facts.badge.tip if facts.badge else "")
         mark = "clear" if facts.clear else "never" if facts.never else ""
-        self.mark.set_shape("check_circle" if facts.clear else "ring")
-        self.mark.set_tone(mark)
-        self.mark.setVisible(bool(mark))
+        self._show_mark(mark)
         self.status.setProperty("mark", mark)
         tone = "danger" if self.entry.key == "integrity" and facts.attention else _tone(facts)
         if isinstance(self.tile, HomeGlyph):
@@ -416,10 +509,10 @@ class DirectoryRow(ToolListRow):
         if self.status.property("tone") != tone:
             self.status.setProperty("tone", tone)
             self.status.setIndent(8 if tone in {"danger", "need"} else 0)
-            self.status.style().unpolish(self.status)
-            self.status.style().polish(self.status)
-            self.status.updateGeometry()
-        self._describe()
+            if self.status.testAttribute(Qt.WidgetAttribute.WA_WState_Polished):
+                self.status.style().unpolish(self.status)
+                self.status.style().polish(self.status)
+                self.status.updateGeometry()
 
     def show_match(self, match: ToolMatch | None, plex: bool) -> None:
         """The row button opens exactly what its title and impact describe."""
@@ -428,16 +521,24 @@ class DirectoryRow(ToolListRow):
         self._match = match
         title = match.name if match else tool_name(self.entry.key, self.entry.name)
         self._name = title
-        self.title.setText(title)
+        if self.filled:
+            self.title.setText(title)
         self.setToolTip(m.TOOLS_HUB_OPEN_TOOL(name=title))
         self.set_plex(plex)
 
     def _describe(self) -> None:
         status = self.facts.badge.text if self.facts.badge else m.DIR_UNKNOWN()
-        self.impact.setText(self._impact)
-        self.status.setText(status)
-        self.status.setMaximumWidth(self.status.fontMetrics().horizontalAdvance(status) + 18)
+        if self.filled:
+            self.impact.setText(self._impact)
+            self.status.setText(status)
+            self.status.setMaximumWidth(self.status.fontMetrics().horizontalAdvance(status) + 18)
         self.setAccessibleName(", ".join((self._name, self._impact, status)))
+
+    @property
+    def last_stop(self) -> QWidget:
+        """Where Tab stands before it leaves the row."""
+
+        return self.shortcuts[-1] if self.shortcuts else self
 
 
 class _Matches(ToolSearchResults):
@@ -450,6 +551,11 @@ class _Matches(ToolSearchResults):
     def mark(self, row: DirectoryRow) -> None:
         self._choose(self.rows.index(row))
 
+    def _choose(self, index: int) -> None:
+        if 0 <= index < len(self.rows):
+            self.page.fill_row(cast(DirectoryRow, self.rows[index]))
+        super()._choose(index)
+
     def _show_rows(self, matches: Sequence[ToolMatch]) -> None:
         self._choose(-1)
         self.matches = tuple(matches)
@@ -460,6 +566,13 @@ class _Matches(ToolSearchResults):
 
 class ToolDirectory(ToolsListPage):
     _inbox_waits = 0
+    # The rows that the list shows and that are still to be filled, in the order of their turns.
+    _waiting: tuple[DirectoryRow, ...] = ()
+    _shown: frozenset[str] = frozenset()
+    # Every group came with its rows once.
+    _whole = False
+    # What each tool's row says, while ``_show_rows`` asks for it again and again.
+    _facts_now: dict[str, RowFacts] | None = None
 
     def set_inbox_waits(self, count: int) -> None:
         if count != self._inbox_waits:
@@ -471,6 +584,8 @@ class ToolDirectory(ToolsListPage):
         super()._build()
         self._blocks: dict[str, _Block] = {}
         self._return_to: tuple[QWidget, int] | None = None
+        # The groups whose rows the window has had since they were filled (``built``).
+        self._handed: set[str] = set()
         self.impact = QComboBox(self)
         self.impact.hide()
         self.impact.setAccessibleName(m.DIR_IMPACT())
@@ -518,6 +633,8 @@ class ToolDirectory(ToolsListPage):
         self._results.help_asked.connect(self._search_help)
         self._results.hide()
         column.insertWidget(column.count() - 1, self._results)
+        # Each group takes its place before it in the Tab order.
+        QWidget.setTabOrder(self.checkup_panel.more, self.where)
 
     def _fill_menu(self) -> None:
         """Offer the other status choices and the independent impact filter in one menu."""
@@ -634,56 +751,147 @@ class ToolDirectory(ToolsListPage):
             ),
         )
 
-    def _build_rows(self, group: ToolGroup) -> None:
-        entries = self._panel_entries(group)
-        if entries[0].key in self._rows:
-            return
+    @property
+    def waiting_groups(self) -> int:
+        groups = {TOOL_PLACES[row.entry.key].group for row in self._waiting}
+        return len(self._to_build) + len(groups)
+
+    def _build_group(self) -> None:
+        before = set(self._groups)
+        super()._build_group()
+        (key,) = set(self._groups) - before
+        stop: QWidget = self.checkup_panel.more
+        for group in TOOL_GROUPS:
+            if group.key == key:
+                break
+            if group.key in self._groups:
+                stop = self._last_stop(group)
+        QWidget.setTabOrder(stop, self._groups[key].header)
+
+    def _last_stop(self, group: ToolGroup, *, above: str = "") -> QWidget:
+        """Where Tab stands before it leaves the group, or before it comes to the row ``above``."""
+
         panel = self._groups[group.key]
-        for entry in entries:
+        stop: QWidget = panel.header
+        if group.key == "plex" and self._plex_note is not None:
+            stop = self._plex_note.findChild(QPushButton) or stop
+        for entry in self._panel_entries(group):
+            if entry.key == above:
+                break
+            if row := self._rows.get(entry.key):
+                stop = cast(DirectoryRow, row).last_stop
+        return stop
+
+    def _add_rows(self, group: ToolGroup, entries: Iterable[ToolEntry]) -> None:
+        """Rows for the entries that have none yet, in their places. They show once filled."""
+
+        panel = self._groups[group.key]
+        wanted = {entry.key for entry in entries}
+        above: QWidget | None = None
+        passed: set[str] = set()
+        for entry in self._panel_entries(group):
+            row = self._rows.get(entry.key)
             block = TOOL_PLACES[entry.key].block
-            if block in _BLOCKS and block not in self._blocks:
-                heading = _Block(block)
-                heading.description.setVisible(self.descriptions.isChecked())
-                self._blocks[block] = heading
-                panel.add(heading)
-            row = DirectoryRow(entry, self._open_row, plex=bool(self._plex))
-            row.stepped.connect(self._step)
-            row.entered.connect(lambda button=row: self._mark_match(button))
-            self._rows[entry.key] = row
-            row.set_facts(self._row_facts(entry.key))
-            row.show_description(self.descriptions.isChecked())
-            panel.add(row)
-        # Qt inserts focus stops in construction order. Progressive building can paint
-        # Songs before Files, while Tab should still go down the first column.
-        previous: QWidget = self.checkup_panel.more
-        for section in TOOL_GROUPS:
-            if group_panel := self._groups.get(section.key):
-                QWidget.setTabOrder(previous, group_panel.header)
-                previous = group_panel.header
-                for item in self._panel_entries(section):
-                    if item.key in self._rows:
-                        listed = cast(DirectoryRow, self._rows[item.key])
-                        for stop in (listed, *listed.shortcuts):
-                            QWidget.setTabOrder(previous, stop)
-                            previous = stop
-        QWidget.setTabOrder(previous, self.where)
-        self.built.emit(panel.body)
+            if block in _BLOCKS and block not in passed:
+                heading = self._blocks.get(block)
+                if heading is None and entry.key in wanted:
+                    heading = self._blocks[block] = _Block(block, panel.body)
+                    show_with_page(heading.description, self.descriptions.isChecked())
+                    panel.add_below(heading, above)
+                if heading is not None:
+                    passed.add(block)
+                    above = heading
+            if row is None and entry.key in wanted:
+                row = DirectoryRow(
+                    entry, self._open_row, plex=bool(self._plex), parent=panel.body, later=True
+                )
+                keep_out(row)
+                row.stepped.connect(self._step)
+                row.entered.connect(lambda button=row: self._mark_match(button))
+                row.set_facts(self._row_facts(entry.key))
+                QWidget.setTabOrder(self._last_stop(group, above=entry.key), row)
+                panel.add_below(row, above)
+                self._rows[entry.key] = row
+            above = row or above
+
+    def _build_rows(self, group: ToolGroup) -> None:
+        """Every row of the group that the whole list can show."""
+
+        self._add_rows(group, self._entries(group))
+        for entry in self._entries(group):
+            self.fill_row(cast(DirectoryRow, self._rows[entry.key]))
+        self._hand_over()
+
+    def fill_row(self, row: DirectoryRow) -> None:
+        """Build what the row shows, if that did not have its turn yet."""
+
+        if row.filled:
+            return
+        narrow, paired = self._arrangement()
+        row.show_description(self.descriptions.isChecked())
+        row.fill(narrow=narrow, paired=paired)
+        if (block := self._blocks.get(TOOL_PLACES[row.entry.key].block)) and block.isHidden():
+            show_with_page(block, row.entry.key in self._shown)
+        show_with_page(row, row.entry.key in self._shown)
+        self._waiting = tuple(each for each in self._waiting if each is not row)
+        if TOOL_PLACES[row.entry.key].group in self._handed:
+            self.built.emit(row)
+
+    def _hand_over(self) -> None:
+        """Tell the window of the groups that have all their rows now. A row that comes later is
+        told of by itself."""
+
+        filled = {
+            TOOL_PLACES[key].group
+            for key, row in self._rows.items()
+            if cast(DirectoryRow, row).filled
+        }
+        waiting = {TOOL_PLACES[row.entry.key].group for row in self._waiting}
+        for group in TOOL_GROUPS:
+            if group.key in filled - waiting - self._handed:
+                self._handed.add(group.key)
+                self.built.emit(self._groups[group.key].body)
+        if not self._whole and not self.waiting_groups:
+            # This line stands below the groups, so it comes after them.
+            self._whole = True
+            self._where.setVisible(not self._filtered())
+
+    def _fill(self, until: float | None = None) -> bool:
+        waited = bool(self._waiting)
+        if waited:
+            with self._one_layout():
+                while self._waiting:
+                    self.fill_row(self._waiting[0])
+                    if until is not None and perf_counter() >= until:
+                        break
+        self._hand_over()
+        return waited
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._reflow()
 
-    def _reflow(self) -> None:
+    def _arrangement(self) -> tuple[bool, bool]:
+        """Whether a row puts its parts below each other, and whether two groups stand side by
+        side."""
+
         # Use the available page width after navigation, margins and the permanent gutter.
         width = self.scroll_area.viewport().width()
-        paired = width >= 1100
+        return width < 690, width >= 1100
+
+    def _reflow(self) -> None:
+        narrow, paired = self._arrangement()
         note = self._where_note
         note.setMaximumWidth(note.fontMetrics().horizontalAdvance(note.text()) + 16)
         self._columns.setDirection(
             QBoxLayout.Direction.LeftToRight if paired else QBoxLayout.Direction.TopToBottom
         )
+        # Qt leaves the gap beside an empty column out. The first group keeps its width when the
+        # other column gets its own.
+        alone = paired and len(self._groups) == 1 and bool(self._to_build)
+        self._columns.setContentsMargins(0, 0, self._columns.spacing() if alone else 0, 0)
         for row in self._rows.values():
-            cast(DirectoryRow, row).reflow(width < 690, paired=paired)
+            cast(DirectoryRow, row).reflow(narrow, paired=paired)
 
     def _changed(self) -> None:
         self._folded_here.clear()
@@ -698,7 +906,9 @@ class ToolDirectory(ToolsListPage):
     def _search(self, text: str) -> None:
         self._query = text.strip()
         self.scroll_area.verticalScrollBar().setValue(0)
-        self.finish()
+        # Every match gets its row now. What the rows show still comes a few at a time.
+        while self._to_build:
+            self._build_group()
         self._changed()
 
     def _filtered(self) -> bool:
@@ -729,6 +939,14 @@ class ToolDirectory(ToolsListPage):
         return _tool_count(e for e in self._eligible() if target in effects(e, bool(self._plex)))
 
     def _row_facts(self, key: str) -> RowFacts:
+        known = self._facts_now
+        if known is None:
+            return self._read_facts(key)
+        if key not in known:
+            known[key] = self._read_facts(key)
+        return known[key]
+
+    def _read_facts(self, key: str) -> RowFacts:
         if badge := self.checkup_panel.badges.get(row_key(key)):
             return badge
         if key not in _JOINED:
@@ -853,6 +1071,40 @@ class ToolDirectory(ToolsListPage):
         )
 
     def _show_rows(self) -> None:
+        self._list(self._list_rows)
+
+    def _show_new_group(self) -> None:
+        """List only the group that came. Nothing changed for the others since the whole list was
+        gone through for the first one: what changes a row asks for the whole list again."""
+
+        if len(self._groups) == 1 or self._query:
+            self._refresh()
+            return
+        group = next(group for group in TOOL_GROUPS if group.key == next(reversed(self._groups)))
+        with self._one_layout():
+            self._list(lambda: self._list_new_group(group))
+
+    def _list_new_group(self, group: ToolGroup) -> None:
+        self._waiting = (*self._waiting, *self._list_group(group, {}))
+        self._list_ends()
+
+    def _list(self, rows: Callable[[], None]) -> None:
+        self._facts_now = {}
+        try:
+            rows()
+        finally:
+            self._facts_now = None
+        if not self._progressive:
+            self._fill()
+        elif self.isVisible():
+            # No group comes into view without a row.
+            self._fill(perf_counter() + BUILD_SECONDS)
+            if self._waiting:
+                self._timer.start()
+
+    def _list_rows(self) -> None:
+        """Which rows the filters leave, and what each says."""
+
         self._targets()
         eligible = self._eligible()
         target = self.impact.currentData()
@@ -897,6 +1149,7 @@ class ToolDirectory(ToolsListPage):
         )
         chosen = self.chips.value()
         shown = {e.key for e in within if matches_filter(chosen, e)}
+        self._shown = frozenset(shown)
         self.clear_filters.setEnabled(self._filtered())
         filtering = target != ALL or chosen not in {ALL, ATTENTION}
         if self.show_menu.property("filtered") != filtering:
@@ -904,68 +1157,19 @@ class ToolDirectory(ToolsListPage):
             self.show_menu.style().polish(self.show_menu)
         if chosen not in {ALL, ATTENTION}:
             self.chips.buttons[ALL].setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self._where.setVisible(not self._filtered() and not self._to_build)
+        self._where.setVisible(not self._filtered() and self._whole)
         for action in self.where.menu().actions():
             entry = TOOLS_BY_KEY[action.data()]
             action.setEnabled(
                 (not entry.requires_plex or bool(self._plex))
                 and (row_key(entry.key) != DUPLICATES or self._actions.open_duplicates is not None)
             )
-        for group in TOOL_GROUPS:
-            panel = self._groups.get(group.key)
-            if panel is None:
-                continue
-            entries = self._panel_entries(group)
-            here = [entry for entry in entries if entry.key in shown]
-            panel.setVisible(bool(here))
-            opened = (
-                group.key not in self._folded_here if self._filtered() else group.key in self._open
-            )
-            if here and (opened or self._query):
-                self._build_rows(group)
-            for entry in entries:
-                if row := self._rows.get(entry.key):
-                    match = ranked.get(entry.key)
-                    cast(DirectoryRow, row).show_match(match, bool(self._plex))
-                    cast(DirectoryRow, row).show_description(self.descriptions.isChecked())
-                    source = match.opens if match and match.opens in TOOLS_BY_KEY else entry.key
-                    row.set_facts(self._row_facts(source))
-                    row.setVisible(entry.key in shown)
-            for key in {TOOL_PLACES[e.key].block for e in entries}:
-                if block := self._blocks.get(key):
-                    members = [e for e in here if TOOL_PLACES[e.key].block == key]
-                    block.setVisible(bool(members))
-                    active = [self._row_facts(e.key) for e in members]
-                    tone = "neutral"
-                    if any(f.attention for f in active):
-                        tone = "danger" if key == "file_health" else "need"
-                    if isinstance(block.tile, HomeGlyph):
-                        block.tile.set_tone(tone)
-                    else:
-                        block.tile.set_icon(block.tile.key, tone)
-            panel.set_open(opened)
-            facts = {
-                e.key: self._rows[e.key].facts if e.key in self._rows else self._row_facts(e.key)
-                for e in here
-            }
-            attention = _tool_count(e for e in here if facts[e.key].attention)
-            never = _tool_count(e for e in here if facts[e.key].never)
-            note = m.TOOLS_LIST_COUNT(n=_tool_count(here))
-            if group.key == "review" and self._inbox_waits and not self._filtered():
-                from beatneat.ui.messages_inbox import INBOX_COUNT_WAITS, INBOX_HEADING
-
-                note += f" · {INBOX_HEADING()} · {INBOX_COUNT_WAITS(n=self._inbox_waits)}"
-            panel.set_note(note)
-            badge = None
-            if attention:
-                badge = RowBadge("ready", m.DIR_ATTEND(n=attention))
-            elif never:
-                badge = RowBadge("hint", m.DIR_NEVER(n=never))
-            panel.set_badge(None if opened else badge)
-        if "plex" in self._groups and (self._plex_note is not None or not self._plex):
-            self.plex_note.setVisible(not self._plex and not self._filtered())
-        self.none_here.setVisible(not shown and not self._query and not self._to_build)
-        self._show_fold_button()
+        self._waiting = tuple(
+            row
+            for group in TOOL_GROUPS
+            if group.key in self._groups
+            for row in self._list_group(group, ranked)
+        )
         if self._query or self.results.matches:
             near = (
                 closest_tools(self._query, [e for e in candidates if self._matches(chosen, e)])
@@ -976,7 +1180,76 @@ class ToolDirectory(ToolsListPage):
                 self._query, tuple(m for k, m in ranked.items() if k in shown), near
             )
         self.results.setVisible(bool(self._query and not shown))
+        self._list_ends()
+
+    def _list_ends(self) -> None:
+        if "plex" in self._groups and (self._plex_note is not None or not self._plex):
+            self.plex_note.setVisible(not self._plex and not self._filtered())
+        self.none_here.setVisible(not self._shown and not self._query and not self._to_build)
+        self._show_fold_button()
         self._reflow()
+
+    def _list_group(self, group: ToolGroup, ranked: dict[str, ToolMatch]) -> list[DirectoryRow]:
+        """Show what the filters leave of a group, and give back the rows still to be filled."""
+
+        waiting: list[DirectoryRow] = []
+        panel = self._groups[group.key]
+        entries = self._panel_entries(group)
+        here = [entry for entry in entries if entry.key in self._shown]
+        panel.setVisible(bool(here))
+        opened = group.key not in self._folded_here if self._filtered() else group.key in self._open
+        if here and (opened or self._query):
+            self._add_rows(group, here)
+        for entry in entries:
+            if row := cast("DirectoryRow | None", self._rows.get(entry.key)):
+                match = ranked.get(entry.key)
+                row.show_match(match, bool(self._plex))
+                row.show_description(self.descriptions.isChecked())
+                source = match.opens if match and match.opens in TOOLS_BY_KEY else entry.key
+                row.set_facts(self._row_facts(source))
+                if row.filled:
+                    row.setVisible(entry.key in self._shown)
+                elif entry.key in self._shown and opened:
+                    waiting.append(row)
+        self._show_blocks(entries, here)
+        panel.set_open(opened)
+        facts = {
+            e.key: self._rows[e.key].facts if e.key in self._rows else self._row_facts(e.key)
+            for e in here
+        }
+        attention = _tool_count(e for e in here if facts[e.key].attention)
+        never = _tool_count(e for e in here if facts[e.key].never)
+        note = m.TOOLS_LIST_COUNT(n=_tool_count(here))
+        if group.key == "review" and self._inbox_waits and not self._filtered():
+            from beatneat.ui.messages_inbox import INBOX_COUNT_WAITS, INBOX_HEADING
+
+            note += f" · {INBOX_HEADING()} · {INBOX_COUNT_WAITS(n=self._inbox_waits)}"
+        panel.set_note(note)
+        badge = None
+        if attention:
+            badge = RowBadge("ready", m.DIR_ATTEND(n=attention))
+        elif never:
+            badge = RowBadge("hint", m.DIR_NEVER(n=never))
+        panel.set_badge(None if opened else badge)
+        return waiting
+
+    def _show_blocks(self, entries: Sequence[ToolEntry], here: Sequence[ToolEntry]) -> None:
+        """The heading of rows that belong together shows with the first of them."""
+
+        for key in {TOOL_PLACES[entry.key].block for entry in entries}:
+            if block := self._blocks.get(key):
+                members = [entry for entry in here if TOOL_PLACES[entry.key].block == key]
+                rows = [
+                    cast(DirectoryRow, self._rows[e.key]) for e in members if e.key in self._rows
+                ]
+                show_with_page(block, any(row.filled for row in rows))
+                tone = "neutral"
+                if any(self._row_facts(entry.key).attention for entry in members):
+                    tone = "danger" if key == "file_health" else "need"
+                if isinstance(block.tile, HomeGlyph):
+                    block.tile.set_tone(tone)
+                else:
+                    block.tile.set_icon(block.tile.key, tone)
 
     def _remember(self) -> None:
         self._return_to = (
@@ -992,7 +1265,43 @@ class ToolDirectory(ToolsListPage):
         if self._query and self.focusWidget() in self.results.rows:
             self.results.move_by(step)
         else:
+            if step > 0:
+                self._reach_below()
             super()._step(step)
+
+    def focusNextPrevChild(self, next_: bool) -> bool:
+        if next_:
+            self._reach_below()
+        return super().focusNextPrevChild(next_)
+
+    def _reach_below(self) -> None:
+        """Down and Tab go to what comes next in the list, also when it did not have its turn."""
+
+        if not self.waiting_groups:
+            return
+        current = self.focusWidget()
+        below = current is self.checkup_panel.more
+        for group in TOOL_GROUPS:
+            if below and group.key not in self._groups:
+                while group.key not in self._groups:
+                    self._build_group()
+                self._refresh()
+                return
+            panel = self._groups.get(group.key)
+            if panel is None or panel.isHidden():
+                continue
+            if below:
+                return  # its heading
+            below = panel.header is current
+            for entry in self._panel_entries(group) if panel.open else ():
+                row = cast("DirectoryRow | None", self._rows.get(entry.key))
+                if row is None or entry.key not in self._shown:
+                    continue
+                if below:
+                    self.fill_row(row)
+                    self._hand_over()
+                    return
+                below = current is row or current in row.shortcuts
 
     def _open_match(self, match: ToolMatch) -> None:
         self._remember()

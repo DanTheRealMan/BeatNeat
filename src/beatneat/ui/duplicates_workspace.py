@@ -1744,6 +1744,7 @@ class DuplicatesWorkspace(QWidget):
         self.error_banner.setProperty("tone", "danger")
         self.error_banner.setWordWrap(True)
         self.error_banner.hide()
+        self.shown_error = ""  # what ``set_status`` was given last
         layout.addWidget(self.error_banner)
 
         # 0.8.35 (part QA): each part is made in its place (a parent first, then its children):
@@ -2376,7 +2377,8 @@ class DuplicatesWorkspace(QWidget):
     def set_status(self, text: str, *, error: str | None = None) -> None:
         self._not_compared = False
         self.status_label.setText(text)
-        self.error_banner.setText(error or "")
+        self.shown_error = error or ""
+        self.error_banner.setText(self.shown_error)
         self.error_banner.setVisible(bool(error))
 
     def set_missing_prints(self, waiting: int | None, seconds: float | None) -> None:

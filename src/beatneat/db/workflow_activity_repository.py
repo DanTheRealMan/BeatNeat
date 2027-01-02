@@ -346,3 +346,19 @@ def _workflow_scope_item_count(source_path: str) -> int:
     if not first.isascii() or not first.isdigit():
         return 1
     return max(1, min(int(first), 1_000_000))
+
+
+def usual_seconds(
+    factory: sessionmaker[Session], *profiles: WorkflowTimingProfile
+) -> dict[str, float | None]:
+    """How long one item took in earlier runs, or None: nothing waits for it, also when the
+    history can't be read. Never on the window's thread (0.2 to 0.4 s with many runs)."""
+
+    store = WorkflowActivityEventStore(factory)
+    found: dict[str, float | None] = {}
+    for profile in profiles:
+        try:
+            found[profile] = store.historical_seconds_per_item(profile)
+        except Exception:
+            found[profile] = None
+    return found

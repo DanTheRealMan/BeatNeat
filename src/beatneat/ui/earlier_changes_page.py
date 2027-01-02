@@ -18,9 +18,11 @@ from PySide6.QtWidgets import (
 
 from beatneat.ui import review_messages as m
 from beatneat.ui.messages_earlier_changes import REPAIR_EARLIER
+from beatneat.ui.page_parts import keep_out
 from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 from beatneat.ui.tool_places import TOOL_PLACES
 from beatneat.ui.tool_words import tool_name
+from beatneat.ui.window_widgets import WorkspaceStack
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
@@ -31,8 +33,15 @@ REPAIRS = tuple(key for key, place in TOOL_PLACES.items() if place.page == "acti
 
 
 class EarlierChangesPage(QWidget):
-    def __init__(self, window: MainWindow, switch: Callable[[str], None]) -> None:
-        super().__init__()
+    def __init__(
+        self,
+        window: MainWindow,
+        switch: Callable[[str], None],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        if parent is not None:
+            keep_out(self)
         self.setObjectName("earlierChangesPage")
         self.setAccessibleName(REPAIR_EARLIER())
         layout = QVBoxLayout(self)
@@ -73,7 +82,7 @@ class EarlierChangesPage(QWidget):
 
         menu.aboutToShow.connect(values)
         line.addWidget(self.restoration)
-        self.pages = QStackedWidget()
+        self.pages: QStackedWidget = WorkspaceStack()
         layout.addWidget(self.pages, 1)
         self._index = 0
 

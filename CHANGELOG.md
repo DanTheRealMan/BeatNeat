@@ -36,7 +36,7 @@ merges them into one `## 0.8.N (date)` entry. Past entries are history and are n
 
 <!-- changelog-archives:end -->
 
-## 0.9.13 (2027-01-01)
+## 0.9.13 (2027-01-02)
 
 **Give new music a place to arrive.** Choose what BeatNeat may do in each Inbox folder.
 Review the songs that need your help, compare album covers and keep the copies you want.
@@ -145,6 +145,23 @@ Eight new settings bring the [directory](docs/business-logic.md#settings-in-deta
 - **The left menu** groups pages in boxes and counts waiting work. Choose wide, narrow
   or **Fit the window**. The guide follows the menu and groups related tools.
   Help explains where to start, what changes and when Undo is available.
+- **Large libraries.** Activity and Tools fill their lists in short steps. The window keeps
+  answering while they open.
+- **Take over writing and carry on.** Duplicates no longer keeps saying that this window is
+  read-only after you take over writing. The chosen group can be removed right away. While
+  the background server writes, **Remove** asks whether to take over. Review's Wikidata
+  lookup follows too.
+- **Who makes the change.** While the background server writes, a click that changes songs or
+  Plex asks first: take over writing and continue, let the server do it, or nothing. Until now
+  such a click started at once, and then stood still at the write.
+- **No silent wait before a change.** The background server counted the whole recovery folder
+  before its first change after a quiet hour. It now uses the saved count, as its preview does,
+  and counts again behind the change.
+- **One line in the activity strip.** The strip no longer switches back and forth between a
+  job's progress and its Pause and Cancel buttons. A job of the background server that waits
+  for another one says so. The result of a write stays until something else happens.
+- **Home after a take-over.** Home no longer calls the background server stopped when this
+  window stopped it to write. It starts the server again when it closes.
 
 ### Before updating and known limitations
 

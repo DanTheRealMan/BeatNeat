@@ -17,6 +17,7 @@ from weakref import WeakKeyDictionary
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from beatneat.application.gui_yield import pause_for_gui
 from beatneat.db.activity_repository import ActivityRepository
 from beatneat.db.engine import SessionFactory
 from beatneat.db.home_overview_repository import JournalName
@@ -35,7 +36,8 @@ _SOURCES: dict[JournalName, Any] = {
     "filename": FilenameRenameEventModel,
     "bulk": BulkFileTransactionEventModel,
 }
-_PAGE = 400
+# 5 ms of work, then a pause while the window is busy (400 took 33 ms: 0.9.13).
+_PAGE = 50
 
 
 def _object(value: Any) -> dict[str, Any]:
@@ -110,6 +112,12 @@ class SongIndex:
         )
 
     def update(self, factory: SessionFactory, stopped: Callable[[], bool] = lambda: False) -> None:
+        """Read what the journals got since the last time, a page at a time.
+
+        The first time that is every write of the library, right after Activity opened. Between
+        two pages it waits for a busy window (``pause_for_gui``), and holds nothing meanwhile: a
+        search takes the lock, and a write must not wait for an open read."""
+
         for journal, model in _SOURCES.items():
             while not stopped():
                 with self.lock, factory() as session, self._table:
@@ -117,6 +125,7 @@ class SongIndex:
                     self._last[journal] = end
                 if count < _PAGE:
                     break
+                pause_for_gui()
 
     def _add(self, session: Session, journal: JournalName, model: Any) -> tuple[int, int]:
         last = self._last.get(journal, 0)

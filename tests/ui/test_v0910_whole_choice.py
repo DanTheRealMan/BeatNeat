@@ -220,6 +220,7 @@ def test_library_selection_reaches_preview(action, tmp_path):
     w._reject_start_while_busy.return_value = False
     w._background_processing_conflicts.return_value = False
     w.track_menu_controller.server_change_blocker.return_value = None
+    w.writer_lease_controller.server_click.return_value = False
     w._user_settings.media_server_navidrome.mappings = ("local",)
     w.library_actions_controller.inventory_selection_count.return_value = len(paths)
     w.library_actions_controller.selected_inventory_paths.return_value = paths

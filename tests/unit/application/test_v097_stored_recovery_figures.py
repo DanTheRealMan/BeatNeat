@@ -536,6 +536,65 @@ def test_forgetting_the_figures_keeps_the_room_stored_before(
     assert state["reserved_files"] == 4 + 4 * _MORE + 1
 
 
+@pytest.mark.parametrize("keeps_parts", [False, True])
+def test_a_write_through_the_server_answers_from_figures_as_its_preview_did(
+    factory: SessionFactory,
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    keeps_parts: bool,
+) -> None:
+    """0.9.13 (owner, 2 Jan 2027): the first write after a quiet hour counted the whole folder
+    (minutes for one song, with a large folder on a network drive) and said nothing. Its preview had
+    answered at once. A write reserves its room, and the count goes on behind it."""
+
+    use_recovery_ledger(factory, by="server")
+    settings = _settings(root)
+    assert _write_check(root, settings, files=0).allowed
+    walks = _HeldWalks(monkeypatch)
+    later = time.monotonic() + 2 * 3600.0
+    monkeypatch.setattr(recovery_capacity.time, "monotonic", lambda: later)
+    reserved: list[int] = []
+    service = SimpleNamespace(_settings=lambda: settings)
+    options = {"on_reserved": reserved.append} if keeps_parts else {}
+
+    assessment = AutomationService._recovery_capacity(
+        service,  # type: ignore[arg-type]
+        root,
+        planned_file_count=1,
+        planned_bytes=100,
+        **options,  # type: ignore[arg-type]
+    )
+
+    assert assessment.allowed and not walks.hold.is_set()
+    assert assessment.current_file_count == _FILES
+    assert recovery_usage_state(root)[0]["reserved_files"] >= 1
+    assert bool(reserved) is keeps_parts
+    monkeypatch.undo()
+    walks.hold.set()
+
+
+def test_a_write_through_the_server_near_a_limit_still_waits_for_a_count(
+    factory: SessionFactory, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_recovery_ledger(factory, by="server")
+    settings = _settings(root, maximum_files=_FILES + 1)
+    assert _write_check(root, settings, files=0).allowed
+    _restart(factory)
+    walks = _HeldWalks(monkeypatch)
+    walks.hold.set()
+    service = SimpleNamespace(_settings=lambda: settings)
+
+    refused = AutomationService._recovery_capacity(
+        service,  # type: ignore[arg-type]
+        root,
+        planned_file_count=2,
+        planned_bytes=200,
+    )
+
+    assert not refused.allowed
+    assert walks.count >= 1
+
+
 def test_a_preview_answers_with_the_limits_off_without_a_count(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

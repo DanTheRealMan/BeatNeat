@@ -28,13 +28,14 @@ list while another one runs waits on the list, which says so.
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtWidgets import QLabel, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QStackedLayout, QStackedWidget, QVBoxLayout, QWidget
 
 from beatneat.application.deep_check_facts import DeepCheckFacts, read_deep_check_facts
 from beatneat.application.library_checkup import CheckupRunOverview, read_checkup_run_overview
@@ -64,10 +65,12 @@ from beatneat.ui.tool_words import tool_name
 from beatneat.ui.tools_checkup import LibraryCheckup
 from beatneat.ui.tools_list import ToolGroupPanel, ToolListRow
 from beatneat.ui.tools_list_page import ListActions, RunningTool
+from beatneat.ui.window_widgets import WorkspaceStack
 from beatneat.ui.write_confirmation import WriteConfirmationSpec, confirm_write
 
 if TYPE_CHECKING:
     from beatneat.ui.checkup_job import CheckupJob
+    from beatneat.ui.earlier_changes_page import EarlierChangesPage
     from beatneat.ui.genres_page import GenresPage
     from beatneat.ui.main_window import MainWindow
     from beatneat.ui.mood_page import MoodPage
@@ -230,6 +233,10 @@ class ToolsWorkspace(QWidget):
         self._constructed = False
         self._run_page: ToolRunPage | None = None
         self.moved_pages: dict[str, ToolRunPage] = {}
+        self._built_ahead: dict[str, ToolRunPage] = {}  # not opened yet (``build_ahead``)
+        self._rows_came = False  # the list got rows since the last part was built
+        self._tried_ahead: set[str] = set()
+        self._announced: set[ToolRunPage] = set()  # ``widgets_built`` was sent for these
         self._tool_forms: list[ToolFormPage | ToolShell] = []
         self._sound_workshop: SoundWorkshop | None = None
         self._sound_steps_page: SoundSteps | None = None
@@ -252,7 +259,8 @@ class ToolsWorkspace(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 16, 24, 12)
         layout.setSpacing(0)
-        self.pages = QStackedWidget()
+        # 0.9.13: not a plain stack, which measures every page that it keeps, shown or not.
+        self.pages: QStackedWidget = WorkspaceStack()
         self.pages.setObjectName("toolsPages")
         layout.addWidget(self.pages)
 
@@ -403,18 +411,24 @@ class ToolsWorkspace(QWidget):
 
     def _run_pages(self) -> tuple[ToolRunPage, ...]:
         shared = (self._run_page,) if self._run_page is not None else ()
-        return (*shared, *self.moved_pages.values())
+        return (*shared, *self.moved_pages.values(), *self._built_ahead.values())
+
+    def open_run_pages(self) -> tuple[ToolRunPage, ...]:
+        """The shared page and the moved tools' own pages that have been opened."""
+
+        return tuple(p for p in self._run_pages() if p not in self._built_ahead.values())
 
     def _busy_page(self) -> ToolRunPage | None:
         return next((p for p in self._run_pages() if p.busy or p.confirming), None)
 
-    def _make_run_page(self) -> ToolRunPage:
+    def _make_run_page(self, parent: QWidget | None = None) -> ToolRunPage:
         page = ToolRunPage(
             self._read_tool_service_factory,
             write_service_factory=self._tool_service_factory,
             confirm=self._confirm,
             session_factory=self._session_factory,
             write_blocker=self._tool_write_blocker,
+            parent=parent,
         )
         page.help_requested.connect(self._callbacks.show_help)
         page.full_tool_requested.connect(self._callbacks.open_dialog)
@@ -445,7 +459,7 @@ class ToolsWorkspace(QWidget):
 
         page = self._run_page
         if page is None:
-            page = self._run_page = self._make_run_page()
+            page = self._run_page = self._make_run_page(self.pages)
             page.back_requested.connect(self._back)
             self.pages.addWidget(page)
             if self._closed:
@@ -854,24 +868,99 @@ class ToolsWorkspace(QWidget):
         scoped: bool,
     ) -> None:
         key = adapter.key
-        page = self.moved_pages.get(key)
+        page, unopened = self.moved_pages.get(key), False
         if page is None:
-            page = self.moved_pages[key] = self._make_run_page()
-            page.back_requested.connect(self._back_from_moved)
-            window.track_menu_controller.attach_tool_run(page, "toolRun_" + key)
-        if page.adapter is not adapter:
+            page = self._built_ahead.pop(key, None)
+            unopened = page is not None
+            page = page or self._make_moved_page(window, key)
+            self.moved_pages[key] = page
+        if unopened or page.adapter is not adapter:
             last = None if audit or scoped else self._last_audit(audit_key(adapter))
-            page.open_tool(adapter, last_audit=last)
+            if page.adapter is adapter:
+                page.show_last_check(last)  # what was read ahead can be hours old
+            else:
+                page.open_tool(adapter, last_audit=last)
         if filters and not page.busy:
             page.set_filter_values(filters)
-        # A failed first build leaves the page unattached. Register its widgets and job
-        # exactly once, on the first successful opening, including a retry.
-        first = page.parentWidget() is None
         self._show_moved(page, origin)
-        if first:
-            self.widgets_built.emit(page)
+        self._announce(page)
         if audit and self.current_moved_page() is page:
             page.audit()
+
+    def _make_moved_page(self, window: MainWindow, key: str) -> ToolRunPage:
+        stack = self._moved_stack(window, key)
+        page = self._make_run_page(stack if isinstance(stack, QWidget) else stack.parentWidget())
+        # Its own name: the window keeps one job for each name.
+        page.job.key = f"{page.job.key}:{key}"
+        page.back_requested.connect(self._back_from_moved)
+        window.track_menu_controller.attach_tool_run(page, "toolRun_" + key)
+        return page
+
+    def _announce(self, page: ToolRunPage) -> None:
+        """Register a moved page's widgets and job exactly once, when its tool opened (a failed
+        first build is tried again)."""
+
+        if page not in self._announced:
+            self._announced.add(page)
+            self.widgets_built.emit(page)
+
+    def build_ahead(self) -> bool:
+        """Build one more part of the page that most tools share, or of a moved tool's own page,
+        out of view. False: nothing is left. The window calls it while it is idle: built at the
+        first click, each of these pages made that click several times as long."""
+
+        from beatneat.ui.main_window import MainWindow
+
+        window = self.window()
+        if self._closed or not isinstance(window, MainWindow):
+            return False
+        if self.list_page.isVisible() and self.list_page.waiting_groups:
+            self._rows_came = True
+            return True  # its own groups come first, each in a turn of the window
+        if self._rows_came:
+            self._rows_came = False
+            return True  # the last of them may have come just now: one stop after the other
+        if self._run_page is None:
+            _ = self.run_page
+            return True
+        for page in (self._run_page, *self._built_ahead.values()):
+            if page.adapter is None and page.prepare_look():
+                return True
+        for key, page in self._built_ahead.items():
+            if key not in self._tried_ahead:
+                self._tried_ahead.add(key)
+                with suppress(Exception):  # its click opens it anew, and says what is wrong
+                    page.open_tool(ADAPTERS[key], last_audit=None)
+                return True
+            if page.adapter is not None and page not in self._announced:
+                self._announce(page)
+                return True
+        for key, place in TOOL_PLACES.items():
+            if place.page in {"activity", "review"} and not (
+                key in self.moved_pages or key in self._built_ahead
+            ):
+                self._built_ahead[key] = self._make_moved_page(window, key)
+                return True
+        return False
+
+    def build_own_page(self) -> bool:
+        """Build the page of Research or of the Sound workshop out of view, one in each call.
+        False: both are there. The window does that right after its start, as 0.9.12 did. They
+        are larger than any part of ``build_ahead``."""
+
+        from beatneat.ui.main_window import MainWindow
+        from beatneat.ui.tools_open_audio import prepare_sound_steps
+
+        window = self.window()
+        if self._closed or not isinstance(window, MainWindow):
+            return False
+        if window._research_workspace is None:
+            _ = window.research_workspace
+        elif self._sound_steps_page is None:
+            prepare_sound_steps(window.tools_wiring)
+        else:
+            return False
+        return True
 
     def _switch_repair(self, key: str) -> None:
         current = self.current_moved_page()
@@ -882,12 +971,30 @@ class ToolsWorkspace(QWidget):
         # A tab revisits the page as it was left, including an exact selection.
         self.open_tool(key, origin=origin, adapter=kept.adapter if kept else None)
 
+    def _moved_stack(self, window: MainWindow, key: str) -> QStackedWidget | QStackedLayout:
+        """Where a moved tool's page stands. It is built there: a finished page that moves into
+        a window is styled anew, which took longer than all of its building."""
+
+        if TOOL_PLACES[key].page != "activity":
+            return window.review_workspace.pages
+        return self._earlier_changes(window).pages
+
+    def _earlier_changes(self, window: MainWindow) -> EarlierChangesPage:
+        from beatneat.ui.earlier_changes_page import EarlierChangesPage
+
+        activity = window.activity_workspace
+        if activity.earlier_changes is None:
+            activity.earlier_changes = EarlierChangesPage(
+                window, self._switch_repair, parent=activity.pages
+            )
+            activity.pages.addWidget(activity.earlier_changes)
+        return activity.earlier_changes
+
     def _show_moved(
         self,
         page: ToolRunPage,
         origin: tuple[str, Callable[[], None]] | None,
     ) -> None:
-        from beatneat.ui.earlier_changes_page import EarlierChangesPage
         from beatneat.ui.main_window import MainWindow
         from beatneat.ui.tool_preferences import adapter_fields
 
@@ -906,11 +1013,9 @@ class ToolsWorkspace(QWidget):
         window.tools_wiring.suggest_for(page)
         if TOOL_PLACES[key].page == "activity":
             activity = window.activity_workspace
-            if activity.earlier_changes is None:
-                activity.earlier_changes = EarlierChangesPage(window, self._switch_repair)
-                activity.pages.addWidget(activity.earlier_changes)
-            activity.earlier_changes.show_part(key, page)
-            activity.pages.setCurrentWidget(activity.earlier_changes)
+            earlier = self._earlier_changes(window)
+            earlier.show_part(key, page)
+            activity.pages.setCurrentWidget(earlier)
             target = Workspace.ACTIVITY
         else:
             stack = window.review_workspace.pages

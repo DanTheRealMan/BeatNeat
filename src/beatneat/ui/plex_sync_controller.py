@@ -133,6 +133,7 @@ from beatneat.providers.credentials import CredentialResolutionError, SecureCred
 from beatneat.ui import messages_tools_plex as plex_words
 from beatneat.ui import review_messages as msg
 from beatneat.ui import thread_lifetime
+from beatneat.ui.activity_strip import say_progress
 from beatneat.ui.background_workers import MaintenanceWorker, ScanCancellationToken
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.navigation_map import Workspace
@@ -1640,6 +1641,15 @@ class PlexSyncController(JobController):
             self.clear_tool_preview(form)
             form.show_result(msg.TOOL_SYNC_WRITER_CHANGED())
             return
+        if preview.service.use_server and self._window.writer_lease_controller.server_click(
+            "synchronize Plex",
+            SameClick(
+                lambda: self.apply_tool_preview(form),
+                lambda: (self._tool_preview, frozenset(form.table.rows.off)),
+                "Update Plex",
+            ),
+        ):
+            return
         if form.table.rows.partial_move():
             form.keep_comparison(msg.PLEX_SYNC_PAIR())
             return
@@ -2243,7 +2253,7 @@ class PlexSyncController(JobController):
         detail = plex_detail(message, completed, total)
         self.sync_job.progress.report(detail)
         self.sync_job.advance(completed, total if total > 0 else None)
-        self._window.status_label.setText(detail)
+        say_progress(self._window.status_label, detail)
         self._window.status_label.setToolTip(message)
         if self._tool_sync_form is not None:
             part, self._tool_part = self._tool_part, None

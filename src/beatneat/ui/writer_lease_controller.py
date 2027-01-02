@@ -31,12 +31,12 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
 from time import monotonic, monotonic_ns, sleep
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, ClassVar, Final
 
 import shiboken6
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal, Slot
@@ -140,6 +140,7 @@ from beatneat.ui.writer_takeover_dialog import (
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
+    from beatneat.ui.write_access_question import WriteAnswer
     from beatneat.ui.writer_handover_settings import WriterHandoverRow
 
 
@@ -216,6 +217,8 @@ class _PendingWrite:
     retry: Callable[[], None] | None
     # What was clicked (``SameClick.targets`` read at the click), compared before the retry.
     clicked: object = None
+    # 0.9.13: the background server would make this change (``server_click``).
+    server: bool = False
 
     @property
     def button(self) -> str:
@@ -248,6 +251,9 @@ def _open_window(window: QWidget) -> object:
 
 class WriterLeaseController(WindowController):
     """Follows the database writer lease and runs Take over writing."""
+
+    # 0.9.13: the answer a window starts with: it asks (tests of the server's own work set it).
+    SERVER_MAKES_CHANGES: ClassVar[bool] = False
 
     _server_connection_checked = Signal(str, bool, str, str, object, bool)
 
@@ -334,6 +340,8 @@ class WriterLeaseController(WindowController):
         self._asking: _PendingWrite | None = None
         # 0.9.7 review: a click asks once, even when two checks of that click ask.
         self._asked_this_event = False
+        # 0.9.13: "Let the server do it" was answered (until this window writes).
+        self._server_makes_changes = self.SERVER_MAKES_CHANGES
         # 0.9.7: Give writing back: the server this window drained is started again and, once
         # it answers, writing is handed to it (the hand-over below).
         self._give_back_runner = TaskRunner(self._window)
@@ -730,6 +738,52 @@ class WriterLeaseController(WindowController):
         self._ask(_pending(action, retry))
         return True
 
+    def server_click(self, action: str, retry: Callable[[], None] | None) -> bool:
+        """0.9.13 (owner, 2 Jan 2027): a click whose change the background server would make asks
+        who shall make it, before anything starts. Until then such a click started at once: the
+        window prepared the change, then stood at the write while the server did other work, and
+        nothing had said that another program writes. The answers: this window takes writing over
+        and goes on (``ask_to_write``), the server makes it, or nothing. "Let the server do it"
+        counts until this window writes. True when it asked; ``retry`` is the click again."""
+
+        if (
+            self._server_makes_changes
+            or self._closing
+            or self.tool_server_holder() is None
+            or self._version_refusal()
+        ):
+            return False
+        self._window.status_label.setText(msg.WRITER_ACCESS_WHO())
+        self._ask(replace(_pending(action, retry), server=True))
+        return True
+
+    def server_click_reason(
+        self, action: str, retry: Callable[[], None] | None = None
+    ) -> ReadOnlyReason | None:
+        """``server_click`` for a control that reads its reason first: the click asks."""
+
+        if (
+            self._server_makes_changes
+            or self._closing
+            or self.tool_server_holder() is None
+            or self._version_refusal()
+        ):
+            return None
+        return ReadOnlyReason(
+            self.read_only_change_reason(action), action, partial(self.server_click, action, retry)
+        )
+
+    def _let_the_server(self, pending: _PendingWrite) -> None:
+        """The answer "Let the server do it": the click starts again and goes to the server."""
+
+        self._server_makes_changes = True
+        action = pending.action[:1].upper() + pending.action[1:]
+        if pending.retry is None:
+            self._window.status_label.setText(msg.WRITER_ACCESS_SERVER_AGAIN(action=action))
+            return
+        self._window.status_label.setText(msg.WRITER_ACCESS_SERVER_MAKES(action=action))
+        QTimer.singleShot(0, self, partial(self._run_pending, pending))
+
     def _ask(self, pending: _PendingWrite) -> None:
         if self._asked_this_event:
             # The same click again (a blocker that asked, then the dialog showing its reason):
@@ -903,15 +957,18 @@ class WriterLeaseController(WindowController):
             waits=waits,
             running=running,
             unreadable="" if can_switch else failure,
+            server_can=pending.server and self.tool_server_holder() is not None,
         )
 
-        def answered(choice: TakeoverChoice | None) -> None:
+        def answered(choice: WriteAnswer | None) -> None:
             self._write_question = None
             if self._closing:
                 return
-            if choice is not None and check is not None:
+            if choice == "server":
+                self._let_the_server(pending)
+            elif choice is not None and check is not None:
                 self._switch_to_writing(pending, check, choice)
-            elif ask.can_switch:
+            elif ask.can_switch or ask.server_can:
                 self._window.status_label.setText(msg.WRITER_ACCESS_UNCHANGED())
 
         self._write_question = self.write_access_dialogs.ask(self._window, ask, answered)
@@ -1047,7 +1104,7 @@ class WriterLeaseController(WindowController):
         writes: refuse it (and ask) only when neither can make it now. True when refused."""
 
         if self.tool_server_holder() is not None:
-            return False
+            return retry is not None and self.server_click(action, retry)
         return self.refuse_unrouted(action, show=show, retry=retry)
 
     # ---- 0.8.x (unreleased, part X5): Review's decisions and writes in a read-only window -----
@@ -1223,6 +1280,9 @@ class WriterLeaseController(WindowController):
         self.probe_tool_server()
         self.probe_handover_server()
         state = writer.state
+        if state == "ready":
+            # 0.9.13: asked again once the server writes
+            self._server_makes_changes = self.SERVER_MAKES_CHANGES
         if state == "recovering":
             self._window.status_label.setText(words.WINDOW_CHECKING())
             return
@@ -1580,6 +1640,9 @@ class WriterLeaseController(WindowController):
         tools = getattr(self._window, "tools_workspace", None)
         if tools is not None:
             tools.refresh_write_access()
+        look_alikes = getattr(self._window, "look_alikes_controller", None)
+        if look_alikes is not None:
+            look_alikes.refresh_duplicate_write_access()
         if hasattr(self._window, "banners"):
             self._window.banners.follow_writer(
                 writer,

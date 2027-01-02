@@ -195,7 +195,9 @@ def test_held_groups_and_read_only_are_explained(window: MainWindow, qtbot: Any)
     )
     assert patterns.rail.item(0).text().endswith("2")
     assert "Nothing to remove" in patterns.subset_buttons["kept"].text()
-    controller._hooks = replace(controller._hooks, write_refusal=lambda **kw: "Read-only window")
+    controller._hooks = replace(
+        controller._hooks, write_refusal=lambda *_a, **_k: "Read-only window"
+    )
     controller._show(_group()["group_id"])
     assert not page.comparison.remove_button.isEnabled()
     assert "Read-only" in page.comparison.note_label.text()

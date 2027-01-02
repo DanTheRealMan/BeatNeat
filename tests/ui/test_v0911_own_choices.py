@@ -35,7 +35,7 @@ def page(library, qtbot, monkeypatch):
         open_settings=Mock(),
         play=Mock(),
         format_duration=str,
-        write_refusal=lambda **_: None,
+        write_refusal=lambda *_a, **_k: None,
     )
     controller = DuplicatesController(workspace, hooks)
     monkeypatch.setattr(controller.pattern_job, "start", Mock(return_value=True))

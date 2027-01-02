@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Final
 from PySide6.QtCore import QTimer, Slot
 from PySide6.QtWidgets import QWidget
 
+from beatneat.application.gui_yield import desktop_quiet_for
 from beatneat.ui import tools_open_audio, tools_open_plex, tools_open_tags
 from beatneat.ui.action_availability import ReadOnlyReason
 from beatneat.ui.checkup_job import CheckupJob
@@ -34,10 +35,18 @@ from beatneat.ui.tools_open_tags import TAG_OPENERS
 from beatneat.ui.tools_workspace import ToolsCallbacks, ToolsWorkspace
 from beatneat.ui.window_controller import WindowController
 from beatneat.ui.window_jobs import WindowJob
+from beatneat.ui.write_access_question import SameClick
 
 # The idle refresh starts an automatic check-up at most this often; opening Tools and a finished
-# scan still ask for one at once.
+# scan still ask for one.
 IDLE_CHECKUP_SPACING_SECONDS: Final = 600
+# 0.9.13: an automatic check-up starts once the window was left alone for this long, and its
+# readers are done. It reads the settings and the library, and its job strip lays the window out
+# again: 25 ms after a tool opened, both stood in front of the tool's own rows. A window that is
+# never quiet waits no longer than CHECKUP_WAIT_SECONDS.
+CHECKUP_QUIET_SECONDS: Final = 1.5
+CHECKUP_WAIT_SECONDS: Final = 60.0
+CHECKUP_LOOK_MS: Final = 500
 
 if TYPE_CHECKING:
     from beatneat.config import UserSettings
@@ -70,6 +79,10 @@ OPENERS: Final[dict[str, Callable[..., object]]] = {
     **TAG_OPENERS,
     **AUDIO_OPENERS,
 }
+
+
+def _is_click(retry: object) -> bool:
+    return isinstance(retry, SameClick)
 
 
 class _ScopedRoute:
@@ -107,6 +120,7 @@ class ToolsWiring(WindowController):
         self._checkup_after_change = QTimer(self)
         self._checkup_after_change.setSingleShot(True)
         self._checkup_after_change.timeout.connect(self._run_requested_checkup)
+        self._checkup_asked: float | None = None  # when it was asked for (monotonic seconds)
         # When the last automatic check-up started (monotonic seconds); idle refreshes wait
         # IDLE_CHECKUP_SPACING_SECONDS after it, so a long job that keeps changing files (a server
         # restore, say) does not start a check-up every minute.
@@ -220,7 +234,8 @@ class ToolsWiring(WindowController):
                 or counts is None
                 or any(counts)
             )
-            item.setHidden(not visible)
+            if item.isHidden() == visible:  # said again, Qt places every row anew (0.9.13)
+                item.setHidden(not visible)
 
     def _library_checkup(self) -> CheckupJob:
         if self._checkup_job is None:
@@ -249,6 +264,7 @@ class ToolsWiring(WindowController):
         """Consider saved-state refresh after Tools opens or a scan finishes."""
 
         if self._automatic_checkup_enabled() and not self._checkup_after_change.isActive():
+            self._checkup_asked = time.monotonic()
             self._checkup_after_change.start(25)
 
     def _run_requested_checkup(self) -> None:
@@ -258,6 +274,15 @@ class ToolsWiring(WindowController):
             # A scan may have handed off to automatic identification. Try when it is idle.
             self._checkup_after_change.start(1_000)
             return
+        asked = self._checkup_asked
+        if (
+            asked is not None
+            and time.monotonic() - asked < CHECKUP_WAIT_SECONDS
+            and not desktop_quiet_for(CHECKUP_QUIET_SECONDS)
+        ):
+            self._checkup_after_change.start(CHECKUP_LOOK_MS)
+            return
+        self._checkup_asked = None
         self._last_automatic_checkup = time.monotonic()
         self._library_checkup().start(automatic=True)
 
@@ -415,7 +440,7 @@ class ToolsWiring(WindowController):
         unchanged = self._research_revision == revision
         self._research_revision = revision
         if workspace.pages.currentWidget() is self._musicbrainz_recheck_dialog:
-            first = window._research_workspace is None
+            first = not window.identification_controller.research_page_opened
             lookup = window.research_workspace
             if not first and unchanged:
                 lookup.resume_part(lambda: workspace.show_tool_form(lookup, origin))
@@ -596,7 +621,9 @@ class ToolsWiring(WindowController):
 
         lease = self._window.writer_lease_controller
         if lease.tool_server_holder() is not None:
-            return None
+            # 0.9.13: at a click (``SameClick``) the person says who makes the change. The page's
+            # own notice reads the same rule, and says nothing while the server can make it.
+            return lease.server_click_reason(action, retry) if _is_click(retry) else None
         reason = lease.unrouted_tool_reason(action)
         if isinstance(reason, ReadOnlyReason):
             reason.ask = partial(lease.ask_to_write, action, retry=retry)
@@ -771,8 +798,7 @@ class ToolsWiring(WindowController):
         workshop = workspace._sound_workshop
         if workshop is not None:
             workshop.defaults_changed(settings, changed)
-        if workspace.run_page_built:
-            page = workspace.run_page
+        for page in workspace.open_run_pages():
             adapter = page.adapter
             if adapter and set(changed).intersection(adapter_fields(adapter)):
                 page._leave_plan()
@@ -1051,8 +1077,13 @@ class ToolsWiring(WindowController):
         opener = OPENERS.get(key)
         if opener is None:
             return
-        if key in {"cover_only", "decode_verify"} and self._refuse_routed_tool(
-            retry=lambda: self.open_tool_window(asked, origin=origin)
+        if (
+            key in {"cover_only", "decode_verify"}
+            # Opening changes nothing: with a server that writes, the button asks.
+            and self._window.writer_lease_controller.tool_server_holder() is None
+            and self._refuse_specialized_tool(
+                retry=lambda: self.open_tool_window(asked, origin=origin)
+            )
         ):
             return
         hint = self._window._SELECTION_TOOLS.get(key)

@@ -79,6 +79,7 @@ from beatneat.ui.tool_shell import ToolShell
 from beatneat.ui.tool_status_line import Tone
 from beatneat.ui.tool_steps import PAGE_APPLY, PAGE_CHECK, PAGE_DONE, PAGE_REVIEW, PAGE_SCOPE
 from beatneat.ui.wrapping_row import WrappingRowLayout
+from beatneat.ui.write_access_question import SameClick
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
 _COLUMNS: Final = (
@@ -1564,6 +1565,9 @@ class DecodeVerifyPage(ToolShell):
     def _chosen(self) -> tuple[str, QDate, int]:
         return self.mode.value(), self.since.date(), self.workers.value()
 
+    def _start_again(self) -> None:
+        self.start()
+
     def start(self) -> bool:
         """Start the check (False while one runs or after shutdown)."""
 
@@ -1576,7 +1580,9 @@ class DecodeVerifyPage(ToolShell):
             self._refused(words.DECODE_PAUSED_FIRST())
             return False
         lease = getattr(self._window, "writer_lease_controller", None)
-        route = ToolWriteRoute.begin(lease, self._refused)
+        route = ToolWriteRoute.at_click(
+            lease, self._refused, action="check these files", retry=self._start_again
+        )
         if route is None:
             return False
         token = RunToken()
@@ -1995,7 +2001,16 @@ class DecodeVerifyPage(ToolShell):
         if not files:
             self._refused(words.DECODE_CHOOSE())
             return
-        route = ToolWriteRoute.begin(controller, self._refused)
+        route = ToolWriteRoute.at_click(
+            controller,
+            self._refused,
+            action="replace files",
+            retry=SameClick(
+                self.replace_from_backup,
+                lambda: tuple(str(item["path"]) for item in self._replaceable()),
+                "Replace from backup",
+            ),
+        )
         if route is None:
             return
         paths = [Path(str(item["path"])) for item in files][:MAX_REPLACED]
@@ -2117,7 +2132,9 @@ class DecodeVerifyPage(ToolShell):
             self._refused(words.DECODE_PAUSED_FIRST())
             return
         controller = getattr(self._window, "writer_lease_controller", None)
-        route = ToolWriteRoute.begin(controller, self._refused)
+        route = ToolWriteRoute.at_click(
+            controller, self._refused, action="undo this change", retry=self.undo_replacements
+        )
         if route is None:
             return
         if not self._confirm(_undo_spec(receipts)):

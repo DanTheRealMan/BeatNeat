@@ -5655,6 +5655,8 @@ class DocumentationWorkspace(QWidget):
         self._scale = LineScale(float(self.fontMetrics().lineSpacing()))
         self._lines: dict[tuple[int, int], tuple[int, float]] = {}
         self._applied: tuple[float, tuple[int, int]] | None = None
+        # The characters a line holds (prose, a table), while all placeholders are sized.
+        self._line_widths: tuple[int, int] | None = None
         self._batch: _Batch | None = None
         # 0.8.34: the piece the last batch kept, where it left it, and the scroll position then
         # (see _restore_kept_view; 0.8.61: also put back when a late layout moves it).
@@ -7013,6 +7015,8 @@ class DocumentationWorkspace(QWidget):
     def _chars_per_line(self, *, full: bool = False) -> int:
         """About the characters a paragraph's line holds in the guide's column."""
 
+        if self._line_widths is not None:
+            return self._line_widths[full]
         usable = self._column_width() - BODY_INSET
         if not full:
             usable = min(
@@ -7125,14 +7129,20 @@ class DocumentationWorkspace(QWidget):
         )
         if rescale:
             self._applied = (learnt, widths)
-        for piece, holder in self._placeholders():
-            if not rescale and holder.height() > 0:
-                continue
-            height = self._placeholder_height(piece)
-            if holder.height() != height or holder.minimumHeight() != height:
-                holder.setFixedHeight(height)
-            if holder.isHidden():
-                holder.show()
+        # 0.9.13: measured once for all pieces. Each question to Qt may wait for a worker's turn
+        # to end, and asked for every block of the guide they held its first opening for 0.1 s.
+        self._line_widths = widths
+        try:
+            for piece, holder in self._placeholders():
+                if not rescale and holder.height() > 0:
+                    continue
+                height = self._placeholder_height(piece)
+                if holder.height() != height or holder.minimumHeight() != height:
+                    holder.setFixedHeight(height)
+                if holder.isHidden():
+                    holder.show()
+        finally:
+            self._line_widths = None
         return rescale and self._applied is not None
 
     def _topmost_shown(self) -> tuple[tuple[int, int], QWidget] | None:

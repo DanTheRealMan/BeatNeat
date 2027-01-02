@@ -1774,6 +1774,10 @@ class ArtworkApplyController(JobController):
                 "undo the cover change", retry=self.undo_last_artwork_change
             )
             return
+        if self._window.writer_lease_controller.server_click(
+            "undo the cover change", self.undo_last_artwork_change
+        ):
+            return
         holder = self._window.writer_lease_controller.tool_server_holder()
         companions = CompanionCreationService(self._window._session_factory).undo_paths(
             receipt.operation_id

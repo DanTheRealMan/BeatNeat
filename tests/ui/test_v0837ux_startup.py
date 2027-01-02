@@ -539,7 +539,8 @@ def test_the_desktop_builds_its_lazy_pages_ahead_one_at_a_time(
     assert Workspace.DUPLICATES in pending
     built: list[int] = []
     lazy.page_built.connect(built.append)
-    monkeypatch.setattr(type(lazy), "_idle", lambda self: True)
+    monkeypatch.setattr(type(lazy), "_in_use", lambda self: False)
+    monkeypatch.setattr(type(lazy), "_reading", lambda self: False)
 
     lazy.prebuild_after_start_up()
     timer = lazy._prebuild_timer

@@ -383,9 +383,10 @@ When a server (or another desktop window) writes, the window opens read-only:
 
 ## When an action needs writing
 
-Some actions run only in this window, for example Genres, writing loudness tags or a removal in
-Fingerprint look-alikes. Others run on the background server, but only once it answers. When you
-click such an action while the window is read-only, one box opens:
+While another program writes, a click that changes songs or a media server asks first who shall
+make the change. Nothing starts before your answer. Some actions run only in this window, for
+example Genres, writing loudness tags or a removal in Fingerprint look-alikes. Others, for example
+**Approve & Apply**, can also run on the background server. One box opens:
 
 - It says why the action is blocked and which program writes now, for example "The background
   server (process 4242) writes it now, so this window only reads."
@@ -396,12 +397,15 @@ click such an action while the window is read-only, one box opens:
   - When it has work in flight: **Switch when the server is idle** (recommended) lets it finish
     first. **Switch now** stops it at once; a batch between two of its steps is left half done
     (recoverable).
+  - **Let the server do it** appears when the background server can make the change. It then
+    makes this change and the later ones, and the box does not ask again until this window has
+    written. A change can wait there for other work; the activity strip names that work.
   - **No** is the default. It changes nothing, and the window stays read-only.
 - Once this window writes, the action you clicked continues by itself. It checks everything
   again and asks its own questions, such as the Apply confirmation.
 - If this window can't take writing over (an AI app's helper or another BeatNeat window writes,
   the server runs on another computer, or its status can't be read), the box says who writes
-  and how to free writing. It has only **OK**.
+  and how to free writing. It has only **OK**, or **Let the server do it** and **No**.
 
 The action continues only on what you clicked:
 

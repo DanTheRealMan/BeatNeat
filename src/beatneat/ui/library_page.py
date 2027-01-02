@@ -1153,6 +1153,9 @@ class LibraryPage(WindowController):
     def open_whole_rename(self) -> None:
         self.show_whole_rename()
 
+    def _rename_again(self, resume: RunCard | None, selected: tuple[Path, ...] | None) -> None:
+        self.show_whole_rename(resume, selected=selected)
+
     def show_whole_rename(
         self, resume: RunCard | None = None, *, selected: tuple[Path, ...] | None = None
     ) -> bool:
@@ -1164,6 +1167,10 @@ class LibraryPage(WindowController):
         if dialog is None or not dialog.following:
             if reason := ask_at_click(self._whole_rename_blocker()):
                 window.status_label.setText(reason)
+                return False
+            if window.writer_lease_controller.server_click(
+                "rename files", partial(self._rename_again, resume, selected)
+            ):
                 return False
             if dialog is None:
                 dialog = WholeRenameDialog(window, blocker=self._whole_rename_blocker)
@@ -1251,6 +1258,15 @@ class LibraryPage(WindowController):
                     "Edit tags",
                 ),
             )
+            return
+        if window.writer_lease_controller.server_click(
+            "edit tags",
+            SameClick(
+                self.open_tag_editor,
+                self._window.library_actions_controller.selected_inventory_paths,
+                "Edit tags",
+            ),
+        ):
             return
         actions = window.library_actions_controller
         count = len(chosen) if chosen is not None else actions.inventory_selection_count()
@@ -1401,6 +1417,11 @@ class LibraryPage(WindowController):
                 ),
             )
             return None
+        if window.writer_lease_controller.server_click(
+            action,
+            SameClick(retry, window.library_actions_controller.selected_inventory_paths, action),
+        ):
+            return None
         actions = window.library_actions_controller
         count = actions.inventory_selection_count()
         if count == 0:
@@ -1515,6 +1536,15 @@ class LibraryPage(WindowController):
                 ),
             )
             return
+        if window.writer_lease_controller.server_click(
+            "fill release details",
+            SameClick(
+                self.open_release_fill,
+                self._window.library_actions_controller.selected_inventory_paths,
+                "Fill release details",
+            ),
+        ):
+            return
         actions = window.library_actions_controller
         dialog = ReleaseFillDialog(
             window.tools_wiring._tool_workflow_service,
@@ -1553,6 +1583,15 @@ class LibraryPage(WindowController):
                     "Add lyrics",
                 ),
             )
+            return
+        if window.writer_lease_controller.server_click(
+            "add lyrics",
+            SameClick(
+                self.open_local_lyrics,
+                self._window.library_actions_controller.selected_inventory_paths,
+                "Add lyrics",
+            ),
+        ):
             return
         actions = window.library_actions_controller
         if actions.inventory_selection_count() != 1:
@@ -3269,6 +3308,15 @@ class LibraryPage(WindowController):
                     "Import tags",
                 ),
             )
+            return
+        if window.writer_lease_controller.server_click(
+            "import tags",
+            SameClick(
+                self.import_tags,
+                self._window.library_actions_controller.selected_inventory_paths,
+                "Import tags",
+            ),
+        ):
             return
         filename, _ = QFileDialog.getOpenFileName(
             window, "Import tags from CSV", "", "CSV spreadsheet (*.csv)"

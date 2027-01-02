@@ -39,6 +39,7 @@ from beatneat.ui import review_messages as m
 from beatneat.ui.design_system import STATE_BY_KEY, StateBadge
 from beatneat.ui.focus_order import show_in_view
 from beatneat.ui.home_glyphs import HomeGlyph
+from beatneat.ui.page_parts import keep_out
 from beatneat.ui.toast import announce
 from beatneat.ui.tool_catalog import ADAPTERS, TOOLS_BY_KEY, ToolEntry
 from beatneat.ui.tool_header import Touch, touch_words
@@ -345,8 +346,8 @@ class RowButton(QPushButton):
     stepped = Signal(int)
     entered = Signal()
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
         self.setProperty("actionIcon", "none")
         policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         policy.setHeightForWidth(True)
@@ -504,8 +505,10 @@ class ToolListRow(RowButton):
 class _FoldArrow(HomeGlyph):
     """A line chevron that follows the folded state."""
 
-    def __init__(self) -> None:
-        super().__init__("chevron_right", name="toolsGroupArrow", side=16, share=0.82)
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(
+            "chevron_right", name="toolsGroupArrow", side=16, share=0.82, parent=parent
+        )
 
     def set_open(self, opened: bool) -> None:
         self.set_shape("chevron_down" if opened else "chevron_right")
@@ -516,8 +519,10 @@ class ToolGroupPanel(QFrame):
 
     fold_asked = Signal(str)
 
-    def __init__(self, key: str, name: str) -> None:
-        super().__init__()
+    def __init__(self, key: str, name: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        if parent is not None:
+            keep_out(self)  # the page shows it with its first rows
         self.key = key
         self._name = name
         self.setObjectName(f"toolsGroup_{key}")
@@ -526,17 +531,18 @@ class ToolGroupPanel(QFrame):
         column = QVBoxLayout(self)
         column.setContentsMargins(1, 1, 1, 1)
         column.setSpacing(0)
-        self.header = RowButton()
+        # Each part is made in its place: Qt styles one that moves anew.
+        self.header = RowButton(self)
         self.header.setObjectName("toolsGroupHeader")
         self.header.clicked.connect(lambda: self.fold_asked.emit(self.key))
         line = WordsFirstLayout(self.header)
         line.setContentsMargins(14, 9, 14, 9)
-        title = QWidget()
+        title = QWidget(self.header)
         title.setObjectName("toolsGroupTitle")
         title_row = QHBoxLayout(title)
         title_row.setContentsMargins(0, 0, 0, 0)
         title_row.setSpacing(8)
-        self._arrow = _FoldArrow()
+        self._arrow = _FoldArrow(title)
         title_row.addWidget(self._arrow)
         symbol = {
             "covers": "picture",
@@ -544,11 +550,13 @@ class ToolGroupPanel(QFrame):
             "review": "song_search",
             "plex": "sync_arrows",
         }[key]
-        title_row.addWidget(HomeGlyph(symbol, name="toolsGroupIcon", side=24, share=0.69))
-        heading = QLabel(name)
+        title_row.addWidget(
+            HomeGlyph(symbol, name="toolsGroupIcon", side=24, share=0.69, parent=title)
+        )
+        heading = QLabel(name, title)
         heading.setObjectName("toolsGroupHeading")
         title_row.addWidget(heading)
-        self.note = QLabel()
+        self.note = QLabel(title)
         self.note.setObjectName("toolsGroupNote")
         self.note.setProperty("typeStyle", "caption")
         self.note.setWordWrap(True)
@@ -562,6 +570,7 @@ class ToolGroupPanel(QFrame):
         column.addWidget(self.header)
         self._column = column
         self._body: QWidget | None = None
+        self._notes = 0
         self.open = True
         self.set_open(False)
 
@@ -571,7 +580,7 @@ class ToolGroupPanel(QFrame):
 
         body = self._body
         if body is None:
-            body = self._body = QWidget()
+            body = self._body = QWidget(self)
             body.setObjectName("toolsGroupRows")
             self._rows = QVBoxLayout(body)
             self._rows.setContentsMargins(0, 0, 0, 0)
@@ -585,11 +594,19 @@ class ToolGroupPanel(QFrame):
         _ = self.body
         self._rows.addWidget(widget)
 
+    def add_below(self, widget: QWidget, above: QWidget | None) -> None:
+        """A row below ``above``, or below the notes."""
+
+        _ = self.body
+        place = self._notes if above is None else self._rows.indexOf(above) + 1
+        self._rows.insertWidget(place, widget)
+
     def add_first(self, widget: QWidget) -> None:
         """A note above the rows."""
 
         _ = self.body
         self._rows.insertWidget(0, widget)
+        self._notes += 1
 
     def set_note(self, text: str) -> None:
         self.note.setText(text)

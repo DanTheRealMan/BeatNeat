@@ -33,6 +33,7 @@ def test_mixed_credits_are_checked_song_by_song(
     page._filter_typing.isActive.return_value = False
     page._window._user_settings = UserSettings(tag_editor_enabled=True)
     page._window.track_menu_controller.server_change_blocker.return_value = None
+    page._window.writer_lease_controller.server_click.return_value = False
     editor = Mock()
     monkeypatch.setattr("beatneat.ui.tag_editor_dialog.TagEditorDialog", editor)
     LibraryPage._edit_tags(page, *dialog.selection)

@@ -306,9 +306,8 @@ class ResearchPage(ToolShell):
             "deep-research",
             description=words.RESEARCH_SUBTITLE(),
             touches=("reads",),
+            parent=parent,
         )
-        if parent is not None:
-            self.setParent(parent)
         # Research stores what it finds, so a window that only reads can't run it.
         self.check_writes = True
         from beatneat.ui.joined_tool_parts import research_parts

@@ -571,7 +571,7 @@ def test_tools_opens_first_and_builds_its_groups_and_steps_later(
     from beatneat.ui.tool_catalog import TOOL_GROUPS
 
     tools = _tools(qtbot, session_factory)
-    built: list[object] = []
+    built: list[Any] = []
     tools.widgets_built.connect(built.append)
     try:
         # Nothing but the page's frame at first: no group, no five-step page.
@@ -581,17 +581,20 @@ def test_tools_opens_first_and_builds_its_groups_and_steps_later(
         tools.show()
         QApplication.processEvents()
         assert not built
-        # The heading and rows of each open group follow the first frame, one group per turn.
+        # The heading and rows of each open group follow the first frame, a few rows per turn.
         qtbot.waitUntil(lambda: not page.waiting_groups, timeout=5_000)
         for group in tools.groups.values():
             assert group.open and built.index(group) < built.index(group.body)
-        assert built[-1] is page.plex_note
+        assert built.count(page.plex_note) == 1
         assert not tools.run_page_built
         tools.refresh_states()
         qtbot.waitUntil(lambda: not page._reading, timeout=5_000)
         assert {"folder_art", "integrity"} <= set(page._rows)
         assert set(tools.rows) == set(tool.key for group in TOOL_GROUPS for tool in group.tools)
-        assert len(built) == 2 * len(TOOL_GROUPS) + 1
+        # Each part is handed over once, and every row is in one of them.
+        assert len({id(part) for part in built}) == len(built)
+        for row in page._rows.values():
+            assert any(part is row or part.isAncestorOf(row) for part in built)
         assert tools.groups["plex"].isVisibleTo(tools)
         assert tools.rows["folder_art"].isVisibleTo(tools)
         assert all(

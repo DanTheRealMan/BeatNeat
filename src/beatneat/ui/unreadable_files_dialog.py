@@ -66,6 +66,7 @@ from beatneat.ui.playlist_file_confirmation import (
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import fit_table_contents, remember_table_layout
 from beatneat.ui.tool_server_service import NoAnswer, ToolWritePreview, ToolWriteRoute
+from beatneat.ui.write_access_question import SameClick
 from beatneat.ui.write_confirmation import confirm_write
 
 _HEADERS = (
@@ -361,8 +362,15 @@ class UnreadableFilesDialog(QDialog):
         if not files:
             self.status.setText(msg.UNREADABLE_SELECT())
             return
-        route = ToolWriteRoute.begin(
-            getattr(self._window, "writer_lease_controller", None), self.status.setText
+        route = ToolWriteRoute.at_click(
+            getattr(self._window, "writer_lease_controller", None),
+            self.status.setText,
+            action="replace files",
+            retry=SameClick(
+                self.replace_from_backup,
+                lambda: tuple(str(item["path"]) for item in self._replaceable()),
+                "Replace from backup",
+            ),
         )
         if route is None:
             return

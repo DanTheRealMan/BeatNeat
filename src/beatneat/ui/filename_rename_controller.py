@@ -401,17 +401,23 @@ class FilenameRenameController(JobController):
                 "Choose a backup directory in Settings > Backups and recovery first"
             )
             return
+
+        def again() -> None:
+            self._rename(
+                selected,
+                selection_source,
+                over_long_only=over_long_only,
+                move_folder_rest=move_folder_rest,
+            )
+
         if reason := self._window.track_menu_controller.server_change_blocker("files"):
             self._set_filename_rename_status(reason)
             self._window.writer_lease_controller.ask_to_write(
                 "rename files",
-                retry=lambda: self._rename(
-                    selected,
-                    selection_source,
-                    over_long_only=over_long_only,
-                    move_folder_rest=move_folder_rest,
-                ),
+                retry=again,
             )
+            return
+        if self._window.writer_lease_controller.server_click("rename files", again):
             return
         remote = self._window.database_writer_state != "ready"
         naming_template = self._window._user_settings.naming_template
@@ -1025,6 +1031,10 @@ class FilenameRenameController(JobController):
             self._window.writer_lease_controller.ask_to_write(
                 "undo the rename", retry=lambda: self._undo_filename_change(operation_id)
             )
+            return
+        if self._window.writer_lease_controller.server_click(
+            "undo the rename", lambda: self._undo_filename_change(operation_id)
+        ):
             return
         remote = self._window.database_writer_state != "ready"
         holder = self._window.writer_lease_controller.tool_server_holder() if remote else None

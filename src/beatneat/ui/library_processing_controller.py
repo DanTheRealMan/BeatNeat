@@ -46,6 +46,7 @@ from beatneat.db.repositories import InventoryRepository
 from beatneat.ui import messages_pages as pages
 from beatneat.ui import messages_progress as timing
 from beatneat.ui import thread_lifetime
+from beatneat.ui.activity_strip import say_progress
 from beatneat.ui.background_workers import LibraryProcessingWorker, ScanCancellationToken
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.window_jobs import ITEM_LOOP, JobController, JobState, WindowJob
@@ -581,7 +582,7 @@ class LibraryProcessingController(JobController):
             f"{self._library_processing_current_stage} · {eta}"
         )
         self._window.progress_bar.setFormat(f"%p% · {eta}")
-        self._window.status_label.setText(status)
+        say_progress(self._window.status_label, status)
         self._window.library_workspace.set_identification_activity(status, active=True)
 
     @Slot(object)

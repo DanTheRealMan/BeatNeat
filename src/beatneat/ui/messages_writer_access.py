@@ -88,6 +88,26 @@ WRITER_ACCESS_READING = Message(
     _NOTE,
 )
 
+WRITER_ACCESS_WHO = Message(
+    "window.writer_access.who",
+    "Not started yet · checking what the background server is doing",
+    _NOTE,
+)
+
+WRITER_ACCESS_SERVER_MAKES = Message(
+    "window.writer_access.server_makes",
+    "The background server makes the changes now · continuing: {action}",
+    _NOTE,
+    fields={"action": "text"},
+)
+
+WRITER_ACCESS_SERVER_AGAIN = Message(
+    "window.writer_access.server_again",
+    "The background server makes the changes now · start it again here: {action}",
+    _NOTE,
+    fields={"action": "text"},
+)
+
 WRITER_ACCESS_ONLY = Message(
     "window.writer_access.only",
     " (only for your last click: {action} will not ask)",

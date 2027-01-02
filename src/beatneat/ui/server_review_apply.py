@@ -34,6 +34,7 @@ from beatneat.automation.move_after_tags import MOVE_ANYWAY
 from beatneat.messages import current_catalog, using_catalog
 from beatneat.ui import messages_review as run_words
 from beatneat.ui import review_messages as words
+from beatneat.ui.activity_strip import say_progress
 from beatneat.ui.album_notes import year_document_note
 from beatneat.ui.classical_credits import credit_details, credit_summary, has_credits
 from beatneat.ui.conductor import conductor_details, conductor_summary
@@ -446,6 +447,8 @@ class ServerReviewApply(QObject):
     """Keep the authenticated preview, its source-removal consent and Execute together."""
 
     controls_changed = Signal(bool)
+    # 0.9.13: the run as the server last described it (read on the follower's thread).
+    _described = Signal(object)
 
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
@@ -477,6 +480,7 @@ class ServerReviewApply(QObject):
         window.review_page.review_progress.stop_requested.connect(self.request_stop)
         window.review_page.review_progress.cancel_requested.connect(self.request_stop)
         self.controls_changed.connect(self._set_cancellable)
+        self._described.connect(self._follow)
 
     def busy(self) -> bool:
         return bool(self._paths) or self._task.busy
@@ -1212,16 +1216,27 @@ class ServerReviewApply(QObject):
         def observe(run: Mapping[str, Any]) -> None:
             controls = run.get("controls") or {}
             self.controls_changed.emit(bool(controls.get("cancel")))
+            self._described.emit(run.get("progress") or {})
 
-        return writer.run_operation(
-            operation,
-            arguments,
-            progress=progress,
-            on_document=observe,
-            control=lambda: "cancel" if self._stop_requested.is_set() else None,
-            reconnect_while=lambda: not self._closing.is_set(),
-            identified_review=True,
-        )
+        try:
+            return writer.run_operation(
+                operation,
+                arguments,
+                progress=progress,
+                on_document=observe,
+                control=lambda: "cancel" if self._stop_requested.is_set() else None,
+                reconnect_while=lambda: not self._closing.is_set(),
+                identified_review=True,
+            )
+        finally:
+            self._described.emit({})  # the next step has no run of its own yet
+
+    @Slot(object)
+    def _follow(self, progress: object) -> None:
+        """0.9.13: the job's line says what the run does or waits for, in the server's words."""
+
+        if isinstance(progress, dict) and not self._closing.is_set():
+            self.job.follow_progress(progress)
 
     @Slot(str, int, int, str)
     def _progress(self, _phase: str, done: int, total: int, text: str) -> None:
@@ -1269,7 +1284,7 @@ class ServerReviewApply(QObject):
             refused(message)
 
     def _running(self, text: str, *, title: str | None = None) -> None:
-        self._window.status_label.setText(f"{SERVER_MODE_LABEL} · {text}")
+        say_progress(self._window.status_label, f"{SERVER_MODE_LABEL} · {text}")
         line = self._window.review_page.review_progress
         if self._shows_progress and (title is None or line.title == title):
             line.set_step(text)

@@ -36,6 +36,8 @@ class ReviewWikidataController(QObject):
         self._runner.busy_changed.connect(self._refresh)
         panel.wikidata_release_lookup.clicked.connect(self._lookup)
         window.workspace_stack.currentChanged.connect(self._workspace_changed)
+        # Who writes changed: the read-only words go with it, not at the next selected song.
+        window._database_writer_changed.connect(self._refresh)
 
     def set_selection(self, candidate_id: str | None) -> None:
         if self._candidate_id != candidate_id:

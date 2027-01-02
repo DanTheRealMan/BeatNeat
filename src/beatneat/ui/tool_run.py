@@ -130,6 +130,7 @@ from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.job_choices import ask_cancel, cancel_question, start_choice
 from beatneat.ui.notices import show_notice
 from beatneat.ui.page_controls import PageControls
+from beatneat.ui.page_parts import keep_out
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.system_error_words import plain_words
 from beatneat.ui.table_fit import fit_table, fitter_for
@@ -409,6 +410,8 @@ class ToolRunPage(QWidget):
         write_blocker: Callable[[str, Callable[[], None]], str | None] | None = None,
     ) -> None:
         super().__init__(parent)
+        if parent is not None:
+            keep_out(self)  # Built where it will stand: its parts are styled once, when it shows.
         self.setObjectName("toolRunPage")
         self._service_factory = service_factory
         # 0.9.8 (owner ruling of 0.9.7): why a step that writes can't run in this window now
@@ -743,11 +746,7 @@ class ToolRunPage(QWidget):
 
         if scoped == self._scoped:
             return
-        view = self._view
-        if view is None:
-            view = self._view = ToolPageView(self)
-            self._classic_parts = {name: getattr(self, name) for name in view.parts}
-            cast(QVBoxLayout, self.layout()).addWidget(view.shell)
+        view = self._make_view()
         self._scoped = scoped
         # The shown look decides what Escape does: two keys would answer to neither.
         self._escape_key.setEnabled(not scoped)
@@ -769,6 +768,26 @@ class ToolRunPage(QWidget):
             self._body_layout.insertWidget(before, self.results_pager)
             self._body_layout.insertWidget(before + 1, self._result_cap_note)
         self.set_origin(self._origin)
+
+    def _make_view(self) -> ToolPageView:
+        if self._view is None:
+            self._view = ToolPageView(self)
+            self._classic_parts = {name: getattr(self, name) for name in self._view.parts}
+            cast(QVBoxLayout, self.layout()).addWidget(self._view.shell)
+        return self._view
+
+    def prepare_look(self) -> bool:
+        """Build one more part of the redesigned look, before a tool is opened here. False: all
+        of it is there."""
+
+        if self._scoped:
+            return False
+        if self._view is None:
+            self._make_view()
+        else:
+            self._show_look(scoped=True)
+            self._view.shell.set_inspector(self._view.why)
+        return True
 
     @staticmethod
     def worker_presentation(adapter: object) -> AbstractContextManager[None]:
@@ -855,6 +874,30 @@ class ToolRunPage(QWidget):
                 adapter, str(getattr(adapter, "full_tool_label", labels.TOOL_RUN_FULL()))
             )
         )
+        self._say_last_check(last_audit)
+        if not self._scoped:
+            self.message_label.hide()
+            self.filters_row.build(getattr(adapter, "filters", ()), self._tool_text)
+            self.options_row.build(getattr(adapter, "options", ()), self._tool_text)
+            self._style_apply()
+        self._build_more_menu(adapter)
+        self._build_picture_panel(adapter)
+        self.details.clear()
+        self.log.clear()
+        self.lower_tabs.setCurrentIndex(0)
+        self._fill_table()
+        self._update()
+
+    def show_last_check(self, last_audit: tuple[datetime, str] | None) -> None:
+        """Say when the open tool was last checked and what that found (None: never)."""
+
+        self._say_last_check(last_audit)
+        self._update()
+
+    def _say_last_check(self, last_audit: tuple[datetime, str] | None) -> None:
+        adapter = self.adapter
+        if adapter is None:
+            return
         self.headline_label.setText(
             self._say(labels.TOOL_RUN_NOT_AUDITED if self._writes else labels.TOOL_RUN_NOT_RUN)()
         )
@@ -877,18 +920,6 @@ class ToolRunPage(QWidget):
             self.note_label.setText(
                 (labels.TOOL_RUN_RUN_NOTE_KEEPS if self._keeps() else labels.TOOL_RUN_RUN_NOTE)()
             )
-        if not self._scoped:
-            self.message_label.hide()
-            self.filters_row.build(getattr(adapter, "filters", ()), self._tool_text)
-            self.options_row.build(getattr(adapter, "options", ()), self._tool_text)
-            self._style_apply()
-        self._build_more_menu(adapter)
-        self._build_picture_panel(adapter)
-        self.details.clear()
-        self.log.clear()
-        self.lower_tabs.setCurrentIndex(0)
-        self._fill_table()
-        self._update()
 
     def _reset_results(self, adapter: ToolAdapter) -> None:
         self._rows = ()

@@ -175,6 +175,7 @@ def _controller(*, local=False):
     controller = Mock()
     controller._closed = False
     controller._window.shell.undo_blocked_reason.return_value = ""
+    controller._window.writer_lease_controller.server_click.return_value = False
     if local:
         lease = controller._window.writer_lease_controller
         lease.tool_server_holder.return_value = None

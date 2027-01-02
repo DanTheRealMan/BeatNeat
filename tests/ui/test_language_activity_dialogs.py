@@ -37,6 +37,7 @@ def test_a_cover_completion_cannot_replace_another_notice_with_the_same_text(
         window = controller._window
         window.shell.undo_blocked_reason.return_value = ""
         window.writer_lease_controller.tool_server_connected.return_value = False
+        window.writer_lease_controller.server_click.return_value = False
         window.artwork_apply_controller.window_writes.return_value = True
         saved = SavedCover("decision", 12, Path("Example/song.mp3"), "candidate", "b" * 64, {})
         controller._owed_covers = (saved,)

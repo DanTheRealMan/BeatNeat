@@ -181,6 +181,7 @@ def test_a_large_selection_is_checked_like_a_small_one() -> None:
     controller._window._safe_mode = False
     controller._window._background_processing_conflicts.return_value = False
     controller._window.track_menu_controller.server_change_blocker.return_value = None
+    controller._window.writer_lease_controller.server_click.return_value = False
     controller.job.thread = None
     paths = tuple(Path(f"{number}.mp3") for number in range(257))
     module.LibraryDeleteController.start_recoverable_library_delete(controller, paths)

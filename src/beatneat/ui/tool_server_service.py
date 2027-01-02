@@ -887,11 +887,25 @@ class ToolWriteRoute:
     holder: LeaseHolder | None
 
     @classmethod
-    def begin(
-        cls, lease: WriterLeaseController | None, show: Callable[[str], None]
+    def at_click(
+        cls,
+        lease: WriterLeaseController | None,
+        show: Callable[[str], None],
+        *,
+        action: str,
+        retry: Callable[[], None],
     ) -> ToolWriteRoute | None:
+        """The writer of ``action``; None when the click asked who shall write (0.9.13: also
+        when the background server would make the change), ``retry`` being the click again."""
+
+        if lease is not None and lease.server_click(action, retry):
+            return None
         holder = lease.tool_server_holder() if lease is not None else None
-        if holder is None and lease is not None and lease.change_refused(show, ask=True):
+        if (
+            holder is None
+            and lease is not None
+            and lease.change_refused(show, action=action, retry=retry)
+        ):
             return None
         return cls(lease, holder)
 

@@ -1067,6 +1067,17 @@ WRITE_ASK_AGAIN = Message(
     _ASK + " It: what was clicked.",
 )
 WRITE_ASK_NO = Message("tools.write_ask.no", "No: nothing changes.", _ASK + " No is the button.")
+WRITE_ASK_SERVER_DOES = Message(
+    "tools.write_ask.server_does",
+    "Let the server do it: it makes this change and the later ones, until this window writes. "
+    "A change can wait there for other work.",
+    _ASK + " “Let the server do it” is the button. It: the background server.",
+)
+WRITE_ASK_SERVER_BUTTON = Message(
+    "tools.write_ask.server_button",
+    "Let the server do it",
+    _ASK + " Button; tools.write_ask.server_does quotes it.",
+)
 WRITE_ASK_YES_BUTTON = Message(
     "tools.write_ask.yes_button", "Yes", _ASK + " Button; tools.write_ask.yes quotes it."
 )

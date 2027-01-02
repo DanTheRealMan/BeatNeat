@@ -584,7 +584,7 @@ Read from each tool's own site, release list or changelog. **Checked** is the da
 
 | Tool | Version (date) | Checked | Note |
 |---|---|---|---|
-| BeatNeat | 0.9.13 (2027-01-01) | – | Inbox folders and albums split by cue sheet |
+| BeatNeat | 0.9.13 (2027-01-02) | – | Inbox folders and albums split by cue sheet |
 | MusicBrainz Picard | 3.0.6 (2026-12-01) | 31 December | 31 plugins in the registry |
 | beets | 2.15.0 (2026-12-06) | 31 December | Free, open source |
 | Mp3tag | Windows 3.37.2 (2026-12-21); Mac 1.15.3 (2026-12-21) | 31 December | The Mac version is paid |

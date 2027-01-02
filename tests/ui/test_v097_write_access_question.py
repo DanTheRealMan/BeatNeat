@@ -884,6 +884,7 @@ def test_a_writing_role_refusal_shown_at_a_click_also_asks() -> None:
 _ASK_FALSE_NOT_A_CLICK = frozenset(
     {
         ("duplicates_controller.py", "_show"),
+        ("duplicates_controller.py", "refresh_write_access"),
         ("plex_sync_controller.py", "_tool_writer_current"),
         ("review_apply_controller.py", "_start_recorded_queued_apply"),
         ("review_approvals_controller.py", "written"),

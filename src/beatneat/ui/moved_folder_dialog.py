@@ -45,6 +45,7 @@ from beatneat.ui.playlist_builder_parts import heading, note, shrinking
 from beatneat.ui.tool_action_bar import set_kind
 from beatneat.ui.tool_status_line import OutcomeCard, Tone
 from beatneat.ui.window_text import format_bytes, format_duration
+from beatneat.ui.write_access_question import SameClick
 
 type Document = Mapping[str, Any]
 
@@ -97,11 +98,14 @@ class MovedFolderDialog(QDialog):
         service_factory: ServiceFactory,
         *,
         server_factory: ServerFactory = lambda: None,
+        refused: Callable[[str, Callable[[], None]], bool] = lambda _action, _retry: False,
         choose_folder: Callable[[QWidget, str], str] = _choose_folder,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._choose = choose_folder
+        # 0.9.13: another program writes: the click asks who shall make the change.
+        self._asks_first = refused
         self._missing: dict[str, Document] = {}
         self._move: Document | None = None
         self._plan: Document | None = None
@@ -307,6 +311,9 @@ class MovedFolderDialog(QDialog):
     def _take_over(self) -> None:
         plan = self._plan
         if plan is not None and plan["confirmation_id"]:
+            again = SameClick(self._take_over, lambda: self._plan, words.MOVED_TITLE())
+            if self._asks_first("take over the moved folder", again):
+                return
             self._start(
                 TAKE,
                 {
@@ -320,6 +327,9 @@ class MovedFolderDialog(QDialog):
     def _take_back(self) -> None:
         undo = self._undo
         if undo is not None and undo["confirmation_id"]:
+            again = SameClick(self._take_back, lambda: self._undo, words.MOVED_TITLE())
+            if self._asks_first("undo this change", again):
+                return
             self._start(
                 UNDO,
                 {"move_id": undo["move_id"], "confirmation_id": undo["confirmation_id"]},

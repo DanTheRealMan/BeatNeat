@@ -337,6 +337,8 @@ class TrackMenuController(WindowController):
             self._status(reason)
             self._window.writer_lease_controller.ask_to_write(action, retry=retry)
             return True
+        if retry is not None and self._window.writer_lease_controller.server_click(action, retry):
+            return True
         if self._server_runs is None:
             from beatneat.ui.track_server_runs import TrackServerRuns
 
@@ -1214,6 +1216,11 @@ class TrackMenuController(WindowController):
                 )
 
         def launch() -> None:
+            # Only a window that writes adds songs here; the click asks whether to switch.
+            if self._window.writer_lease_controller.change_refused(
+                self._status, action="add songs to a playlist", retry=launch
+            ):
+                return
             if entries:
                 self._window.albums_controller.read_paths(entries, "tool", opened=opened)
             elif pending:

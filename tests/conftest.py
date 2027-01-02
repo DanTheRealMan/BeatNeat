@@ -404,6 +404,20 @@ def worker_limit_guard() -> Iterator[None]:
     _restore_worker_limit()
 
 
+@pytest.fixture(autouse=True)
+def the_server_makes_changes(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """0.9.13: a click whose change the background server would make asks first who shall make
+    it. The tests of what the server then does start with that answer given; the tests of the
+    question itself are marked ``server_question``."""
+
+    if request.node.get_closest_marker("server_question") is None:
+        from beatneat.ui.writer_lease_controller import WriterLeaseController
+
+        monkeypatch.setattr(WriterLeaseController, "SERVER_MAKES_CHANGES", True)
+
+
 @pytest.fixture
 def temporary_worker_limit(worker_limit_guard: None) -> Iterator[None]:
     """A test that saves a deliberate worker override restores it before the guard runs."""

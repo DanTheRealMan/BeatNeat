@@ -10,9 +10,10 @@ from __future__ import annotations
 import html
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from html import escape
 from itertools import pairwise
+from typing import Any
 
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -75,6 +76,8 @@ _NARROW_LETTERS = 52
 _COLUMN_LETTERS = 12
 # The room left and right of a cell's words.
 _CELL_PADDING = 18
+# So many measures a wrapping label keeps: the words, the line and the height at a few widths.
+_MEASURES_KEPT = 16
 
 
 class WrapLabel(QLabel):
@@ -93,6 +96,9 @@ class WrapLabel(QLabel):
         self._words = ""
         # The words with the break marks they have at this width.
         self._lines = ""
+        # 0.9.13: what the words measure at the last few widths, until they or their font change.
+        # The layouts ask for it again and again.
+        self._measured: dict[tuple[object, ...], Any] = {}
 
     def words(self) -> str:
         return self._words
@@ -100,15 +106,30 @@ class WrapLabel(QLabel):
     def set_words(self, words: str) -> None:
         if words != self._words:
             self._words = words
+            self._measured.clear()
             self._fit()
             self.updateGeometry()
 
     def _broken(self, width: int) -> str:
-        """The words with break marks in those that are wider than a label of this width: after
-        "_", "-" and slashes, and between letters only where such a part is too wide."""
+        """The words with break marks in those that are wider than a label of this width."""
+
+        room = width - self._padding().width()
+        key = ("words", room, self.devicePixelRatioF())
+        return str(self._kept(key, lambda: self._break(room)))
+
+    def _kept(self, key: tuple[object, ...], measure: Callable[[], Any]) -> Any:
+        if key not in self._measured:
+            found = measure()
+            if len(self._measured) >= _MEASURES_KEPT:  # the border of the window is dragged
+                self._measured.clear()
+            self._measured[key] = found
+        return self._measured[key]
+
+    def _break(self, room: int) -> str:
+        """Breaks after "_", "-" and slashes, and between letters only where such a part is too
+        wide."""
 
         metrics = QFontMetrics(self.font())
-        room = width - self._padding().width()
         if metrics.horizontalAdvance(self._words) <= room:
             return self._words
         shown = []
@@ -128,7 +149,10 @@ class WrapLabel(QLabel):
     def sizeHint(self) -> QSize:
         """The words on one line."""
 
-        width = QFontMetrics(self.font()).horizontalAdvance(self._words) + 2
+        key = ("line", self.devicePixelRatioF())
+        width = self._kept(
+            key, lambda: QFontMetrics(self.font()).horizontalAdvance(self._words) + 2
+        )
         width += self._padding().width()
         return QSize(width, self.heightForWidth(width))  # the height of a line is rounded once
 
@@ -138,11 +162,15 @@ class WrapLabel(QLabel):
 
     def heightForWidth(self, width: int) -> int:
         padding = self._padding()
-        room = QRect(0, 0, max(1, width - padding.width()), 1 << 20)
-        flags = int(Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft)
-        words = self._broken(width)
-        height = QFontMetrics(self.font()).boundingRect(room, flags, words).height()
-        return height + padding.height()
+
+        def height() -> int:
+            room = QRect(0, 0, max(1, width - padding.width()), 1 << 20)
+            flags = int(Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft)
+            words = self._broken(width)
+            return QFontMetrics(self.font()).boundingRect(room, flags, words).height()
+
+        key = ("height", width - padding.width(), self.devicePixelRatioF())
+        return int(self._kept(key, height)) + padding.height()
 
     def _fit(self) -> None:
         lines = self._broken(self.width())
@@ -163,6 +191,7 @@ class WrapLabel(QLabel):
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
         if event.type() in {QEvent.Type.FontChange, QEvent.Type.StyleChange}:
+            self._measured.clear()
             self._fit()
             self.updateGeometry()
 

@@ -63,6 +63,7 @@ def _preview(monkeypatch, *, undo=False, count=3, conflicts=False, year=False, a
     window._user_settings.apply_changes_immediately = ask
     window._user_settings.tranche_filename_collisions = "ask" if ask else "report_duplicates"
     window.track_menu_controller.server_change_blocker.return_value = None
+    window.writer_lease_controller.server_click.return_value = False
     monkeypatch.setattr(rename, "preview_moves", lambda *_: {})
     monkeypatch.setattr(rename, "year_note", lambda _: "Album year")
     monkeypatch.setattr(rename, "navidrome_reads_first", lambda *_: False)
@@ -156,6 +157,7 @@ def test_undo_confirmation_names_the_song_losing_its_copy(tmp_path, monkeypatch,
         window._blocking_job_key.return_value = None
         window._session_factory = library.service.session_factory
         window.track_menu_controller.server_change_blocker.return_value = None
+        window.writer_lease_controller.server_click.return_value = False
         confirm = Mock(return_value=False)
         monkeypatch.setattr(rename, "confirm_write", confirm)
         with using_catalog(load_catalog(language)):
@@ -213,6 +215,7 @@ def test_undo_confirmation_names_the_song_losing_a_moved_cover(
         window._blocking_job_key.return_value = None
         window._session_factory = library.service.session_factory
         window.track_menu_controller.server_change_blocker.return_value = None
+        window.writer_lease_controller.server_click.return_value = False
         confirm = Mock(return_value=False)
         monkeypatch.setattr(rename, "confirm_write", confirm)
         with using_catalog(load_catalog(language)):

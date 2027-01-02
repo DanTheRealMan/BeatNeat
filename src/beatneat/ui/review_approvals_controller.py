@@ -2032,6 +2032,14 @@ class ReviewApprovalsController(JobController):
             if warnings:
                 queue.report_warnings(len(warnings), warnings[0])
                 return
+        again = SameClick(
+            # 0.9.7 review: once this window writes, only on the rows that were clicked.
+            self.approve_and_apply_selected,
+            self.selected_review_targets,
+            "Approve & Apply",
+        )
+        if self._window.writer_lease_controller.server_click("approve and apply", again):
+            return
         if self._window.review_apply_controller.queue_review_action(targets, "approve_and_apply"):
             return
         if self._window._background_processing_conflicts(tuple(target.path for target in targets)):
@@ -2046,10 +2054,7 @@ class ReviewApprovalsController(JobController):
         if self._refused(
             "Not approved or applied",
             "approve and apply",
-            # 0.9.7 review: once this window writes, only on the rows that were clicked.
-            retry=SameClick(
-                self.approve_and_apply_selected, self.selected_review_targets, "Approve & Apply"
-            ),
+            retry=again,
         ):
             return
         if (

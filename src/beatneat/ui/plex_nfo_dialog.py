@@ -210,7 +210,9 @@ class PlexNfoDialog(QDialog):
         operation = self._operation_id
         if report_blocker(self._command_blocker(_UNDO), self.status.setText) or operation is None:
             return
-        route = ToolWriteRoute.begin(self._receipt_writer, self.status.setText)
+        route = ToolWriteRoute.at_click(
+            self._receipt_writer, self.status.setText, action="undo this change", retry=self._undo
+        )
         if route is None or not confirm_write(self, sidecar_undo_spec(self._written_path)):
             return
         if self._operation_id != operation:

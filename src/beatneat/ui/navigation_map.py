@@ -393,8 +393,9 @@ class NavigationRail:
         }
 
     def _mark_chosen(self) -> None:
+        chosen = {index.row() for index in self._navigation.selectedIndexes()}
         for workspace, overlay in self.overlays.items():
-            overlay.set_chosen(self._navigation.item(workspace).isSelected())
+            overlay.set_chosen(workspace in chosen)
 
     def set_state(
         self,

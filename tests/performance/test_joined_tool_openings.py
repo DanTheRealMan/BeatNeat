@@ -6,7 +6,8 @@ from pathlib import Path
 from time import perf_counter
 
 import pytest
-from PySide6.QtCore import QEvent, QObject
+from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtTest import QTest
 from tests.performance.test_inventory_ui_scale import seed_inventory
 from tests.performance.test_v0911_proof_large_library import LONGEST, Beats, _turns
 
@@ -114,6 +115,9 @@ def test_first_openings_with_three_hundred_thousand_songs(window, key):
         # Returning from Duplicates used to count the entire Tools directory on the click.
         wiring.open_duplicate_copies_tool()
         _settle(window)
+    # A person opens a tool with the mouse or a key, and the window sees that. Without it the
+    # desktop takes the seconds here for a break and does its full clean-up during an opening.
+    QTest.keyClick(window.windowHandle(), Qt.Key.Key_Shift)
     paint = FirstPaint()
     with Beats() as beats:
         start = perf_counter()

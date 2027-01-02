@@ -1794,6 +1794,8 @@ class ReviewQueueController(WindowController):
         if blocker := self._window._review_blocking_job():
             page.review_action_status.setText(self._window._retry_after_job(blocker))
             return
+        if self._window.writer_lease_controller.server_click("apply", self.apply_approved_from_bar):
+            return
         items = self._window._review_items
         index = self._index
         # A current packed queue already knows which rows can be waiting. Materialize only

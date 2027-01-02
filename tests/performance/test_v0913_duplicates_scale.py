@@ -48,7 +48,7 @@ def test_tick_group_and_question_stay_responsive(window, qtbot):
         controller._hooks,
         service_factory=lambda: service,
         persistent_compare=True,
-        write_refusal=lambda **kw: None,
+        write_refusal=lambda *_a, **_k: None,
     )
     window.show()
     window.navigation.setCurrentRow(Workspace.DUPLICATES)

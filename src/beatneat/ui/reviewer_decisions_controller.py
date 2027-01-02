@@ -466,7 +466,10 @@ class ReviewerDecisionsController(WindowController):
         reason = menu.server_change_blocker("files") if routed else menu.change_blocker("files")
         if reason:
             return window.writer_lease_controller.read_only_reason_for("write covers") or reason
-        return self.cover_only_write_blocker(paths)
+        if blocker := self.cover_only_write_blocker(paths):
+            return blocker
+        lease = window.writer_lease_controller
+        return lease.server_click_reason("write covers") if routed else None
 
     def cover_only_write_blocker(self, paths: Sequence[Path]) -> str | None:
         """Why the desktop may not write these files now (the service checks the rest)."""

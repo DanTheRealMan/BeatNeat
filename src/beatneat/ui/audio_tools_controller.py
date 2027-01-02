@@ -42,6 +42,7 @@ from beatneat.db.writer_lease import LeaseHolder
 from beatneat.ui import lossless_repair_flow, thread_lifetime
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import waits_for
+from beatneat.ui.activity_strip import say_progress
 from beatneat.ui.audio_progress import number_text
 from beatneat.ui.background_workers import (
     AudioIntegrityWorker,
@@ -282,15 +283,16 @@ class AudioToolsController(JobController):
             window._show_audio_integrity_status(words.AUDIO_AUDIT_DISABLED())
             return
         lease = window.writer_lease_controller
+        again = SameClick(
+            self.repair_selected_truncated_frames,
+            self._window.library_actions_controller.selected_inventory_paths,
+            "Repair final frames",
+        )
+        if lease.server_click("repair final frames", again):
+            return
         holder = lease.tool_server_holder()
         if holder is None and lease.change_refused(
-            window._show_audio_integrity_status,
-            action="repair final frames",
-            retry=SameClick(
-                self.repair_selected_truncated_frames,
-                self._window.library_actions_controller.selected_inventory_paths,
-                "Repair final frames",
-            ),
+            window._show_audio_integrity_status, action="repair final frames", retry=again
         ):
             return
         actions = window.library_actions_controller
@@ -539,12 +541,15 @@ class AudioToolsController(JobController):
 
         self._start_lossless_repair("backup_replacement")
 
-    def _lossless_status(self, text: str, tooltip: str = "") -> None:
+    def _lossless_status(self, text: str, tooltip: str = "", *, running: bool = False) -> None:
         status = self._window.library_page.audio_integrity_status
         status.setText(text)
         status.setToolTip(tooltip)
         status.show()
-        self._window.status_label.setText(text)
+        if running:
+            say_progress(self._window.status_label, text)
+        else:
+            self._window.status_label.setText(text)
 
     def _start_lossless_repair(self, kind: str) -> None:
         window = self._window
@@ -557,15 +562,16 @@ class AudioToolsController(JobController):
             self._lossless_status(words.AUDIO_AUDIT_SAFE())
             return
         lease = window.writer_lease_controller
+        again = SameClick(
+            lambda: self._start_lossless_repair(kind),
+            self._window.library_actions_controller.selected_inventory_paths,
+            "Repair audio",
+        )
+        if lease.server_click("repair audio", again):
+            return
         holder = lease.tool_server_holder()
         if holder is None and lease.change_refused(
-            self._lossless_status,
-            action="repair audio",
-            retry=SameClick(
-                lambda: self._start_lossless_repair(kind),
-                self._window.library_actions_controller.selected_inventory_paths,
-                "Repair audio",
-            ),
+            self._lossless_status, action="repair audio", retry=again
         ):
             return
         actions = window.library_actions_controller
@@ -643,7 +649,8 @@ class AudioToolsController(JobController):
                 done=number_text(completed),
                 total=number_text(total),
                 name=name,
-            )
+            ),
+            running=True,
         )
 
     @Slot(object)
@@ -858,7 +865,9 @@ class AudioToolsController(JobController):
                 done=number_text(completed), total=number_text(total), name=path.name
             )
         )
-        self._window.status_label.setText(self._window.library_page.audio_integrity_status.text())
+        say_progress(
+            self._window.status_label, self._window.library_page.audio_integrity_status.text()
+        )
 
     @Slot(object)
     def _on_audio_integrity_finished(self, value: object) -> None:

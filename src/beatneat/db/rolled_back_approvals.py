@@ -46,6 +46,7 @@ from typing import Any, Final, Literal
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from beatneat.application.gui_yield import pause_for_gui
 from beatneat.application.mutation_plan import MutationManifest, deserialize_mutation_manifest
 from beatneat.db.compressed_text import compression_enabled
 from beatneat.db.inventory_scope import normalize_path
@@ -188,6 +189,7 @@ def _first_events(session: Session, operation_ids: Sequence[str]) -> dict[str, t
             ),
             values,
         ):
+            pause_for_gui()
             found[str(row[0])] = (row[1], row[2], row[3], row[4])
     return found
 
@@ -208,6 +210,7 @@ def _last_events(session: Session, operation_ids: Sequence[str]) -> dict[str, tu
             ),
             values,
         ):
+            pause_for_gui()
             found[str(row[0])] = (str(row[1]), int(row[2]), row[3])
     return found
 
@@ -237,18 +240,21 @@ def _int(value: object) -> int | None:
 
 def find_put_backs(session: Session) -> list[PutBack]:
     """Every journaled write whose bytes were put back afterwards (see the module), oldest
-    first. Read-only; file payloads are never decoded (a batch event's is plain JSON)."""
+    first. Read-only; file payloads are never decoded (a batch event's is plain JSON).
 
-    undos = [
-        (str(row[0]), str(row[1]))
-        for row in session.execute(
-            text(
-                "SELECT DISTINCT operation_id, parent_operation_id FROM file_transaction_events "
-                "INDEXED BY ix_file_event_undo_parent "
-                "WHERE transaction_kind = 'file_undo' AND parent_operation_id IS NOT NULL"
-            )
+    The window counts them each time that Tools opens. Between two rows the count waits for a busy
+    window (``pause_for_gui``): another page that opened meanwhile stopped for up to 0.2 s."""
+
+    undos = []
+    for row in session.execute(
+        text(
+            "SELECT DISTINCT operation_id, parent_operation_id FROM file_transaction_events "
+            "INDEXED BY ix_file_event_undo_parent "
+            "WHERE transaction_kind = 'file_undo' AND parent_operation_id IS NOT NULL"
         )
-    ]
+    ):
+        pause_for_gui()
+        undos.append((str(row[0]), str(row[1])))
     batch_members: dict[str, tuple[str, str, Mapping[str, Any]]] = {}
     for operation_id, event_type, document in session.execute(
         text(
@@ -302,6 +308,7 @@ def find_put_backs(session: Session) -> list[PutBack]:
     projected = _projected(session, recovered)
     found: list[PutBack] = []
     for undo_id, apply_id in undos:
+        pause_for_gui()
         first = firsts.get(apply_id)
         undo_last = lasts.get(undo_id)
         apply_last = lasts.get(apply_id)

@@ -55,7 +55,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
-from PySide6.QtCore import QObject, Slot
+from PySide6.QtCore import QObject, Signal, Slot
 
 from beatneat.application.job_checkpoints import JobCheckpoint, checkpoint_now
 from beatneat.automation.desktop_server import (
@@ -65,6 +65,7 @@ from beatneat.automation.desktop_server import (
     DesktopServerUnavailable,
     RunContinuedElsewhere,
 )
+from beatneat.ui.activity_strip import say_progress
 from beatneat.ui.background_workers import ScanCancellationToken
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
 from beatneat.ui.job_choices import start_choice
@@ -205,6 +206,9 @@ def _why_not_paused(document: dict[str, Any]) -> str | None:
 class TrackServerRuns(QObject):
     """One desktop client's progress and controls for its server-owned track run."""
 
+    # 0.9.13: the run as the server last described it (read on the follower's thread).
+    _described = Signal(object)
+
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
         self._window = window
@@ -212,6 +216,7 @@ class TrackServerRuns(QObject):
         self._runner.succeeded.connect(self._finished)
         self._runner.failed.connect(self._failed)
         self._runner.progress.connect(self._progress)
+        self._described.connect(self._follow)
         self.job: WindowJob[QObject] = _ServerPausedJob(
             JOB_KEY,
             unit="tracks",
@@ -516,6 +521,7 @@ class TrackServerRuns(QObject):
             with self._live_lock:
                 if self._live is not None and type(segment) is int:
                     self._live = (self._live[0], self._live[1], segment)
+            self._described.emit(document.get("progress") or {})
 
         def work(
             progress: Progress,
@@ -562,10 +568,17 @@ class TrackServerRuns(QObject):
 
     # ---- the run's end -----------------------------------------------------------------------
 
+    @Slot(object)
+    def _follow(self, progress: object) -> None:
+        """0.9.13: the job's line says what the run does or waits for, in the server's words."""
+
+        if isinstance(progress, dict) and self._runner.busy:
+            self.job.follow_progress(progress)
+
     @Slot(str, int, int, str)
     def _progress(self, _operation: str, done: int, total: int, label: str) -> None:
         self.job.advance(done, total if total > 0 else None)
-        self._window.status_label.setText(label)
+        say_progress(self._window.status_label, label)
 
     def _settle_start_over(self) -> None:
         """A Start over whose paused segment ended: the job it replaced goes."""

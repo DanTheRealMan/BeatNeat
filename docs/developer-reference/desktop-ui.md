@@ -98,6 +98,25 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
   never asks hidden pages for a height that follows the width (`window_widgets.WorkspaceStack`),
   and the lazy pages are built ahead after start-up. `tests/ui/test_v0837ux_startup.py` covers
   each.
+- **First openings with a large library** (0.9.13). What makes a page slow the first time it is
+  opened, and the test that counts it:
+  - An event filter on the application calls Python for every event of every widget. The idle
+    clean-up in `gui_thread_priority` therefore watches the windows
+    (`tests/ui/test_v0913_activity_on_windows.py`).
+  - The pages of the moved tools are built ahead while the Tools list is in view and nothing
+    waits in it (`build_ahead`, `waiting_groups`). A part never follows directly after another
+    stop (`LazyPages._prebuild_turn`). A hidden page is not asked for its height.
+  - A background reader that runs in Python holds the interpreter. The search names of Activity
+    come in pages of 50 writes, about 5 ms, and the window goes first between two of them
+    (`activity_search`, `gui_yield.pause_for_gui`).
+  - `ActivityWorkspace` shows its rows in blocks, and an `ActivityRow` makes its details when it
+    is opened. A row of the Tools list has only the parts it shows.
+  - The pool of worker processes unpacks results in a thread of its own, which never waits for
+    the window. A frozen dataclass with slots is unpacked by Python code, so the Review index
+    sends plain values both ways (`review_queue_index._ItemsToSend`,
+    `tests/ui/test_v0913_review_index_transfer.py`).
+  - How long a track took in earlier Full Auto runs (`usual_seconds`) is read in the background
+    with the counts (`tests/ui/test_v0913_pace_off_the_window.py`).
 - **Closing with a read still running** (0.8.37): `launch_app` releases the window's threads
   after the event loop (`finish_background_threads`), and the CLI ends the process at once while
   a detached read still runs (`end_desktop_process`; TerminateProcess on Windows), so the
@@ -2348,6 +2367,11 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
 
 - Owner ruling (21 Dec 2026): a click that needs writing while the window is read-only says why
   and asks "Switch this window to writing?". Never a status line alone.
+- A click whose change the background server would make asks too, before anything starts (0.9.13):
+  call `writer_lease_controller.server_click(action, retry)` and return when it is true, or use
+  `server_click_reason` where a control reads its reason first. "Let the server do it" counts until
+  this window writes. `tests/ui/test_v0913_who_makes_the_change.py` lists every way to the server
+  that asks nothing, with the reason; a new one fails there.
 - `ui/write_access_question.py`: `WriteAccessAsk` (the action, `LeaseHolder`, `WriterOffer`,
   `can_switch`, `continues`, and the server's `details`, `waits`, `running`, `unreadable`),
   `who_writes(holder)` (plain words per holder kind) and `WriteAccessDialogs.ask` (a

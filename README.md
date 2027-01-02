@@ -16,7 +16,7 @@ anything changes. BeatNeat verifies a backup before changing file contents. When
 your whole library, you choose whether to keep a copy of every song that moves. Use the
 desktop app, or just ask your AI agent.
 
-[New in 0.9.13](CHANGELOG.md#0913-2027-01-01) · Add an Inbox folder for new music, compare covers
+[New in 0.9.13](CHANGELOG.md#0913-2027-01-02) · Add an Inbox folder for new music, compare covers
 in Review and keep the copies you want. Reconnect a moved music folder or split an album into songs.
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE.md)

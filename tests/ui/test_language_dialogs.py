@@ -112,6 +112,7 @@ def test_batch_restore_and_legacy_cancel(
     window = Mock(_safe_mode=False, _session_factory=None)
     window._has_active_job.return_value = False
     window.track_menu_controller.server_change_blocker.return_value = None
+    window.writer_lease_controller.server_click.return_value = False
     window.writer_lease_controller.tool_server_holder.return_value = None
     window._user_settings.media_server_navidrome.enabled = False
     receipt = Mock()

@@ -116,6 +116,7 @@ def test_local_return_refreshes_only_the_original_scope(qtbot):
         pages=SimpleNamespace(currentWidget=lambda: page),
         run_page=page,
         run_page_built=True,
+        open_run_pages=lambda: (page,),
         _sound_workshop=None,
     )
     wiring = SimpleNamespace(
@@ -183,6 +184,7 @@ def test_rule_change_during_check_cannot_publish_a_fresh_preview(qtbot, monkeypa
         pages=SimpleNamespace(currentWidget=lambda: page),
         run_page=page,
         run_page_built=True,
+        open_run_pages=lambda: (page,),
         _sound_workshop=None,
     )
     wiring = SimpleNamespace(

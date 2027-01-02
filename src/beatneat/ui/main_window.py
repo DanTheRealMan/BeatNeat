@@ -152,10 +152,7 @@ from beatneat.db.ui_state_repository import (
     SettingsPinsRepository,
     valid_settings_columns_share,
 )
-from beatneat.db.workflow_activity_repository import (
-    WorkflowActivityEventStore,
-    WorkflowTimingProfile,
-)
+from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 from beatneat.db.writer_lease import LeaseHolder
 from beatneat.domain.identification import (
     ReviewQueueItem,
@@ -2849,11 +2846,14 @@ class MainWindow(QMainWindow):
 
     @property
     def research_workspace(self) -> ResearchPage:
-        """Opening Check your matches again doesn't need the lookup form."""
+        """Opening Check your matches again doesn't need the lookup form. The program builds it
+        right after its start (``ToolsWorkspace.build_own_page``)."""
         if self._research_workspace is None:
+            ready = self.lazy_pages.is_built(Workspace.TOOLS)
             page = ResearchPage(
                 self.identification_controller.research_jobs,
-                parent=self,
+                # Where it will stand: a finished page that moves there is styled anew.
+                parent=self.tools_workspace.pages if ready else self,
                 session_factory=self._session_factory,
             )
             self._research_workspace = page
@@ -3110,16 +3110,6 @@ class MainWindow(QMainWindow):
             if hasattr(self.history_controller, "operation_history_model"):
                 self.history_controller.reload_operation_history()
         return activity_id
-
-    def _historical_eta_seconds_per_item(self, profile: WorkflowTimingProfile) -> float | None:
-        """Read a robust persisted estimate without ever blocking an operation on history."""
-
-        try:
-            return WorkflowActivityEventStore(self._session_factory).historical_seconds_per_item(
-                profile
-            )
-        except Exception:
-            return None
 
     def _configured_fingerprint_adapter(self, settings: UserSettings) -> FingerprintAdapter:
         """0.7.97 part A (P3-4): the injected fpcalc adapter with the error-tolerant

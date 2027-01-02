@@ -1261,7 +1261,7 @@ Cette liste compte 2 parties. Pour retrouver le numéro d’une phrase :
 | 3710 | The preview could not be completed: {detail} | Aperçu impossible : {detail} |
 | 3711 | Recovery space cleanup could not finish | Nettoyage de récupération inachevé |
 
-## 2. Autres textes par page (16360)
+## 2. Autres textes par page (16365)
 
 | Page | Nombre |
 | --- | ---: |
@@ -1270,10 +1270,10 @@ Cette liste compte 2 parties. Pour retrouver le numéro d’une phrase :
 | [Bibliothèque](../fr.po) | 1450 |
 | [Doublons](../fr.po) | 1004 |
 | [Activité](../fr.po) | 856 |
-| [Outils](../fr.po) | 6923 |
+| [Outils](../fr.po) | 6925 |
 | [Statistiques](../fr.po) | 1244 |
 | [Paramètres](../fr.po) | 1079 |
 | [Installation](../fr.po) | 386 |
 | [Mode automatique](../fr.po) | 158 |
 | [Arrivée](../fr.po) | 4 |
-| [Menus, fenêtres et aide](../fr.po) | 633 |
+| [Menus, fenêtres et aide](../fr.po) | 636 |

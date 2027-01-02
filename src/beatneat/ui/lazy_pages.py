@@ -34,6 +34,7 @@ import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from time import monotonic
 from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
@@ -125,6 +126,8 @@ class LazyPages(WindowController):
         super().__init__(window)
         self._pending: dict[Workspace, _Pending] = {}
         self._prebuild_timer: QTimer | None = None
+        self._prebuild_due = 0.0  # when its next turn should come (``monotonic``)
+        self._prebuild_waited = False  # the last turn came late and built nothing
         self._load_timer: QTimer | None = None
         self._to_load = list(LOADED_AHEAD)
         self._stopped = False
@@ -241,12 +244,16 @@ class LazyPages(WindowController):
         if self._tool_imports is not None:
             if self._tool_imports.is_alive():
                 return
-            # Warm the imports and directory, never the hidden workshop controls.
-            if not self.is_built(Workspace.TOOLS):
+            # The list of tools, then the two large pages that its clicks open first, each in its
+            # own turn. Their songs and reads wait for the click.
+            if not self._sound_ready:
                 if QApplication.activePopupWidget() or QApplication.activeModalWidget():
                     return
-                self.ensure(Workspace.TOOLS)
-                return
+                if not self.is_built(Workspace.TOOLS):
+                    self.ensure(Workspace.TOOLS)
+                    return
+                if self._window.tools_workspace.build_own_page():
+                    return
             self._sound_ready = True
         if self._load_timer is not None:
             self._load_timer.stop()
@@ -260,7 +267,7 @@ class LazyPages(WindowController):
 
         0.8.37 (part UX): a first open built its page on the click, laid it out, polished it
         and painted it in one turn: Duplicates' 138-175 ms on production. Built ahead, one page
-        at a time while the window is idle (``_idle``), a first open only lays out and paints.
+        at a time while the window is idle, a first open only lays out and paints.
         The start-up stays as fast as before (nothing is built there).
         """
 
@@ -269,33 +276,79 @@ class LazyPages(WindowController):
         if self._prebuild_timer is None:
             timer = QTimer(self)
             timer.setInterval(self.PREBUILD_INTERVAL_MS)
-            timer.timeout.connect(self._prebuild_next)
+            timer.timeout.connect(self._prebuild_turn)
             self._prebuild_timer = timer
         self._prebuild_timer.start()
+        self._prebuild_due = monotonic() + self._prebuild_timer.interval() / 1000
+
+    # 0.9.13: how long apart the parts of the tools' pages are built while the list of tools is
+    # in view.
+    TOOLS_INTERVAL_MS = 75
+
+    # A turn that comes this much too late follows something else that held the window until now.
+    LATE_SECONDS = 0.03
+
+    def tools_opened(self) -> None:
+        """Tools is in view: have the pages ready that its tools open on."""
+
+        self.prebuild_after_start_up()
+        if not self._stopped:
+            self._next_prebuild(self.TOOLS_INTERVAL_MS)
+
+    def _next_prebuild(self, interval: int) -> None:
+        if self._prebuild_timer is not None:
+            self._prebuild_timer.setInterval(interval)
+            self._prebuild_due = monotonic() + interval / 1000
+
+    def _prebuild_turn(self) -> None:
+        """The timer's turn. After something else that held the window, such as the clean-up, the
+        window answers first and the next turn builds: two stops in a row are one long one."""
+
+        timer = self._prebuild_timer
+        late = monotonic() > self._prebuild_due + self.LATE_SECONDS
+        if timer is not None and late and not self._prebuild_waited:
+            self._prebuild_waited = True
+            self._next_prebuild(timer.interval())
+            return
+        self._prebuild_waited = False
+        self._prebuild_next()
 
     def _prebuild_next(self) -> None:
         if self._stopped:
             return
-        pending = self.pending()
-        if not pending:
-            if self._prebuild_timer is not None:
-                self._prebuild_timer.stop()
-            return
-        if not self._idle():
+        if self._in_use():
             return  # the next tick looks again
-        self.ensure(pending[0])
+        pending = self.pending()
+        tools = None if Workspace.TOOLS in pending else self._window.tools_workspace
+        # The likeliest next click opens one of these pages. Their parts are small: they don't
+        # wait for the reads of a large library, which go on for half a minute. In front of a
+        # tool they do, like every other page: each part stopped the tool just opened.
+        listed = tools is not None and tools.list_page.isVisible() and tools.build_ahead()
+        self._next_prebuild(self.TOOLS_INTERVAL_MS if listed else self.PREBUILD_INTERVAL_MS)
+        if listed:
+            return
+        if self._reading():
+            return
+        if pending:
+            self.ensure(pending[0])
+        elif (tools is None or not tools.build_ahead()) and self._prebuild_timer is not None:
+            self._prebuild_timer.stop()
 
-    def _idle(self) -> bool:
-        """Whether a page can be built now: no read of the window is running (beside one, each
-        call into Python waits for the interpreter lock: Duplicates' build took 617 ms instead
-        of about 80 on the production copy while the start-up's reads ran), no mouse button is
-        held (a drag) and no menu or dialog is open."""
+    def _in_use(self) -> bool:
+        """Whether a mouse button is held (a drag), or a menu or a dialog is open."""
 
-        if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
-            return False
-        if QApplication.activePopupWidget() is not None or QApplication.activeModalWidget():
-            return False
-        return not any(thread.isRunning() for thread in self._window.findChildren(QThread))
+        return (
+            QApplication.mouseButtons() != Qt.MouseButton.NoButton
+            or QApplication.activePopupWidget() is not None
+            or QApplication.activeModalWidget() is not None
+        )
+
+    def _reading(self) -> bool:
+        """Whether a read of the window is running. Beside one, each call into Python waits for
+        the interpreter lock: Duplicates' build took 617 ms instead of about 80 on the
+        production copy while the start-up's reads ran."""
+
+        return any(thread.isRunning() for thread in self._window.findChildren(QThread))
 
     def build_all(self) -> None:
         """Build every lazy page not built yet (the guided tour; tests).

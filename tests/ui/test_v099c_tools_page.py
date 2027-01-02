@@ -513,8 +513,16 @@ def test_nothing_is_cut_at_any_width(hub: _Hub, width: int) -> None:
             )
             right = label.mapTo(row, label.rect().topRight()).x()
             assert right <= row.width(), (row.entry.key, label.text())
+    # A row in the list says what it is for only when the search found it.
+    hub.page.finder.setText("plex")
+    for _ in range(4):
+        QApplication.processEvents()
+    found = [row for row in hub.tools.rows.values() if row.isVisible()]
+    assert len(found) > 2
+    for row in found:
         what = row.findChild(QLabel, "toolRowWhat")
-        assert what is not None and what.height() >= what.heightForWidth(what.width())
+        assert what is not None and what.isVisible()
+        assert what.height() >= what.heightForWidth(what.width()), (row.entry.key, what.text())
 
 
 def test_the_lost_approvals_tool_stays_after_undo(

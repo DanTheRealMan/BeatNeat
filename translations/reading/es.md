@@ -1261,7 +1261,7 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 | 3710 | The preview could not be completed: {detail} | No se pudo completar la vista previa: {detail} |
 | 3711 | Recovery space cleanup could not finish | No se pudo completar la limpieza |
 
-## 2. Otros textos por página (16360)
+## 2. Otros textos por página (16365)
 
 | Página | Cantidad |
 | --- | ---: |
@@ -1270,10 +1270,10 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 | [Biblioteca](../es.po) | 1450 |
 | [Duplicados](../es.po) | 1004 |
 | [Actividad](../es.po) | 856 |
-| [Herramientas](../es.po) | 6923 |
+| [Herramientas](../es.po) | 6925 |
 | [Estadísticas](../es.po) | 1244 |
 | [Ajustes](../es.po) | 1079 |
 | [Configuración inicial](../es.po) | 386 |
 | [Modo automático](../es.po) | 158 |
 | [Entrada](../es.po) | 4 |
-| [Menús, diálogos y ayuda](../es.po) | 633 |
+| [Menús, diálogos y ayuda](../es.po) | 636 |

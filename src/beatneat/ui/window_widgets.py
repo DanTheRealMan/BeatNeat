@@ -365,14 +365,17 @@ def two_column_grid(buttons: Sequence[QWidget]) -> QGridLayout:
 
 
 class WorkspaceStack(QStackedWidget):
-    """The window's stack of workspace pages, which never asks its pages for a height that
-    follows the width (0.8.37, part UX).
+    """A stack of whole pages, such as the window's own, which never asks its pages for a height
+    that follows the width (0.8.37, part UX).
 
     A ``QStackedWidget`` says it has one when any page has, and its height for a width is the
     tallest of every page's, shown or not: each page switch and each step of a window drag
     laid out the hidden pages too (Help's guide, measured piece by piece, and Settings), the
     Duplicates first open's 151 ms on production among them. The pages fill the stack, so the
     window never needed that height.
+
+    0.9.13: also the stacks inside Tools and Activity. Each tool page that was opened stays there,
+    so every opening got slower with each one before it.
     """
 
     def hasHeightForWidth(self) -> bool:

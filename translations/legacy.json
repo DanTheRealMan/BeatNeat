@@ -245,7 +245,7 @@
   },
   "src/beatneat/ui/fingerprint_controller.py": {
     "literal": 12,
-    "sha256": "9826f1dabacba746d7d5c7bfa2a7095ef491b941d259a636b8ec165b51d50bf5"
+    "sha256": "c5bdab5dadb464f4c3e90813a2efa767902e5197fd401a08dc25841b373a4671"
   },
   "src/beatneat/ui/fingerprint_identity_settings.py": {
     "literal": 2,
@@ -270,7 +270,7 @@
   },
   "src/beatneat/ui/full_auto_controller.py": {
     "literal": 50,
-    "sha256": "f83f063bc8b2982ed8dde0e22f1541d5d94266fd0fc4adef2cd4bb0f99a6186f"
+    "sha256": "190774925bc3c9f6e451db85ea2bb15d62518468550c2d89017c0ecddb6750bf"
   },
   "src/beatneat/ui/full_auto_panel.py": {
     "choice": 1,
@@ -320,7 +320,7 @@
   },
   "src/beatneat/ui/identification_controller.py": {
     "literal": 12,
-    "sha256": "2b4337819a7c20e37dc14fe7eb7f34282f28e5be0b9f26d5f998800941404d7b"
+    "sha256": "dd2948f450a19b5099d59ae59871e59e1c19066337f81189c0956554c734a038"
   },
   "src/beatneat/ui/incomplete_move_backup.py": {
     "literal": 9,
@@ -745,7 +745,7 @@
   },
   "src/beatneat/ui/scan_controller.py": {
     "literal": 11,
-    "sha256": "ae226a614cb23cca78357fb6fcbe1c74459cbbbfaed693353fb5a145739db5b4"
+    "sha256": "509c8ba8257b958111b023454cddd02a60ef51e90d2ca36849ecf22e6176d746"
   },
   "src/beatneat/ui/segmented_choice.py": {
     "choice": 1,

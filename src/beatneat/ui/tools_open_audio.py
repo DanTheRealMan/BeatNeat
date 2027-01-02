@@ -227,6 +227,14 @@ def open_sound_workshop(
     )
 
 
+def prepare_sound_steps(wiring: ToolsWiring) -> None:
+    """Build the workshop's page of the songs out of view. Songs and reads wait for the click."""
+
+    from beatneat.ui.sound_steps import SoundSteps
+
+    measuring_page(wiring, SoundSteps, "_sound_steps_page")
+
+
 def _sound_workshop(wiring: ToolsWiring) -> SoundWorkshop:
     """The window's workshop. Its pages are built when their steps are first chosen."""
 

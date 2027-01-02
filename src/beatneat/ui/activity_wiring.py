@@ -1015,6 +1015,10 @@ class ActivityController(QObject):
                 "undo this change", retry=lambda: self.undo(entry)
             )
             return
+        if self._window.writer_lease_controller.server_click(
+            "undo this change", lambda: self.undo(entry)
+        ):
+            return
         if entry.journal == "inbox":
             if self._tool_undo(entry):
                 self._inbox_undo(entry)
@@ -1538,6 +1542,10 @@ class ActivityController(QObject):
         )
         if blocked:
             self.workspace.show_notice(blocked_words(blocked))
+            return
+        if window.writer_lease_controller.server_click(
+            "undo this change", lambda: self.undo_chunk(entry, chunk)
+        ):
             return
         if chunk.undo_operation == _RENAME_PREVIEW:
             if (
@@ -2565,6 +2573,13 @@ class ActivityController(QObject):
                 ),
             )
             return False
+        if self._window.writer_lease_controller.server_click(
+            "undo these changes",
+            lambda: self._retry_batch_undo_preview(
+                operation_id, title, carried=carried, members=members
+            ),
+        ):
+            return False
         lease: WriterLeaseController = self._window.writer_lease_controller
         holder = lease.tool_server_holder()
         factory = self._window._create_ui_automation_service
@@ -2854,6 +2869,8 @@ class ActivityController(QObject):
             self.workspace.show_notice(blocked_words(reason, covers=True))
             return
         lease = window.writer_lease_controller
+        if lease.server_click("write covers", self.write_saved_covers):
+            return
         if lease.tool_server_connected():
             # Ask the writer for its own backup choice and exact scope before the dialog.
             expected = sorted(str(saved.path) for saved in owed)
