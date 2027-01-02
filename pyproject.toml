@@ -14,11 +14,11 @@ authors = [{ name = "DanTheRealMan" }]
 dependencies = [
   "alembic==1.20.1",
   "cryptography==51.0.1",
-  "fastapi==0.168.0",
+  "fastapi==0.170.4",
   "filelock>=4.2.1,<5",
   "httpx2>=2.12,<3",
   "keyring>=25,<26",
-  "mcp==2.3.0",
+  "mcp==2.4.1",
   "mutagen>=1.47,<2",
   "pillow>=13,<14",
   "platformdirs>=4.3,<5",
@@ -29,7 +29,7 @@ dependencies = [
   "send2trash>=1.8,<3",
   "sqlalchemy>=2.1,<3",
   "structlog>=24.4,<27",
-  "uvicorn==0.56.0",
+  "uvicorn==0.58.0",
 ]
 
 [project.optional-dependencies]
@@ -39,12 +39,12 @@ dependencies = [
 # extra everything works; the content audit reports the transcriber unavailable.
 # faster-whisper 1.2.1 opens audio with PyAV's metadata_errors argument, which PyAV 19 removed
 # (TypeError on every transcription); PyAV 18.1 is the newest that has it.
-speech = ["faster-whisper==1.2.1", "av>=11,<19"]
+speech = ["faster-whisper==1.2.1", "av>=11,<20"]
 audio-analysis = ["numpy>=2.5,<3"]
 # Optional local CLAP and Essentia inference. uv uses the explicit CPU wheel index.
 mood = [
   "numpy>=2.5,<3",
-  "torch==2.15.0",
+  "torch==2.16.0",
   "transformers==5.27.1",
   "onnxruntime==1.32.0",
   # Keep the add-on's transitive runtime packages above their published security fixes.
@@ -67,7 +67,7 @@ beatneat = "beatneat.__main__:main"
 
 [dependency-groups]
 # The offline guide uses the same Markdown reader as the existing documentation checks.
-docs = ["zensical==0.1.5", "markdown-it-py==4.2.0"]
+docs = ["zensical==0.1.8", "markdown-it-py==4.4.0"]
 dev = [
   "bandit>=1.8,<2",
   "hatchling==1.33.0",
@@ -89,7 +89,7 @@ dev = [
 # repository: the tests use Playwright's own installed build when present, else the installed
 # Microsoft Edge (channel msedge), else they skip. Pins: Playwright 1.66.0; its Chromium is
 # 160.0.8195.19 (revision 1259) and its Firefox 162.0 (see tests/browser/test_v0862_browser_review.py).
-browser-tests = ["playwright==1.66.0"]
+browser-tests = ["playwright==1.66.1"]
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }
