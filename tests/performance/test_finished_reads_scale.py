@@ -1,5 +1,6 @@
 """Check the cost of returning a streamed Library-sized read to the SQLite pool."""
 
+import gc
 import sys
 from math import inf
 from pathlib import Path
@@ -43,12 +44,17 @@ def _calls(engine: Engine) -> int:
         nonlocal count
         count += event in {"call", "c_call"}
 
-    before = sys.getprofile()
+    # Python's own clean-up would run the ends of older objects in between and count them too.
+    collecting, before = gc.isenabled(), sys.getprofile()
+    gc.collect()
+    gc.disable()
     sys.setprofile(note)
     try:
         _stream(engine)
     finally:
         sys.setprofile(before)
+        if collecting:
+            gc.enable()
     return count
 
 

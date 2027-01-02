@@ -38,7 +38,6 @@ ALL: Final = "all"
 PLEX: Final = "plex"
 FILES: Final = "file"
 BLOCKED: Final = "blocked"
-SORT: Final = Qt.ItemDataRole.UserRole
 COLUMN_PICK, COLUMN_NAME, COLUMN_WHERE, COLUMN_SONGS, COLUMN_NOTE = range(5)
 _HEADERS: Final = (
     words.LISTS_COLUMN_PICK,
@@ -70,26 +69,61 @@ def where_words(row: Mapping[str, Any]) -> str:
 
 
 class PlaylistsModel(QAbstractTableModel):
+    """``rows`` keeps the order of the answer, ``shown`` is that list as the person sorted it.
+    A sorting by Qt asked this model about 20,000 questions for 200 playlists."""
+
     ticked = Signal()
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.rows: list[Document] = []
+        self.shown: list[Document] = []
         self.picked: set[str] = set()
+        self._by: tuple[int, Qt.SortOrder] = (-1, Qt.SortOrder.AscendingOrder)
 
     def set_playlists(self, rows: Sequence[Document]) -> None:
         self.beginResetModel()
         self.rows = list(rows)
         self.picked &= {str(row["playlist"]) for row in rows if can_open(row)}
+        self.shown = self._sorted()
         self.endResetModel()
 
     def set_picked(self, playlists: Sequence[str]) -> None:
         self.beginResetModel()
         self.picked = set(playlists) & {str(r["playlist"]) for r in self.rows if can_open(r)}
+        self.shown = self._sorted()
         self.endResetModel()
 
+    def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
+        self._by = (column, order)
+        self.layoutAboutToBeChanged.emit()
+        before, self.shown = self.shown, self._sorted()
+        places = {id(row): place for place, row in enumerate(self.shown)}
+        kept = self.persistentIndexList()
+        self.changePersistentIndexList(
+            kept, [self.index(places[id(before[i.row()])], i.column()) for i in kept]
+        )
+        self.layoutChanged.emit()
+
+    def _sorted(self) -> list[Document]:
+        column, order = self._by
+        rows = list(self.rows)
+        if column >= 0:
+            if column != COLUMN_NAME:  # Equal ones stand by name.
+                rows.sort(key=lambda row: self._key(row, COLUMN_NAME))
+            down = order == Qt.SortOrder.DescendingOrder
+            rows.sort(key=lambda row: self._key(row, column), reverse=down)
+        return rows
+
+    def _key(self, row: Document, column: int) -> Any:
+        if column == COLUMN_PICK:
+            return str(row["playlist"]) not in self.picked
+        if column == COLUMN_SONGS:
+            return -1 if row["songs"] is None else int(row["songs"])
+        return self._text(row, column).casefold()
+
     def rowCount(self, parent: Index = QModelIndex()) -> int:  # noqa: B008
-        return 0 if parent.isValid() else len(self.rows)
+        return 0 if parent.isValid() else len(self.shown)
 
     def columnCount(self, parent: Index = QModelIndex()) -> int:  # noqa: B008
         return 0 if parent.isValid() else len(_HEADERS)
@@ -103,14 +137,14 @@ class PlaylistsModel(QAbstractTableModel):
 
     def flags(self, index: Index) -> Qt.ItemFlag:
         flags = super().flags(index)
-        if index.column() == COLUMN_PICK and can_open(self.rows[index.row()]):
+        if index.column() == COLUMN_PICK and can_open(self.shown[index.row()]):
             flags |= Qt.ItemFlag.ItemIsUserCheckable
         return flags
 
     def data(self, index: Index, role: int = Qt.ItemDataRole.DisplayRole) -> object:
         if not index.isValid():
             return None
-        row, column = self.rows[index.row()], index.column()
+        row, column = self.shown[index.row()], index.column()
         if role == Qt.ItemDataRole.CheckStateRole and column == COLUMN_PICK:
             if not can_open(row):
                 return None
@@ -126,12 +160,6 @@ class PlaylistsModel(QAbstractTableModel):
             return str(row["place"]) if column == COLUMN_WHERE else self._text(row, column)
         if role == Qt.ItemDataRole.TextAlignmentRole and column == COLUMN_SONGS:
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        if role == SORT:
-            if column == COLUMN_PICK:
-                return str(row["playlist"]) not in self.picked
-            if column == COLUMN_SONGS:
-                return -1 if row["songs"] is None else int(row["songs"])
-            return self._text(row, column).casefold()
         return None
 
     @staticmethod
@@ -150,12 +178,14 @@ class PlaylistsModel(QAbstractTableModel):
     def setData(self, index: Index, value: object, role: int = Qt.ItemDataRole.EditRole) -> bool:
         if role != Qt.ItemDataRole.CheckStateRole or not index.isValid():
             return False
-        ref = str(self.rows[index.row()]["playlist"])
+        ref = str(self.shown[index.row()]["playlist"])
         if Qt.CheckState(cast("int", value)) == Qt.CheckState.Checked:
             self.picked.add(ref)
         else:
             self.picked.discard(ref)
         self.dataChanged.emit(index, index, [role])
+        if self._by[0] == COLUMN_PICK:
+            self.sort(*self._by)
         self.ticked.emit()
         return True
 
@@ -165,7 +195,11 @@ class _Filter(QSortFilterProxyModel):
         super().__init__(source)
         self.kind, self.text = ALL, ""
         self.setSourceModel(source)
-        self.setSortRole(SORT)
+
+    def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
+        """The list sorts itself, this filter only leaves rows out."""
+
+        self.sourceModel().sort(column, order)
 
     def narrow(self, kind: str, text: str) -> None:
         self.beginFilterChange()
@@ -173,7 +207,7 @@ class _Filter(QSortFilterProxyModel):
         self.endFilterChange()
 
     def filterAcceptsRow(self, source_row: int, source_parent: Index) -> bool:
-        row = cast("PlaylistsModel", self.sourceModel()).rows[source_row]
+        row = cast("PlaylistsModel", self.sourceModel()).shown[source_row]
         if self.kind == BLOCKED and row["blocked"] is None:
             return False
         if self.kind in {PLEX, FILES} and row["program"] != self.kind:
@@ -273,7 +307,7 @@ class PlaylistPicker(QWidget):
 
     def _row(self, row: int) -> Document | None:
         index = self.filter.mapToSource(self.filter.index(row, 0))
-        return self.model.rows[index.row()] if index.isValid() else None
+        return self.model.shown[index.row()] if index.isValid() else None
 
     def _open(self, row: int) -> None:
         found = self._row(row)

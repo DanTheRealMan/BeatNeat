@@ -1,5 +1,6 @@
 """Measure an indexed folder change with the desktop's background reader."""
 
+import gc
 from itertools import pairwise
 from time import perf_counter
 
@@ -14,7 +15,21 @@ from beatneat.ui.inventory_table_model import InventoryTableModel
 pytestmark = pytest.mark.performance
 
 
-def test_large_folder_change_keeps_the_event_loop_running(qtbot, tmp_path):
+@pytest.fixture
+def _without_the_rest_of_other_tests():
+    """One clean-up of a million objects that earlier tests in this process left took 1.2 s, and
+    could begin in the middle. This test's own objects are still collected, and count."""
+
+    gc.collect()
+    gc.freeze()
+    yield
+    gc.unfreeze()
+
+
+@pytest.mark.no_cover
+def test_large_folder_change_keeps_the_event_loop_running(
+    qtbot, tmp_path, _without_the_rest_of_other_tests
+):
     factory = _insert_tracks(tmp_path / "songs.sqlite3", 300_000)
     model = InventoryTableModel(factory, page_size=100)
     root = ScanRoot(model.record_at(0).path.parent)

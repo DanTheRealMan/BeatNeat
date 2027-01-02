@@ -19,7 +19,16 @@ from beatneat.messages import load_catalog, using_catalog
 from beatneat.ui import messages_tools_plex as words
 from beatneat.ui.action_availability import ReadOnlyReason
 from beatneat.ui.fonts import register_bundled_fonts
-from beatneat.ui.playlist_picker import COLUMN_NAME, COLUMN_NOTE
+from beatneat.ui.playlist_picker import (
+    COLUMN_NAME,
+    COLUMN_NOTE,
+    COLUMN_PICK,
+    COLUMN_SONGS,
+    COLUMN_WHERE,
+    PlaylistPicker,
+    PlaylistsModel,
+    where_words,
+)
 from beatneat.ui.playlists_page import BUILD, HISTORY, PlaylistsPage
 from beatneat.ui.theme import stylesheet_for_theme
 from beatneat.ui.tool_steps import PAGE_APPLY, PAGE_CHECK, PAGE_DONE, PAGE_REVIEW, PAGE_SCOPE
@@ -63,6 +72,91 @@ def test_the_list_shows_every_playlist_and_how_old_the_file_list_is(qtbot: Any) 
     assert "12,345 songs" in page.picker.detail.text()
     page.picker.table.tick(0)
     assert page.picker.picked == [] and not page.arrange_button.isEnabled()
+
+
+def _lists(count: int) -> list[Any]:
+    """Every third without a known length, and two with each name."""
+
+    return [
+        {
+            "playlist": f"list {number}",
+            "program": "file",
+            "place": f"Lists/{'East' if number % 2 else 'west'}/{number}.m3u8",
+            "name": f"{'evening' if number % 4 < 2 else 'Evening'} {number * 7 % count // 2:04}",
+            "songs": None if number % 3 == 0 else number % 11,
+            "blocked": None,
+        }
+        for number in range(count)
+    ]
+
+
+def _shown(picker: PlaylistPicker) -> list[str]:
+    rows = range(picker.filter.rowCount())
+    return [str(picker._row(row)["playlist"]) for row in rows]  # type: ignore[index]
+
+
+@pytest.mark.parametrize("down", [False, True])
+def test_every_column_sorts_the_list_and_equal_rows_stand_by_name(qtbot: Any, down: bool) -> None:
+    picker = PlaylistPicker()
+    qtbot.addWidget(picker)
+    rows = _lists(24)
+    picker.show_playlists(rows)
+    picker.set_picked(["list 5", "list 2"])
+    keys: dict[int, Any] = {
+        COLUMN_PICK: lambda row: row["playlist"] not in {"list 5", "list 2"},
+        COLUMN_NAME: lambda row: row["name"].casefold(),
+        COLUMN_WHERE: lambda row: where_words(row).casefold(),
+        COLUMN_SONGS: lambda row: -1 if row["songs"] is None else row["songs"],
+    }
+    order = Qt.SortOrder.DescendingOrder if down else Qt.SortOrder.AscendingOrder
+    for column, key in keys.items():
+        picker.table.sortByColumn(column, order)
+        equal_by_name = rows if column == COLUMN_NAME else sorted(rows, key=keys[COLUMN_NAME])
+        expected = [row["playlist"] for row in sorted(equal_by_name, key=key, reverse=down)]
+        assert _shown(picker) == expected, column
+        # The same after a new answer and with a search.
+        picker.show_playlists(rows)
+        assert _shown(picker) == expected, column
+        picker.search.setText("east")
+        assert _shown(picker) == [name for name in expected if int(name[5:]) % 2], column
+        picker.search.clear()
+    # The arranging takes the ticked ones in the order of the answer, not in the sorted one.
+    assert [row["playlist"] for row in picker.picked] == ["list 2", "list 5"]
+
+
+def test_the_chosen_row_and_a_tick_follow_the_sorted_list(qtbot: Any) -> None:
+    picker = PlaylistPicker()
+    qtbot.addWidget(picker)
+    picker.show_playlists(_lists(24))
+    picker.table.setCurrentIndex(picker.filter.index(7, COLUMN_NAME))
+    chosen = _shown(picker)[7]
+    picker.table.sortByColumn(COLUMN_SONGS, Qt.SortOrder.DescendingOrder)
+    assert _shown(picker)[picker.table.currentIndex().row()] == chosen
+    picker.table.sortByColumn(COLUMN_PICK, Qt.SortOrder.AscendingOrder)
+    last = _shown(picker)[-1]
+    picker.table.tick(len(_shown(picker)) - 1)
+    assert [row["playlist"] for row in picker.picked] == [last]
+    assert _shown(picker)[0] == last
+
+
+def test_many_playlists_are_shown_without_thousands_of_questions(
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Qt's own sorting asked 110,000 times for 2,000 playlists: the window stood still for it."""
+
+    picker = PlaylistPicker()
+    qtbot.addWidget(picker)
+    asked = []
+    data = PlaylistsModel.data
+
+    def counted(self: PlaylistsModel, *what: Any) -> object:
+        asked.append(what)
+        return data(self, *what)
+
+    monkeypatch.setattr(PlaylistsModel, "data", counted)
+    picker.show_playlists(_lists(2_000))
+    assert len(_shown(picker)) == 2_000
+    assert len(asked) < 2_000, len(asked)
 
 
 def test_keys_alone_pick_open_and_arrange(qtbot: Any) -> None:

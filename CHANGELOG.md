@@ -147,6 +147,9 @@ Eight new settings bring the [directory](docs/business-logic.md#settings-in-deta
   Help explains where to start, what changes and when Undo is available.
 - **Large libraries.** Activity and Tools fill their lists in short steps. The window keeps
   answering while they open.
+- **Many playlists.** The list on the Playlists page sorts itself in one step. With 2,000
+  playlists the window stood still for a third of a second, now for less than a hundredth.
+  Equal rows stand by name.
 - **Take over writing and carry on.** Duplicates no longer keeps saying that this window is
   read-only after you take over writing. The chosen group can be removed right away. While
   the background server writes, **Remove** asks whether to take over. Review's Wikidata

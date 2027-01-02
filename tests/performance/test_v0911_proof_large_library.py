@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
@@ -39,7 +39,10 @@ from beatneat.domain.scope import ScanRoot
 from beatneat.domain.sound_chain import from_document, to_document
 from beatneat.ui import local_lookups, local_suggestions, thread_lifetime
 from beatneat.ui.app import GUI_SWITCH_INTERVAL_SECONDS
-from beatneat.ui.gui_thread_priority import collections_in_the_event_loop
+from beatneat.ui.gui_thread_priority import (
+    collections_in_the_event_loop,
+    freeze_start_up_objects,
+)
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 
@@ -211,6 +214,24 @@ class Beats:
     @property
     def hardest(self) -> float:
         return max(later - earlier for earlier, later in pairwise(self.worked))
+
+
+@contextmanager
+def in_use(window: MainWindow) -> Iterator[None]:
+    """A person opens a page with the mouse or a key, and goes on. After five seconds without
+    either, the desktop does its full clean-up. On a slow computer that fell into the opening."""
+
+    def key() -> None:
+        QTest.keyClick(window.windowHandle(), Qt.Key.Key_Shift)
+
+    key()
+    timer = QTimer(interval=2_500)
+    timer.timeout.connect(key)
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.stop()
 
 
 def _turns(milliseconds: int) -> None:
@@ -437,6 +458,8 @@ def window(base: Path, qtbot: Any) -> Iterator[MainWindow]:
     made.resize(1280, 860)
     made.show()
     qtbot.waitExposed(made)
+    # As the program does when its window stands: no later clean-up walks what the start made.
+    freeze_start_up_objects()
     _turns(1_000)
     _loaded_ahead(made)
     try:
@@ -447,6 +470,7 @@ def window(base: Path, qtbot: Any) -> Iterator[MainWindow]:
         qtbot.waitUntil(lambda: _reads_ended(made), timeout=60_000)
         made.deleteLater()
         _turns(200)
+        gc.unfreeze()
         engine.dispose()
 
 
@@ -508,6 +532,8 @@ PAGES = {
 # The program's own look and its workers are missing in the tests below. So they passed while
 # Tools stood still for up to 0.65 s on a person's screen.
 @pytest.mark.no_cover
+# Three programs start one after the other: 130 s on a public computer, more on a busy one.
+@pytest.mark.timeout(480)
 @pytest.mark.parametrize("name", ["tools", "activity again"])
 def test_a_page_opens_without_a_freeze_as_the_program_shows_it(
     base: Path, tmp_path: Path, name: str
@@ -557,10 +583,7 @@ def test_a_new_page_opens_without_a_freeze(
     for _round in range(ROUNDS):
         window.navigation.setCurrentRow(Workspace.HOME)
         _turns(500)
-        # A person opens a page with the mouse or a key. Without it the desktop takes these
-        # seconds for a break and does its full clean-up in the middle of a round.
-        QTest.keyClick(window.windowHandle(), Qt.Key.Key_Shift)
-        with Beats() as beats:
+        with in_use(window), Beats() as beats:
             PAGES[name](window)
             beats.beat()
             _turns(4_000)

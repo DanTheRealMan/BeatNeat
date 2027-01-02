@@ -27,6 +27,7 @@ from tests.performance.test_v0911_proof_large_library import (
     _loaded_ahead,
     _reads_ended,
     _turns,
+    in_use,
 )
 from tests.performance.test_v0911_proof_large_library import base as base
 from tests.performance.test_v0911_proof_large_library import slow_reads as slow_reads
@@ -39,7 +40,11 @@ from beatneat.config import AppPaths, UserSettings
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui.activity_workspace import ActivityRow
 from beatneat.ui.app import GUI_SWITCH_INTERVAL_SECONDS, build_main_window, request_fine_timer
-from beatneat.ui.gui_thread_priority import collections_in_the_event_loop, track_gui_activity
+from beatneat.ui.gui_thread_priority import (
+    collections_in_the_event_loop,
+    freeze_start_up_objects,
+    track_gui_activity,
+)
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.tool_directory import ToolDirectory
@@ -175,6 +180,8 @@ def window(base: Path, qapp: Any, qtbot: Any, _as_the_program: None) -> Iterator
     made.resize(1280, 860)
     made.show()
     qtbot.waitExposed(made)
+    # As the program does when its window stands: no later clean-up walks what the start made.
+    freeze_start_up_objects()
     _turns(1_000)
     _loaded_ahead(made)
     try:
@@ -253,13 +260,17 @@ def _tools(window: MainWindow, readers: Sequence[int]) -> tuple[BeatsBesideReade
     _turns(700)
     window.navigation.setCurrentRow(Workspace.ACTIVITY)
     _turns(700)
-    with BeatsBesideReaders(readers) as beats:
+    with in_use(window), BeatsBesideReaders(readers) as beats:
         window.navigation.setCurrentRow(Workspace.TOOLS)
         beats.beat()
         page = window.tools_workspace.list_page
         assert isinstance(page, ToolDirectory)
         seen = RowsInView(page)
         _turns(4_000)
+        # A busy computer needs longer for the last rows. Its stops count until then.
+        until = time.monotonic() + 12
+        while page.waiting_groups and time.monotonic() < until:
+            _turns(50)
         seen.timer.stop()
     assert len(seen.rows) > 10 and not page.waiting_groups, seen.rows
     return beats, seen.stood
@@ -281,7 +292,7 @@ def _activity_again(window: MainWindow, readers: Sequence[int]) -> tuple[BeatsBe
         window.navigation.setCurrentRow(row)
         _turns(700)
     before = rows()
-    with BeatsBesideReaders(readers) as beats:
+    with in_use(window), BeatsBesideReaders(readers) as beats:
         window.navigation.setCurrentRow(Workspace.ACTIVITY)
         beats.beat()
         _turns(4_000)

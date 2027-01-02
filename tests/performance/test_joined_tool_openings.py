@@ -1,20 +1,23 @@
 """Time first paint and event-loop gaps separately. Keep only this test's synthetic inventory."""
 
+import gc
 import os
 import sys
 from pathlib import Path
 from time import perf_counter
 
 import pytest
-from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtTest import QTest
+from PySide6.QtCore import QEvent, QObject
 from tests.performance.test_inventory_ui_scale import seed_inventory
-from tests.performance.test_v0911_proof_large_library import LONGEST, Beats, _turns
+from tests.performance.test_v0911_proof_large_library import LONGEST, Beats, _turns, in_use
 
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui.app import GUI_SWITCH_INTERVAL_SECONDS
-from beatneat.ui.gui_thread_priority import collections_in_the_event_loop
+from beatneat.ui.gui_thread_priority import (
+    collections_in_the_event_loop,
+    freeze_start_up_objects,
+)
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.service_task import TaskRunner
@@ -94,6 +97,8 @@ def window(inventory, qapp):
             made.resize(1280, 860)
             made.navigation.setCurrentRow(Workspace.TOOLS)
             made.show()
+            # As the program does: no later clean-up walks what the start made.
+            freeze_start_up_objects()
             try:
                 _turns(1_000)
                 _settle(made)
@@ -103,11 +108,14 @@ def window(inventory, qapp):
                 made.close()
                 made.deleteLater()
                 _turns(200)
+                gc.unfreeze()
     finally:
         engine.dispose()
         sys.setswitchinterval(before)
 
 
+# Without the coverage recorder: nobody's window runs with it, and it takes a good part of the time.
+@pytest.mark.no_cover
 @pytest.mark.parametrize("key", OPENINGS)
 def test_first_openings_with_three_hundred_thousand_songs(window, key):
     wiring = window.tools_wiring
@@ -115,11 +123,8 @@ def test_first_openings_with_three_hundred_thousand_songs(window, key):
         # Returning from Duplicates used to count the entire Tools directory on the click.
         wiring.open_duplicate_copies_tool()
         _settle(window)
-    # A person opens a tool with the mouse or a key, and the window sees that. Without it the
-    # desktop takes the seconds here for a break and does its full clean-up during an opening.
-    QTest.keyClick(window.windowHandle(), Qt.Key.Key_Shift)
     paint = FirstPaint()
-    with Beats() as beats:
+    with in_use(window), Beats() as beats:
         start = perf_counter()
         if key == "duplicates":
             wiring.open_duplicate_copies_tool()
