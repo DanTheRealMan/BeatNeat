@@ -65,7 +65,8 @@ def _operation(
             rename.capture_source_identity(old), target, old.parent
         )
         move = rename.FilenameRenameService._move_member
-        return lambda: move(member, operation_id="0" * 32), target, None
+        folders = rename.MoveFolders([old.parent])
+        return lambda: move(member, operation_id="0" * 32, folders=folders), target, None
     service, plan, source = _planned(tmp_path, factory, album=kind == "album picture")
     if kind == "album picture":
         (picture,) = plan.companion_moves

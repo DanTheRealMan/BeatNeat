@@ -148,7 +148,11 @@ def test_deferred_pattern_search_keeps_the_english_index_and_shows_the_local_top
         qtbot.addWidget(marker)
         row = SourceRow("tags", QFormLayout(), None, marker, True, (), 0, key="naming_template")
         workspace = SimpleNamespace(
-            _switch_row=None, _profile_row=None, _header_references=(), _overviews=()
+            _switch_row=None,
+            _profile_row=None,
+            _header_references=(),
+            _overviews=(),
+            _inbox_window=None,
         )
         monkeypatch.setattr(settings_workspace, "collect_rows", lambda *_: [])
         entries = settings_workspace.SettingsWorkspace._build_search_entries(

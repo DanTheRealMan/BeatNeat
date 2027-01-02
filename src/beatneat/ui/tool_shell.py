@@ -41,6 +41,7 @@ from beatneat.ui import review_messages as labels
 from beatneat.ui.action_availability import ReadOnlyReason, ShownAction, ask_at_click
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.focus_order import order_focus
+from beatneat.ui.page_parts import keep_out, show_with_page
 from beatneat.ui.tool_action_bar import ToolActionBar
 from beatneat.ui.tool_focus import ToolFocus, follow_steps
 from beatneat.ui.tool_header import OUTSIDE, TEXT_WIDTH, ToolHeader, Touch, touch_words
@@ -99,12 +100,18 @@ class ToolShell(QWidget):
         actions: bool = False,
         writing: Callable[[], bool] | None = None,
         running: Callable[[], bool] | None = None,
+        parent: QWidget | None = None,
     ) -> None:
         """``writing`` (a write runs: the window can't close) and ``running`` (any step runs:
-        Escape stays on the page) are required unless the tool only reads."""
+        Escape stays on the page) are required unless the tool only reads. ``parent``: where the
+        page will stand. Built there, hidden, its parts are styled once; a finished page that
+        moves there is styled anew, and that took longer than all of its building."""
 
-        super().__init__()
+        super().__init__(parent)
+        if parent is not None:
+            keep_out(self)
         self.setObjectName("toolPage")
+        self.resuming_part = False
         self.help_topic = help_topic
         self._writing = writing
         self._running = running
@@ -154,6 +161,8 @@ class ToolShell(QWidget):
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.setObjectName("toolPageSplitter")
         self.splitter.setChildrenCollapsible(False)
+        self.splitter.installEventFilter(self)
+        self._unshared = False  # ``_share`` waits for the splitter to come into view.
         self.body: QWidget | None = None
         self.inspector: QWidget | None = None
         column.addWidget(self.splitter, 1)
@@ -226,7 +235,7 @@ class ToolShell(QWidget):
         self.changes_something = writes
         self.bar.set_reading(not writes)
         self.bar.done.set_only_here("undo_here" in touches)
-        self.bar.setVisible(writes or actions)
+        show_with_page(self.bar, writes or actions)
 
     def set_touches(self, touches: Sequence[Touch], *, server: str = "") -> None:
         """Say anew what the tool touches and how it is taken back, in the header's chips: an
@@ -234,6 +243,17 @@ class ToolShell(QWidget):
         them."""
 
         self.header.touches.set_touches(touches, server=server)
+
+    def resume_part(self, show: Callable[[], None]) -> None:
+        """Switch back inside a tool. Preserve the form, including its scroll position."""
+        bar = self.page_scroll.verticalScrollBar()
+        position = bar.value()
+        self.resuming_part = True
+        try:
+            show()
+        finally:
+            self.resuming_part = False
+        bar.setValue(position)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -384,7 +404,7 @@ class ToolShell(QWidget):
     def _add(self, part: QWidget, column: QVBoxLayout, widgets: Sequence[QWidget]) -> None:
         for widget in widgets:
             column.addWidget(widget)
-        part.show()
+        show_with_page(part, True)
         self._reorder.start()
 
     def set_body(self, body: QWidget | None) -> None:
@@ -395,8 +415,9 @@ class ToolShell(QWidget):
         self.body = body
         if body is None:
             return
+        body.hide()  # Else the splitter measures it now, with every part in it.
         self.splitter.insertWidget(0, body)
-        body.show()
+        show_with_page(body, True)
         self._share()
         self._reorder.start()
 
@@ -411,7 +432,7 @@ class ToolShell(QWidget):
         if inspector is not None:
             self.splitter.addWidget(inspector)
             inspector.installEventFilter(self)
-            inspector.show()
+            show_with_page(inspector, True)
         self._share()
         self._reorder.start()
 
@@ -436,7 +457,10 @@ class ToolShell(QWidget):
         if self.inspector is not None:
             self._fit_inspector()
             self.inspector.setMinimumWidth(240 if self.wide else 0)
-        if self.splitter.count() > 1:
+        # Sharing the room measures all that stands there: a page that opens with a question
+        # instead of its results need not do that.
+        self._unshared = not self.splitter.isVisible()
+        if self.splitter.count() > 1 and not self._unshared:
             self.splitter.setStretchFactor(0, 5)
             self.splitter.setStretchFactor(1, 2)
             self.splitter.setSizes([700, 290] if self.wide else [300, 170])
@@ -465,6 +489,8 @@ class ToolShell(QWidget):
             QEvent.Type.Resize,
         ):
             self._pane_fit.start()
+        elif watched is self.splitter and self._unshared and event.type() == QEvent.Type.Show:
+            self._share()
         return super().eventFilter(watched, event)
 
 

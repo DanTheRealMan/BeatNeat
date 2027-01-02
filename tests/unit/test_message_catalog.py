@@ -8,6 +8,24 @@ from datetime import date
 import pytest
 
 
+@pytest.mark.parametrize(
+    "language,check,one,many",
+    [
+        ("de", "Prüfen Sie", "wartet auf Sie", "warten auf Sie"),
+        ("fr", "Vérifiez", "vous attend", "vous attendent"),
+        ("es", "Revise", "le espera", "le esperan"),
+    ],
+)
+def test_inbox_addresses_the_reader_consistently(language, check, one, many):
+    from beatneat.messages import load_catalog, using_catalog
+    from beatneat.ui import messages_inbox, messages_inbox_run
+
+    with using_catalog(load_catalog(language)):
+        assert messages_inbox_run.INBOX_RUN_ALBUM().startswith(check)
+        for count, ending in ((1, one), (2, many), (1_000_000, many)):
+            assert messages_inbox.INBOX_COUNT_WAITS(n=count).endswith(ending)
+
+
 @pytest.mark.parametrize("language", ["de", "fr", "es", "pseudo"])
 def test_scope_ends_and_malformed_or_missing_entries_fall_back(language: str) -> None:
     from beatneat.messages import Message, load_catalog, using_catalog

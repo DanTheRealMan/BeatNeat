@@ -1401,7 +1401,12 @@ class StreamChart(GenreChart):
         return msg.GTIME_NO_GENRES()
 
     def preferred_height(self) -> int:
-        return self._filled(self._line() * GEOMETRY.plot_lines + self._line() * 2 + 12)
+        # At the narrow desktop width the controls need an extra row. Leave room
+        # for the legend and year labels while keeping a usable minimum plot.
+        base = self._line() * (GEOMETRY.plot_lines + 2) + 12
+        if self._available:
+            base = min(base, max(self._line() * 8, self._available))
+        return self._filled(base)
 
     def labels(self) -> list[tuple[str, QRectF]]:
         return [(label.text, QRectF(label.rect)) for label in self._labels]

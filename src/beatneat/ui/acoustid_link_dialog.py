@@ -22,39 +22,36 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.providers.acoustid import (
-    ACOUSTID_USER_KEY_LABEL,
-    ACOUSTID_USER_KEY_LINK,
     ACOUSTID_USER_KEY_URL,
 )
 from beatneat.providers.acoustid_link import valid_approval_address
+from beatneat.ui import messages_acoustid_link as msg
 from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.service_task import TaskRunner
 
-CONNECT_ACOUSTID_ACCOUNT = "Connect AcoustID account"
-CONNECT_ACTION = "Connect account…"
-ENTER_KEY_ACTION = "Enter a key…"
+CONNECT_ACTION = msg.ACOUSTID_LINK_CONNECT.text
 CONNECT_NOTICE = words.HOME_CONNECT_NOTE.text
-_LINK_ERROR = "Could not connect to AcoustID. Try again."
+_LINK_ERROR = msg.ACOUSTID_LINK_FAILED.text
 
 
 def ask_acoustid_user_key(parent: QWidget, open_page: Callable[[], None]) -> tuple[str, bool]:
     """Keep the manual key page beside the masked entry, away from browser approval."""
     dialog = QDialog(parent)
-    dialog.setWindowTitle(f"Enter your {ACOUSTID_USER_KEY_LABEL}")
+    dialog.setWindowTitle(msg.ACOUSTID_LINK_MANUAL())
     layout = QVBoxLayout(dialog)
-    link = QPushButton(ACOUSTID_USER_KEY_LINK, dialog)
+    link = QPushButton(msg.ACOUSTID_LINK_PAGE(), dialog)
     link.setObjectName("getAcoustidUserKeyButton")
-    link.setAccessibleName(f"{ACOUSTID_USER_KEY_LINK} at acoustid.org")
-    link.setToolTip(f"Open {ACOUSTID_USER_KEY_URL} in your browser.")
+    link.setAccessibleName(msg.ACOUSTID_LINK_WEB())
+    link.setToolTip(msg.ACOUSTID_LINK_BROWSER(url=ACOUSTID_USER_KEY_URL))
     link.setMinimumHeight(24)
     link.setAutoDefault(False)
     link.clicked.connect(open_page)
     layout.addWidget(link, alignment=Qt.AlignmentFlag.AlignLeft)
-    label = QLabel("Paste your AcoustID user API key here.", dialog)
+    label = QLabel(msg.ACOUSTID_LINK_PASTE(), dialog)
     edit = QLineEdit(dialog)
     edit.setEchoMode(QLineEdit.EchoMode.Password)
-    edit.setAccessibleName(ACOUSTID_USER_KEY_LABEL)
+    edit.setAccessibleName(msg.ACOUSTID_LINK_KEY())
     edit.setMinimumHeight(24)
     label.setBuddy(edit)
     layout.addWidget(label)
@@ -62,6 +59,8 @@ def ask_acoustid_user_key(parent: QWidget, open_page: Callable[[], None]) -> tup
     buttons = QDialogButtonBox(
         QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel, dialog
     )
+    buttons.button(QDialogButtonBox.StandardButton.Save).setText(msg.ACOUSTID_LINK_SAVE())
+    buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(msg.ACOUSTID_LINK_CANCEL())
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
@@ -97,7 +96,7 @@ class AcoustIdLinkDialog(QDialog):
     def __init__(self, parent: QWidget, service: AcoustIdLinkService) -> None:
         super().__init__(parent)
         self.setObjectName("acoustidAccountLinkDialog")
-        self.setWindowTitle(CONNECT_ACOUSTID_ACCOUNT)
+        self.setWindowTitle(msg.ACOUSTID_LINK_TITLE())
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self._service = service
         self._cancelled = Event()
@@ -110,7 +109,9 @@ class AcoustIdLinkDialog(QDialog):
         body.addWidget(self._status)
         self._code = self._label("acoustidAccountLinkCode")
         self._code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByKeyboard)
-        self._copy = self._button("Copy code", "copyAcoustidLinkCodeButton", self._copy_code)
+        self._copy = self._button(
+            msg.ACOUSTID_LINK_COPY(), "copyAcoustidLinkCodeButton", self._copy_code
+        )
         code_row = QHBoxLayout()
         code_row.addWidget(self._code)
         code_row.addWidget(self._copy)
@@ -123,7 +124,7 @@ class AcoustIdLinkDialog(QDialog):
             | Qt.TextInteractionFlag.TextSelectableByMouse
         )
         self._open_page = self._button(
-            "Open approval page", "openAcoustidLinkPageButton", self._open_approval_page
+            msg.ACOUSTID_LINK_APPROVE(), "openAcoustidLinkPageButton", self._open_approval_page
         )
         self._countdown = self._label("acoustidAccountLinkTime")
         body.addWidget(self._address)
@@ -131,8 +132,10 @@ class AcoustIdLinkDialog(QDialog):
         body.addWidget(self._countdown)
 
         actions = QHBoxLayout()
-        self._retry = self._button("Get a new code", "retryAcoustidLinkButton", self.begin)
-        self._cancel = self._button("Cancel", "cancelAcoustidLinkButton", self.reject)
+        self._retry = self._button(msg.ACOUSTID_LINK_NEW(), "retryAcoustidLinkButton", self.begin)
+        self._cancel = self._button(
+            msg.ACOUSTID_LINK_CANCEL(), "cancelAcoustidLinkButton", self.reject
+        )
         actions.addStretch()
         actions.addWidget(self._retry)
         actions.addWidget(self._cancel)
@@ -174,9 +177,9 @@ class AcoustIdLinkDialog(QDialog):
             return
         self._clear_code()
         self._retry.hide()
-        self._cancel.setText("Cancel")
+        self._cancel.setText(msg.ACOUSTID_LINK_CANCEL())
         self._cancel.setFocus()
-        self._status.setText("Requesting an approval code from AcoustID…")
+        self._status.setText(msg.ACOUSTID_LINK_REQUEST())
         service, cancelled = self._service, self._cancelled
         self._runner.start(
             "start", lambda _progress: service.start_acoustid_link(is_cancelled=cancelled.is_set)
@@ -193,7 +196,7 @@ class AcoustIdLinkDialog(QDialog):
         if self._cancelled.is_set():
             return
         if not isinstance(result, dict):
-            self._show_failure(_LINK_ERROR)
+            self._show_failure(msg.ACOUSTID_LINK_FAILED())
             return
         status = result.get("status")
         if phase == "poll" and result.get("link_id") != self._link_id:
@@ -202,7 +205,7 @@ class AcoustIdLinkDialog(QDialog):
             if "link_id" in result:
                 return
             if status not in ("failed", "unknown"):
-                self._show_failure(_LINK_ERROR)
+                self._show_failure(msg.ACOUSTID_LINK_FAILED())
                 return
         if status == "pending":
             self._show_pending(result, opening=phase == "start")
@@ -211,15 +214,17 @@ class AcoustIdLinkDialog(QDialog):
         if status == "approved":
             self._clear_code()
             self._status.setText(
-                message if isinstance(message, str) else "AcoustID account connected."
+                message if isinstance(message, str) else msg.ACOUSTID_LINK_CONNECTED()
             )
-            self._cancel.setText("Close")
+            self._cancel.setText(msg.ACOUSTID_LINK_CLOSE())
             self.approved.emit()
             return
         if status in ("declined", "expired", "revoked", "unknown", "cancelled", "failed"):
-            self._show_failure(message if isinstance(message, str) else _LINK_ERROR, status=status)
+            self._show_failure(
+                message if isinstance(message, str) else msg.ACOUSTID_LINK_FAILED(), status=status
+            )
         else:
-            self._show_failure(_LINK_ERROR)
+            self._show_failure(msg.ACOUSTID_LINK_FAILED())
 
     def _show_pending(self, result: dict[str, Any], *, opening: bool) -> None:
         link_id, code, address = (result.get(key) for key in ("link_id", "code", "url"))
@@ -235,7 +240,7 @@ class AcoustIdLinkDialog(QDialog):
             or not math.isfinite(poll_after)
             or not 0 <= poll_after < 2_147_483
         ):
-            self._show_failure(_LINK_ERROR)
+            self._show_failure(msg.ACOUSTID_LINK_FAILED())
             return
         url = QUrl(address)
         self._link_id = link_id
@@ -243,9 +248,9 @@ class AcoustIdLinkDialog(QDialog):
         deadline = time.monotonic() + seconds_left
         self._deadline = deadline if opening else min(self._deadline, deadline)
         if opening:
-            self._status.setText("Sign in to AcoustID in your browser and approve this code.")
+            self._status.setText(msg.ACOUSTID_LINK_SIGN_IN())
             self._code.setText(code)
-            self._code.setAccessibleName(f"AcoustID approval code {code}")
+            self._code.setAccessibleName(msg.ACOUSTID_LINK_CODE(code=code))
             self._address.setText(address)
             for widget in (self._code, self._copy, self._address, self._open_page, self._countdown):
                 widget.show()
@@ -261,7 +266,7 @@ class AcoustIdLinkDialog(QDialog):
     def _update_countdown(self) -> None:
         seconds = max(0, math.ceil(self._deadline - time.monotonic()))
         minutes, remainder = divmod(seconds, 60)
-        self._countdown.setText(f"Code expires in {minutes}:{remainder:02d}")
+        self._countdown.setText(msg.ACOUSTID_LINK_EXPIRES(time=f"{minutes}:{remainder:02d}"))
         self._copy.setEnabled(seconds > 0)
         self._open_page.setEnabled(seconds > 0)
 
@@ -277,19 +282,21 @@ class AcoustIdLinkDialog(QDialog):
             and time.monotonic() < self._deadline
             and not QDesktopServices.openUrl(self._url)
         ):
-            self._status.setText("Open the address below in your browser and approve this code.")
+            self._status.setText(msg.ACOUSTID_LINK_OPEN())
 
     @Slot(str, str)
     def _worker_failed(self, _phase: str, _message: str) -> None:
         if not self._cancelled.is_set():
-            self._show_failure(_LINK_ERROR)
+            self._show_failure(msg.ACOUSTID_LINK_FAILED())
 
     def _show_failure(self, message: str, *, status: str = "failed") -> None:
         self._clear_code()
         self._status.setText(message)
-        self._retry.setText("Get a new code" if status == "expired" else "Try again")
+        self._retry.setText(
+            msg.ACOUSTID_LINK_NEW() if status == "expired" else msg.ACOUSTID_LINK_RETRY()
+        )
         self._retry.show()
-        self._cancel.setText("Close")
+        self._cancel.setText(msg.ACOUSTID_LINK_CLOSE())
 
     def _clear_code(self) -> None:
         self._poll_timer.stop()

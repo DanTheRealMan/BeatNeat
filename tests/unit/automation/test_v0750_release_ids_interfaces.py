@@ -139,6 +139,7 @@ def test_mcp_tools_delegate_with_safety_annotations() -> None:
 def test_the_generic_invoke_reaches_the_shared_operations() -> None:
     service = Mock(spec=AutomationService)
     service.writer_readiness = None
+    service.session_factory = Mock()
     service.audit_release_ids.return_value = {"ok": True}
     service.preview_release_id_repair.return_value = {"ok": True}
     service.execute_release_id_repair.return_value = {"ok": True}

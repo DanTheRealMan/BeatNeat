@@ -117,6 +117,7 @@ PERSONAL_FIELDS: Final[frozenset[str]] = (
             "theme",
             "font_size",
             "table_row_height_mode",
+            "main_menu_form",
             "reduced_motion",
             "duration_display",
             "review_evidence_drawer",

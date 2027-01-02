@@ -8,7 +8,6 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from functools import partial
-from io import BytesIO
 from pathlib import Path
 from queue import SimpleQueue
 from threading import Lock
@@ -16,8 +15,14 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from PIL import Image, UnidentifiedImageError
+from sqlalchemy.orm import Session
 
+from beatneat.application.cover_fact_reader import facts_from_picture
+from beatneat.application.cover_fact_reader import (
+    read_front_picture as read_media_embedded_front_cover,
+)
 from beatneat.application.field_policies import cover_policy_lock
+from beatneat.application.mixed_covers import cover_decisions
 from beatneat.application.release_policy import (
     looks_like_compilation_title,
     title_is_catalog_identifier,
@@ -25,11 +30,10 @@ from beatneat.application.release_policy import (
 from beatneat.application.truncated_frame_repair import TRUNCATED_FINAL_FRAME
 from beatneat.application.write_readiness import outdated_cover_refusal, repair_needed
 from beatneat.audio.id3_writer import ID3WriteError
-from beatneat.audio.media import read_media_embedded_front_cover
 from beatneat.config import UserSettings
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.repositories import InventoryRepository
-from beatneat.messages import Message, display_number
+from beatneat.messages import Message
 from beatneat.ui import messages_pages as pages
 from beatneat.ui import review_messages as words
 from beatneat.ui import run_capacity
@@ -56,9 +60,10 @@ from beatneat.ui.cover_only_run import (
     start_cover_batch,
     wait_for_cover_run,
 )
+from beatneat.ui.cover_views import cover_size, dimensions
+from beatneat.ui.image_decode import decode_to_fit, encode_image
 from beatneat.ui.lastfm_cover_credit import preview_source
 from beatneat.ui.service_task import Progress
-from beatneat.ui.storage_sizes import storage_size
 from beatneat.ui.tool_common import entries, plural
 from beatneat.ui.tool_left_open import MISSING, SETTING, UNREACHABLE, UNREADABLE
 from beatneat.ui.tool_run import (
@@ -105,6 +110,8 @@ class AuditedCover:
     has_cover: bool = False
     record_id: int | None = None
     cover_bytes: int = 0
+    fingerprint: str | None = None
+    kept: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +127,10 @@ class ReviewedCover:
     selected_size: tuple[int, int] | None = None
     release_url: str | None = None
     lastfm_source: str | None = None
+    # Explicit exceptions belong to this choice, never to an album or to a later picture.
+    change_kept: frozenset[str] = frozenset()
+    same_picture: frozenset[str] = frozenset()
+    byte_count: int = 0
 
 
 _AUDIT_TEXT = {
@@ -153,6 +164,7 @@ class _CoverRow(ToolRow):
     up_to_date: bool = False
     # The new cover that this row would get: a tick means this one.
     new_digest: str | None = None
+    change_kept: bool = False
 
 
 def same_picture(row: ToolRow) -> bool:
@@ -173,11 +185,7 @@ def _unsure(row: ToolRow) -> bool:
 
 
 def size_words(size: tuple[int, int] | None) -> str:
-    return (
-        words.LIBRARY_NO_COVER()
-        if size is None
-        else f"{display_number(size[0])} \u00d7 {display_number(size[1])} px"
-    )
+    return words.LIBRARY_NO_COVER() if size is None else dimensions(*size)
 
 
 def current_words(track: AuditedCover) -> str:
@@ -205,6 +213,9 @@ def cover_review_row(
     suggested: bool = False,
 ) -> ToolRow:
     lock = _policy_lock(current, policy)
+    key = normalize_path(current.path)
+    protected = current.kept and (new is None or key not in new.change_kept)
+    blocked = protected or lock is not None
     larger = bool(
         new
         and current.cover_size
@@ -213,11 +224,13 @@ def cover_review_row(
     )
     identical = new is not None and current.cover_digest == new.digest
     same = identical and skip_identical
-    selectable = bool(new and not current.problem and lock is None and not same)
+    selectable = bool(new and not current.problem and not blocked and not same)
     if current.problem:
         result, why = audit_text(current.problem_result), audit_text(current.problem)
     elif lock:
         result, why = words.COVERS_WRITE_POLICY(), audit_text(lock)
+    elif protected:
+        result = why = words.CHOOSER_KEPT()
     elif same:
         result, why = words.TOOLS_BADGE_UP_TO_DATE(), words.COVERS_WRITE_IDENTICAL()
     elif new is None:
@@ -247,31 +260,31 @@ def cover_review_row(
         why += " " + pages.COVER_SCOPE_ADDED()
     if current.scope_note:
         why += f" {audit_text(current.scope_note)}"
-    stopped = lock is not None and not current.problem
+    stopped = blocked and not current.problem
     return _CoverRow(
         normalize_path(current.path),
         (current.album, current.title, current_words(current), result),
         why,
-        needs_choice=not lock and not current.problem and (new is None or larger),
+        needs_choice=not blocked and not current.problem and (new is None or larger),
         selectable=selectable,
-        starts_unchecked=identical or suggested,
+        starts_unchecked=identical or suggested or bool(new and key in new.same_picture),
         tooltip=why,
         payload=current,
         left_out=why if stopped or current.problem else "",
         unread=bool(current.problem),
         unsolved=stopped,
-        up_to_date=same and not current.problem and lock is None,
+        up_to_date=same and not current.problem and not blocked,
         new_digest=None if new is None else new.digest,
+        change_kept=bool(current.kept and new and key in new.change_kept),
     )
 
 
 def _picture(data: bytes) -> tuple[tuple[int, int], bytes]:
-    with Image.open(BytesIO(data)) as image:
-        dimensions = image.size
-        image.thumbnail((_THUMBNAIL_SIDE, _THUMBNAIL_SIDE))
-        with BytesIO() as buffer:
-            image.convert("RGB").save(buffer, format="JPEG", quality=85)
-            return dimensions, buffer.getvalue()
+    decoded = decode_to_fit(data, _THUMBNAIL_SIDE)
+    if decoded is None:
+        raise ValueError(words.LIBRARY_NO_COVER())
+    image, width, height = decoded
+    return (width, height), encode_image(image, b"jpeg", 85)
 
 
 def _absence(path: Path, reached: dict[Path, bool]) -> str:
@@ -369,6 +382,7 @@ def _audited_track(
         cover_size=size,
         cover_digest=hashlib.sha256(front.data).hexdigest(),
         cover_bytes=len(front.data),
+        fingerprint=facts_from_picture(front.data, "").fingerprint if thumbnail else None,
         thumbnail=thumbnail,
         has_cover=True,
     )
@@ -385,6 +399,7 @@ class _HeldWrite:
     later: tuple[str, ...] = ()
     folder: bool = False
     raise_limits: bool = False
+    change_kept: frozenset[str] = frozenset()
 
 
 def cover_batches(documents: Sequence[dict[str, Any]]) -> list[list[dict[str, Any]]]:
@@ -404,7 +419,7 @@ def cover_batches(documents: Sequence[dict[str, Any]]) -> list[list[dict[str, An
 
 
 def picture_bytes(label: str, count: int) -> str:
-    return f"{label} · {storage_size(count)}" if count else label
+    return f"{label} · {cover_size(count, storage=True)}" if count else label
 
 
 def folder_note(documents: Sequence[Mapping[str, Any]], *, done: bool) -> str:
@@ -473,6 +488,9 @@ class WriteCoverTool:
     ) -> None:
         self.settings = settings
         self.choose_library: Callable[[], None] | None = None
+        self.save_cover_settings: Callable[[Mapping[str, object]], str | None] | None = None
+        self.open_cover_settings: Callable[[], None] | None = None
+        self.cover_activity: Callable[[str], None] | None = None
         self.apply_cancel_note = words.COVERS_WRITE_CANCEL_NOTE()
         self._factory = service_factory
         self._paths = tuple(dict.fromkeys(Path(path) for path in paths))
@@ -774,6 +792,7 @@ class WriteCoverTool:
                     break
                 rows.append(self._read_track(repository, path, query or {}))
                 progress(offset + len(rows), total, words.COVERS_WRITE_READING())
+            rows = self._with_kept(session, rows)
         if rows:
             self._read_initial_choices(rows)
         visible = self._review_rows(
@@ -809,6 +828,13 @@ class WriteCoverTool:
             counts_whole=True,
             **self._left_open(),
         )
+
+    def _with_kept(self, session: Session, tracks: Sequence[AuditedCover]) -> list[AuditedCover]:
+        ids = [track.record_id for track in tracks if track.record_id is not None]
+        _, kept = cover_decisions(session, ids)
+        checked = [replace(track, kept=track.record_id in kept) for track in tracks]
+        self._facts.update((normalize_path(track.path), track) for track in checked)
+        return checked
 
     def _read_track(
         self, repository: InventoryRepository, path: Path, query: Mapping[str, Any]
@@ -855,6 +881,7 @@ class WriteCoverTool:
                     return ()
                 self._read_track(repository, self._facts[key].path, options)
                 progress(done, len(wanted), words.COVERS_WRITE_READING())
+            self._with_kept(session, [self._facts[key] for key in wanted])
         forgotten, self._forgotten = self._forgotten, set()
         listed = [
             fact for key, fact in self._facts.items() if key in changed or fact.group in forgotten
@@ -936,6 +963,11 @@ class WriteCoverTool:
         self._choices[group] = cover
         if shared:
             self._shared_cover = cover
+
+    def withdraw(self, group: str, *, shared: bool) -> None:
+        self._choices.pop(group, None)
+        if shared:
+            self._shared_cover = None
 
     def _review_rows(self, facts: Sequence[AuditedCover], *, shared: bool) -> tuple[ToolRow, ...]:
         return tuple(
@@ -1087,7 +1119,18 @@ class WriteCoverTool:
             spec,
             count,
             words.COVERS_WRITE_READY(n=count),
-            _HeldWrite(service, tuple(documents), plex, left_out, later, folder, bool(room)),
+            _HeldWrite(
+                service,
+                tuple(documents),
+                plex,
+                left_out,
+                later,
+                folder,
+                bool(room),
+                frozenset(
+                    row.key for row in rows if isinstance(row, _CoverRow) and row.change_kept
+                ),
+            ),
             (*excluded, *(f"{row.track} · {row.field} · {row.after}" for row in spec.rows)),
         )
 
@@ -1098,6 +1141,7 @@ class WriteCoverTool:
         with self.service().session_factory() as session:
             repository = InventoryRepository(session)
             records = [repository.get_by_path(row.payload.path) for row in rows]
+            _, protected = cover_decisions(session, [r.id for r in records if r is not None])
             repairs = self.settings.truncated_frame_handling == "repair"
             # None: the track left the inventory, or its audio must be checked again first.
             trims = [
@@ -1105,8 +1149,12 @@ class WriteCoverTool:
                 for record in records
             ]
 
-        def look(row: ToolRow, trim: bool | None) -> Message | None:
+        def look(row: ToolRow, trim: bool | None, protected_now: bool) -> Message | None:
             track: AuditedCover = row.payload
+            if (protected_now or track.kept) and (
+                not isinstance(row, _CoverRow) or not row.change_kept
+            ):
+                return words.COVER_CARDS_LEFT_CHANGED
             try:
                 front = read_media_embedded_front_cover(track.path)
             except (OSError, ID3WriteError, ValueError):
@@ -1116,7 +1164,9 @@ class WriteCoverTool:
             return None if same else words.COVER_CARDS_LEFT_CHANGED
 
         with ThreadPoolExecutor(max_workers=8, thread_name_prefix="cover-as-shown") as pool:
-            reasons = list(pool.map(look, rows, trims))
+            reasons = list(
+                pool.map(look, rows, trims, [r is not None and r.id in protected for r in records])
+            )
         kept = [row for row, reason in zip(rows, reasons, strict=True) if reason is None]
         left = {
             row.key: reason(track=row.payload.path.name)
@@ -1214,6 +1264,19 @@ class WriteCoverTool:
         return self._wait_for_apply(held, self._submit_part(held), progress)
 
     def _submit_part(self, held: _HeldWrite) -> dict[str, Any]:
+        # A decision made while the confirmation was open takes precedence over the plan.
+        if self._prepared is None:
+            with self.service().session_factory() as session:
+                repository = InventoryRepository(session)
+                ids = [
+                    record.id
+                    for document in self._parts[self._part]
+                    for path in document["cohort_paths"]
+                    if normalize_path(Path(path)) not in held.change_kept
+                    and (record := repository.get_by_path(Path(path))) is not None
+                ]
+                if cover_decisions(session, ids)[1]:
+                    raise ValueError(words.COVERS_WRITE_CHANGED())
         run = start_cover_batch(
             held.service,
             [
@@ -1472,6 +1535,7 @@ def _reviewed(
         ),
         document.get("_review_source_url"),
         preview_source(document),
+        byte_count=len(image),
     )
 
 

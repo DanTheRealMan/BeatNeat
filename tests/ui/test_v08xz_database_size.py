@@ -77,12 +77,20 @@ def test_the_section_shows_the_size_the_button_and_the_setting(qtbot: Any, tmp_p
     window.close()
 
 
+def test_a_small_saving_still_shows_two_different_sizes() -> None:
+    from beatneat.application.database_compression import CompressionPreview
+    from beatneat.ui.database_size import preview_lines
+
+    preview = CompressionPreview((), 100_001_000, 0, 1000, 100_001, 1, True, 1.0)
+    assert "from 100,001,000 bytes to about 100,000,000 bytes" in preview_lines(preview)[0]
+
+
 def test_the_size_line_reads_the_file_and_its_log(tmp_path: Path) -> None:
     database = tmp_path / "inventory.sqlite3"
     database.write_bytes(b"x" * 4096)
-    assert database_size_text(database) == "4.0 KiB on disk"
+    assert database_size_text(database) == "4.10 KB on disk"
     database.with_name("inventory.sqlite3-wal").write_bytes(b"y" * 2048)
-    assert database_size_text(database) == "4.0 KiB on disk (and 2.0 KiB not yet merged into it)"
+    assert database_size_text(database) == "4.10 KB on disk (and 2.05 KB not yet merged into it)"
     assert database_size_text(None) == "The database is in memory"
 
 

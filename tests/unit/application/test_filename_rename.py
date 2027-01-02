@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 from mutagen.id3 import ID3, TALB, TIT2, TPE1, TPE2, TRCK, TXXX
@@ -332,10 +333,8 @@ def test_folder_move_refuses_an_album_image_added_after_preview(
     else:
         move = FilenameRenameService._move_member
 
-        def add_image_while_moving(
-            member: filename_rename.RenameMove, *, operation_id: str
-        ) -> None:
-            move(member, operation_id=operation_id)
+        def add_image_while_moving(member: filename_rename.RenameMove, **options: Any) -> None:
+            move(member, **options)
             if member.source.path == source:
                 image.write_bytes(b"late album image")
 

@@ -620,6 +620,7 @@ class PlaylistCopies:
                 else:
                     with self.files.factory.begin() as session:
                         claim(session)
+                    self.files.transactions.clear_abandoned_stages(made.path.parent)
                     self._save(made)
         except (OSError, RuntimeError, ValueError) as error:
             return self._after_error(row, made, change_id, error)

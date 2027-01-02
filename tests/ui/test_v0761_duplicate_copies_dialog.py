@@ -260,7 +260,7 @@ def test_page_audits_previews_removes_and_restores(qtbot: Any) -> None:
     assert cell(page, 0, 2) == "Copies of one recording"
     assert cell(page, 0, 3) == "identical audio"
     assert cell(page, 0, 4) == "2 (cross folder)"
-    assert cell(page, 0, 5) == "7.7 MB"
+    assert cell(page, 0, 5) == "7.70 MB"
     assert cell(page, 1, 6) == "not removed: proof below required"
     assert "1 removable" in log(page)
     assert [row.selectable for row in page.rows] == [True, False]

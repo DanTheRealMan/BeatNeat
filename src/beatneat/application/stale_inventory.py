@@ -31,7 +31,7 @@ from pathlib import Path
 
 from beatneat.application.recovery_attention import RecoveryAttentionService
 from beatneat.application.scan_service import ScanService
-from beatneat.application.volume_reachability import volume_answers_cached, volume_root
+from beatneat.application.volume_reachability import volume_answers_cached, volume_root_finder
 from beatneat.audio.media import inspect_media
 from beatneat.db.artwork_transaction_repository import ArtworkTransactionEventStore
 from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
@@ -133,8 +133,8 @@ def _fail_codes(record: object) -> set[str]:
     }
 
 
-def _readable_now(path: Path) -> bool:
-    if not volume_answers_cached(volume_root(path)):
+def _readable_now(path: Path, root_of: Callable[[Path], Path]) -> bool:
+    if not volume_answers_cached(root_of(path)):
         return False
     try:
         return stat.S_ISREG(path.lstat().st_mode)
@@ -173,10 +173,11 @@ def recheck_unreachable_reads(
 
     rescan: list[Path] = []
     reaudit: list[InventoryRecord] = []
+    root_of = volume_root_finder()
     for record in records:
         status = getattr(record, "status", None)
         if status == "error" and is_transient_message(getattr(record, "error_message", None)):
-            if _readable_now(record.path):
+            if _readable_now(record.path, root_of):
                 rescan.append(record.path)
             continue
         codes = _fail_codes(record)
@@ -184,7 +185,7 @@ def recheck_unreachable_reads(
             getattr(record, "audio_integrity_state", None) == "fail"
             and codes
             and codes <= _READ_FAILURE_CODES
-            and _readable_now(record.path)
+            and _readable_now(record.path, root_of)
         ):
             reaudit.append(record)
     if rescan:

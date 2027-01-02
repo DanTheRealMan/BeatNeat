@@ -90,6 +90,12 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "audio_leveling": LEVEL,
     "sound_leveling": LEVEL,
     "sound_workshop": (*CONVERT, *LEVEL, *TRIM),
+    "split_album": (
+        "naming_template",
+        "flac_compression_level",
+        "conversion_cover_max_dimension",
+        "ffmpeg_executable",
+    ),
     "tempo_key": ("field_policy_bpm", "field_policy_initial_key", "ffmpeg_executable"),
     "mood": ("mood_review_low_confidence", "mood_model_directory"),
     "research": ("tool_deep_after", "musicbrainz_enabled", "deep_research_complete_deferred"),

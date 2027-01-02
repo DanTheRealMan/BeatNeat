@@ -3,6 +3,10 @@
 
 **[User guide](../user-guide.md)** · Previous: [Identification and research](identification-and-research.md) · Next: [Full Auto and batch processing](full-auto.md)
 
+If Review has no proposals yet, choose **Add a folder…** to pick your music folder.
+Once a folder or file is listed, **Scan now** starts the scan. Use **Identify more…**
+to see songs ready for identification.
+
 Use Review to compare what a file says now with the suggested changes. Each row saves
 a suggestion and the evidence behind it. You can approve it, keep individual values, save
 a decision for the future or leave the whole track as it is.
@@ -52,17 +56,24 @@ flowchart LR
 ## Reading a proposal
 <!-- help:review.reading-a-proposal -->
 
-Review is filled only from persisted candidate and evidence dossiers. Select a proposal to inspect
-the current and proposed values, the provider source, the retrieval time, supporting and conflicting
-evidence, confidence, and a sanitized filename and path preview.
+Choose a song or select **Start with the first**. The heading shows the current title or,
+if the title is missing, the file name. A new title appears underneath. Read the warning
+above the changes before you approve. **Check title** calls out the title row. A warning
+about the whole recording stays above the comparison.
+
+Compare **Now** with **Proposed**. Changes, removals and choices to keep a value stay
+visible. **Show all tags** opens the unchanged rows. Correcting values opens every field.
+If a cover is proposed, the two pictures come first. **Compare large** enlarges the
+available pictures together. A preview may be smaller than the full cover. Check the
+caption and **Keep this cover** before deciding.
 
 When you check an album or run research again, BeatNeat keeps your unused approval
 if the same file has the same leading proposal, including the recording, release and
 all proposed tag values. You keep your field choices. If the new proposal needs your
 approval again, the row tells you. Check the new values before deciding.
 
-- **Confidence.** The queue and the selected proposal show the active Review confidence. The
-  proposal's tooltip names the active mode and its threshold. Calibrated confidence at or above
+- **Confidence.** A warning takes the score's place in the list. **Why this proposal** shows
+  the match confidence. Its tooltip names the mode and threshold. Calibrated confidence at or above
   the configured threshold requires two independent kinds of evidence.
 - **Release picker.** For a single file, the **Release** picker in the proposal pane
   lists the queue's proposal first, then the other choices in rank order. Another recording
@@ -247,7 +258,7 @@ keeps its place until you open Review again or choose another state.
   clears the search, the state and every filter.
 - **Other lists** opens **Damaged files** (every damaged source kept for manual review, with or
   without a proposal; left out while there is none: see [Damaged sources](#damaged-sources-manual-review)), **Your decisions**
-  (see [Reviewer decisions](#reviewer-decisions-0771)) and the **Intake inbox** in the list's place;
+  (see [Reviewer decisions](#reviewer-decisions-0771)) and the **Inbox** in the list's place;
   **← Proposals** goes back.
 
 **The list.**
@@ -348,6 +359,109 @@ artist's tracks in Review and says why. Look at them again, then approve them.
 
 The filename check recognizes verified artist aliases and file names written as `Artist - Album`
 or `Album - Track number - Title` when these agree with the proposal.
+
+## Inbox folders
+<!-- help:review.inbox-folders -->
+
+Open **Settings > Inbox** and choose **+ Add a folder…**. Choose where new music arrives.
+Read **In plain words** and the checks below it. Choose **Save, prepare only** to let BeatNeat
+prepare proposals. A folder can have its own choices. **Back to the choice for all folders**
+removes that exception. A dimmed choice is unavailable.
+
+To add finished songs to a playlist, choose its name and at least one program.
+For **Playlist file**, choose the folder where the file belongs. **Change…** lets you
+pick another folder. Cancel leaves the box clear. **All folders** sets the defaults
+on this computer. An individual folder can use its own choices.
+If a destination, program or playlist folder is missing, the song waits before any
+changes. Open its folder settings from **Waits for you**, save the missing choice and
+check the permission. **Check now** continues a song that was already filed.
+
+Open **Review > Inbox** to see new music and what needs your attention:
+
+- Each folder has a card with its state. **Choices** opens its most important choices below it.
+- **Waits for you** shows the name in the file and why the song stopped. A file without
+  tags keeps its file name. **Choose…** opens a proposal in Review. **Compare…** shows
+  the copies side by side. Choose which copy stays to see what that choice means.
+  Without a preview, **Go on** stays off and both files stay in place.
+  **Name it…** takes you to the song in Library to edit its tags.
+  A song that needs an embedded cover waits before its tags change.
+- **On the way** shows the work in progress. **Filed today** shows the time and place
+  on this page of arrivals. **Show…** opens the folder with the files left there.
+  The activity strip counts songs filed in this check and shows waiting songs separately.
+- **Check now** checks the selected folder. Once the check knows how many songs it has,
+  it shows progress and estimates the time left. **Stop** pauses the folder at a safe
+  point. Choose **Continue** to let it check again.
+
+**Prepare only** is the starting choice for every folder. Picking a destination or playlist
+leaves files alone. A check can miss songs still being copied.
+
+To let BeatNeat work on its own, open **Permission…** for that folder in the desktop app.
+Read the steps and confirm once. Depending on what you allow, BeatNeat can write tags and
+a cover, add tempo, key, mood and playback levels, compare copies, rename and file songs,
+and add them to a playlist. It checks a backup before writing. A copy it sets aside goes
+to recovery. It never deletes a song for good or changes the sound. An uncertain song can
+wait while the others continue. Giving a folder more permission needs another preview.
+Open the folder in **Settings > Inbox** to see whether it works by itself.
+Choose **Take back** to stop it from making further changes on its own.
+
+The save bar counts changes across folder tabs. **Discard** restores the saved choices.
+If a change needs new permission, the folder prepares only after you save. You can
+answer then or open **Show…** on the folder tab later.
+
+With **Keep the better one**, a better copy can take the old song’s place even when
+both files have the same name. **Keep the new one** also works with the same name.
+BeatNeat checks that the songs match and saves the old copy in the recovery folder
+before it uses the name. Your rating, plays and playlist places stay with the song.
+Stars or a play count that a player saved inside the old file can't move. BeatNeat then
+leaves both copies in place and asks you.
+If another file takes the name, BeatNeat leaves it alone and shows you where to look.
+**Undo** returns both copies to their original folders.
+
+If more songs arrive than you allowed in one day, choose **File them…** and read the
+list of songs, albums, destinations, copies going to recovery and playlists. Confirm
+once for those songs. The daily limit stays the same. If anything changes, check again.
+
+**Home > Needs you** leads to the folder that stopped or needs an answer.
+**Activity > Inbox** groups each run by album. Open an album to see each song and
+where it went. An empty check adds no entry. Choose **Undo…** beside a song or below
+the whole run. Review the changes before confirming. Songs added to a playlist together may
+need to come back together. If only some changes can be undone, read which songs or
+playlist entries stayed and why. A song you changed keeps its line in the playlist.
+Before you confirm, BeatNeat names other playlist entries that may stop playing when a song
+leaves the library and tells you which playlists it couldn't check.
+If you change a song after the preview, open Undo again to check the new list.
+In **Activity > Everything**, open a recent Inbox run to see its changes together or
+choose **Undo…** on its row to review the whole run.
+
+### Answering a question about copies
+<!-- help:review.inbox-copies -->
+
+**Compare…** reads the two files on screen. Check the format and bit rate, size,
+length, tags, cover dimensions, ratings, plays, known playlists and folder.
+You can see ratings and plays saved in the file alongside those saved in the library.
+**Better sound** uses the same rules as **Keep the better one**. If the copies
+tie or BeatNeat cannot tell which sounds better, neither gets the mark.
+
+In **Compare…**, choose which recording to keep. When you keep the new one, choose
+whose tags and cover to use. You can fill gaps from the other copy. A larger embedded
+cover stays. Point to each step to see the full paths. If the new song needs the
+same name, BeatNeat moves the old copy to recovery and checks it first. With a
+different name, BeatNeat files and checks the new song first. Keeping both leaves
+the library copy alone. If several copies match, you can keep them all.
+
+You can replace one song on a complete album if it stays in the same folder with
+the same album, album artist, disc and track number. If the new tags would leave
+a gap, try **The old ones** or keep both copies. If the new song arrived with a
+whole album, you can keep just the library copy when you already have that whole
+album. Compare explains which choice would leave a song out.
+
+Confirm the choice once. Only this song continues. If either file changes, open
+**Compare…** again. Without permission, open the proposal in Review and use **Apply**.
+If the folder stopped, choose **Decide later**, check any failed songs and choose
+**Continue** in the folder.
+For an uncertain album, **Open proposal** lets you check the match in Review.
+**Always keep the better one…** changes the folder choice. Check the waiting count
+and the permission before you allow it. Use **Activity** to undo one song or a run.
 
 ## Review an album
 <!-- help:review.review-an-album -->
@@ -529,9 +643,9 @@ change you keep back with its **Keep** box is approved as is too.
 ## Why this proposal
 <!-- help:review.why-this-proposal -->
 
-**Why this proposal** is part of the Proposal card, under its header, and starts collapsed. It
-shows the same confidence as the proposal header when space allows. Click the title or the
-downward caret to expand it; the upward caret collapses it again. With the title focused, press
+**Why this proposal** follows the comparison and starts collapsed. It shows the match
+confidence when space allows. Click the title or the downward caret to expand it.
+The upward caret collapses it again. With the title focused, press
 **Space** or **Enter**. To change the startup behavior, go to **Settings > Identification and
 research > Review > Why this proposal at start** and choose **Collapsed · Recommended**, **Expanded**, or **As
 last left**.
@@ -591,6 +705,18 @@ in the provider cache. [What the lookup sends](../providers.md#wikidata-release-
 ## Deciding and applying
 <!-- help:review.deciding-and-applying -->
 
+**See the covers** opens the selected song's Library album. At a narrow width the
+song names appear on the pictures. Use the arrows or **Skip** to move between albums
+in the list. **Back to the list** returns to the proposal.
+
+**Use for this album** saves a cover choice for the songs shown in the count.
+Songs that already have the picture or another saved choice stay out. Tick a song
+whose cover you kept to include it. **Keep the covers as they are** saves the current
+covers for songs without a choice. Check missing cover information in Albums first.
+A decision covers up to 256 songs. You can take it back in Reviewer decisions.
+This saves a preference for Full Auto. It leaves tag approvals and the write list
+alone. Writing files still needs its own preview and confirmation.
+
 **Write files** counts the files in the batch. Show every change lists the individual
 edits and each file's location. The preview counts new covers separately from replacements.
 
@@ -602,9 +728,9 @@ Return to Review to preview the approved changes.
 wait in the amber bar at the bottom of Review until you apply them together. By default,
 BeatNeat asks before it writes.
 
-**The right column** shows the selected proposal: the **Proposal** card, with **Why this
-proposal** folded under its header, and under it the decisions card, which holds every decision.
-None of it writes a file. Each button's tooltip names its key ("Approve (A)"), and `?` lists every
+**The right column** shows the selected proposal. The buttons under **This track** decide
+just that song. If the selection or your choices change while you hold a button, check
+the proposal and click again. Each button's tooltip names its key ("Approve (A)"), and `?` lists every
 key in Help, grouped by task.
 
 | Control | Key | What it does |
@@ -640,7 +766,7 @@ decision stays in Activity but no longer authorizes Apply. Nothing is written. T
 and MCP callers use `review.unapprove`.
 
 **The apply bar.** While something is approved and not written yet, one amber bar runs along the
-bottom of Review: "3 approved and ready to write", what it will touch ("Tags in 3 files · 1 rename ·
+bottom of Review. It shows **Approved files**, the count ready to write, what it will touch ("Tags in 3 files · 1 rename ·
 2 moves to album folders"), **Review the 3** (the Approved state: the list shows only the approved
 changes) and **Apply 3 changes…**, also on `Ctrl+Enter`. It is the only amber place in Review.
 Activity can undo the whole completed batch with either backup setting.
@@ -1328,7 +1454,7 @@ page, where anyone can add one.
 ### Look up the names
 <!-- help:review.artist-alphabet-look-up -->
 
-Open **Tools > Tags and names > Artist names**. Choose **More > Look up names in your
+Open **Tools > Covers, names and genres > Artist names**. Choose **More > Look up names in your
 alphabet…**. BeatNeat counts the artists it needs to ask MusicBrainz about and asks you
 first. It sends one request per artist and saves each answer, so the next look-up is
 quick. No file changes yet. Online lookups must be on.
@@ -1744,6 +1870,9 @@ Each album card compares the current cover with your choice. For a **Mixed** alb
 track list to see the picture on each song. In Library, **Use this one for all…** previews the
 changes when a single most common picture meets your cover settings.
 
+- **In this album** shows pictures from the songs you checked. If several sizes of a picture
+  are available, you see the largest. Choose **Compare large** to look more closely.
+  **Looks enlarged** is a hint about the picture, and does not decide which cover to use.
 - **Found online** searches for album covers. **Change the search** shows the words it looks for.
   It can also find a [stand-in](identification-and-research.md#representative-covers-0786).
 - **Saved covers** are the pictures you reviewed before.
@@ -1751,7 +1880,16 @@ changes when a single most common picture meets your cover settings.
   image.
 - **Stop** ends a search at any time. The cover stays as it was.
 
-Click a cover to use it for the album. A click on **Now** or **New** shows both in full size. The
+On a small screen, **More** opens the image file and web address choices. The same chooser
+opens from **Library > Albums > Choose a cover**. **Cover settings** changes the shared
+search and size preferences. The size for marking a small cover can differ from the
+smallest size you want to write.
+
+Click a picture to check it. **New** shows the checked picture. Choosing a picture changes
+no files. A song whose cover you kept stays out, even if you choose one picture for every
+album. To include it, tick the box beside that song in the chooser.
+
+A click on the album card's **Now** or **New** shows both in full size. The
 card then counts the tracks: how many get the cover, how many already have it, and how many have a
 larger one and keep it. **Show … tracks** lists them. Tick a track with a larger cover to replace it
 anyway. Tracks that your Cover policy protects, and files that can't be read, say so.
@@ -1878,7 +2016,7 @@ evidence](../providers.md#reviewed-lyrics-from-lrclib).
 ### Look up an album or the Library
 <!-- help:review.look-up-an-album-or-the-library -->
 
-Open **Library > More > Lyrics…**. Choose **Album** and enter the album title and album artist
+Open **Library > More > Check and repair files > Lyrics…**. Choose **Album** and enter the album title and album artist
 as they appear in the Library, or choose **Entire Library**. When an album has no album-artist tag,
 the lookup uses the track artist. **Look up lyrics** keeps the same settings and duration check as
 the single-track lookup. Tracks with existing lyrics and tracks with an occupied synced-file
@@ -2494,8 +2632,7 @@ and a name full of characters such as ’ or ⁄ counts three bytes for each.
 <!-- help:review.credits-and-comment-frames-that-earlier-writes-changed -->
 
 Two tools repair files that an earlier version of BeatNeat changed in ways it no longer does:
-**Credits** and **Copied comments** (named Comment frames until 0.9.8). Open them from **Tools >
-Tags and names** or from **Library > More**.
+**Credits** and **Copied comments** (named Comment frames until 0.9.8). Open them from **Activity > Repair earlier changes** or from **Library > More**.
 
 Both have [the new tool page](tools.md#the-new-tool-page) and work the same way:
 
@@ -2593,7 +2730,7 @@ so every Apply, Bulk Apply and Full Auto write keeps them true to the album it w
 The recording ID is separate. When the Apply confirmation opens, it lists the identifiers
 the write sets and removes.
 
-**Library > More > Release IDs…** (or **Tools > Tags and names > Release IDs**) finds files whose
+**Library > More > Tags and names > Release IDs…** (or **Activity > Repair earlier changes > Release IDs**) finds files whose
 identifiers still name a release they were moved from (for example a Various Artists compilation),
 such as files an older write changed. It opens on the [new tool page](tools.md#the-new-tool-page);
 from Library it starts with the selected track's folder in **Look in**.
@@ -2791,7 +2928,7 @@ the files themselves when **Show cover thumbnails** is on.
 <!-- help:review.format-conversion -->
 
 **Format conversion** opens the [Sound workshop](tools.md#sound-workshop) with the step **Save as**
-chosen, for the tracks selected in Library. Choose **Tools > Audio files > Format conversion**, or
+chosen, for the tracks selected in Library. Choose **Tools > Files and sound > Sound workshop > Convert**, or
 **Format conversion…** in Library.
 
 1. **Which songs.** Choose the tracks selected in Library (up to 10,000), an album, a folder or the

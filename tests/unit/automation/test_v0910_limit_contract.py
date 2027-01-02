@@ -87,6 +87,7 @@ def test_new_total_path_constants_need_a_reason():
         "MAX_TRACKS": "browser_review/apply_preview plex_sync_form rule_trial",
         "MAX_SONGS": "album_overview",  # Comparing selected songs side by side.
         "MAX_SOUND_SONGS": "sound_requests",
+        "MAX_ALBUM_SONGS": "split_album_requests",  # A cue sheet can number 99 songs, like a CD.
         "MAX_SCOPE_TRACKS": "plex_artist_scope",
         "MAX_FOLLOWUP_PATHS": "plex_followup_operations",
         "MAX_RESEARCH_PATHS": "plex_poster_operations",

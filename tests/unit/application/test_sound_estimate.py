@@ -144,7 +144,9 @@ def test_every_drive_needs_its_own_room(
 
     if here.startswith("/"):
         monkeypatch.setattr(
-            sound_estimate, "volume_root", lambda path: PurePosixPath("/", *path.parts[1:3])
+            sound_estimate,
+            "volume_root_finder",
+            lambda: lambda path: PurePosixPath("/", *path.parts[1:3]),
         )
     places = [(Path(here, "Music"), 300_000_000), (Path(there, "Kept"), 700_000_000)]
 

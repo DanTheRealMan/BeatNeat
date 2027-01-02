@@ -536,10 +536,12 @@ def test_every_tool_window_job_is_on_the_job_base_and_in_the_strip(window: MainW
     tools_open_audio.open_mood(window.tools_wiring)
     # 0.9.11: the leveling page of the Sound workshop comes with its step.
     tools_open_audio.open_sound_workshop(window.tools_wiring, step=StepKind.LOUDNESS)
+    tools_open_audio.open_split_album(window.tools_wiring)  # 0.9.13
     dialogs = _open_tool_windows(window)
     window.open_cover_facts_dialog()  # 0.8.62: its read joins the strip with the window's job
     window.open_integrity_recheck()  # 0.8.63: so does Check files again
     window.open_changed_files()
+    window.scan_controller.open_moved_folder()  # 0.9.13
     try:
         jobs = {job.key: job for job in window.tool_jobs()}
         # The Albums view's cover write joins once its flow exists (opening the Albums view).

@@ -38,8 +38,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
     QLabel,
-    QListView,
-    QListWidget,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -245,17 +243,12 @@ from beatneat.ui.library_processing_controller import LibraryProcessingControlle
 from beatneat.ui.library_workspace import LibraryWorkspace
 from beatneat.ui.list_layout_store import layout_store
 from beatneat.ui.look_alikes_controller import LookAlikesController
+from beatneat.ui.main_menu import MainMenu
 from beatneat.ui.maintenance_controller import MaintenanceController
 from beatneat.ui.motion import apply_reduced_motion
 from beatneat.ui.named_profiles_controller import NamedProfilesController
 from beatneat.ui.navigation_controller import NavigationController
-from beatneat.ui.navigation_map import (  # 0.8.4 part B
-    RAIL_MIN_WIDTH,
-    NavigationRail,
-    Workspace,
-    shortcut_hint,
-    workspace_shortcuts,
-)
+from beatneat.ui.navigation_map import Workspace, workspace_shortcuts  # 0.8.4 part B
 from beatneat.ui.needs_you import NeedsYouHub  # 0.8.62: Needs you in the title rows
 from beatneat.ui.notices import show_notice
 from beatneat.ui.pending_geometry import pending_geometry
@@ -599,6 +592,26 @@ class MainWindow(QMainWindow):
     # after storing some), so the Albums view refreshes its "covers read for N of M" line.
     cover_facts_changed = Signal()
     _cover_facts_page: CoverFactsPage | None = None
+
+    def queue_cover_read(self) -> None:
+        """Only a completed desktop scan requests a background read, never opening a tool."""
+        if (
+            self._defer_startup_work
+            and self._cache_dir is not None
+            and not self._safe_mode
+            and self.database_writer_state == "ready"
+        ):
+            self.cover_facts_read().idle.after_scan()
+
+    def _background_cover_result(self, run: object) -> None:
+        if self._cover_facts_page is not None or not isinstance(run, dict):
+            return  # The open form already reports this read, including selected-song results.
+        result = run.get("result") or {}
+        if result.get("stored") or (run.get("progress") or {}).get("done"):
+            self.cover_facts_changed.emit()
+        if run.get("status") in {"completed", "cancelled"}:
+            self._on_cover_facts_read(result)
+
     _cover_facts_read: CoverFactsRead | None = None
 
     def cover_facts_read(self) -> CoverFactsRead:
@@ -614,6 +627,14 @@ class MainWindow(QMainWindow):
                 server_factory=self.writer_lease_controller.connect_tool_server,
                 parent=self,
             )
+            read.run_job.finished.connect(self._background_cover_result)
+            read.idle.can_start = lambda: (
+                not self._safe_mode
+                and self.database_writer_state == "ready"
+                and not self._has_active_job()
+                and not self._cover_facts_writes_running()
+                and not (self._cover_facts_page and self._cover_facts_page.songs.paths)
+            )
             self.register_tool_job(read.run_job.job)
             self._cover_facts_read = read
         return read
@@ -625,7 +646,9 @@ class MainWindow(QMainWindow):
         if not getattr(self, "_components_shut_down", False):
             self.cover_facts_read().follow_paused(self._session_factory)
 
-    def open_cover_facts_dialog(self, *, named: tuple[Path, ...] = ()) -> None:
+    def open_cover_facts_dialog(
+        self, *, named: tuple[Path, ...] = (), remaining: bool = False
+    ) -> None:
         """Show the existing cover read and its progress on the Tools page."""
 
         page = self._cover_facts_page
@@ -646,8 +669,12 @@ class MainWindow(QMainWindow):
             page.albums_requested.connect(self.open_albums)
             page.settings_requested.connect(self._open_cover_facts_settings)
             self._cover_facts_page = page
-        page.open_selection(named or self.library_actions_controller.selected_inventory_paths())
+        page.open_selection(
+            () if remaining else named or self.library_actions_controller.selected_inventory_paths()
+        )
         self.tools_wiring.show_tool_form(page)
+        if remaining and not page.running and not page.paused:
+            page.start()
 
     def _open_cover_facts_settings(self) -> None:
         """0.9.9: Settings, on whether a scan records cover facts (the others stand below it)."""
@@ -1036,11 +1063,11 @@ class MainWindow(QMainWindow):
         )
         self.inventory_model.set_background_reads(lambda: bool(self._defer_startup_work))
 
+        failed = layout_store(session_factory).read_failed
         self.status_label = StripStatusLabel(
-            words.ACTIVITY_STRIP_LAYOUT_READ()
-            if layout_store(session_factory).read_failed
-            else words.ACTIVITY_STRIP_READY()
+            words.ACTIVITY_STRIP_LAYOUT_READ() if failed else words.ACTIVITY_STRIP_READY()
         )
+        self.status_label.setProperty("initialReady", not failed)
         self.status_label.setObjectName("scanStatusLabel")
         layout_save_feedback().changed.connect(
             self._list_layout_save_changed, Qt.ConnectionType.QueuedConnection
@@ -1574,11 +1601,30 @@ class MainWindow(QMainWindow):
             self.banners.rolled_back_approvals(notice, self.open_rolled_back_approvals)
 
     def open_rolled_back_approvals(self) -> None:
-        """Tools > Give back lost approvals, its files read at once."""
+        """The banner promises to show the files straight away."""
 
-        self.navigation.setCurrentRow(Workspace.TOOLS)
-        self.lazy_pages.ensure(Workspace.TOOLS)
-        self.tools_workspace.open_tool("rolled_back_approvals", audit_on_open=True)
+        self.open_earlier_tool("rolled_back_approvals", audit=True)
+
+    def open_earlier_tool(self, key: str, *, audit: bool = False, library: bool = False) -> None:
+        """Open Activity or Review directly. Only Library's links inherit its selection."""
+        from beatneat.ui.selection_tools import for_tracks
+        from beatneat.ui.tool_catalog import ADAPTERS
+
+        def show(paths: tuple[Path, ...]) -> None:
+            self.lazy_pages.ensure(Workspace.TOOLS)
+            self.tools_workspace.open_tool(
+                key,
+                origin=self.tools_wiring.tool_origin(),
+                adapter=for_tracks(ADAPTERS[key], paths) if paths else None,
+                filters={"target": "selected"} if paths else None,
+                audit_on_open=audit,
+            )
+
+        selection = self.library_actions_controller
+        if library and (snapshot := selection.large_selection()) is not None:
+            self.track_menu_controller._with_paths(snapshot, show)
+        else:
+            show(selection.selected_inventory_paths() if library else ())
 
     @Slot(str, object)
     def _on_transaction_recovery_inspected(self, _phase: str, report: object) -> None:
@@ -2572,37 +2618,18 @@ class MainWindow(QMainWindow):
         workspace_layout.setSpacing(0)
         root_layout.addLayout(workspace_layout, 1)
 
-        self.navigation_panel = QWidget()
-        self.navigation_panel.setObjectName("navigationPanel")
-        # 0.8.10: at least 184 px, wider when a label and its count need it at the
-        # Text size in use (NavigationRail.keep_fitted below).
-        self._navigation_expanded_width = RAIL_MIN_WIDTH
-        self.navigation_panel.setFixedWidth(self._navigation_expanded_width)
-        navigation_layout = QVBoxLayout(self.navigation_panel)
-        navigation_layout.setContentsMargins(0, 0, 0, 0)
-        navigation_layout.setSpacing(0)
-        self.navigation_collapse_button = QPushButton(words.NAV_COLLAPSE())
-        self.navigation_collapse_button.setObjectName("navigationCollapseButton")
-        # 0.8.4: a double chevron toward the side the rail moves (it flips when collapsed).
-        self.navigation_collapse_button.setProperty("actionIcon", "collapse")
-        self.navigation_collapse_button.setAccessibleName(words.NAV_COLLAPSE_NAME())
-        self.navigation_collapse_button.setToolTip(words.NAV_COLLAPSE_TIP())
-        self.navigation_collapse_button.clicked.connect(
-            self.job_surface_controller.toggle_navigation_panel
+        # 0.9.13: the main menu (ui/main_menu.py): the pages in their boxes, what needs you in
+        # words, and the button that makes it narrow. The rows come from the workspace map
+        # (ui/navigation_map.py), Home first.
+        self.main_menu = MainMenu(
+            navigation_icon, choice=getattr(self._user_settings, "main_menu_form", "fit_window")
         )
-        navigation_layout.addWidget(self.navigation_collapse_button)
-        self.navigation = QListWidget()
-        self.navigation.setObjectName("navigationRail")
-        self.navigation.setAccessibleName(words.NAV_RAIL())
-        self.navigation.setToolTip(shortcut_hint())
-        self.navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.navigation.setMovement(QListView.Movement.Static)
-        # 0.8.4 (part B): the rows come from the workspace map (ui/navigation_map.py), Home
-        # first; Research keeps a hidden row; Documentation is last, below Settings (0.8.61).
-        self.navigation_rail = NavigationRail(self.navigation, navigation_icon)
-        self.navigation_rail.keep_fitted(self.job_surface_controller.apply_navigation_width)
-        navigation_layout.addWidget(self.navigation, 1)
-        workspace_layout.addWidget(self.navigation_panel)
+        self.navigation_panel = self.main_menu
+        self.navigation = self.main_menu.list
+        self.navigation_rail = self.main_menu.rail
+        self.navigation_collapse_button = self.main_menu.button
+        workspace_layout.addWidget(self.main_menu)
+        self.main_menu.follow(root)
 
         # 0.8.37 (part UX): never asks the hidden pages for a height that follows the width.
         self.workspace_stack = WorkspaceStack()
@@ -2639,13 +2666,6 @@ class MainWindow(QMainWindow):
         )
         window_part(self, "the Activity page")
         self.workspace_stack.addWidget(self._build_activity_page())
-        self.research_workspace = ResearchPage(
-            self.identification_controller.research_jobs,
-            parent=self,
-            session_factory=self._session_factory,
-        )
-        self.research_workspace.hide()
-        self.identification_controller.connect_research_page(self.research_workspace)
         research_route = QWidget()
         research_route.setObjectName("researchRoutePlaceholder")
         self.workspace_stack.addWidget(research_route)
@@ -2780,7 +2800,9 @@ class MainWindow(QMainWindow):
                 "correct": self.review_queue_controller.correct_review_values,
                 "apply": self.review_queue_controller.apply_approved_from_bar,
             },
-            is_available=lambda: QApplication.activePopupWidget() is None,
+            is_available=lambda: (
+                QApplication.activePopupWidget() is None and not self.review_workspace.album_open
+            ),
         )
         self.review_keyboard.set_enabled(self.navigation.currentRow() == Workspace.REVIEW)
         self.guidance.register_sample("review-apply-bar", self.review_page.stage_apply_bar_sample)
@@ -2810,8 +2832,10 @@ class MainWindow(QMainWindow):
         self.job_surface_controller.show_review_keys(
             self.navigation.currentRow() == Workspace.REVIEW
         )
+        # Reserve space for a message instead of covering controls in the current workspace.
+        self.shell.toast_host.docked = True
+        root_layout.addWidget(self.shell.toast_host, 0, Qt.AlignmentFlag.AlignRight)
         root_layout.addWidget(job_surface)
-        # 0.8.4 (part B): completion messages stack above the activity strip.
         self.shell.follow_activity_strip(job_surface)
         # 0.8.22: Pause, Continue and Cancel in each job's own place.
         self.job_surface_controller.install_job_bars()
@@ -2820,6 +2844,23 @@ class MainWindow(QMainWindow):
         self.navigation_controller.refresh_environment_card()
         self.navigation_controller.install_control_help()
         self.shell.watch_mouse_navigation(root)
+
+    _research_workspace: ResearchPage | None = None
+
+    @property
+    def research_workspace(self) -> ResearchPage:
+        """Opening Check your matches again doesn't need the lookup form."""
+        if self._research_workspace is None:
+            page = ResearchPage(
+                self.identification_controller.research_jobs,
+                parent=self,
+                session_factory=self._session_factory,
+            )
+            self._research_workspace = page
+            page.hide()
+            self.identification_controller.connect_research_page(page)
+            page.recheck_requested.connect(self.tools_wiring.switch_research_part)
+        return self._research_workspace
 
     if not TYPE_CHECKING:
 
@@ -2984,23 +3025,28 @@ class MainWindow(QMainWindow):
             self.review_page.review_action_status.setToolTip(safe_status_error(str(exc)))
         self.review_selection_controller.update_file_write_actions()
 
-    def _show_operation_warning(self, title: str, message: str) -> None:
+    def _show_operation_warning(self, title: str, message: str, *, key: str = "") -> None:
         """A problem a job ran into: a banner (0.8.15; a box before), never blocking the window.
 
         A refusal that answers the user's own click uses ``_show_notice_box`` instead.
         """
 
-        self.banners.problem(title, message)
+        self.banners.problem(title, message, key=key)
 
     def _show_operation_failure(
-        self, title: str, message: str, *, actions: tuple[BannerAction, ...] = ()
+        self,
+        title: str,
+        message: str,
+        *,
+        actions: tuple[BannerAction, ...] = (),
+        key: str = "",
     ) -> None:
         """0.8.62 (T0998): a write that failed ("Apply stopped", "Bulk Apply stopped"): a
         failure banner whatever its title's words, so Needs you counts it as a failure and the
         corner message shows it. Its actions come with it in one update, so Home's
         Configuration and health row carries them at once."""
 
-        self.banners.problem(title, message, tone="danger", actions=actions)
+        self.banners.problem(title, message, tone="danger", actions=actions, key=key)
 
     def _record_workflow_activity(
         self,
@@ -3209,7 +3255,7 @@ class MainWindow(QMainWindow):
             background=lambda: bool(getattr(self, "_defer_startup_work", False)),
             # 0.8.58: the accuracy report's tab (ui/accuracy_controller.py).
             accuracy_panel=self.accuracy_controller.build_panel(),
-            # 0.8.62: Genres over time, after Genres (built when first opened).
+            # Genre explorer is built when its upper tab is first opened.
             sections=(genres_time_section(self),),
             # 0.8.35 (part QA): built in its place (see LazyPages.ensure).
             parent=self.workspace_stack,
@@ -3274,6 +3320,8 @@ class MainWindow(QMainWindow):
                     lambda entry: self.activity_controller.undo_stopped_batch(entry)
                 ),
                 write_saved_covers=lambda: self.activity_controller.write_saved_covers(),
+                show_related=lambda operation: self.activity_controller.focus_operation(operation),
+                open_repairs=lambda: self.open_earlier_tool("release_ids"),
             ),
         )
         # 0.8.33: the desktop application builds Activity's rows a few at a time.
@@ -3317,6 +3365,7 @@ class MainWindow(QMainWindow):
                 appearance_diagnostics=self.settings_controls.build_appearance_tab,
             ),
             # 0.8.37 (part UX): the desktop places the groups' pages after start-up.
+            inbox_window=self,
             defer_group_pages=bool(self._defer_startup_work),
             database=database_path_of(self._session_factory),
         )

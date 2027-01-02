@@ -14,8 +14,8 @@ under the same keys:
   does in Review. With Keep as is (the default) it does nothing here: Step through has no "keep
   as is", and a key never does something different in Duplicates than in Review.
 
-The keys Review has no action for are Step through's own: N (not duplicates), Space (play), X
-(switch copies) and Esc (back to the groups). The Help panel's Duplicates topic lists these keys
+Step through also uses N (not duplicates), Space (play), T (tick), X (switch copies) and Esc
+(back to the groups). The Help panel's Duplicates topic lists these keys
 (``help_topics.TOPIC_KEYS``) and the step bar's buttons and position line show them.
 """
 
@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from beatneat.ui import review_messages as words
+from beatneat.ui.messages_duplicates import DUP_TICK_STEP
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +68,7 @@ STEP_KEYS: Final[tuple[StepKey, ...]] = (
         "Step through: undo the latest choice (Ctrl+Z does the same)",
     ),
     StepKey(("N",), ("N",), "exclude", "Step through: not duplicates, keep two copies apart"),
+    StepKey(("T",), ("T",), "tick", DUP_TICK_STEP.text),
     StepKey(("Space",), ("Space",), "play", "Step through: play the copy you listen to"),
     StepKey(("X",), ("X",), "switch", "Step through: switch to the next copy at the same place"),
     StepKey(("Esc",), ("Esc",), "back", "Step through: back to the groups"),

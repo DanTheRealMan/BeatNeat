@@ -347,18 +347,20 @@ def test_every_table_column_is_manually_resizable(qtbot: object, tmp_path: Path)
         "fileTransactionHistoryTable",
         "reviewHistoryTable",
     }
+    problems = []
     for table in tables:
+        name = table.objectName() or table.accessibleName() or type(table).__name__
         model = table.model()
-        assert model is not None, table.objectName()
-        assert table.horizontalHeader().sectionsClickable(), table.objectName()
-        assert table.horizontalHeader().isSortIndicatorShown(), (
-            table.objectName() or table.accessibleName()
-        )
+        assert model is not None, name
+        header = table.horizontalHeader()
+        if not header.sectionsClickable():
+            problems.append(f"{name} is not clickable")
+        if not header.isSortIndicatorShown():
+            problems.append(f"{name} has no sort indicator")
         for column in range(model.columnCount()):
-            assert (
-                table.horizontalHeader().sectionResizeMode(column)
-                == QHeaderView.ResizeMode.Interactive
-            ), f"{table.objectName()} column {column} is not manually resizable"
+            if header.sectionResizeMode(column) != QHeaderView.ResizeMode.Interactive:
+                problems.append(f"{name} column {column} is not manually resizable")
+    assert not problems, "\n".join(problems)
 
 
 def test_inventory_table_width_and_global_sort_survive_restart(
@@ -371,18 +373,21 @@ def test_inventory_table_width_and_global_sort_survive_restart(
     table = window.findChild(QTableView, "inventoryTable")
     table.setColumnWidth(INVENTORY_TITLE_COLUMN, 233)
     table.sortByColumn(INVENTORY_ARTIST_COLUMN, Qt.SortOrder.DescendingOrder)
-    qtbot.wait(250)
 
     from beatneat.ui.table_widgets import table_column_ids
 
     columns = table_column_ids(table.model())
-    persisted = layout_store(session_factory).list_layout(
-        session_factory, "library-tracks", columns
-    )
-    assert persisted is not None
-    assert persisted.widths[columns[INVENTORY_TITLE_COLUMN]] == 233
-    assert persisted.sort_column == columns[INVENTORY_ARTIST_COLUMN]
-    assert persisted.descending
+
+    def layout_saved() -> None:
+        persisted = layout_store(session_factory).list_layout(
+            session_factory, "library-tracks", columns
+        )
+        assert persisted is not None
+        assert persisted.widths.get(columns[INVENTORY_TITLE_COLUMN]) == 233
+        assert persisted.sort_column == columns[INVENTORY_ARTIST_COLUMN]
+        assert persisted.descending
+
+    qtbot.waitUntil(layout_saved, timeout=5000)
 
     restarted = MainWindow(session_factory)
     qtbot.addWidget(restarted)
@@ -2502,7 +2507,7 @@ def test_scan_all_is_named_rescan_when_inventory_already_exists(
 
 
 def test_review_and_settings_navigation_open_functional_workspaces(
-    qtbot: object, tmp_path: Path
+    qtbot: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review and Settings navigation must switch to inspectable operational pages."""
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
@@ -2519,7 +2524,28 @@ def test_review_and_settings_navigation_open_functional_workspaces(
     # 0.8.5: the proposal names its song; the evidence sits in a drawer, closed by default.
     assert window.findChild(QLabel, "reviewProposalTitle").text() == "Select a proposal"
     assert window.findChild(QWidget, "reviewEvidenceDrawer").isHidden()
-    assert "No identification proposals" in window.findChild(QLabel, "reviewEmptyState").text()
+    page = window.review_page
+    workspace = window.review_workspace
+    assert window.findChild(QLabel, "reviewEmptyState").text() == (
+        "Nothing to decide yet. Scan your music and let BeatNeat identify it, "
+        "then its proposals wait here."
+    )
+    assert workspace.progress.isHidden() and page.review_filter_count.isHidden()
+    assert (
+        page.clear_review_filter_button.isHidden() and page._queue_overlay.state.action.isHidden()
+    )
+    assert workspace.start_first.text() == "Add a folder…"
+    actions = []
+    monkeypatch.setattr(window.library_page, "handle_pipeline_action", actions.append)
+    workspace.start_first.click()
+    assert actions == ["add_folder"]
+    window.scope_model.insertRow(0)
+    assert workspace.start_first.text() == "Scan now"
+    workspace.start_first.click()
+    assert actions == ["add_folder", "scan"]
+    window.scope_model.removeRow(0)
+    page.set_queue_read_state("failed")
+    assert workspace.start_first.isHidden() and not page.review_filter_count.isHidden()
 
     nav.setCurrentRow(Workspace.SETTINGS)
     assert pages.currentWidget().objectName() == "settingsPage"
@@ -2530,6 +2556,7 @@ def test_review_and_settings_navigation_open_functional_workspaces(
     assert groups is not None
     assert [groups.item(row).text() for row in range(groups.count())] == [
         "Library and scanning",
+        "Inbox",
         "Identification and research",
         "Albums and releases",
         "Tags and names",
@@ -2917,11 +2944,13 @@ def test_shell_uses_global_job_drawer_and_three_keyboard_workspaces(
         "Documentation",
     ]
     assert navigation.item(Workspace.RESEARCH).isHidden()
+    window.main_menu.set_choice("wide")
     collapse = window.findChild(QPushButton, "navigationCollapseButton")
     collapse.click()
-    assert navigation.parentWidget().width() == 76
-    # 0.8.36 (V-14): collapsed, icons only; each full name is the row's tool tip.
-    assert [navigation.item(row).text() for row in range(navigation.count())] == [""] * 10
+    # 0.9.13: the narrow menu keeps the names below the pictures; a tool tip starts with the
+    # whole name.
+    assert window.main_menu.narrow and navigation.parentWidget().width() <= 76
+    assert navigation.item(Workspace.LIBRARY).text() == "Library"
     assert navigation.item(Workspace.DUPLICATES).toolTip().startswith("Duplicates")
     assert navigation.item(Workspace.ANALYTICS).toolTip().startswith("Analytics")
     collapse.click()
@@ -3235,8 +3264,8 @@ def test_review_candidate_and_proposed_path_use_compact_grouped_layout(
     assert pane.isAncestorOf(candidate_row)
     assert pane.isAncestorOf(filename_pair)
     assert (
-        candidate_row.mapTo(pane, candidate_row.rect().topLeft()).y()
-        < filename_pair.mapTo(pane, filename_pair.rect().topLeft()).y()
+        filename_pair.mapTo(pane, filename_pair.rect().topLeft()).y()
+        < candidate_row.mapTo(pane, candidate_row.rect().topLeft()).y()
     )
     assert window.review_workspace.evidence_drawer.isAncestorOf(current_path)
     assert current_path.text() == str(song.parent)
@@ -6253,14 +6282,15 @@ def test_real_apply_completion_keeps_the_pre_captured_next_track_selected(
         ),
         timeout=60_000,
     )
-    qtbot.wait(100)  # type: ignore[attr-defined]
 
-    selected = window.review_page.review_table.selectionModel().selectedRows()
-    assert len(selected) == 1
-    assert (
-        Path(window.review_queue_controller.review_item_at_row(selected[0].row()).path).absolute()
-        == expected_next.next_path
-    )
+    def next_track_selected() -> None:
+        selected = window.review_page.review_table.selectionModel().selectedRows()
+        assert len(selected) == 1
+        item = window.review_queue_controller.review_item_at_row(selected[0].row())
+        assert item is not None
+        assert Path(item.path).absolute() == expected_next.next_path
+
+    qtbot.waitUntil(next_track_selected, timeout=5000)  # type: ignore[attr-defined]
 
 
 def test_immediate_queued_apply_keeps_the_selected_row_when_it_finishes(
@@ -7198,7 +7228,7 @@ def test_previewed_artwork_can_be_embedded_and_undone_through_verified_backup(
     assert len(tuple((tmp_path / "backups").glob("*/*.mp3"))) == int(keep)
     assert window.findChild(QLabel, "coverArtMetadataStatus").text().startswith("Artwork embedded")
     undo = window.findChild(QPushButton, "undoArtworkButton")
-    qtbot.wait(100)  # type: ignore[attr-defined]
+    qtbot.waitUntil(undo.isEnabled, timeout=5000)  # type: ignore[attr-defined]
     failure_detail = window.findChild(QLabel, "coverArtMetadataStatus").toolTip()
     assert not failure_detail, failure_detail
     assert "cannot be undone" not in confirmations[0]
@@ -8631,7 +8661,7 @@ def test_settings_controls_save_and_reload_validated_operational_values(
     window.findChild(QCheckBox, "diagnosticsEnabledCheckBox").setChecked(False)
 
     window.findChild(QPushButton, "saveSettingsButton").click()
-    assert window.findChild(QLabel, "settingsSaveStatus").text() == "Saved just now"
+    assert window.findChild(QLabel, "settingsSaveStatus").text() == "Settings saved just now"
 
     reopened = MainWindow(session_factory)
     qtbot.addWidget(reopened)
@@ -8808,7 +8838,7 @@ def test_settings_save_confirmation_is_adjacent_accessible_and_visibly_successfu
     window.findChild(QComboBox, "namingPresetComboBox").setCurrentText("Title - Artist")
     save_button.click()
 
-    assert status.text() == "Saved just now"
+    assert status.text() == "Settings saved just now"
     assert status.property("tone") == "ok"
     assert "saved" in status.accessibleDescription().casefold()
     assert status.x() > save_button.x()
@@ -10446,7 +10476,7 @@ def test_keep_current_path_mode_persists_and_previews_tag_only_apply(
         "Current path and filename will be kept; only reviewed tags/artwork can change."
     )
     window.findChild(QPushButton, "saveSettingsButton").click()
-    assert window.findChild(QLabel, "settingsSaveStatus").text() == "Saved just now"
+    assert window.findChild(QLabel, "settingsSaveStatus").text() == "Settings saved just now"
     window.findChild(QTableView, "reviewQueueTable").selectRow(0)
 
     assert window.findChild(QLabel, "targetPathPreviewValue").text() == song.name
@@ -10591,7 +10621,7 @@ def test_backup_retention_requires_dry_run_confirmation_and_reports_exact_reclai
     assert not operation.exists()
     status = window.findChild(QLabel, "backupRetentionStatus").text()
     assert "Pruned 1 transaction directories" in status
-    assert "6 B reclaimed" in status
+    assert "6 bytes reclaimed" in status
     events = WorkflowActivityEventStore(session_factory).list_recent()
     assert [event.event_type for event in reversed(events)] == [
         "STARTED",
@@ -10659,7 +10689,7 @@ def test_clear_all_backups_button_executes_reviewed_terminal_backup_plan(
     assert not operation.exists()
     status = status_label.text()
     assert "Deleted permanently" in status
-    assert "6 B cleared" in status
+    assert "6 bytes cleared" in status
     progress = window.findChild(QProgressBar, "backupClearProgressBar")
     assert not progress.isHidden()
     assert progress.value() == 100
@@ -12572,7 +12602,10 @@ def test_job_refusal_names_the_job_and_home_reports_empty_actions(qtbot, tmp_pat
     held = True
     monkeypatch.setattr(window, "_blocking_job_key", lambda **_: "scan" if held else None)
     monkeypatch.setattr(
-        window.shell, "running_jobs", lambda: (SimpleNamespace(key="scan", label="Library scan"),)
+        window.shell,
+        "running_jobs",
+        # The activity strip can look at the jobs while this test runs.
+        lambda: (SimpleNamespace(key="scan", label="Library scan", running=False),),
     )
     monkeypatch.setattr(window.library_actions_controller, "update_library_actions", lambda: None)
 

@@ -92,7 +92,6 @@ from beatneat.ui.review_items import (
     review_item_has_metadata_changes,
     review_item_has_path_change,
     review_item_path_change_kind,
-    review_item_requires_user_action,
     skipped_with_approved_text,
 )
 from beatneat.ui.review_labels import displayed_facets
@@ -1230,6 +1229,7 @@ class ReviewQueueController(WindowController):
             return
         counts = self.review_state_counts()
         total = int(counts.get("all", 0)) + self._list_facts.kept
+        progress.setVisible(total > 0)
         decided = total - int(counts.get("decide", 0))
         pace, bulk = self._pace, self._bulk_pace
         home = getattr(self._window, "home_workspace", None)
@@ -1339,7 +1339,7 @@ class ReviewQueueController(WindowController):
         # A skip changes only the session's decision list. No inventory or album read.
         count = self.to_decide_count()
         self._window.library_page.library_pipeline_counts.set_review_count(count)
-        self._window.home_workspace.set_review_decide_count(count)
+        self._publish_decisions(count)
         if self._window._review_state_filter in {"skipped", "decide"}:
             self._apply_review_filter()
         else:
@@ -1410,6 +1410,31 @@ class ReviewQueueController(WindowController):
         return build_review_queue_index(
             items, settings=settings, roots=roots, artwork_path=artwork_path, reuse=base
         )
+
+    def library_warning(self, record: InventoryRecord) -> tuple[str, str] | None:
+        """Only use an already loaded proposal for this exact Library row."""
+        from beatneat.ui.review_confidence import check_caption, warning_text
+
+        index = self._index
+        if (
+            index is None
+            or self._index_list is not self._window._review_items
+            or self._review_rows_predate_write
+        ):
+            return None
+        item = index.loaded_record(record.id)
+        if (
+            item is None
+            or Path(item.path) != record.path
+            or item.current_title != record.title
+            or item.current_artist != record.artist
+            or item.current_album != record.album
+            or item.review_state != record.review_state.value
+        ):
+            return None
+        if caption := check_caption(item):
+            return caption, "\n".join(map(warning_text, approval_warnings(item)))
+        return None
 
     def queue_rows_for_cohorts(self) -> Sequence[ReviewQueueItem] | None:
         """The loaded queue rows while they are current (no write's refresh pending, not
@@ -1706,28 +1731,18 @@ class ReviewQueueController(WindowController):
         if getattr(self._window, "_window_constructed", True):
             self.show_review_rail_count_for_scope(*self.review_scope())
 
-    def show_review_rail_count(self, in_scope: Callable[[Path], bool]) -> None:
-        """The rail's Review count (0.8.5): every in-scope proposal that waits for a decision
-        or, once approved, for its write; from the loaded rows, so both parts agree."""
-
-        waiting = sum(
-            review_item_requires_user_action(item, has_path_change=self.review_item_flags(item)[1])
-            or self.review_item_awaits_apply(item)
-            for item in self._window._review_items
-            if in_scope(Path(item.path))
-        )
-        self._window.navigation_rail.set_count(Workspace.REVIEW, waiting)
+    def _publish_decisions(self, count: int) -> None:
+        self._window.navigation_rail.set_count(Workspace.REVIEW, count)
+        home = getattr(self._window, "home_workspace", None)
+        if home is not None:
+            home.set_review_decide_count(count)
 
     def show_review_rail_count_for_scope(
         self, roots: Sequence[ScanRoot], files: Sequence[Path]
     ) -> None:
-        """``show_review_rail_count`` for the operation scope, from the loaded rows' index
-        (0.8.33: each row's path was parsed again per call, 9.5 s per Review visit)."""
-
-        if self._showing_opening_page:
-            return
-        waiting = self.review_queue_index().waiting_count(scope_key(roots, files))
-        self._window.navigation_rail.set_count(Workspace.REVIEW, waiting)
+        """Start review opens the entire To decide list, regardless of Library filters."""
+        if not self._showing_opening_page:
+            self._publish_decisions(self.to_decide_count())
 
     @property
     def apply_count(self) -> int:
@@ -3206,12 +3221,11 @@ class ReviewQueueController(WindowController):
                 + (" · refreshing…" if self._review_rows_predate_write else "")
             )
         page.clear_review_filter_button.setEnabled(active_filter)
-        # 0.8.58: shown only while something is filtered (the search box gets the room).
-        page.clear_review_filter_button.setVisible(active_filter)
         opened = not self._showing_opening_page
         if visible_count == 0 and opened:
             page.refresh_empty_detail()
         page.review_empty_state.setVisible(not self._window._review_items and opened)
+        page._update_prompt()
         # 0.8.5: the state chips and the apply bar follow the loaded rows.
         self.update_review_apply_bar()
 

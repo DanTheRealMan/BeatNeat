@@ -8,7 +8,9 @@ library roots stay outside the Library until the roots are rescanned
   roots a scan-rule change left behind (default), or also start it at the next idle time;
 * Coverage check (``library_coverage_check_days``): propose a coverage audit when the oldest whole
   scan of a root is older than this many days (0: off);
-* Library coverage: Check Coverage… runs ``library.coverage.audit`` off the GUI thread.
+* Library coverage: Check Coverage… runs ``library.coverage.audit`` off the GUI thread;
+* Music folder moved: opens the window that takes a library folder over at its new place
+  (0.9.13, ``ui/moved_folder_dialog``).
 
 Each setting row's info button and search text come from its settings-reference row and its
 informational (``ui/setting_details/library_general.py``).
@@ -31,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.config import UserSettings
+from beatneat.ui import messages_moved_folder as words
 from beatneat.ui.settings_deferred import DeferredDisplayRow
 from beatneat.ui.settings_workspace import set_search_terms
 
@@ -38,6 +41,7 @@ RESCAN_ROW: Final = "Rescan after a rule change"
 CHECK_ROW: Final = "Coverage check"
 COVERAGE_ROW: Final = "Library coverage"
 CHECK_BUTTON_NAME: Final = "checkLibraryCoverageButton"
+MOVED_BUTTON_NAME: Final = "musicFolderMovedButton"
 CHECK_HELP: Final = (
     "Walk the library roots in the background (read-only) and list the supported files "
     "missing from the Library and the Library rows whose files are gone."
@@ -54,11 +58,20 @@ class LibraryCoverageSettingsGroup(QObject):
     """Build, load and read the library-coverage rows of the Library settings form."""
 
     check_requested = Signal()
+    moved_requested = Signal()
     search_terms: Final[dict[str, tuple[str, ...]]] = {
         "library_rescan_after_rule_change": ("rescan", "coverage", "missing files", "new format"),
         "library_coverage_check_days": ("coverage", "missing files", "audit"),
     }
-    displays: Final = (DeferredDisplayRow(CHECK_BUTTON_NAME, COVERAGE_ROW, CHECK_HELP),)
+    displays: Final = (
+        DeferredDisplayRow(CHECK_BUTTON_NAME, COVERAGE_ROW, CHECK_HELP),
+        DeferredDisplayRow(
+            MOVED_BUTTON_NAME,
+            words.MOVED_TITLE.text,
+            words.MOVED_OPEN_TIP.text,
+            caption=words.MOVED_TITLE,
+        ),
+    )
 
     def __init__(self, settings: UserSettings, display: LibraryCoverageDisplay) -> None:
         super().__init__()
@@ -101,6 +114,17 @@ class LibraryCoverageSettingsGroup(QObject):
         layout.setSpacing(8)
         layout.addWidget(self.check_button)
         layout.addWidget(self.status, 1)
+        self.moved_button = QPushButton(words.MOVED_OPEN())
+        self.moved_button.setObjectName(MOVED_BUTTON_NAME)
+        self.moved_button.setAccessibleName(words.MOVED_TITLE())
+        self.moved_button.setToolTip(words.MOVED_OPEN_TIP())
+        self.moved_button.clicked.connect(self.moved_requested.emit)
+        self.moved_row = QWidget()
+        self.moved_row.setObjectName("musicFolderMovedRow")
+        moved = QHBoxLayout(self.moved_row)
+        moved.setContentsMargins(0, 0, 0, 0)
+        moved.addWidget(self.moved_button)
+        moved.addStretch(1)
         self.set_values(settings)
         self.show_audit(display)
 
@@ -108,6 +132,7 @@ class LibraryCoverageSettingsGroup(QObject):
         form.addRow(RESCAN_ROW, self.rescan)
         form.addRow(CHECK_ROW, self.check_days)
         form.addRow(COVERAGE_ROW, self.coverage_row)
+        form.addRow(words.MOVED_TITLE(), self.moved_row)
 
     def show_audit(self, display: LibraryCoverageDisplay) -> None:
         self.check_button.setText("Cancel Check" if display.checking else "Check Coverage…")

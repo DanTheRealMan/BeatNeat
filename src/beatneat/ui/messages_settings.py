@@ -110,15 +110,16 @@ LARGE = Message(
 
 LIST_HELP = Message(
     "settings.places.list_help",
-    "Open Pinned settings to find and pin a setting on this computer. Select the profile "
-    "change count to compare saved, profile and unsaved values. Reset changes only the "
+    "Open Pinned settings to find and pin a setting on this computer. In the profile menu, "
+    "choose See the changed settings to compare saved, profile and unsaved values. "
+    "Reset changes only the "
     "selected setting until you save or discard.",
     "Settings, list help.",
 )
 
 MENU_NOTE = Message(
     "settings.places.menu_note",
-    "When to show Duplicates in the menu.",
+    "The main menu's form, and when it shows Duplicates.",
     "Settings, menu note.",
 )
 
@@ -857,3 +858,788 @@ TOOL_START_ORDER = Message(
     "As listed keeps the starting sequence without sorting or shuffling the songs.",
     "Tools, tool start order.",
 )
+
+NEWER_PROFILE = Message(
+    "settings.space.newer_profile",
+    "This settings file comes from a newer BeatNeat. Nothing was changed. "
+    "Please update BeatNeat and open the file again.",
+    "Settings, importing a file saved by a newer version.",
+)
+
+SAVED_NOW = Message(
+    "settings.space.saved_now",
+    "Settings saved just now",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+FAILED_LINE = Message(
+    "settings.space.failed_line",
+    "Failed {time} · {title}",
+    "Settings, profiles, maintenance and recovery space.",
+    fields={"time": "text", "title": "text"},
+)
+
+FAILED_AT = Message(
+    "settings.space.failed_at",
+    "Database backup failed · {time}",
+    "Settings, profiles, maintenance and recovery space.",
+    fields={"time": "text"},
+)
+
+LAST_VERIFIED = Message(
+    "settings.space.last_verified",
+    "Last verified backup: {time} · {size}",
+    "Settings, profiles, maintenance and recovery space.",
+    fields={"time": "text", "size": "text"},
+)
+
+RETRY_COPY = Message(
+    "settings.space.retry_copy",
+    "Try again",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+SHOW_DETAILS = Message(
+    "settings.space.show_details",
+    "View details",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+NORMAL_MODE = Message(
+    "settings.space.normal_mode",
+    "Normal mode. After an unexpected shutdown, restart with --safe-mode.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+SETTINGS_FILE = Message(
+    "settings.space.settings_file",
+    "Settings file",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+PORTABLE_NOTE = Message(
+    "settings.space.portable_note",
+    "Take your settings to another computer. Passwords and folder paths stay out.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+EXPORT_FILE = Message(
+    "settings.space.export_file",
+    "Export…",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+IMPORT_FILE = Message(
+    "settings.space.import_file",
+    "Import…",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+DATABASE_COPY = Message(
+    "settings.space.database_copy",
+    "Database backup",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+NO_RESTORE = Message(
+    "settings.space.no_restore",
+    "BeatNeat\u2019s own records, not your music files. No restore is scheduled.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+BACK_UP_DATABASE = Message(
+    "settings.space.back_up",
+    "Back up…",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+RESTORE_COPY = Message(
+    "settings.space.restore_copy",
+    "Restore…",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+CRASH = Message(
+    "settings.space.crash",
+    "Crash report",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+NO_CRASH = Message(
+    "settings.space.no_crash",
+    "None on this computer.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+CLEAR_REPORT = Message(
+    "settings.space.clear_report",
+    "Clear",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+APP_UPDATES = Message(
+    "settings.space.app_updates",
+    "BeatNeat updates",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+CHECK_UPDATE = Message(
+    "settings.space.check_update",
+    "Check now",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+RELEASE_PAGE = Message(
+    "settings.space.release_page",
+    "Release page",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+ADDONS = Message(
+    "settings.space.addons",
+    "Add-ons",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+EXTRAS = Message(
+    "settings.space.extras",
+    "Extra parts, such as speech and mood.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+CHANGE_ADDONS = Message(
+    "settings.space.change_addons",
+    "Add or remove…",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+SQLITE_NAME = Message(
+    "settings.space.sqlite_name",
+    "SQLite",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+MUSIC_LINK = Message(
+    "settings.space.music_link",
+    "Copies of your music files are in Backups and recovery",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+DATABASE_LINK = Message(
+    "settings.space.database_link",
+    "Database backup in Updates and diagnostics",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+PROFILE_COUNT = Message(
+    "settings.space.profile_count",
+    "{name} · {n} changed",
+    "Settings, profiles, maintenance and recovery space.",
+    plural="{name} · {n} changed",
+    fields={"name": "text", "n": "number"},
+)
+
+PROFILE_DIFFERENCES = Message(
+    "settings.space.profile_differences",
+    "See the changed settings",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+PROFILE_EXPORT = Message(
+    "settings.space.profile_export",
+    "Export portable profile…",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+PROFILE_IMPORT = Message(
+    "settings.space.profile_import",
+    "Import profile…",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+COUNTING_SPACE = Message(
+    "settings.space.counting_space",
+    "Counting…",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+COUNT_JOB = Message(
+    "settings.space.count_job",
+    "Counting recovery files",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+CAPACITY = Message(
+    "settings.space.capacity",
+    "Recovery space",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+CAP_FILES = Message(
+    "settings.space.cap_files",
+    "Files",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+CAP_SPACE = Message(
+    "settings.space.cap_space",
+    "Space",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+CAP_DRIVE = Message(
+    "settings.space.cap_drive",
+    "Drive {volume} in use",
+    "Settings, profiles, maintenance and recovery space.",
+    fields={"volume": "text"},
+)
+
+CAP_COMPARE = Message(
+    "settings.space.cap_compare",
+    "{used} of {limit}",
+    "Settings, profiles, maintenance and recovery space.",
+    fields={"used": "text", "limit": "text"},
+)
+
+CAP_LEFT = Message(
+    "settings.space.cap_left",
+    "{amount} left",
+    "Settings, profiles, maintenance and recovery space.",
+    fields={"amount": "text"},
+)
+
+CAP_FREE = Message(
+    "settings.space.cap_free",
+    "{free}% free, warns at {limit}%",
+    "Settings, profiles, maintenance and recovery space.",
+    fields={"free": "text", "limit": "text"},
+)
+
+CAP_ROOM = Message(
+    "settings.space.cap_room",
+    "Room for about {n} more file",
+    "Settings, profiles, maintenance and recovery space.",
+    plural="Room for about {n} more files",
+    fields={"n": "number"},
+)
+
+FILES_FIRST = Message(
+    "settings.space.files_first",
+    "The file limit comes first.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+SIZE_FIRST = Message(
+    "settings.space.size_first",
+    "The space limit comes first.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+DRIVE_FIRST = Message(
+    "settings.space.drive_first",
+    "The drive has too little free space.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+DRIVE_WARNING = Message(
+    "settings.space.drive_warning",
+    "Free space is at or below the warning level.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+FILES_FULL = Message(
+    "settings.space.files_full",
+    "File limit reached",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+SIZE_FULL = Message(
+    "settings.space.size_full",
+    "Space limit reached",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+CAP_NONE = Message(
+    "settings.space.cap_none",
+    "No limit",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+CAP_HISTORY = Message(
+    "settings.space.cap_history",
+    "Tag history: {size} in the database.",
+    "Settings, profiles, maintenance and recovery space.",
+    fields={"size": "text"},
+)
+
+CAP_ELIGIBLE = Message(
+    "settings.space.cap_eligible",
+    "{n} file can go.",
+    "Settings, profiles, maintenance and recovery space.",
+    plural="{n} files can go.",
+    fields={"n": "number"},
+)
+
+CAP_KEPT = Message(
+    "settings.space.cap_kept",
+    "{n} stays.",
+    "Settings, profiles, maintenance and recovery space.",
+    plural="{n} stay.",
+    fields={"n": "number"},
+)
+
+CAP_UNKNOWN = Message(
+    "settings.space.cap_unknown",
+    "Could not check every file. Review the preview before cleanup.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+CAP_DAYS = Message(
+    "settings.space.cap_days",
+    "Older than {n} day:",
+    "Settings, profiles, maintenance and recovery space.",
+    plural="Older than {n} days:",
+    fields={"n": "number"},
+)
+
+UPDATES_MANUAL = Message(
+    "settings.space.updates_manual",
+    "Checks GitHub when you ask. No library data is sent.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+BACKUP_CHECKING = Message(
+    "settings.space.backup_checking",
+    "Checking the backup destination",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+COUNTS_MISSING = Message(
+    "settings.space.counts_missing",
+    "Backup usage is unavailable",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+PROFILE_HELP = Message(
+    "settings.space.profile_help",
+    "Open the profile row above the groups for See the changed settings, Pinned settings, "
+    "Saved profiles, reset, export and import. Switching groups keeps unsaved changes.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+BACKUP_HELP = Message(
+    "settings.space.backup_help",
+    "In Updates and diagnostics, find Database backup. Back up saves BeatNeat\u2019s records. A "
+    "failure stays beside the button with Try again and View details. Last verified backup "
+    "describes a separate copy. Settings saved refers only to settings.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+RECOVERY_PANEL_HELP = Message(
+    "settings.space.space_help",
+    "In Backups and recovery, compare files, space and drive usage above Backups for Undo. "
+    "Free recovery space opens a preview. Check what stays for Undo before confirming.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+DRIVE_LIMIT = Message(
+    "settings.space.drive_limit",
+    "The drive fills first.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+CAP_BLOCKS = Message(
+    "settings.space.cap_blocks",
+    "Files kept include those needed for Undo.",
+    "Settings, profiles, maintenance and recovery space.",
+)
+
+MENU_LABEL = Message(
+    "settings.menu.label",
+    "Main menu",
+    "Settings, main menu appearance.",
+)
+
+MENU_FIT = Message(
+    "settings.menu.fit",
+    "Fit the window",
+    "Settings, main menu appearance.",
+)
+
+MENU_WIDE = Message(
+    "settings.menu.wide",
+    "Always wide",
+    "Settings, main menu appearance.",
+)
+
+MENU_NARROW = Message(
+    "settings.menu.narrow",
+    "Always narrow",
+    "Settings, main menu appearance.",
+)
+
+MENU_TIP = Message(
+    "settings.menu.tip",
+    "Fit the window: names beside the pictures, and the narrow menu in a small window. The "
+    "button at the bottom of the menu changes the same choice.",
+    "Settings, main menu appearance.",
+)
+
+MENU_SUMMARY = Message(
+    "settings.menu.summary",
+    "Whether the menu at the left is wide, narrow, or fits the window.",
+    "Settings, main menu appearance.",
+)
+
+MENU_DECIDES = Message(
+    "settings.menu.decides",
+    "Whether the menu at the left shows its names beside the pictures or below them.",
+    "Settings, main menu appearance.",
+)
+
+MENU_FIT_EFFECT = Message(
+    "settings.menu.fit_effect",
+    "The wide menu, and the narrow one while the window is too small for both the wide menu"
+    " and the page (below about 1,200 pixels at Medium text).",
+    "Settings, main menu appearance.",
+)
+
+MENU_WIDE_EFFECT = Message(
+    "settings.menu.wide_effect",
+    "Names beside the pictures, with exact numbers.",
+    "Settings, main menu appearance.",
+)
+
+MENU_NARROW_EFFECT = Message(
+    "settings.menu.narrow_effect",
+    "Names below the pictures. A number above 999 shows as 999+; point at it for the exact number.",
+    "Settings, main menu appearance.",
+)
+
+MENU_DEFAULT = Message(
+    "settings.menu.default",
+    "The menu is wide when the window has room, and narrow in a small window.",
+    "Settings, main menu appearance.",
+)
+
+MENU_EXAMPLE = Message(
+    "settings.menu.example",
+    "At 1,440 pixels the menu is wide. Make the window 1,080 wide and it is narrow.",
+    "Settings, main menu appearance.",
+)
+
+MENU_INTERACTIONS = Message(
+    "settings.menu.interactions",
+    "The button at the bottom of the menu changes the same choice. Pressed back to the form"
+    " the window would give, it returns to Fit the window. A window that can only read "
+    "keeps the button's choice until it closes.",
+    "Settings, main menu appearance.",
+)
+
+MENU_WHEN = Message(
+    "settings.menu.when",
+    "Choose Always narrow for wide tables, or Always wide on a large screen.",
+    "Settings, main menu appearance.",
+)
+
+MENU_SAFETY = Message(
+    "settings.menu.safety",
+    "This setting changes the menu display. No page, number or key changes with it.",
+    "Settings, main menu appearance.",
+)
+
+DETAIL_SMALL_COVER = Message(
+    "settings.details.small_cover",
+    "When the Albums view calls an album's cover small. The album's cover is the picture "
+    "most of its tracks embed (when two pictures are equally common, the larger one); it is"
+    " Small cover when its shorter side is under this many pixels. The sizes come from the "
+    "cover facts, read once per track in the background, so the Small cover filter stays "
+    "disabled until they are read. The Needs attention filter includes Small cover albums "
+    "once the facts exist, and the Albums list reports the same state. It is a setting of "
+    "its own: Reviewed covers: preferred minimum size decides what the writer accepts, this"
+    " one only what the Albums view flags. Review uses the same size for the Small label in"
+    " the album cover chooser.",
+    "Settings and Documentation. Explanation for albums_small_cover_min_pixels.",
+)
+
+DETAIL_UPDATE_PERIOD = Message(
+    "settings.details.update_period",
+    "Daily asks GitHub at start once the last completed check is over 24 hours old and "
+    "every 24 hours after; Weekly uses seven days, and Only when I check never asks on its "
+    "own. The desktop application and the background server (`beatneat automation api`) "
+    "each run the scheduled checks while they run; the check is the same as the explicit "
+    "one (BeatNeat updates, Check now, `beatneat update-check`, Check for updates) and "
+    "reads Releases to check. A check runs in the background: in the desktop it never "
+    "blocks the window, a running job or a maintenance action (while one runs a due check "
+    "waits and is tried again in five minutes) and it never shows a dialog; a server that "
+    "is draining for a restart checks nothing. The last check, its result and the failures "
+    "are kept per release channel in `update-check-state.json` in the application's data "
+    "folder, shared by every BeatNeat process of this user, so a check one process "
+    "completed is not repeated by another or after a restart. Update status (and `beatneat "
+    "update-check --status`) reads that state without contacting GitHub. Every interface "
+    "reads the same saved value; the settings update saves it.",
+    "Settings and Documentation. Explanation for update_check_schedule.",
+)
+
+DETAIL_MANUAL_UPDATES = Message(
+    "settings.details.manual_updates",
+    "No scheduled check: GitHub is contacted only when you press Check now in BeatNeat "
+    "updates, run `beatneat update-check` or call Check for updates. The last result is "
+    "still shown at start.",
+    "Settings and Documentation. Explanation for update_check_schedule.",
+)
+
+DETAIL_UPDATE_RESULT = Message(
+    "settings.details.update_result",
+    "Releases to check decides which BeatNeat releases are reported. Network privacy "
+    "governs music lookups. The BeatNeat version check contacts only GitHub's API "
+    "(`api.github.com`). SQLite has a separate check on the same schedule. Neither sends "
+    "library data. The GitHub token is optional. Without it a check is anonymous and sees "
+    "the releases of a public repository. When GitHub answers 404 (a repository it does not"
+    " show without a token, such as a private one) no release is visible, so a scheduled "
+    "check reports nothing new until a token is stored. Storing or removing a token makes a"
+    " scheduled check due at the next decision. Safe Mode (`--safe-mode`) runs no scheduled"
+    " check. A failed scheduled check is retried after 15 minutes, doubling with every "
+    "further failure up to six hours, and never before its regular time; one process never "
+    "starts two scheduled checks within a minute. A newer release shows a notice in the "
+    "activity strip and enables Release page. A refused GitHub token, a rate limit or a "
+    "token that cannot be read is such a failure: the status line names the cause.",
+    "Settings and Documentation. Explanation for update_check_schedule.",
+)
+
+DETAIL_UPDATE_SAFETY = Message(
+    "settings.details.update_safety",
+    "BeatNeat announces new versions without downloading or installing them. SQLite updates"
+    " can allow a source installation to update SQLite automatically. A BeatNeat installer "
+    "is offered only for an immutable, final, digest-bound, attested release with the exact"
+    " asset name, and opening it stays your choice (Release page); a pre-release is "
+    "announced only. No file, tag, decision or database row of your library changes, no "
+    "library data is sent, and the background server's scheduler never takes the database "
+    "writer lease.",
+    "Settings and Documentation. Explanation for update_check_schedule.",
+)
+
+DETAIL_COVER_READ = Message(
+    "settings.details.cover_read",
+    "Cover facts: files read at once sets how the separate job reads the files a scan did "
+    "not record (FLAC, M4A and other formats, and files scanned with this off). After a "
+    "scan, BeatNeat reads the rest when idle. It waits on battery power or during a "
+    "full-screen game. You can also choose Read the rest now in Folder artwork.",
+    "Settings and Documentation. Explanation for cover_facts_at_scan.",
+)
+
+DETAIL_REPORT_WHEN = Message(
+    "settings.details.report_when",
+    "On Monthly the server makes the report as an operation run on the chosen day and time,"
+    " or soon after starting if it missed that time; Off leaves reports to Analytics on "
+    "request. The report shows how often the proposals called confident were right in your "
+    "latest decisions. Accuracy uses Review decisions, so Analytics filters pause while you"
+    " read the report.",
+    "Settings and Documentation. Explanation for accuracy_report_schedule.",
+)
+
+DETAIL_COMPACT_GROUP = Message(
+    "settings.details.compact_group",
+    "At this size or larger the middle shows just the selected copy. In smaller groups you "
+    "can compare it with a copy you keep when the window is wide enough.",
+    "Settings and Documentation. Explanation for duplicate_copies_compact_threshold.",
+)
+
+DETAIL_COMPACT_SMALL = Message(
+    "settings.details.compact_small",
+    "Show one copy at a time in smaller groups.",
+    "Settings and Documentation. Explanation for duplicate_copies_compact_threshold.",
+)
+
+DETAIL_COMPACT_DEFAULT = Message(
+    "settings.details.compact_default",
+    "Compare two copies side by side in groups of up to five.",
+    "Settings and Documentation. Explanation for duplicate_copies_compact_threshold.",
+)
+
+DETAIL_COMPACT_LARGE = Message(
+    "settings.details.compact_large",
+    "Compare two copies side by side in larger groups too.",
+    "Settings and Documentation. Explanation for duplicate_copies_compact_threshold.",
+)
+
+DETAIL_COMPACT_LIMIT = Message(
+    "settings.details.compact_limit",
+    "Six copies. In smaller groups the kept copy can stay in view.",
+    "Settings and Documentation. Explanation for duplicate_copies_compact_threshold.",
+)
+
+DETAIL_COMPACT_WINDOW = Message(
+    "settings.details.compact_window",
+    "A narrow window always shows one copy at a time.",
+    "Settings and Documentation. Explanation for duplicate_copies_compact_threshold.",
+)
+
+DETAIL_COMPACT_EXAMPLE = Message(
+    "settings.details.compact_example",
+    "With the threshold at six, select the third copy to compare it with a keeper.",
+    "Settings and Documentation. Explanation for duplicate_copies_compact_threshold.",
+)
+
+DETAIL_COMPACT_WHEN = Message(
+    "settings.details.compact_when",
+    "Lower it to give the selected copy more room.",
+    "Settings and Documentation. Explanation for duplicate_copies_compact_threshold.",
+)
+
+DETAIL_REMEMBER_COPIES = Message(
+    "settings.details.remember_copies",
+    "Choose whether to remember extra copies and Not duplicates decisions.",
+    "Settings and Documentation. Explanation for duplicate_copies_remember_exclusions.",
+)
+
+DETAIL_REMEMBER_ON = Message(
+    "settings.details.remember_on",
+    "Remember extra copies by default and save new Not duplicates decisions.",
+    "Settings and Documentation. Explanation for duplicate_copies_remember_exclusions.",
+)
+
+DETAIL_REMEMBER_OFF = Message(
+    "settings.details.remember_off",
+    "Keep extra copies just this time unless you tick Don\u2019t suggest. Skip Not duplicates "
+    "without saving.",
+    "Settings and Documentation. Explanation for duplicate_copies_remember_exclusions.",
+)
+
+DETAIL_TRACK_DETAILS = Message(
+    "settings.details.track_details",
+    "The Library's Details button or Enter can open the pane during a session. Select a "
+    "track to see its cover, pending changes and issues. Use Show full path for its "
+    "location and All details for more facts. Select several tracks for a summary.",
+    "Settings and Documentation. Explanation for library_track_details_open.",
+)
+
+DETAIL_CHART_CLICK = Message(
+    "settings.details.chart_click",
+    "Either way, the selected marks of one chart open together: the Library lists the "
+    "tracks of any of them, and each mark becomes a chip there that you can remove on its "
+    "own. A right-click, the Menu key, Shift+F10 or a long press opens the chart's menu. In"
+    " the Genre explorer a click always selects, so that its analysis shows; a "
+    "double-click, Enter or Show tracks opens the Library. The count beside the filters "
+    "shows how many tracks match. Whole library marks figures that ignore the filters.",
+    "Settings and Documentation. Explanation for analytics_chart_click.",
+)
+
+DETAIL_COVER_STORE = Message(
+    "settings.details.cover_store",
+    "Whether BeatNeat keeps the bytes of the reviewed covers it fetched and accepted in the"
+    " reviewed-cover store (the `reviewed-covers` folder in the data folder, by SHA-256, at"
+    " most 2 GB with the oldest removed first) and uses them later. Read by Full Auto's "
+    "preview (the Full Auto preview), by every write that resolves a reviewed cover (Full "
+    "Auto, the cover write, the cover-only write, the confirmed cover retry) and by cover "
+    "embed preview, on every interface and also while Full Auto Process is off. Review "
+    "needs this store to save a picture from the album or Saved covers as an album choice.",
+    "Settings and Documentation. Explanation for full_auto_reviewed_cover_store.",
+)
+
+DETAIL_TAG_FIELDS = Message(
+    "settings.details.tag_fields",
+    "Edit tags groups fields under Song, Release and Credits. Release date accepts a year, "
+    "a year and month or a full date. Maximum tracks per tag edit bounds one selection. "
+    "Field write policies still apply, and writes need a recovery folder.",
+    "Settings and Documentation. Explanation for tag_editor_enabled.",
+)
+
+DETAIL_TAG_LIMIT = Message(
+    "settings.details.tag_limit",
+    "The most selected tracks one tag edit can preview. An edit of up to 256 tracks is one "
+    "batch. A larger edit is previewed and written in chunks of 256 on the job runner, with"
+    " a percentage, an estimated time left, and Pause, Continue and Cancel. It still has "
+    "one preview, one confirmation and one Undo for the whole edit. Library details shows "
+    "this limit and a link to change it for larger selections.",
+    "Settings and Documentation. Explanation for tag_editor_batch_size.",
+)
+
+DETAIL_RECOVERY_COUNT = Message(
+    "settings.details.recovery_count",
+    "Only enforced with Recovery capacity limit set to Limit by file count or Limit by "
+    "files and disk space; it counts the files under Recovery folder, which Settings > "
+    "Backups and recovery > Backups and Undo shows above Backups for Undo. Retention "
+    "(Retention (days)) and Clear all backups lower the count.",
+    "Settings and Documentation. Explanation for recovery_max_file_count.",
+)
+
+DETAIL_PROFILE_VALUES = Message(
+    "settings.details.profile_values",
+    "Which starting profile your settings are compared with. A profile gives a value to "
+    "every portable setting: its own few values, and today's default for all the others. "
+    "The profile menu above the Settings groups names the profile and counts the settings "
+    "whose value differs from it; each of them is marked Changed from profile, and its "
+    "Reset puts the profile's value back. Choosing another profile in the card sets that "
+    "profile's values for every portable setting as unsaved changes: the save bar lists "
+    "each one, old value to new, and nothing is saved until you press Save. Machine paths, "
+    "keyring references, the speech add-on's machine settings and Network privacy are never"
+    " part of a profile, so a profile never changes them. the settings presets lists the "
+    "profiles, their values and what differs from the chosen one.",
+    "Settings and Documentation. Explanation for settings_starting_profile.",
+)
+
+DETAIL_PROFILE_EXAMPLE = Message(
+    "settings.details.profile_example",
+    "With Recommended, set Retention (days) to 60. The profile row says 'Recommended · 1 "
+    "changed'. Open See the changed settings. Reset puts 30 back as an unsaved change. "
+    "Choosing Careful sets its nine values, and Backup retention becomes 90: the save bar "
+    "lists the ten changes until you Save or Discard.",
+    "Settings and Documentation. Explanation for settings_starting_profile.",
+)
+
+DETAIL_PROFILE_FILES = Message(
+    "settings.details.profile_files",
+    "Settings profiles (Export portable profile…, Import profile…) carry the chosen profile"
+    " like every portable setting. A profile's values go through the same validated save as"
+    " any other change: rules without a winner, the recovery limit and every other check "
+    "still apply.",
+    "Settings and Documentation. Explanation for settings_starting_profile.",
+)
+
+DETAIL_SQLITE_UPDATE = Message(
+    "settings.details.sqlite_update",
+    "Paced by Update checks (Only when I check runs it only from Check now in the SQLite "
+    "row, Check for SQLite updates or `beatneat update-check --sqlite`). The library itself"
+    " is SQLite library.",
+    "Settings and Documentation. Explanation for sqlite_auto_update.",
+)
+
+DETAIL_MESSAGES: dict[str, tuple[Message, ...]] = {
+    "albums_small_cover_min_pixels": (DETAIL_SMALL_COVER,),
+    "update_check_schedule": (
+        DETAIL_UPDATE_PERIOD,
+        DETAIL_MANUAL_UPDATES,
+        DETAIL_UPDATE_RESULT,
+        DETAIL_UPDATE_SAFETY,
+    ),
+    "cover_facts_at_scan": (DETAIL_COVER_READ,),
+    "accuracy_report_schedule": (DETAIL_REPORT_WHEN,),
+    "duplicate_copies_compact_threshold": (
+        DETAIL_COMPACT_GROUP,
+        DETAIL_COMPACT_SMALL,
+        DETAIL_COMPACT_DEFAULT,
+        DETAIL_COMPACT_LARGE,
+        DETAIL_COMPACT_LIMIT,
+        DETAIL_COMPACT_WINDOW,
+        DETAIL_COMPACT_EXAMPLE,
+        DETAIL_COMPACT_WHEN,
+    ),
+    "duplicate_copies_remember_exclusions": (
+        DETAIL_REMEMBER_COPIES,
+        DETAIL_REMEMBER_ON,
+        DETAIL_REMEMBER_OFF,
+    ),
+    "library_track_details_open": (DETAIL_TRACK_DETAILS,),
+    "analytics_chart_click": (DETAIL_CHART_CLICK,),
+    "full_auto_reviewed_cover_store": (DETAIL_COVER_STORE,),
+    "tag_editor_enabled": (DETAIL_TAG_FIELDS,),
+    "tag_editor_batch_size": (DETAIL_TAG_LIMIT,),
+    "recovery_max_file_count": (DETAIL_RECOVERY_COUNT,),
+    "settings_starting_profile": (
+        DETAIL_PROFILE_VALUES,
+        DETAIL_PROFILE_EXAMPLE,
+        DETAIL_PROFILE_FILES,
+    ),
+    "sqlite_auto_update": (DETAIL_SQLITE_UPDATE,),
+}

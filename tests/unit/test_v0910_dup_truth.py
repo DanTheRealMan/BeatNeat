@@ -246,8 +246,12 @@ def test_masse_and_masse_with_a_sharp_s_are_two_files() -> None:
     item = audited([best, cleared, goes])
     plan = audited([best, goes])
     view = panel(item, {**plan, "removable": True}, unchecked=frozenset({cleared.path}))
-    assert [copy.path for copy in view.removed] == [goes.path]
-    assert {copy.path for copy in view.kept} == {best.path, cleared.path}
+    # A copy whose tick is off keeps its place in the list and says that it stays.
+    assert [(copy.path, copy.icon) for copy in view.removed] == [
+        (cleared.path, "yours"),
+        (goes.path, "remove"),
+    ]
+    assert [copy.path for copy in view.kept] == [best.path]
     # Each copy has its own reason.
     low, lower = panel(item).removed
     assert low.evidence is not None and lower.evidence is not None

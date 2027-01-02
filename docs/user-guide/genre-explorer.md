@@ -2,7 +2,7 @@
 
 **[User guide](../user-guide.md)** · Back to: [Analytics](the-desktop-app.md#analytics)
 
-The **Genre explorer** is a tab of Analytics, next to **Genres**. It shows how the genres in your
+The **Genre explorer** is a tab of Analytics, just to the right of **Quality**. It shows how the genres in your
 library changed over the years, how your genre names become families, and how an artist's genres
 changed album by album.
 
@@ -354,7 +354,7 @@ reaches the first family dot. Use Ctrl with an arrow to move between dots.
 
 **Grid** groups mood tags and readings by tempo band and names the largest family in each field.
 It opens first if the map has no tracks, and a line says what is missing. Measure the mood under
-**Tools > Mood** and the tempo under **Tools > BPM and key**. Tracks without a tempo show with
+**Tools > Files and sound > Mood** and the tempo under **Tools > Files and sound > BPM and key**. Tracks without a tempo show with
 **Energy** across.
 
 ### The key wheel

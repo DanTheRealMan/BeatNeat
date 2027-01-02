@@ -241,6 +241,14 @@ _ITEM_TEXT_RECT = QStyle.SubElement.SE_ItemViewItemText
 _BACKGROUND_ROLE = int(Qt.ItemDataRole.BackgroundRole)
 
 
+def _text_bounds(style: QStyle, option: QStyleOptionViewItem, widget: QWidget | None) -> QRect:
+    # QCommonStyle draws text one pixel inside the horizontal focus margin.
+    # Both custom paint paths need that same inset, independently of the leading bar.
+    rect = style.subElementRect(_ITEM_TEXT_RECT, option, widget)
+    margin = style.pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, option, widget) + 1
+    return rect.adjusted(margin, 0, -margin, 0)
+
+
 @cache
 def _selection_bar_colours() -> dict[int, QColor]:
     """Each theme's ``accent`` (the selection's leading bar) by its ``accent-soft`` (the
@@ -345,7 +353,7 @@ class _SemanticRowBackgroundDelegate(TextItemDelegate):
                 painter.fillRect(rect.left(), rect.top(), 3, rect.height() - 1, bar)
         elif tinted:
             painter.fillRect(option.rect, cast(QColor, color))
-        text_rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, styled, widget)
+        text_rect = _text_bounds(style, styled, widget)
         elided = styled.fontMetrics.elidedText(text, styled.textElideMode, text_rect.width())
         painter.setPen(
             styled.palette.color(
@@ -442,7 +450,7 @@ class ReviewQueueTextDelegate(_SemanticRowBackgroundDelegate):
             styled.state &= ~_SELECTION_STATES
             styled.text = ""
             styled.rect = QRect(0, 0, rect.width(), rect.height())
-            inset = self._table.style().subElementRect(_ITEM_TEXT_RECT, styled, self._table)
+            inset = _text_bounds(self._table.style(), styled, self._table)
             geometry = (inset, int(styled.displayAlignment))
             self._geometry[key] = geometry
         inset, alignment = geometry

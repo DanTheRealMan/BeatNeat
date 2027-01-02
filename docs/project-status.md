@@ -1,6 +1,6 @@
 # Project status
 
-This page covers BeatNeat 0.9.12,
+This page covers BeatNeat 0.9.13,
 [known limitations](project-status/known-limitations.md) and the work still planned.
 For installation, see the [quick start](user-guide.md#quick-start). For updates, see
 [Upgrading BeatNeat](beatneat-upgrade.md). For earlier versions, see the
@@ -13,6 +13,7 @@ Back to the [documentation index](README.md).
 ## Contents
 
 - [Overview and status at a glance](#overview-and-status-at-a-glance)
+  - [Changes in 0.9.13](#changes-in-0913)
   - [Changes in 0.9.12](#changes-in-0912)
   - [Changes in 0.9.11](#changes-in-0911)
   - [Changes in 0.9.10](#changes-in-0910)
@@ -71,17 +72,17 @@ Back to the [documentation index](README.md).
 | Item | Current state |
 |---|---|
 | Latest release | [Available downloads](https://github.com/DanTheRealMan/beatneat/releases) |
-| Current development version | `0.9.12` |
+| Current development version | `0.9.13` |
 | Previous tag | `v0.9.11` |
 | Platform | Windows desktop tested by hand. Linux and macOS have automated checks only. Python wheel and sdist distribution. |
 | Windows installer | The per-user build is unsigned. Get Chromaprint during first run or in Settings. |
 | Guided installer | [Review the installation](user-guide.md#install-with-the-guided-installer), choose external programs and AI apps, and manage add-ons, repairs, updates and rollback. |
 | Python | 3.12 or newer. CI uses 3.12.10. |
-| Schema head | `0206_plex_field_locks` (173 Alembic revisions) |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v118` |
+| Schema head | `0213_duplicate_entries` (177 Alembic revisions) |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v119` |
 | Deep Research resolver | `42-identification-fixes` |
 | Integrity audit version | `media-structural-v9` |
-| Automation operations | 656 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
+| Automation operations | 688 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
 | SQLite | Minimum 3.37.2; the bundled pysqlite3 0.6.2 (SQLite 3.54.1) is the default library, Python's own `sqlite3` the self-tested fallback |
 | Version history | [`CHANGELOG.md`](../CHANGELOG.md) |
 
@@ -89,16 +90,17 @@ Back to the [documentation index](README.md).
 |---|---|
 | Core workflows | Scan, fingerprint, identify, research, review and apply changes. Check History, recover interrupted work, export results and share settings profiles. |
 | Read-only views | Home's library health, Albums, Analytics, the Review hover card and Why this proposal |
+| [Choosing covers](user-guide/review-and-apply.md#write-a-cover) | Albums and Write a cover use one chooser for album pictures, online results, saved covers, files and web addresses. Kept songs require individual selection. |
 | [Help and the full guide](user-guide/the-desktop-app.md) | Grouped links to settings with saved values. Identifying details show only Set or Not set. |
 | Audio origin audit | Measures signs of lossy origin, upsampling and sample-depth padding. Analytics reports current results. The detailed duplicate ranking uses audit evidence only when enabled. |
 | Opt-in, write-capable | Full Auto (off by default, marked as a write action), tranche jobs, planned Full Auto and duplicates batches, duplicate removal (always recoverable), conversions and repairs, Free recovery space and Make the database smaller (each previewed and confirmed), Plex integration (fail-closed until configured) |
 | Opt-in Assistant | Choose a local or cloud model. The [Assistant](user-guide/the-assistant.md#preview-file-changes) can offer Deep Research and preview approved tags, a saved cover, genre repair or approved duplicate swaps. You confirm writes in the desktop. |
-| Opt-in intake inbox | The API server prepares Review proposals for configured folders and compares them with current Library fingerprints. The check leaves media as it is. |
+| Opt-in Inbox | The writer checks each folder on its own schedule. Without permission it prepares proposals for Review. Only the desktop can grant permission or confirm the songs above the daily limit. Home links to waiting folders and Activity groups arrivals by run. |
 | Opt-in Review in a browser | The automation API server serves Review to a browser on this computer, on its own loopback port: the queue, filters, Proposal, Why, decisions (Approve, Keep as is, Skip, Undo decision, up to 50 together) and the jobs, with one-time sign-in and no API token in the browser. Apply in the browser uses a separate opt-in setting and presents a fresh confirmation. |
 | Opt-in Gemini research in Review | A one-time browser view for the selected proposal shows the grounded answer, sources and Google Search Suggestions. Only numeric usage is kept. |
 | Experimental or limited | The Windows installer (unsigned), the speech-recognition add-on, representative and generated covers (reviewed pins only by default), the self-hosted MusicBrainz mirror, the Plex log fallback for database-backup health (inferred patterns), the playback bridge, Linux and macOS (tests run on Linux CI; the application is validated only on Windows) |
 | Opt-in plugins | [Reviewed plugins](plugins.md) run in a sandbox and can offer proposals in Review. They cannot write media. |
-| Not available | Scripts (planned), telemetry, cloud accounts, unattended watch-folder writes (Inbox folders are planned for 0.9.13) |
+| Not available | Scripts (planned), telemetry, cloud accounts |
 
 **Library · Prepare** counts scanned, fingerprinted and identified tracks and those
 ready for Review. **Review · Decide & Apply** shows how many decisions you have made.
@@ -128,6 +130,57 @@ flowchart LR
 > has a separate copy choice. Undo of a move without a copy needs the unchanged song.
 > See [backup retention and cleanup](user-guide/activity-undo-and-recovery.md#backup-retention-and-cleanup).
 
+### Changes in 0.9.13
+
+- **[Inbox folders](user-guide/review-and-apply.md#inbox-folders)** start in **Prepare only**.
+  With permission for that folder, BeatNeat can tag and file new arrivals, set copies aside
+  in recovery and add songs to a playlist. A comparison without an available preview stays
+  read-only. Activity offers a preview of Undo for a song or a whole run. It names playlist
+  entries at risk when a song leaves the library and identifies incomplete checks.
+- [Tools](user-guide/tools.md#the-tool-list) groups the earlier 32 entries into 14 tools.
+  The left menu groups pages in boxes. [Genre explorer](user-guide/genre-explorer.md)
+  has its own tab beside Quality in Analytics.
+- [Split an album](user-guide/tools.md#split-albums-into-songs) into songs using its cue
+  sheet, see why a player lists an album twice or [reconnect a moved music folder](user-guide/scanning-and-the-library.md#when-the-music-folder-moved).
+- [Before updating](../CHANGELOG.md#before-updating-and-known-limitations), check the
+  [changes for scripts](changelog/interface-changes.md#0913). `library.intake.run` returns
+  a run record with `run_id`, `status` and `result`.
+
+- The guide follows the left menu and groups tool topics by task. Help shows the route,
+  what can change and where to look for Undo. Earlier tool names remain searchable.
+
+- Home and Review count proposals that still need a decision. Home shows remaining work,
+  groups routine sends separately and lists the lossless and write counts by their charts.
+- Full Auto reports writes, holds and failures in one result. Messages have space above
+  the activity strip and the recorded run has its own Activity and Undo links.
+
+- **Album cover choices in Review.** See the covers groups songs by picture for Library
+  albums of up to 256 songs. The chooser saves standing decisions without approving tags
+  or adding files to Apply. Existing decisions stay out unless you include a kept song.
+
+In Library, folder browsing is independent of scan checkboxes. Track details show
+the song before its path. Edit tags groups Song, Release and Credits and accepts the
+full release date.
+
+The directory lists 884 settings. Settings profile v119 adds the main menu choice
+and seven shared Inbox choices. Folder paths and permissions stay local.
+Compare can confirm one pair or keep all matches. When the new song needs the
+same file name, BeatNeat checks the old copy in recovery before using the name.
+The automation service can
+[add songs to a playlist](user-guide/plex.md#the-playlists-page).
+`0210_inbox` keeps arrivals and permissions. `0212_playlist_additions` keeps playlist receipts.
+The schema has 177 revisions. `0209_moved_music_folders` records folder moves.
+`0213_duplicate_entries` keeps each decision about duplicate copies together, including after a
+folder move and its Undo. The automation catalog has 688 operations.
+
+- Sound workshop, Research and Duplicates have direct links to their separate tasks.
+  Switching tasks keeps each form and reuses counts while the library stays the same.
+  After a scan the desktop can [read remaining covers](user-guide/tools.md#read-cover-facts)
+  when idle. A paused read waits for Continue.
+
+- [Tools](user-guide/tools.md#the-tool-list) opens with four groups. **Show findings** opens a
+  card above them. **Need you** and Home count the same results. Older names still work in search.
+
 ### Changes in 0.9.12
 
 - [Worker processes](user-guide/tools.md#worker-processes-and-the-network-shares-reads) close
@@ -148,7 +201,7 @@ flowchart LR
 - Names with accents or ß count as one name in every spelling, and a tempo rule can count half
   and double tempo too.
 
-There are now 656 operations. The 875 settings and settings profile v118 are those of 0.9.11.
+Three migrations bring the schema to `0206_plex_field_locks` (173 revisions).
 
 ### Changes in 0.9.11
 
@@ -484,7 +537,9 @@ from before the update. See [Going back](beatneat-upgrade.md#going-back).
   Activity keeps the result if you close the window. A queued job keeps the backup
   protection you confirmed.
 - **Activity.** Search older file changes by recorded names, including both sides of
-  a title edit. Open a removal to see the original and kept paths. New duplicate
+  a title edit. The matching song and file name appear beside the group count.
+  Undo still covers the row. Follow the links between a partial restore and its removal.
+  Open a removal to see the original and kept paths. New duplicate
   removals also record the song, artist and album. The search table fills in memory
   and is rebuilt when the database opens again.
 - **Recovery.** Browse while BeatNeat checks interrupted changes. **Home** lists
@@ -530,7 +585,7 @@ reference](business-logic.md) explains every setting in detail,
 
 - [Trust tags by folder](user-guide/scanning-and-the-library.md#trust-tags-by-folder)
   starts empty. The nearest local rule gives tags and embedded covers priority in research,
-  Review, Full Auto and Sync to Plex. Intake remains separate.
+  Review, Full Auto and Sync to Plex. [Inbox permission](user-guide/scanning-and-the-library.md#inbox) is separate.
 - [Fix garbled letters](user-guide/review-and-apply.md#fix-garbled-letters) finds songs whose
   saved MusicBrainz spellings prove a repair. It starts off. Review up to 256 songs with a
   choice for each field, a separate confirmation and one Undo. It checks text saved as
@@ -581,6 +636,10 @@ reference](business-logic.md) explains every setting in detail,
   Auto only values it writes anyway. A name that another artist may use stays. Turning it
   off offers back the songs BeatNeat changed, also after a Rename moved them. The lines of
   local M3U and M3U8 playlists that name the moved songs change with them.
+- [Why is this album split?](user-guide/scanning-and-the-library.md#why-is-this-album-split)
+  reads up to 256 songs again and names the players that split the album, with the reason. The
+  rules use recorded examples from Plex, Kodi, Jellyfin and Navidrome. An incomplete comparison
+  offers no edits. The comparison does not model Emby, Windows players or BeatNeat's Albums view.
 - [Paste a track list](user-guide/scanning-and-the-library.md#paste-a-track-list) pairs
   lines with the selected songs of one album by title, number, file name, length or order,
   never across discs. [Copy album details](user-guide/scanning-and-the-library.md#copy-album-details)
@@ -619,8 +678,9 @@ reference](business-logic.md) explains every setting in detail,
 The detailed contract is in [data-safety.md](data-safety.md) and [providers.md](providers.md). The
 implemented properties:
 
-- Source media is read-only outside separately confirmed Apply, Rename, artwork, conversion,
-  repair and removal operations.
+- Media changes require a confirmed transaction. For new arrivals the desktop can record
+  permission in advance for specific steps in one Inbox folder. The writer checks that
+  permission again before writing. Backups, verification, recovery and Undo still apply.
 - Review approval is not execution authority.
 - The Writes preference for outside edits covers independent changes in Review, Full Auto,
   Rename, artwork, format conversion, Sound, Library removal, genre repair and audio repairs.
@@ -677,6 +737,7 @@ tests and documentation.
 
 ### The roadmap at a glance
 
+- **0.9.13.** [Inbox folders, album covers, moved folders and kept copies](#changes-in-0913).
 - **0.9.12.** [Copies of playlists that renew themselves, and chapter marks that stay](#changes-in-0912).
 - **0.9.11.** [Playlists, the Sound workshop and your own safety choices](#changes-in-0911).
 - **0.9.10.** [Large libraries, Sync to Plex and Undo for a whole run](#changes-in-0910).
@@ -690,15 +751,9 @@ tests and documentation.
 - [Step one](#step-one-file-check-and-tags) is complete, and so is most of
   [step two](#step-two-artists-classical-music-and-names).
 - **Next, in this order**
-  - **0.9.13:** [albums in one file](#step-four-albums-in-one-file-discogs-ratings-and-plays) split by
-    their cue sheet, [music folders that have moved](#step-three-jellyfin-emby-navidrome-and-moved-folders),
-    and why a player shows one album twice. Also Inbox folders for new music: BeatNeat processes each
-    new song as far as it safely can, adds it to a playlist and moves it to its place. What it can't
-    decide waits in Review. Each step is a setting, and it starts off. You can also add any songs you
-    choose to a playlist.
   - [Audiobooks and podcasts](#step-five-audiobooks-podcasts-and-similar-songs): a shelf in the
     Library first, then a chapter editor.
-  - A simpler Tools page with fewer tools: tools that belong together become one, in two steps.
+  - Combine more related tools on shared pages while keeping earlier results and Undo available.
   - Play a selection or a whole playlist in the player you choose.
   - Functions and conditions in naming patterns, and then scripts, with a builder and an editor. A
     script is tried out without writing, and it runs only after you approve exactly that version.
@@ -743,13 +798,13 @@ details for albums that no database knows. The following work remains.
 
 - **Jellyfin, then Emby:** playlists and plays that follow a move. Today a preview warns before such a
   loss.
-- **Why an album is split** in Jellyfin or Navidrome.
 - **Navidrome:** the plays of a removed duplicate go to the copy that stays.
 - **A music folder that has moved.** BeatNeat recognises it and keeps its reviews and history.
 
 #### Step four: albums in one file, Discogs, ratings and plays
 
-- **Albums in one file:** split them into songs by their cue sheet.
+- **Albums in one file:** [split into songs by their cue sheet](user-guide/tools.md#split-albums-into-songs),
+  with a preview and Undo.
 - **An album from a Discogs link,** if Discogs' terms allow it.
 - **Star ratings** between Plex and your files, in both directions.
 - **Plays from Last.fm and ListenBrainz** in **Owned & played**.
@@ -783,8 +838,8 @@ Three older ideas stay on the list:
 
 #### German, French and Spanish
 
-- All three translations still await approval. BeatNeat 0.9.12 offers English only.
-  The new texts of 0.9.12 have drafts too.
+- All three translations still await approval. BeatNeat 0.9.13 offers English only.
+  The new texts of 0.9.13 have drafts too.
   Developers can try them in the [language trial](developer/language-trial.md).
   The [offline guide preview](developer/guide-website.md#review-a-language) shows which Help
   sections have a current draft and which still appear in English.
@@ -991,8 +1046,8 @@ These releases include work from the November 2026 [competitor comparison](compe
 - **Format conversion.** A tool converts tracks between FLAC, ALAC, WAV, AIFF, MP3, AAC, Opus and
   Ogg Vorbis. Output goes beside the original by default, to a mirror tree, in place of the
   original with Undo, or as an export. Every output is verified by decoding.
-- **Review proposal pane.** Now, Proposed and Keep side by side per field, a one-sentence
-  summary, and current and proposed covers side by side.
+- **Review proposal pane.** Keep, Now and Proposed sit side by side. Warnings and changes
+  stay visible when unchanged tags are folded. A proposed cover brings both pictures to the top.
 - **Safer artwork windows.** Folder artwork and Write a cover fixes, including skipping
   identical covers and keeping a larger existing cover unless chosen otherwise.
 

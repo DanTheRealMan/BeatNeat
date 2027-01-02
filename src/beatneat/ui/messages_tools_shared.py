@@ -21,6 +21,12 @@ class DurationMessage(Message):
 
 
 _LIVE = "Progress of a running check or change, also shown in the activity strip."
+CALL_VALUE_REQUIRED = Message(
+    "auto.value_required",
+    "Supply a value for {field}.",
+    "A script left out a required value or sent an empty one.",
+    fields={"field": "text"},
+)
 _SPACE = "A copy stopped before the original changed. Only the drive letter may be shown."
 SPACE_DRIVE = Message(
     "write_space.drive",
@@ -326,6 +332,8 @@ TOOL_PAGE_UNDO_HERE = Message(
     "Undo is only on this page.",
     "Tooltip of the chip Can be undone, and beside Undo after a write. Activity has no Undo then.",
 )
+SCROLL_LEFT = Message("tools.page.scroll_left", "Scroll Left", "Show the tabs to the left.")
+SCROLL_RIGHT = Message("tools.page.scroll_right", "Scroll Right", "Show the tabs to the right.")
 TOOL_PAGE_BACK = Message(
     "tools.page.back",
     "As before the write",

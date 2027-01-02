@@ -28,6 +28,7 @@ from beatneat.domain.classical_credits import CreditPlan
 from beatneat.domain.classical_tags import ClassicalTags
 from beatneat.domain.conductor import ConductorPlan
 from beatneat.domain.disc_titles import DiscTitlePlan
+from beatneat.domain.inbox_write import InboxParts
 from beatneat.domain.loudness import LoudnessTags
 from beatneat.domain.musical_tag_values import MusicalTagValues
 from beatneat.domain.naming import (
@@ -52,6 +53,7 @@ from beatneat.domain.song_artists import SongArtistPlan
 from beatneat.domain.sort_names import SortNamePlan
 from beatneat.domain.tag_editor import TagPatch
 from beatneat.domain.user_frames import UserFramePlan
+from beatneat.ui import messages_inbox_write as messages
 
 if TYPE_CHECKING:
     from beatneat.application.artwork_mutation import ArtworkProvenance
@@ -243,7 +245,7 @@ class ManifestArtwork:
 
     Full Auto binds the approved cover's SHA-256, length, MIME type, APIC description and full
     provider provenance into the manifest identity, so the immutable Review execution snapshot
-    authorizes exactly these bytes. Only MP3 sources carry a cover in a manifest.
+    authorizes exactly these bytes. Inbox plans use the same binding on other formats.
     """
 
     payload_sha256: str
@@ -345,10 +347,27 @@ class MutationManifest:
         ):
             raise ValueError("A lyrics-only manifest must keep the file at its current path.")
         single_rewrite = self.schema_version == _SINGLE_REWRITE_SCHEMA_VERSION
+        inbox = self.managed_values.inbox
+        if inbox is not None:
+            from beatneat.audio.inbox_writer import unsupported_parts
+
+            if (
+                self.schema_version not in (4, _SINGLE_REWRITE_SCHEMA_VERSION)
+                or str(self.source.path) != str(self.target_path)
+                or self.has_companion_scope
+                or self.folder_departures
+                or self.folder_rest
+                or self.playlist_edits
+                or self.playlist_departures
+                or self.playlist_bulk_undo
+                or inbox.cover != single_rewrite
+                or unsupported_parts(self.source.path, inbox, self.artwork)
+            ):
+                raise ValueError(messages.INBOX_WRITE_SCOPE())
         artwork_is_consistent = (
             isinstance(self.artwork, ManifestArtwork)
             and self.artwork_action == "replace_front_cover"
-            and self.source.path.suffix.casefold() == ".mp3"
+            and (inbox is not None or self.source.path.suffix.casefold() == ".mp3")
             if single_rewrite
             else self.artwork is None and self.artwork_action == "preserve_existing"
         )
@@ -559,7 +578,7 @@ def build_mutation_manifest(
     """Build a deterministic manifest without reading or changing any filesystem object.
 
     ``artwork`` (0.7.17) adds one reviewed front cover that the same staged rewrite embeds; it
-    produces a schema 5 manifest and is limited to MP3 sources. Without it the manifest is the
+    produces a schema 5 manifest for MP3 or an explicit Inbox write. Without it the manifest is the
     unchanged schema 4 tag/path manifest.
     """
     _validate_decision_id(decision_id)
@@ -579,7 +598,8 @@ def build_mutation_manifest(
     )
     require_backup_outside_library(library_root, backup_root)
     if artwork is not None and (
-        not isinstance(artwork, ManifestArtwork) or source.path.suffix.casefold() != ".mp3"
+        not isinstance(artwork, ManifestArtwork)
+        or (managed_values.inbox is None and source.path.suffix.casefold() != ".mp3")
     ):
         raise ValueError("A single-rewrite cover requires validated artwork and an MP3 source.")
     schema_version = 4 if artwork is None else _SINGLE_REWRITE_SCHEMA_VERSION
@@ -969,6 +989,7 @@ def _checked_manifest(document: str) -> MutationManifest:
                 # 0.9.8: only when a write adds the orchestra or the soloists.
                 "orchestra",
                 "soloists",
+                "inbox",
                 "musical_tags",
                 "tag_patch",
                 "letter_run_id",
@@ -1038,6 +1059,8 @@ def _checked_manifest(document: str) -> MutationManifest:
             managed_payload["sort_names"] = SortNamePlan.from_document(
                 managed_payload["sort_names"]
             )
+        if "inbox" in managed_payload:
+            managed_payload["inbox"] = InboxParts.from_document(managed_payload["inbox"])
         if "musical_tags" in managed_payload:
             managed_payload["musical_tags"] = MusicalTagValues.from_document(
                 managed_payload["musical_tags"]
@@ -1138,6 +1161,7 @@ _MANAGED_TEXT_FIELDS: tuple[str, ...] = tuple(
         "conductor",
         "orchestra",
         "soloists",
+        "inbox",
         "musical_tags",
         "tag_patch",
         "letter_run_id",
@@ -1202,6 +1226,8 @@ def managed_values_document(values: ManagedID3Values, schema_version: int) -> di
         document["orchestra"] = values.orchestra.document()
     if values.soloists is not None:
         document["soloists"] = values.soloists.document()
+    if values.inbox is not None:
+        document["inbox"] = values.inbox.document()
     if values.musical_tags is not None:
         document["musical_tags"] = values.musical_tags.document()
     if values.tag_patch is not None:

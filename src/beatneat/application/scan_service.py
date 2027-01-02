@@ -36,7 +36,7 @@ from beatneat.application.playlist_audio_facts import inspect_with_playlist_tags
 from beatneat.application.volume_reachability import (
     unreachable_failure,
     volume_answers_cached,
-    volume_root,
+    volume_root_finder,
 )
 from beatneat.audio.id3_reader import InspectionResult
 from beatneat.audio.media import inspect_media
@@ -733,6 +733,9 @@ class ScanService:
             )
             # 0.8.35 (part QD): each file's stat, unchanged check and inspection, prepared in
             # order (ahead, in thread lanes and worker processes, for a scan with them).
+            # Only for inspection messages. A failed stat and missing-file reconciliation
+            # still check the current filesystem independently.
+            root_of = volume_root_finder()
             for prepared in self._prepared(
                 discovered, session, before_block=record_pending, refused=refused
             ):
@@ -820,7 +823,7 @@ class ScanService:
                 try:
                     raw = prepared.inspection()
                     inspected = self._inspection_mapping(raw)
-                    if _unreachable_inspection(path, inspected):
+                    if _unreachable_inspection(path, inspected, root_of):
                         # 0.7.93: read during an outage: the row keeps
                         # what it said; the next scan reads the file again.
                         last_file_error = str(inspected.get("error_message"))
@@ -1626,14 +1629,16 @@ class ScanService:
     _inspection_mapping = staticmethod(inspection_mapping)
 
 
-def _unreachable_inspection(path: Path, inspected: Mapping[str, Any]) -> bool:
+def _unreachable_inspection(
+    path: Path, inspected: Mapping[str, Any], root_of: Callable[[Path], Path]
+) -> bool:
     """0.7.93: an inspection that failed because the file's volume did not answer (a transient
     network error, or the volume gone), not because the file is unreadable."""
 
     if str(inspected.get("status") or "") != "error":
         return False
     message = str(inspected.get("error_message") or "")
-    return is_transient_message(message) or not volume_answers_cached(volume_root(path))
+    return is_transient_message(message) or not volume_answers_cached(root_of(path))
 
 
 def _genres(value: object) -> tuple[str, ...] | None:

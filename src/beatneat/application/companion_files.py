@@ -31,6 +31,8 @@ from beatneat.audio.unsupported_audio import UNSUPPORTED_AUDIO
 from beatneat.domain.folder_art import PLEX_IMAGE_SUFFIXES, folder_art_kind
 
 TRACK_COMPANION_SUFFIXES: Final = frozenset({".lrc", *PLEX_IMAGE_SUFFIXES})
+# 0.9.13: what a removal may take along. A cue sheet goes only with an album that was split.
+REMOVABLE_COMPANION_SUFFIXES: Final = TRACK_COMPANION_SUFFIXES | {".cue"}
 COMPANION_PATH_HOLD: Final = "has companion files: use Rename to move them together"
 SHARED_FOLDER_HOLD: Final = "Use Rename to review this folder's shared companion files."
 SHARED_COMPANION_UNDO_NOTE: Final = (
@@ -112,11 +114,12 @@ def is_copyable_album_image(path: Path) -> bool:
     return is_album_companion(path) and folder_art_kind(path.name) != "plex_background"
 
 
-def intake_cover_only(siblings: Sequence[Path]) -> bool:
-    """Only cover art can leave a hand-managed intake folder with its complete album."""
+def intake_cover_only(siblings: Sequence[Path], *, granted: bool = False) -> bool:
+    """Only cover art can leave a hand-managed intake folder with its complete album.
+    ``granted`` (0.9.13): every picture of the album may, under the folder's own permission."""
     images = [path for path in siblings if is_album_companion(path)]
     return bool(images) and all(
-        folder_art_kind(path.name) in {"plex_poster", "wmp_album_art"} for path in images
+        granted or folder_art_kind(path.name) in {"plex_poster", "wmp_album_art"} for path in images
     )
 
 

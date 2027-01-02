@@ -199,11 +199,13 @@ def test_count_chips_show_only_when_there_is_something_to_do(qtbot: Any, tmp_pat
     assert rail.overlays[Workspace.DUPLICATES].chip.text() == "1"
     assert "1 duplicate group" in window.navigation.item(Workspace.DUPLICATES).toolTip()
 
-    # The collapsed rail has no room for chips; never a "0".
+    # 0.9.13: the narrow menu shows the count as a badge; never a "0".
     window.findChild(QPushButton, "navigationCollapseButton").click()
-    assert not review.chip.isVisible()
+    assert review.chip.isVisible() and review.chip.text() == "14"
+    rail.set_count(Workspace.REVIEW, 1_234)
+    assert review.chip.text() == "999+" and "1,234" in item.toolTip()
     window.findChild(QPushButton, "navigationCollapseButton").click()
-    assert review.chip.isVisible()
+    assert review.chip.isVisible() and review.chip.text() == "1,234"
     rail.set_count(Workspace.REVIEW, 0)
     assert not review.chip.isVisible()
     assert item.data(Qt.ItemDataRole.AccessibleTextRole) == "Review"
@@ -931,7 +933,8 @@ def test_home_shows_saved_checkup_and_opens_tools(qtbot: Any, tmp_path: Path) ->
     assert panel is not None
     row = panel.queue_rows()["checkup"]
     qtbot.waitUntil(lambda: not row.isHidden(), timeout=10000)
-    assert row.number.text() == "4"
+    # A line per finding. The largest line still reports its own song count.
+    assert row.number.text() == "2"
     assert "check-up findings" in row.words.plain()
     assert "Genres, 3" in row.words.plain()
     button = panel.findChild(QPushButton, "homeDecisionsCheckupButton")

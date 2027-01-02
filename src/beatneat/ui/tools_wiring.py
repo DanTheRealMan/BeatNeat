@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
     from beatneat.ui.plex_sync_form import PlexSyncForm
     from beatneat.ui.tool_form_page import ToolFormPage
+    from beatneat.ui.tool_run import ToolRunPage
     from beatneat.ui.tool_server_service import ToolService
     from beatneat.ui.tool_shell import ToolShell
     from beatneat.ui.writer_lease_controller import WriterLeaseController
@@ -90,6 +91,7 @@ class ToolsWiring(WindowController):
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
         self._closed = False
+        self._research_revision: int | None = None
         self._plex_sync_form: PlexSyncForm | None = None
         self._playlists_dialog: PlexPlaylistsDialog | None = None
         self._playlists_page: PlaylistsPage | None = None
@@ -302,6 +304,15 @@ class ToolsWiring(WindowController):
         ):
             window.tools_workspace.refresh_states()
 
+    def _cover_read_line(self) -> QWidget:
+        from beatneat.ui.cover_read_line import CoverReadLine
+
+        window = self._window
+        return CoverReadLine(
+            window.cover_facts_read().run_job,
+            lambda: window.open_cover_facts_dialog(remaining=True),
+        )
+
     def open_folder_art(self) -> None:
         window = self._window
         if window.library_actions_controller.first_selected_inventory_record() is not None:
@@ -394,6 +405,37 @@ class ToolsWiring(WindowController):
         run_id, status = result
         if status in {"queued", "running", "paused", "cancelled", "interrupted"}:
             self.musicbrainz_recheck_job().attach(run_id)
+
+    def switch_research_part(self) -> None:
+        """A tab switch keeps each form's scope, results and the original Back target."""
+        window = self._window
+        workspace = window.tools_workspace
+        origin = workspace._origin
+        revision = window.inventory_model.inventory_revision
+        unchanged = self._research_revision == revision
+        self._research_revision = revision
+        if workspace.pages.currentWidget() is self._musicbrainz_recheck_dialog:
+            first = window._research_workspace is None
+            lookup = window.research_workspace
+            if not first and unchanged:
+                lookup.resume_part(lambda: workspace.show_tool_form(lookup, origin))
+            else:
+                workspace.show_tool_form(lookup, origin)
+            if first:
+                window.identification_controller.research_page_shown()
+            workspace._note_recent("research")
+        else:
+            page = self._musicbrainz_recheck_dialog
+            if page is None:
+                page = tools_open_tags._musicbrainz_recheck_page(self)
+                self._musicbrainz_recheck_dialog = page
+                page.open_selection(window.library_actions_controller.selected_inventory_paths())
+                workspace.show_tool_form(page, origin)
+            elif unchanged:
+                page.resume_part(lambda: workspace.show_tool_form(page, origin))
+            else:
+                workspace.show_tool_form(page, origin)
+            workspace._note_recent("musicbrainz_recheck")
 
     def open_musicbrainz_recheck(self) -> None:
         tools_open_tags.open_musicbrainz_recheck(self)
@@ -489,6 +531,8 @@ class ToolsWiring(WindowController):
             self.open_plex_playlists(paths=paths)
         elif key == "sound_workshop":
             tools_open_audio.open_sound_workshop(self, origin, named=paths)
+        elif key == "split_album":
+            tools_open_audio.open_split_album(self, origin, named=paths)
         elif key == "plex_sidecars" and len(paths) == 1:
             self.open_plex_sidecars_for_track(paths[0], origin=origin)
         elif key == "research":
@@ -635,13 +679,18 @@ class ToolsWiring(WindowController):
                 make_folder_art=lambda: FolderArtworkTool(
                     self._window.reviewer_decisions_controller.cover_only_write_blocker,
                     recursive=lambda: folder_recursive(self._window._user_settings),
+                    cover_read_line=self._cover_read_line,
                     ensure_removal_location=self._window.backup_controls.ensure_removal_location,
                 ),
                 # 0.8.58: the check-up's refit finding opens the refit preview.
                 open_refit_preview=lambda: self._window.accuracy_controller.open_refit("preview"),
             ),
             plex_enabled=lambda: bool(self._window._user_settings.plex_enabled),
-            defer_reads=lambda: bool(self._window._defer_startup_work),
+            # Returning from Duplicates also refreshes the Tools directory. Keep that
+            # inventory-wide count off the click even in a synchronous embedded window.
+            defer_reads=lambda: (
+                self._window._defer_startup_work or self._window.inventory_model.total_rows > 500
+            ),
             checkup_job=self._library_checkup(),
             automatic_checkup=self._automatic_checkup_enabled,
             tool_service_factory=self._tool_workflow_service,
@@ -671,6 +720,7 @@ class ToolsWiring(WindowController):
             self._window.library_actions_controller.inventory_selection_count()
         )
         self._window.tools_workspace = workspace
+        workspace.list_page.set_inbox_waits(self._window.navigation_rail.inbox_waits)
         workspace.place_changed.connect(self._connect_tool_controls)
         self._window.navigation.currentRowChanged.connect(self._tool_return)
         if self._duplicate_counts is not None:
@@ -808,10 +858,17 @@ class ToolsWiring(WindowController):
                 return None
 
             header.set_settings(fields, self._window._user_settings, open_field, current=choice)
+        self.suggest_for(page)
+
+    @staticmethod
+    def suggest_for(page: ToolRunPage) -> None:
+        """The library's folders and artists for a page's filters, in Tools and in Activity."""
         from PySide6.QtWidgets import QLineEdit
 
         from beatneat.ui.local_lookups import suggest
 
+        if page.adapter is None:
+            return
         for spec in getattr(page.adapter, "filters", ()):
             edit = page._filter_widgets.get(spec.key)
             if isinstance(edit, QLineEdit):

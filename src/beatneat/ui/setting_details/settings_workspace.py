@@ -1,7 +1,7 @@
 """Explanations of the Settings workspace's own settings: the starting profile and Always show
 advanced.
 
-The profile card above the group index shows the starting profile settings start from and how
+The profile menu above the group index shows the starting profile settings start from and how
 many settings differ from it; the switch beside the search keeps every group's advanced settings
 unfolded.
 """
@@ -15,7 +15,7 @@ DETAILS: dict[str, SettingDetails] = {
         decides=(
             "Which starting profile your settings are compared with. A profile gives a value "
             "to every portable setting: its own few values, and today's default for all the "
-            "others. The profile card above the Settings groups names the profile and counts "
+            "others. The profile menu above the Settings groups names the profile and counts "
             "the settings whose value differs from it; each of them is marked Changed from "
             "profile, and its Reset puts the profile's value back. Choosing another profile "
             "in the card sets that profile's values for every portable setting as unsaved "
@@ -63,13 +63,13 @@ DETAILS: dict[str, SettingDetails] = {
             "changed from its profile, and an existing one sees how far it moved from them."
         ),
         example=(
-            "You chose Recommended and set Backup retention to 60 days. The card says '1 setting "
-            "changed from it' and Backup retention is marked Changed from profile; Reset puts 30 "
+            "With Recommended, set Retention (days) to 60. The profile row says "
+            "'Recommended · 1 changed'. Open See the changed settings. Reset puts 30 "
             "back as an unsaved change. Choosing Careful sets its nine values, and Backup "
             "retention becomes 90: the save bar lists the ten changes until you Save or Discard."
         ),
         interactions=(
-            "Settings profiles (Export Portable Profile…, Import Profile…) carry the chosen "
+            "Settings profiles (Export portable profile…, Import profile…) carry the chosen "
             "profile like every portable setting. A profile's values go through the same "
             "validated save as any other change: rules without a winner, the recovery limit and "
             "every other check still apply."

@@ -52,7 +52,7 @@ from beatneat.ui.measuring_page import (
     run_items,
 )
 from beatneat.ui.measuring_parts import Cell, MeasureColumn, MeasureRow
-from beatneat.ui.page_parts import show_part
+from beatneat.ui.page_parts import show_with_page
 from beatneat.ui.path_words import path_end
 from beatneat.ui.playlist_file_confirmation import (
     playlist_exception_dialog_fields,
@@ -230,6 +230,7 @@ class SoundSteps(MeasuringPage):
         *,
         confirm: Callable[[QWidget, WriteConfirmationSpec], bool] = confirm_write,
         session_factory: SessionFactory | None = None,
+        parent: QWidget | None = None,
     ) -> None:
         self.chain = SoundChain()
         self.recipe_id = ""
@@ -243,6 +244,8 @@ class SoundSteps(MeasuringPage):
         self._shown = _Shown()
         self._stamp = 0
         self.listening: SoundSamplesPanel | None = None
+        # Calls ``set_listening``. The window gives this, and the first goal or step asks for it.
+        self.bring_listening: Callable[[], None] | None = None
         # The readings of the last whole check: the next one need not read the same songs again.
         self._readings_from = ""
         self._made: tuple[object, SoundChain] = (None, SoundChain())
@@ -254,13 +257,13 @@ class SoundSteps(MeasuringPage):
             description=labels.SOUND_DESCRIPTION(),
             confirm=confirm,
             session_factory=session_factory,
+            parent=parent,
         )
         self.add_above_readings(self.spread)
-        self._build_pane()
         page = cast("QWidget", self.page_scroll.widget())
         cast("QVBoxLayout", page.layout()).addWidget(self._room, 1)
 
-    def _build_pane(self) -> None:
+    def build_pane(self) -> QWidget:
         """Why, the picture of the song, and below them the room for listening."""
 
         pane = QWidget()
@@ -275,9 +278,8 @@ class SoundSteps(MeasuringPage):
         self.picture = SongPicture()
         card.addWidget(self.picture)
         self.pane_column.addWidget(self.picture_card)
-        self.set_inspector(pane)
         self.pane_column.addWidget(self.why_pane, 1)
-        self.why_pane.show()
+        return pane
 
     def set_listening(self, panel: SoundSamplesPanel) -> None:
         """Put the part that plays before and after below the picture. It follows the selected
@@ -285,6 +287,15 @@ class SoundSteps(MeasuringPage):
 
         self.listening = panel
         self.pane_column.insertWidget(1, panel)
+        self._reorder.start()
+
+    def _player(self) -> SoundSamplesPanel | None:
+        """That part. The page opens without it while the person still chooses a goal."""
+
+        wanted = bool(self.chain.steps) or self.has_readings
+        if self.listening is None and wanted and self.bring_listening is not None:
+            self.bring_listening()
+        return self.listening
 
     def shutdown(self) -> None:
         super().shutdown()
@@ -310,7 +321,7 @@ class SoundSteps(MeasuringPage):
         self._at_goals = False
         # While the goals stand alone, the free room is below them. Like the spread, which stands
         # above the list, it gets its place in ``__init__``.
-        self._room = QWidget()
+        self._room = QWidget(self)
         self.spread = LoudnessSpread()
         self.spread.hide()
 
@@ -320,6 +331,7 @@ class SoundSteps(MeasuringPage):
 
         changed = chain != self.chain
         self.chain, self.recipe_id, self._at_goals = chain, recipe_id, False
+        self._player()
         self._show_step(open_step)
         self.place_settings.show_place(chain)
         if changed:
@@ -579,9 +591,9 @@ class SoundSteps(MeasuringPage):
         elif self.has_readings:
             self._readings_from = str(self.run.get("run_id") or "")
         self.spread.show_bands(self._shown.bands)
-        if self.listening is not None:
+        if (player := self._player()) is not None:
             listed = self.has_readings and extra is not None
-            self.listening.show_check(
+            player.show_check(
                 str(self.run.get("run_id") or "") if listed else "",
                 self._made_with() if listed else None,
                 self._written,
@@ -606,10 +618,9 @@ class SoundSteps(MeasuringPage):
         # Nothing to check while no step is chosen: the head asks for a goal or the first step.
         idle = stage in {"setup", "review"}
         shown = not idle or bool(not self._at_goals and (self.chain.steps or self.has_readings))
-        self.splitter.setVisible(shown)
-        self.steps.setVisible(shown)
-        self.bar.setVisible(shown)
-        show_part(self._room, not shown)
+        for part in (self.splitter, self.steps, self.bar):
+            show_with_page(part, shown)
+        show_with_page(self._room, not shown)
 
     # The list -------------------------------------------------------------------------------------
 
@@ -648,13 +659,13 @@ class SoundSteps(MeasuringPage):
         facts = (song.before, song.after) if song is not None else (SoundFacts(), SoundFacts())
         self.picture.show_song(*facts)
         self.picture_card.setVisible(bool(self.picture.lines))
-        if self.listening is not None:
+        if (player := self._player()) is not None:
             run_id = str(self.run.get("run_id") or "") if self.has_readings else ""
             saved = row is not None and row.group == _WRITTEN
-            self.listening.show_song(run_id, song, saved=saved)
+            player.show_song(run_id, song, saved=saved)
             # A song that stays as it is has nothing to compare: its reason comes first.
             stays = row is not None and bool(self._left_reason(row))
-            self.listening.setVisible(song is None or saved or (song.writes and not stays))
+            player.setVisible(song is None or saved or (song.writes and not stays))
 
     def _left_reason(self, row: MeasureRow) -> str:
         """Why the last Apply left this song out, else ""."""

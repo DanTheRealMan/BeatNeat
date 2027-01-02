@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -235,6 +235,10 @@ _SUPPORTED_SCHEMA_REVISIONS = frozenset(
         "0204_playlist_versions_kept",
         "0205_long_playlist_files",
         "0206_plex_field_locks",
+        "0209_moved_music_folders",
+        "0210_inbox",
+        "0212_playlist_additions",
+        "0213_duplicate_entries",
     }
 )
 
@@ -268,8 +272,13 @@ class DatabaseDiagnostics:
         return self.status != "failed"
 
 
-def inspect_application_database(database_path: Path) -> DatabaseDiagnostics:
-    """Inspect an existing SQLite database without creating or migrating application state."""
+def inspect_application_database(
+    database_path: Path, *, cancelled: Callable[[], bool] | None = None
+) -> DatabaseDiagnostics:
+    """Inspect an existing SQLite database without creating or migrating application state.
+
+    ``cancelled`` (0.9.13) is asked while SQLite reads the file. True ends the check, and its
+    status is ``failed`` then."""
     if not database_path.is_file():
         return DatabaseDiagnostics(status="not_initialized")
 
@@ -285,6 +294,9 @@ def inspect_application_database(database_path: Path) -> DatabaseDiagnostics:
                 )
             ) as connection,
         ):
+            if cancelled is not None:
+                ended = cancelled
+                connection.set_progress_handler(lambda: int(ended()), 10_000)
             integrity_rows = connection.execute("PRAGMA quick_check").fetchall()
             if integrity_rows != [("ok",)]:
                 return DatabaseDiagnostics(status="failed")

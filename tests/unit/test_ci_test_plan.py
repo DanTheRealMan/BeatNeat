@@ -71,19 +71,22 @@ def test_unit_parts_partition_only_the_parallel_files_before_collection() -> Non
             assert files[shard.name] == lanes[shard.lane]
 
 
-def test_every_file_list_is_split_into_all_of_its_case_shards_once() -> None:
+@pytest.mark.parametrize(("layout", "automation", "qt"), [("private", 2, 5), ("public", 3, 11)])
+def test_every_file_list_is_split_into_all_of_its_case_shards_once(
+    layout: str, automation: int, qt: int
+) -> None:
     """Each list (a unit part, or a whole serial lane) runs in shards 0 .. count - 1, once each,
     so every collected case runs in exactly one shard."""
     by_list: dict[str, list[ci_test_plan.TestShard]] = {}
-    for shard in ci_test_plan.TEST_SHARDS:
+    for shard in ci_test_plan.shards_for_layout(layout):
         by_list.setdefault(ci_test_plan.file_list(shard), []).append(shard)
     assert {name: len(shards) for name, shards in by_list.items()} == {
         "unit": 1,
-        "unit-automation": 2,
+        "unit-automation": automation,
         "unit-rest": 1,
         "parallel-integration": 1,
         "serial-stateful": 2,
-        "serial-qt": 5,
+        "serial-qt": qt,
     }
     for shards in by_list.values():
         assert {shard.shard_count for shard in shards} == {len(shards)}
@@ -159,9 +162,12 @@ def test_ci_selector_returns_the_same_files_as_the_local_runner(
         assert capsys.readouterr().out.splitlines() == files[shard.name]
 
 
-def test_evidence_list_requires_every_shard_exactly_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    names = [s.name for s in ci_test_plan.TEST_SHARDS]
-    command = ["ci_test_plan.py", "--check-shards"]
+@pytest.mark.parametrize("layout", ["private", "public"])
+def test_evidence_list_requires_every_shard_exactly_once(
+    monkeypatch: pytest.MonkeyPatch, layout: str
+) -> None:
+    names = [s.name for s in ci_test_plan.shards_for_layout(layout)]
+    command = ["ci_test_plan.py", "--layout", layout, "--check-shards"]
     monkeypatch.setattr(sys, "argv", [*command, *reversed(names)])
     assert ci_test_plan.main() == 0
     for invalid in [names[1:], [*names, names[0]], [*names[1:], "unknown"]]:

@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
 from PySide6.QtCore import QItemSelection, QModelIndex, Qt, QUrl, Slot
-from PySide6.QtGui import QAction, QDesktopServices, QStandardItem
+from PySide6.QtGui import QAction, QDesktopServices, QImage, QStandardItem
 from PySide6.QtWidgets import QPushButton
 
 from beatneat.application.ai_evidence import TrackAiEvidence, why_sources
@@ -76,6 +76,7 @@ from beatneat.domain.identification import (
     ReviewQueueItem,
     carries_exact_values,
 )
+from beatneat.domain.musicbrainz_recheck import RECHECK_REASON
 from beatneat.domain.pipeline import ReviewState
 from beatneat.domain.plugin_provider import PLUGIN_REVIEW_REASON, badge_of
 from beatneat.domain.why import WhyDocument, WhyReviewReason, WhySource
@@ -85,12 +86,14 @@ from beatneat.ui import messages_review as run_words
 from beatneat.ui import review_messages as review_text
 from beatneat.ui import write_questions
 from beatneat.ui.action_availability import set_action_blocker, waits_for
+from beatneat.ui.action_icons import action_icon
 from beatneat.ui.desktop_writer import review_status_words
 from beatneat.ui.join_status import display_cue
 from beatneat.ui.messages_pages import LIBRARY_EDIT_SELECTION
+from beatneat.ui.page_parts import show_part
 from beatneat.ui.recognition_evidence import AUDD_EVIDENCE_LABEL, recognition_evidence_text
 from beatneat.ui.review_bulk import SUMMARY_DETAIL_LIMIT, summarise_selection
-from beatneat.ui.review_confidence import review_confidence, warning_text
+from beatneat.ui.review_confidence import review_confidence, title_check, warning_text
 from beatneat.ui.review_gemini import ReviewGeminiController
 from beatneat.ui.review_items import (
     REVIEW_REFRESH_HOLD_TEXT,
@@ -134,6 +137,16 @@ class ReviewClick:
     rows: frozenset[ReviewRowIdentity]
     alternative: str | None
     draft: tuple[ReviewDecisionTarget, tuple[str, ...], str] | None
+    choices: tuple[object, ...] | None
+
+    def still_shown(self, current: ReviewClick | None) -> bool:
+        if current is None:
+            return False
+        # A newly picked alternative may not have had controls yet. Never inherit
+        # choices from the old candidate in that case.
+        if self.choices is None:
+            current = replace(current, choices=None)
+        return self == current
 
 
 def _row_identity(item: ReviewQueueItem) -> ReviewRowIdentity:
@@ -231,6 +244,7 @@ class ReviewSelectionController(WindowController):
 
         self._selection_runner.discard()
         self._album_read.close()
+        self._window.review_page.albums.shutdown()
         self._queue_recheck.close()
         self._selection_waiting = None
         self._after_shown.clear()
@@ -301,6 +315,65 @@ class ReviewSelectionController(WindowController):
             return True
         return False
 
+    def _shown_choices(self) -> tuple[object, ...]:
+        page = self._window.review_page
+        state = self._window.review_selection
+        art = state.artwork_candidate
+        return (
+            tuple(box.isChecked() for box in page.keep_boxes),
+            page.current_genre_chips.kept_genres(),
+            page.proposed_genre_chips.selected_genres(),
+            self._window.review_fields_controller.visible_date_choice(),
+            page.keep_current_artwork_checkbox.isChecked(),
+            state.artwork_provenance,
+            None
+            if art is None
+            else (art.image.provider_key, art.image.image_id, art.image.image_url),
+        )
+
+    def guarded_press(
+        self, button: QPushButton, decide: Callable[[], object]
+    ) -> Callable[[], None]:
+        """A held button cannot follow a refreshed selection or a changed draft.
+
+        Compare generations and the few controls on screen. In particular, never
+        enumerate a bulk selection on mouse down.
+        """
+        pressed: tuple[object, ...] | None = None
+
+        def scope() -> tuple[object, ...]:
+            page = self._window.review_page
+            state = self._window.review_selection
+            return (
+                self.selection_requests,
+                state.render_epoch,
+                page.review_model.presentation_revision,
+                id(self._window._review_items),
+                self.selection_spans(),
+                page.review_candidate_combo.currentData(),
+                page.review_inline_values.draft(),
+                self._shown_choices(),
+                page.target_path_preview_value.property("targetPathChanged"),
+                state.artwork_generation,
+                id(state.artwork_payload),
+                id(state.artwork_candidate),
+            )
+
+        def remember() -> None:
+            nonlocal pressed
+            pressed = scope()
+
+        def release() -> None:
+            nonlocal pressed
+            original, pressed = pressed, None
+            if original != scope():
+                self._window.review_page.review_action_status.setText(LIBRARY_EDIT_SELECTION())
+                return
+            decide()
+
+        button.pressed.connect(remember)
+        return release
+
     def selection_click(self) -> ReviewClick | None:
         """Freeze all selected rows only for a click, never for a large selection redraw."""
         spans = self.selection_spans()
@@ -311,10 +384,19 @@ class ReviewSelectionController(WindowController):
             rows = frozenset(_row_identity(item_at(row)) for row in spans.rows())
             if len(rows) != spans.count:
                 return None
+            item = item_at(spans.first)
+            alternative = self._alternative(item, spans)
+            state = self._window.review_selection
+            same = (
+                spans.count == 1
+                and state.review_path == Path(item.path)
+                and state.candidate_id == (alternative or item.top_candidate_id)
+            )
             return ReviewClick(
                 rows,
-                self._alternative(item_at(spans.first), spans),
+                alternative,
                 self._window.review_page.review_inline_values.draft(),
+                self._shown_choices() if same else None,
             )
         except IndexError:
             return None
@@ -341,7 +423,7 @@ class ReviewSelectionController(WindowController):
             return
         current = None if cleared else self.selection_click()
         waiting = self._after_shown
-        self._after_shown = [action for action in waiting if action[0] == current]
+        self._after_shown = [action for action in waiting if action[0].still_shown(current)]
         if len(self._after_shown) != len(waiting):
             self._window.review_queue_controller.reload_review_queue(after_write=False)
             self._window.review_page.review_action_status.setText(LIBRARY_EDIT_SELECTION())
@@ -418,6 +500,12 @@ class ReviewSelectionController(WindowController):
         area (``show_review_why``, 0.8.25)."""
 
         page = self._window.review_page
+        page.albums.select(item if candidate is not None else None)
+        page.warning_panel.hide()
+        page.decision_warning.hide()
+        page.becomes.hide()
+        page.becomes.clear()
+        page.title_warning = False
         if item is None:
             page.review_proposal_title.setText(review_text.DETAIL_SELECT())
             page.review_proposal_artist.setText("")
@@ -434,12 +522,11 @@ class ReviewSelectionController(WindowController):
             return
         spans = self.selection_spans()
         rows = page.review_model.rowCount()
-        title = (
-            (None if candidate is None else candidate.title)
-            or item.proposed_title
-            or item.current_title
-            or Path(item.path).stem
-        )
+        title = item.current_title or Path(item.path).stem
+        if candidate is not None:
+            if item.current_title != candidate.title:
+                page.becomes.setText(run_words.REVIEW_BECOMES(title=candidate.title))
+            self._show_warnings(item, candidate)
         page.review_proposal_title.setText(title)
         page.review_proposal_title.setToolTip(title)
         page.review_proposal_artist.setText(
@@ -459,7 +546,7 @@ class ReviewSelectionController(WindowController):
             label.setToolTip(mode)
         page.review_evidence_confidence_meter.set_score(meter.percent / 100)
         page.review_evidence_confidence_meter.show()
-        page.review_proposal_confidence.setVisible(spans.count <= 1)
+        show_part(page.review_proposal_confidence, page.warning_panel.isHidden())
         if spans.count > 1:
             position = f"{spans.count:,} selected of {rows:,}"
         else:
@@ -468,6 +555,43 @@ class ReviewSelectionController(WindowController):
         page.review_proposal_position.setText(position)
         page.review_research_button.setEnabled(page.research_selected_review_action.isEnabled())
         self.update_evidence_subject()
+
+    def _show_warnings(self, item: ReviewQueueItem, candidate: CandidateRecord) -> None:
+        page = self._window.review_page
+        # An alternative has its own evidence. File checks still apply to it.
+        if candidate.id != item.top_candidate_id:
+            item = replace(
+                item,
+                provider=candidate.provider,
+                proposed_title=candidate.title,
+                proposed_artist=candidate.artist,
+                proposed_album=candidate.album,
+                proposed_date=candidate.original_release_date or candidate.release_date,
+                reason=candidate.query_summary,
+                why_warnings=None,
+            )
+        reasons = approval_warnings(item)
+        page.title_warning = title_check(item, reasons)
+        marker = page.title_marker
+        if page.title_warning:
+            marker.setPixmap(action_icon("warning").pixmap(13, 13))
+        else:
+            marker.setText("•")
+        marker.setAccessibleName(run_words.CHECK_TITLE() if page.title_warning else "")
+        if not reasons:
+            page.change_warning.clear()
+            return
+        heading = run_words.CHECK_THE_TITLE() if page.title_warning else review_text.WHY_CHECK()
+        lines = [
+            run_words.RECHECK_TITLE(title=candidate.title)
+            if page.title_warning and reason == RECHECK_REASON
+            else warning_text(reason)
+            for reason in reasons
+        ]
+        page.warning_heading.setText(heading)
+        page.change_warning.setText("\n".join(lines))
+        show_part(page.warning_panel, True)
+        show_part(page.decision_warning, self.selected_count() == 1)
 
     def show_review_why(
         self,
@@ -573,6 +697,7 @@ class ReviewSelectionController(WindowController):
             extra_sources=extra_sources,
             overall_confidence=None if document.kind == "manual_values" else confidence,
             confidence_mode=mode,
+            warning=warning,
             open_spectrogram=(lambda: self._show_spectrogram(Path(item.path)))
             if candidate.provider == DUPLICATE_COPIES_PROVIDER
             else None,
@@ -883,8 +1008,11 @@ class ReviewSelectionController(WindowController):
             else SelectedSpans.from_rows(index.row() for index in selected)
         )
         count = spans.count
+        show_part(page.this_track, count == 1)
         if count < 2:
-            workspace.show_selection_summary(False)
+            workspace.show_selection_summary(False, empty=not count)
+            if not count:
+                page._update_prompt()
             page.place_bulk_bar()
             return
         queue = self._window.review_queue_controller
@@ -956,6 +1084,8 @@ class ReviewSelectionController(WindowController):
     @Slot()
     def on_review_selection_changed(self) -> None:
         page = self._window.review_page
+        page.cover_comparison.hide()
+        page.albums.select(None)
         page.review_written_button.hide()
         if self._gemini is not None:
             self._gemini.set_selection(None)
@@ -965,6 +1095,15 @@ class ReviewSelectionController(WindowController):
         # per change, was most of a 10,000-row Shift-click's 6 s).
         spans = self.selection_spans()
         self._album_read.discard()
+        # A release inside a menu can otherwise activate an entry for a new song.
+        if (menu := page.approve_menu_button.menu()) is not None and menu.isVisible():
+            menu.close()
+        if self._window.review_selection.review_path is not None and (
+            spans.first is None
+            or self._row_path(spans.first) != self._window.review_selection.review_path
+        ):
+            page.all_tags.setChecked(False)
+            self._window.review_workspace.proposal_scroll.verticalScrollBar().setValue(0)
         self.selection_requests += 1
         self._window.review_queue_controller.sync_review_header_checkbox()
         self._window.library_actions_controller.update_filename_rename_action()
@@ -1022,8 +1161,18 @@ class ReviewSelectionController(WindowController):
             )
 
         self._request_selection_read(work_for, path)
-        if hasattr(page, "review_proposal_title"):
+        state = self._window.review_selection
+        if hasattr(page, "review_proposal_title") and (
+            state.review_path != Path(item.path)
+            or state.candidate_id != (alternative or item.top_candidate_id)
+        ):
+            # Never put a different song's heading above the previous controls.
+            workspace = self._window.review_workspace
+            workspace.metadata_proposal.hide()
+            page.cover_comparison.hide()
             self.update_review_proposal_header(item)
+            workspace.reading_song.setText(page.review_proposal_title.text())
+            show_part(workspace.reading_song, True)
         self.update_review_decision_actions()
         self.update_file_write_actions()
 
@@ -1179,7 +1328,10 @@ class ReviewSelectionController(WindowController):
         for candidate, (label, tooltip) in zip(
             candidates,
             candidate_choice_presentations(
-                candidates, self._window._user_settings, current_title=item.current_title
+                candidates,
+                self._window._user_settings,
+                current_title=item.current_title,
+                show_score=not approval_warnings(item),
             ),
             strict=True,
         ):
@@ -1240,7 +1392,7 @@ class ReviewSelectionController(WindowController):
         self.update_review_operator_guidance()
         self.update_file_write_actions()
         self.refresh_reviewer_decision_panel()
-        self.update_review_proposal_header(item, candidate=candidates[index])
+        page.show_tag_rows()
 
     def _show_review_damage_banner(self, spans: SelectedSpans) -> None:
         """Badge the inspector when a selected proposal's file is a damaged source (0.7.40).
@@ -1759,7 +1911,7 @@ class ReviewSelectionController(WindowController):
                 )
                 if item.review_state == ReviewState.APPROVED.value
                 else (
-                    review_text.DECIDE()
+                    run_words.DECISION_HINT()
                     if (
                         self._window.review_selection.candidate_has_metadata_changes
                         or (item.matching_proposal and item.review_state == ReviewState.REQUIRED)
@@ -1783,8 +1935,12 @@ class ReviewSelectionController(WindowController):
                 )
             if alias_note := filename_artist_alias_guidance(item):
                 message = f"{message} {alias_note}"
-            if warnings := approval_warnings(item):
-                message = " · ".join((review_text.WHY_CHECK(), *map(warning_text, warnings)))
+            if not page.warning_panel.isHidden():
+                message = (
+                    run_words.CHECK_BEFORE()
+                    if page.title_warning and not page.lock_title_field_checkbox.isChecked()
+                    else page.change_warning.text()
+                )
 
         page.filename_disagreement_actions.setVisible(filename_conflict)
         if filename_conflict:
@@ -2262,6 +2418,8 @@ class ReviewSelectionController(WindowController):
         page.review_written_button.setVisible(bool(selection.applied_operation))
 
         self.update_review_proposal_header(item, candidate=candidate)
+        self._window.review_workspace.reading_song.hide()
+        show_part(self._window.review_workspace.metadata_proposal, True)
         preserve_artwork = bool(
             self._window.review_selection.review_path == Path(item.path)
             and self._window.review_selection.candidate_id == candidate.id
@@ -2425,6 +2583,8 @@ class ReviewSelectionController(WindowController):
         if self._wikidata is not None:
             self._wikidata.set_selection(None)
         self._shown_approval = None
+        self._window.review_workspace.reading_song.hide()
+        show_part(self._window.review_workspace.metadata_proposal, True)
         self._window.artwork_lookup_controller.invalidate_artwork_selection()
         self._window.review_fields_controller.reset_field_locks()
         self._window.review_selection.review_path = None
@@ -2437,6 +2597,7 @@ class ReviewSelectionController(WindowController):
         self._window.review_selection.artist_spelling = None
         self._window.review_selection.candidate_has_metadata_changes = False
         page.review_filename_value.setText(review_text.DETAIL_SELECT())
+        page.cover_images[0] = QImage()
         page.review_path_value.setText("—")
         page.target_path_preview_value.setProperty("filenameWouldChange", None)
         page.target_path_preview_value.setProperty("targetPathChanged", None)

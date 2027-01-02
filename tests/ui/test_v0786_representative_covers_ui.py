@@ -288,7 +288,9 @@ def test_find_a_representative_image_lists_marked_candidates_and_previews_one(
     assert captions[0].startswith("Wikimedia Commons · an image of what the words name")
     assert captions[1].startswith("Title as text")
     assert listed.currentRow() == 0  # nearest first is selected
-    assert "images can stand in" in picker.discovered_status.text()
+    # The cover cards put the result beside the grid, outside the folded search form.
+    assert dialog.status.isVisible()
+    assert "images can stand in" in dialog.status.text()
     candidate = picker.selected_candidate()
     assert candidate is not None and "of what the words name" in candidate_caption(candidate)
     assert picker.cover_only_arguments()["representative_kind"] == "keyword_image"

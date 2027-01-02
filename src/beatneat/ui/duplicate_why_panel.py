@@ -11,6 +11,7 @@ import html
 import math
 import re
 from collections.abc import Sequence
+from html import escape
 from itertools import pairwise
 
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
@@ -49,12 +50,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui import messages_duplicates as ticks
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON
 from beatneat.ui.documentation_rendering import (
     documentation_theme,
     theme_tokens,
 )
+from beatneat.ui.duplicate_ticks import RemoveTick
 from beatneat.ui.duplicate_why import FIRST_COPIES, Evidence, Icon, WhyCopy, WhyRound, WhyView
 from beatneat.ui.focus_order import show_in_view
 from beatneat.ui.theme import SPACE
@@ -86,6 +89,7 @@ class WrapLabel(QLabel):
         # Else a label with a padding of its own (the badge) moves its words to the right.
         self.setIndent(0)
         self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.danger_prefix = False
         self._words = ""
         # The words with the break marks they have at this width.
         self._lines = ""
@@ -142,6 +146,12 @@ class WrapLabel(QLabel):
 
     def _fit(self) -> None:
         lines = self._broken(self.width())
+        if self.danger_prefix:
+            prefix, separator, rest = lines.partition(" · ")
+            colour = theme_tokens(self)["danger"]
+            lines = (
+                f'<span style="color:{colour}">{escape(prefix)}</span>{escape(separator + rest)}'
+            )
         if lines != self._lines:
             self._lines = lines
             self.setText(lines)
@@ -358,9 +368,13 @@ class _Row(QFrame):
         self.copy: WhyCopy | None = None
         layout = QHBoxLayout(self)
         layout.setContentsMargins(_RING - 2, 2, _RING - 2, 2)
-        layout.setSpacing(SPACE[3])
+        layout.setSpacing(5)
         self.sign = _Sign(self)
         layout.addWidget(self.sign, 0, Qt.AlignmentFlag.AlignTop)
+        self.tick = RemoveTick(self)
+        self.tick.setFixedSize(24, 24)
+        self.tick.hide()
+        layout.addWidget(self.tick, 0, Qt.AlignmentFlag.AlignTop)
         self._column = QVBoxLayout()
         self._column.setSpacing(2)
         head = WrappingRowLayout()
@@ -737,6 +751,7 @@ def steps_text(content: WhyRound) -> str:
 class DuplicateWhyPanel(QFrame):
     """Why the copies of the selected group stay or go."""
 
+    remove_toggled = Signal(str, bool)
     steps_toggled = Signal(bool)
     settings_requested = Signal()
 
@@ -749,8 +764,8 @@ class DuplicateWhyPanel(QFrame):
         self._every_copy = False
         self._encoding: tuple[str, tuple[tuple[str, str], ...]] = ("", ())
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(14, 18, 14, SPACE[3])
-        outer.setSpacing(SPACE[3])
+        outer.setContentsMargins(10, 10, 10, SPACE[2])
+        outer.setSpacing(6)
 
         head = self._inset(outer, spacing=6)
         self.title = WrapLabel("duplicatesWhyKeptTitle", self)
@@ -767,9 +782,15 @@ class DuplicateWhyPanel(QFrame):
         self._rule = self._line(outer)
         remove = self._group(outer)
         self.remove_heading = self._heading(msg.DUP_CARD_DROP(), remove)
+        self.remove_heading.danger_prefix = True
+        self.remove_heading.setTextFormat(Qt.TextFormat.RichText)
         self.removed_rows: list[_Row] = []
         self._removed_box = self._rows_box(remove)
         self.more_removed = self._more_button(remove)
+        self._ticks: dict[str, bool] = {}
+        self.follow_heading = self._heading(ticks.DUP_TICK_FOLLOWS(), remove)
+        self.follows = WrapLabel("duplicatesWhyReason", self)
+        remove.addWidget(self.follows)
 
         self.steps_box = QWidget(self)
         self.steps_box.setObjectName("duplicatesWhyStepsBox")
@@ -827,7 +848,7 @@ class DuplicateWhyPanel(QFrame):
 
     def _group(self, outer: QVBoxLayout) -> QVBoxLayout:
         group = QVBoxLayout()
-        group.setSpacing(10)
+        group.setSpacing(5)
         outer.addLayout(group)
         return group
 
@@ -849,7 +870,7 @@ class DuplicateWhyPanel(QFrame):
 
     def _rows_box(self, outer: QVBoxLayout) -> QVBoxLayout:
         box = QVBoxLayout()
-        box.setSpacing(6)
+        box.setSpacing(2)
         outer.addLayout(box)
         return box
 
@@ -872,9 +893,28 @@ class DuplicateWhyPanel(QFrame):
 
         return [row for row in (*self.kept_rows, *self.removed_rows) if row.copy is not None]
 
-    def show_view(self, view: WhyView | None, *, same_group: bool = False) -> None:
+    def show_view(
+        self,
+        view: WhyView | None,
+        *,
+        same_group: bool = False,
+        choices: dict[str, bool] | None = None,
+        follows: str = "",
+    ) -> None:
         """Show a group's reasons (None: no group)."""
 
+        self._ticks = choices or {}
+        self.follow_heading.setVisible(bool(follows))
+        self.follows.setVisible(bool(follows))
+        self.follows.set_words(follows)
+        checked = sum(self._ticks.values())
+        self.remove_heading.set_words(
+            ticks.DUP_TICK_TOTAL(count=checked, total=len(self._ticks))
+            if checked
+            else ticks.DUP_TICK_NONE()
+            if self._ticks
+            else msg.DUP_CARD_DROP()
+        )
         self.view = view
         self._every_copy = self._every_copy and same_group
         self.setVisible(view is not None)
@@ -902,6 +942,7 @@ class DuplicateWhyPanel(QFrame):
                 shown = FIRST_COPIES
             while len(rows) < shown:
                 row = _Row(self)
+                row.tick.changed.connect(self.remove_toggled)
                 row.moved.connect(self._step_row)
                 row.entered.connect(self._row_entered)
                 rows.append(row)
@@ -909,7 +950,12 @@ class DuplicateWhyPanel(QFrame):
                 made = True
             for number, row in enumerate(rows):
                 if number < shown:
-                    row.show_copy(copies[number], narrow=self._narrow)
+                    copy = copies[number]
+                    row.show_copy(copy, narrow=self._narrow)
+                    row.sign.setVisible(copy.path not in self._ticks)
+                    row.tick.setVisible(copy.path in self._ticks)
+                    if copy.path in self._ticks:
+                        row.tick.show_file(copy.path, self._ticks[copy.path])
                 else:
                     row.copy = None
                 row.setVisible(number < shown)

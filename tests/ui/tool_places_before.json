@@ -1,0 +1,435 @@
+{
+  "cover_facts": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "open_cover_facts",
+    "songs": true,
+    "words": {},
+    "en": ["Read cover facts", "Read each track's embedded picture for Albums' small and mixed covers; read-only", ""],
+    "de": ["Coverdaten lesen", "Eingebettete Bilder jeder Datei für die Albumansicht auf kleine und unterschiedliche Cover prüfen. Nur lesen.", ""],
+    "fr": ["Lire les données des pochettes", "Lire les images intégrées pour repérer les pochettes trop petites ou disparates dans Albums. Lecture seule.", ""],
+    "es": ["Leer datos de carátulas", "Lee las imágenes incrustadas para detectar carátulas pequeñas o distintas en Álbumes. Solo lectura.", ""]
+  },
+  "folder_art": {
+    "opens": "run",
+    "adapter": "FolderArtworkTool",
+    "opener": "",
+    "songs": false,
+    "words": {},
+    "en": ["Folder artwork", "Compare folder covers, move shared images to the recovery folder and repair Plex posters", ""],
+    "de": ["Ordnerbilder", "Ordnercover vergleichen, gemeinsame Bilder in den Wiederherstellungsordner verschieben und Plex-Poster reparieren", ""],
+    "fr": ["Images des dossiers", "Comparer les pochettes des dossiers, déplacer les images partagées vers le dossier de récupération et réparer les affiches Plex", ""],
+    "es": ["Imágenes de carpetas", "Compara las carátulas de carpetas, mueve las imágenes compartidas a la carpeta de recuperación y repara los pósteres de Plex", ""]
+  },
+  "cover_only": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "open_cover_tool",
+    "songs": true,
+    "words": {},
+    "en": ["Write a cover", "Review current and new front covers for selected tracks and albums", ""],
+    "de": ["Cover schreiben", "Aktuelle und neue Frontcover ausgewählter Titel und Alben prüfen", ""],
+    "fr": ["Écrire une pochette", "Examiner les pochettes avant actuelles et nouvelles des morceaux et des albums sélectionnés", ""],
+    "es": ["Escribir carátula", "Revisa las carátulas actuales y nuevas de las pistas y álbumes seleccionados", ""]
+  },
+  "artist_names": {
+    "opens": "run",
+    "adapter": "ArtistNamesTool",
+    "opener": "",
+    "songs": false,
+    "words": {},
+    "en": ["Artist names", "One spelling per artist across your files and Plex", ""],
+    "de": ["Interpretennamen", "Eine Schreibweise pro Interpret in Ihren Dateien und in Plex", ""],
+    "fr": ["Noms des artistes", "Une seule orthographe par artiste dans vos fichiers et dans Plex", ""],
+    "es": ["Nombres de artistas", "Una sola grafía por artista en tus archivos y en Plex", ""]
+  },
+  "genres": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "",
+    "songs": true,
+    "words": {},
+    "en": ["Genres", "Junk, missing and misspelled genres, and the real genre from MusicBrainz, backups or mirror copies", ""],
+    "de": ["Genres", "Unbrauchbare, fehlende oder falsch geschriebene Genres mit MusicBrainz, Sicherungen oder Spiegelkopien abgleichen", ""],
+    "fr": ["Genres", "Repérer les genres indésirables, absents ou mal orthographiés et retrouver le bon genre dans MusicBrainz, les sauvegardes ou les copies miroirs", ""],
+    "es": ["Géneros", "Detecta géneros incorrectos, ausentes o mal escritos y busca el correcto en MusicBrainz, copias de seguridad o copias espejo", ""]
+  },
+  "release_ids": {
+    "opens": "run",
+    "adapter": "ReleaseIdsTool",
+    "opener": "",
+    "songs": true,
+    "words": {},
+    "en": ["Release IDs", "MusicBrainz identifiers left from an older album", ""],
+    "de": ["Veröffentlichungs-IDs", "MusicBrainz-Kennungen, die von einem früheren Album übrig sind", ""],
+    "fr": ["Identifiants de parution", "Identifiants MusicBrainz provenant d’un ancien album", ""],
+    "es": ["Identificadores de edición", "Identificadores de MusicBrainz que quedan de un álbum anterior", ""]
+  },
+  "credits": {
+    "opens": "run",
+    "adapter": "CreditsTool",
+    "opener": "",
+    "songs": true,
+    "words": {},
+    "en": ["Credits", "Credits an older write dropped or joined", ""],
+    "de": ["Mitwirkende", "Mitwirkende, die bei einem früheren Schreibvorgang fehlten oder zusammengefasst wurden", ""],
+    "fr": ["Crédits", "Crédits omis ou regroupés lors d’une écriture précédente", ""],
+    "es": ["Créditos", "Créditos omitidos o unidos en una escritura anterior", ""]
+  },
+  "comment_frames": {
+    "opens": "run",
+    "adapter": "CommentFramesTool",
+    "opener": "",
+    "songs": true,
+    "words": {
+      "Comment frames": "comment_frames",
+      "ID3v1 comment": "comment_frames",
+      "Second comment": "comment_frames"
+    },
+    "en": ["Copied comments", "A second comment an older write copied", ""],
+    "de": ["Kopierte Kommentare", "Ein zusätzlicher Kommentar, den ein früherer Schreibvorgang kopiert hat", ""],
+    "fr": ["Commentaires copiés", "Un deuxième commentaire copié lors d’une écriture antérieure", ""],
+    "es": ["Comentarios copiados", "Un segundo comentario que copió una escritura anterior", ""]
+  },
+  "research": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "<lambda>",
+    "songs": true,
+    "words": {},
+    "en": ["Research", "Look up selected tracks and review the evidence for their original releases", ""],
+    "de": ["Recherche", "Ausgewählte Titel nachschlagen und die Belege für ihre Erstveröffentlichungen prüfen", ""],
+    "fr": ["Recherche", "Rechercher les morceaux sélectionnés et examiner les indices sur leurs premières parutions", ""],
+    "es": ["Investigación", "Busca las pistas seleccionadas y revisa los indicios sobre sus publicaciones originales", ""]
+  },
+  "missing_albums": {
+    "opens": "run",
+    "adapter": "MissingAlbumsTool",
+    "opener": "",
+    "songs": false,
+    "words": {
+      "Discography": "missing_albums",
+      "Missing albums of an artist": "missing_albums"
+    },
+    "en": ["Missing albums", "Albums, EPs and singles MusicBrainz lists for an artist that your library lacks; read-only, with a CSV export", ""],
+    "de": ["Fehlende Alben", "Alben, EPs und Singles eines Interpreten bei MusicBrainz, die in Ihrer Bibliothek fehlen. Nur lesen, mit CSV-Export.", ""],
+    "fr": ["Albums manquants", "Albums, EP et singles d’un artiste répertoriés dans MusicBrainz mais absents de votre bibliothèque. Lecture seule avec export CSV.", ""],
+    "es": ["Álbumes que faltan", "Álbumes, EP y sencillos de un artista que figuran en MusicBrainz y faltan en tu biblioteca. Solo lectura con exportación a CSV.", ""]
+  },
+  "musicbrainz_recheck": {
+    "opens": "page",
+    "adapter": "",
+    "opener": "<lambda>",
+    "songs": true,
+    "words": {
+      "Recheck MusicBrainz": "musicbrainz_recheck",
+      "MusicBrainz corrections": "musicbrainz_recheck"
+    },
+    "en": ["Check matched tracks against MusicBrainz", "Send what MusicBrainz corrected since a track was matched to Review as proposals", ""],
+    "de": ["Treffer mit MusicBrainz abgleichen", "Spätere Korrekturen von MusicBrainz als Vorschläge zur Prüfung senden", ""],
+    "fr": ["Contrôler les morceaux associés dans MusicBrainz", "Proposer dans Vérification ce que MusicBrainz a corrigé depuis l’association d’un morceau", ""],
+    "es": ["Contrastar pistas identificadas con MusicBrainz", "Envía a revisión las correcciones de MusicBrainz posteriores a la identificación", ""]
+  },
+  "rolled_back_approvals": {
+    "opens": "run",
+    "adapter": "RolledBackApprovalsTool",
+    "opener": "",
+    "songs": true,
+    "words": {
+      "Approvals put back by a failed Apply": "rolled_back_approvals",
+      "Lost approvals": "rolled_back_approvals",
+      "Approved files missing": "rolled_back_approvals"
+    },
+    "en": ["Give back lost approvals", "Files an old failed Apply put back, still marked as written", ""],
+    "de": ["Verlorene Freigaben wiederherstellen", "Nach fehlgeschlagenem Anwenden wiederhergestellte Dateien, die noch als geschrieben gelten", ""],
+    "fr": ["Rétablir les approbations perdues", "Fichiers restaurés après un ancien échec d’application, toujours marqués comme écrits", ""],
+    "es": ["Restablecer aprobaciones perdidas", "Archivos que un antiguo fallo al aplicar obligó a restaurar y que siguen marcados como escritos", ""]
+  },
+  "integrity": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "open_integrity_check",
+    "songs": true,
+    "words": {
+      "Integrity audit": "integrity",
+      "Check files again": "integrity",
+      "Checked by an older version": "integrity",
+      "Outdated integrity verdicts": "integrity"
+    },
+    "en": ["Integrity check", "Check the beginning and end of files. Use Full decode check to check the sound throughout.", ""],
+    "de": ["Integritätsprüfung", "Dateianfang und -ende prüfen. Für den gesamten Ton wählen Sie „Vollständig dekodieren“.", ""],
+    "fr": ["Contrôle d’intégrité", "Vérifier le début et la fin des fichiers. Pour tout le son, utilisez « Décodage complet ».", ""],
+    "es": ["Comprobación de integridad", "Comprobar el principio y el final de los archivos. Para todo el audio, usa «Decodificación completa».", ""]
+  },
+  "changed_files": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "open_changed_files",
+    "songs": true,
+    "words": {
+      "SHA-256": "changed_files",
+      "file comparison": "changed_files",
+      "Remember these files": "changed_files"
+    },
+    "en": ["Files that changed by themselves", "Find changes even when the size and date stayed the same. Read only.", ""],
+    "de": ["Dateien, die sich von selbst geändert haben", "Änderungen auch bei gleicher Größe und gleichem Datum finden. Nur lesen.", ""],
+    "fr": ["Fichiers modifiés sans intervention", "Repérer les changements même si la taille et la date restent identiques. Lecture seule.", ""],
+    "es": ["Archivos que cambiaron por sí solos", "Detecta cambios aunque el tamaño y la fecha sigan iguales. Solo lectura.", ""]
+  },
+  "decode_verify": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "open_decode_verify",
+    "songs": true,
+    "words": {},
+    "en": ["Full decode check", "Check the sound from start to finish. Replace from backup changes files only after you agree.", ""],
+    "de": ["Vollständig dekodieren", "Prüfen Sie den Ton von Anfang bis Ende. „Aus Sicherung ersetzen“ ändert Dateien erst nach Ihrer Zustimmung.", ""],
+    "fr": ["Décodage complet", "Vérifiez le son du début à la fin. « Remplacer depuis la sauvegarde » ne modifie les fichiers qu’avec votre accord.", ""],
+    "es": ["Decodificación completa", "Comprueba el audio de principio a fin. «Sustituir desde la copia» solo cambia archivos con tu permiso.", ""]
+  },
+  "backup_compare": {
+    "opens": "run",
+    "adapter": "BackupCompareTool",
+    "opener": "",
+    "songs": true,
+    "words": {},
+    "en": ["Compare with backup copies", "Music missing or emptied since a backup copy was made, and its restore; read-only until you restore", ""],
+    "de": ["Mit Sicherungen vergleichen", "Fehlende oder seit der Sicherung geleerte Musikdateien finden. Nur lesen bis zur Wiederherstellung.", ""],
+    "fr": ["Comparer aux sauvegardes", "Repérer les fichiers musicaux disparus ou vidés depuis la sauvegarde. Lecture seule jusqu’à la restauration.", ""],
+    "es": ["Comparar con copias de seguridad", "Busca archivos de música que hayan desaparecido o estén vacíos desde la copia. Solo lectura hasta la restauración.", ""]
+  },
+  "repair_files": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "",
+    "songs": true,
+    "words": {
+      "Repair final frames": "repair_files",
+      "Repair MP3 duration headers": "repair_files",
+      "Repair FLAC files": "repair_files",
+      "Repair MP4 containers": "repair_files",
+      "Repair M4A": "repair_files",
+      "MP4 container size": "repair_files"
+    },
+    "en": ["Repair files", "Fix damage that stops players or tag writes", ""],
+    "de": ["Dateien reparieren", "Schäden beheben, an denen Player oder das Schreiben von Tags scheitern", ""],
+    "fr": ["Réparer les fichiers", "Corriger les dommages qui empêchent la lecture ou l’écriture des tags", ""],
+    "es": ["Reparar archivos", "Corrige daños que impiden reproducir los archivos o escribir sus etiquetas", ""]
+  },
+  "content_mismatch": {
+    "opens": "run",
+    "adapter": "ContentMismatchTool",
+    "opener": "",
+    "songs": true,
+    "words": {},
+    "en": ["Files named as another format", "AAC and other audio stored under an .mp3 name, renamed to their own extension", ""],
+    "de": ["Falsche Dateiendungen", "AAC und andere Audiodateien mit der Endung .mp3 auf die passende Endung umbenennen", ""],
+    "fr": ["Extensions de fichier incorrectes", "Attribuer la bonne extension aux fichiers AAC et autres fichiers audio nommés en .mp3", ""],
+    "es": ["Extensiones de archivo incorrectas", "Cambia la extensión .mp3 de archivos AAC y otros formatos de audio por la correcta", ""]
+  },
+  "lossless": {
+    "opens": "page",
+    "adapter": "",
+    "opener": "<lambda>",
+    "songs": true,
+    "words": {},
+    "en": ["Format conversion", "Convert to a new audio format with a preview, verification and Undo", ""],
+    "de": ["Formatkonvertierung", "In ein neues Audioformat konvertieren, mit Vorschau, Prüfung und Rückgängig-Funktion", ""],
+    "fr": ["Conversion de format", "Changer de format audio avec prévisualisation, vérification et possibilité d’annulation", ""],
+    "es": ["Conversión de formato", "Convierte a otro formato de audio con vista previa, verificación y opción de deshacer", ""]
+  },
+  "look_alikes": {
+    "opens": "page",
+    "adapter": "",
+    "opener": "<lambda>",
+    "songs": true,
+    "words": {},
+    "en": ["Fingerprint look-alikes", "Compare tracks that share an acoustic fingerprint", ""],
+    "de": ["Ähnliche Fingerabdrücke", "Titel mit demselben akustischen Fingerabdruck vergleichen", ""],
+    "fr": ["Empreintes similaires", "Comparer les morceaux ayant la même empreinte acoustique", ""],
+    "es": ["Huellas similares", "Compara pistas con la misma huella acústica", ""]
+  },
+  "audio_leveling": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "<lambda>",
+    "songs": true,
+    "words": {},
+    "en": ["Audio leveling", "Measure loudness and review track or album gains. Tags only writes ReplayGain.", "Loudness tags"],
+    "de": ["Lautstärke angleichen", "Lautheit messen und die Verstärkung pro Titel oder Album prüfen. Im reinen Tag-Modus wird ReplayGain geschrieben.", "Lautstärke-Tags"],
+    "fr": ["Normalisation du volume", "Mesurer le volume et vérifier les gains par morceau ou album. Le mode limité aux tags écrit ReplayGain.", "Tags de volume"],
+    "es": ["Nivelar el volumen", "Mide el volumen y revisa las ganancias por pista o álbum. El modo de solo etiquetas escribe ReplayGain.", "Etiquetas de volumen"]
+  },
+  "tempo_key": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "<lambda>",
+    "songs": true,
+    "words": {},
+    "en": ["BPM and key", "Measure tempo and opening key, then preview and write tags for a selected track", ""],
+    "de": ["BPM und Tonart", "Tempo und Anfangstonart messen, dann die Tags eines ausgewählten Titels prüfen und schreiben", ""],
+    "fr": ["BPM et tonalité", "Mesurer le tempo et la tonalité initiale, puis vérifier et écrire les tags d’un morceau sélectionné", ""],
+    "es": ["BPM y tonalidad", "Mide el tempo y la tonalidad inicial y luego revisa y escribe las etiquetas de la pista seleccionada", ""]
+  },
+  "mood": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "open_mood",
+    "songs": true,
+    "words": {},
+    "en": ["Mood", "Measure how songs feel, on this computer, and fill empty mood tags", ""],
+    "de": ["Stimmung", "Auf diesem Computer messen, wie Titel wirken, und leere Stimmungs-Tags ausfüllen", ""],
+    "fr": ["Ambiance", "Mesurer sur cet ordinateur le ressenti des morceaux et remplir les tags d’ambiance vides", ""],
+    "es": ["Estado de ánimo", "Mide en este equipo la sensación que transmiten las canciones y rellena las etiquetas de estado de ánimo vacías", ""]
+  },
+  "audio_trim": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "<lambda>",
+    "songs": true,
+    "words": {
+      "Silence": "audio_trim",
+      "Radio recordings": "audio_trim",
+      "Crossfade": "audio_trim",
+      "Cut": "audio_trim"
+    },
+    "en": ["Trim song starts and ends", "Find long silence and parts of other songs at the start and end, listen, and cut them off", ""],
+    "de": ["Titelanfang und -ende kürzen", "Lange Pausen und Teile anderer Titel am Anfang oder Ende finden, anhören und abschneiden", ""],
+    "fr": ["Raccourcir le début et la fin des morceaux", "Repérer, écouter et couper les longs silences et les extraits d’autres morceaux au début ou à la fin", ""],
+    "es": ["Recortar el inicio y el final", "Busca, escucha y corta silencios largos y fragmentos de otras canciones al principio o al final", ""]
+  },
+  "sound_workshop": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "open_sound_workshop",
+    "songs": true,
+    "words": {
+      "Recipes": "sound_workshop",
+      "Equalizer": "sound_workshop",
+      "Louder": "sound_workshop",
+      "Mono": "sound_workshop",
+      "Car": "sound_workshop",
+      "Phone": "sound_workshop",
+      "DJ": "sound_workshop"
+    },
+    "en": ["Sound workshop", "Change how your songs sound, or save them in another format.", ""],
+    "de": ["Klangwerkstatt", "Ändern Sie den Klang Ihrer Titel, oder speichern Sie sie in einem anderen Format.", ""],
+    "fr": ["Atelier du son", "Modifiez le son de vos morceaux ou enregistrez-les dans un autre format.", ""],
+    "es": ["Taller de sonido", "Cambia cómo suenan tus canciones o guárdalas en otro formato.", ""]
+  },
+  "plex_sync": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "<lambda>",
+    "songs": true,
+    "words": {
+      "Sync a folder to Plex": "plex_sync"
+    },
+    "en": ["Sync to Plex", "Preview Plex updates for selected tracks or saved folders", ""],
+    "de": ["Mit Plex synchronisieren", "Plex-Änderungen für ausgewählte Titel oder gespeicherte Ordner vorab prüfen", ""],
+    "fr": ["Synchroniser avec Plex", "Prévisualiser les mises à jour Plex des morceaux sélectionnés ou des dossiers enregistrés", ""],
+    "es": ["Sincronizar con Plex", "Revisa los cambios de Plex para las pistas seleccionadas o las carpetas guardadas", ""]
+  },
+  "plex_artists": {
+    "opens": "run",
+    "adapter": "PlexArtistsTool",
+    "opener": "",
+    "songs": false,
+    "words": {
+      "Plex artist names": "plex_artists",
+      "Artist names in Plex": "plex_artists"
+    },
+    "en": ["Plex artist items", "Artists that disagree with their tracks, and duplicate artists to merge", ""],
+    "de": ["Interpreten in Plex", "Abweichungen zwischen Interpreten und Titeln prüfen und doppelte Interpreten zusammenführen", ""],
+    "fr": ["Fiches d’artistes Plex", "Repérer les artistes qui ne correspondent pas aux morceaux et les artistes en double à fusionner", ""],
+    "es": ["Fichas de artista de Plex", "Busca discrepancias entre artistas y pistas, y artistas duplicados que puedas combinar", ""]
+  },
+  "album_duplicates": {
+    "opens": "run",
+    "adapter": "AlbumDuplicatesTool",
+    "opener": "",
+    "songs": false,
+    "words": {},
+    "en": ["Duplicate albums", "The same album listed more than once in Plex, merged into one", ""],
+    "de": ["Doppelte Alben", "Mehrere Plex-Einträge für dasselbe Album zusammenführen", ""],
+    "fr": ["Albums en double", "Fusionner les fiches d’un même album dans Plex", ""],
+    "es": ["Álbumes duplicados", "Combina las fichas de un mismo álbum en Plex", ""]
+  },
+  "plex_sidecars": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "<lambda>",
+    "songs": true,
+    "words": {},
+    "en": ["Plex music sidecars", "Preview an artist or album sidecar for one selected track", ""],
+    "de": ["Plex-Begleitdateien für Musik", "Begleitdatei für Interpret oder Album eines ausgewählten Titels ansehen", ""],
+    "fr": ["Fichiers annexes de musique Plex", "Prévisualiser le fichier annexe de l’artiste ou de l’album d’un morceau sélectionné", ""],
+    "es": ["Archivos auxiliares de música de Plex", "Previsualiza el archivo auxiliar del artista o del álbum de una pista seleccionada", ""]
+  },
+  "playlists": {
+    "opens": "run",
+    "adapter": "",
+    "opener": "open_playlists",
+    "songs": true,
+    "words": {
+      "Playlist shuffle": "playlists",
+      "Mix a playlist": "playlists",
+      "M3U PLS XSPF CSV": "playlists",
+      "Build or update": "plex_playlists",
+      "Check Plex repeats": "plex_playlist_repeats",
+      "Plex playlists": "plex_playlists",
+      "Rule-based playlists": "plex_playlists",
+      "Recently fixed": "plex_playlists",
+      "BPM key mood": "plex_playlists",
+      "Plex playlist repeats": "plex_playlist_repeats",
+      "Repeated tracks": "plex_playlist_repeats",
+      "Playlist duplicate entries": "plex_playlist_repeats"
+    },
+    "en": ["Playlists", "Take out repeats, shuffle, keep songs by one artist apart, or build a playlist from rules", ""],
+    "de": ["Wiedergabelisten", "Wiederholungen entfernen, mischen, Titel eines Interpreten auseinanderhalten oder eine Wiedergabeliste nach Regeln erstellen", ""],
+    "fr": ["Listes de lecture", "Retirez les répétitions, mélangez, espacez les morceaux d’un même artiste ou créez une liste à partir de règles", ""],
+    "es": ["Listas de reproducción", "Quitar repeticiones, cambiar el orden al azar, separar las canciones de un mismo artista o crear una lista con reglas", ""]
+  },
+  "media_servers": {
+    "opens": "run",
+    "adapter": "MediaServersHome",
+    "opener": "",
+    "songs": false,
+    "words": {
+      "Other media servers": "media_servers",
+      "Refresh media servers": "media_servers_refresh",
+      "Kodi library": "kodi_library",
+      "Kodi clean": "kodi_library",
+      "Clean library": "kodi_library",
+      "Kodi album covers": "kodi_album_covers",
+      "Kodi covers": "kodi_album_covers",
+      "Kodi album art": "kodi_album_covers",
+      "folder.jpg": "kodi_album_covers",
+      "Kodi cover files": "kodi_album_covers",
+      "Kodi playlists": "kodi_playlists",
+      "Kodi saved playlists": "kodi_playlists",
+      "Kodi playlist repair": "kodi_playlists",
+      "JRiver playlists": "jriver_playlists",
+      "JRiver playlist repair": "jriver_playlists",
+      "Smartlist": "jriver_playlists"
+    },
+    "en": ["Media servers", "Refresh Jellyfin and Emby, clean and repair Kodi, and repair JRiver playlists", ""],
+    "de": ["Medienserver", "Jellyfin und Emby aktualisieren, Kodi bereinigen und reparieren, JRiver-Wiedergabelisten reparieren", ""],
+    "fr": ["Serveurs multimédias", "Actualiser Jellyfin et Emby, nettoyer et réparer Kodi, et réparer les listes de lecture JRiver", ""],
+    "es": ["Servidores multimedia", "Actualizar Jellyfin y Emby, limpiar y reparar Kodi, y reparar las listas de reproducción de JRiver", ""]
+  },
+  "duplicates": {
+    "opens": "page",
+    "adapter": "",
+    "opener": "",
+    "songs": false,
+    "words": {
+      "Remove copies": "duplicates",
+      "Duplicate songs": "duplicates"
+    },
+    "en": ["Duplicates", "Compare copies of a song and remove the ones you choose. More has Broken albums and Repair playlists", ""],
+    "de": ["Duplikate", "Kopien eines Titels vergleichen und die gewählten entfernen. Unter „Mehr“ finden Sie „Unvollständige Alben“ und „Wiedergabelisten reparieren“", ""],
+    "fr": ["Doublons", "Comparez les copies d’un morceau et retirez celles que vous choisissez. Le menu « Plus » contient « Albums incomplets » et « Réparer les listes de lecture »", ""],
+    "es": ["Duplicados", "Compara las copias de una canción y retira las que elijas. En «Más» están «Álbumes incompletos» y «Reparar listas de reproducción»", ""]
+  }
+}

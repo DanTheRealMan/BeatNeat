@@ -193,12 +193,17 @@ def manifest_refusal(session_factory: Any, settings: Any, manifest: Any) -> Any 
                 return WriteRefusal(reason="field_policy", message=message)
         if inventory is None:
             return None
-        decision = write_refusal(
-            settings,
-            inventory_values(inventory),
-            managed_values(manifest.managed_values),
-            candidate,
-        )
+        current = inventory_values(inventory)
+        written = managed_values(manifest.managed_values)
+        parts = getattr(manifest.managed_values, "inbox", None)
+        if parts is not None:
+            # Only the chosen fields are written. The rest of the manifest labels the song.
+            chosen = dict(parts.tags.fields) if parts.tags else {}
+            written = {
+                name: ("; ".join(chosen[name]) or None) if name in chosen else value
+                for name, value in current.items()
+            }
+        decision = write_refusal(settings, current, written, candidate)
     if decision is None:
         return None
     return WriteRefusal(

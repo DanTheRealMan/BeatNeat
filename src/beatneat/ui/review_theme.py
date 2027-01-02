@@ -61,7 +61,13 @@ _RULES: Final = Template(
         border: 1px solid $line;
         border-radius: $panel_radius;
     }
-    QLabel#reviewProposalTitle {
+    QFrame#reviewChooseSong {
+        background: $surface;
+        border: 1px solid $line;
+        border-radius: $panel_radius;
+    }
+    QLabel#reviewThisTrack { color: $text; font-weight: 600; }
+    QLabel#reviewPromptTitle, QLabel#reviewProposalTitle {
         color: $text;
         font-family: $family_display;
         font-size: $font_title;
@@ -78,6 +84,21 @@ _RULES: Final = Template(
     }
     QLabel#reviewProposalSummary {
         color: $text2;
+    }
+    QLabel#reviewBecomes { color: $accent; font-weight: 600; }
+    QWidget#reviewCoverPair { background: transparent; }
+    QLabel#reviewCoverScope { color: $text2; }
+    QFrame#reviewProposalPanel QWidget#currentCoverArtPanel { background: transparent; border: 0; }
+    QFrame#reviewProposalPanel QLabel#proposedCoverArtTitle { margin-top: 0; }
+    QFrame#reviewTagFold { border-top: 1px solid $line; background: transparent; }
+    QLabel#reviewUnchanged { color: $muted; }
+    QFrame#reviewProposalPanel QLabel#reviewWarningHeading { font-weight: 600; }
+    QFrame#reviewProposalPanel QFrame#reviewChangeWarning {
+        color: $text;
+        background: $accent_bg;
+        border: 1px solid $accent;
+        border-radius: $panel_radius;
+        margin: 4px 0;
     }
     QComboBox#reviewCandidateComboBox {
         padding: 3px 8px;
@@ -338,7 +359,18 @@ _RULES: Final = Template(
         font-size: $font_heading;
         font-weight: 600;
     }
+    QPushButton#clearReviewFilterButton, QPushButton#reviewColumnsButton {
+        padding: 6px 2px;
+    }
+    QPushButton#reviewMoodMeasurements { padding: 6px 4px; }
     /* The list: neutral rows on the surface, a line between them; the selection indigo-soft. */
+    QFrame#reviewAlbumCoverStrip {
+        background: $accent_bg;
+        border: 1px solid $accent;
+        border-radius: 9px;
+    }
+    QFrame#reviewAlbumCoverStrip QLabel { font-size: $font_label; font-weight: 600; }
+    QFrame#reviewAlbumCoverStrip QLabel#reviewCoverSongCount { font-weight: 400; }
     QTableView#reviewQueueTable {
         background: $surface;
         alternate-background-color: $surface;
@@ -528,6 +560,16 @@ _RULES: Final = Template(
         color: $text;
         font-family: $family_display;
         font-size: $font_heading;
+        font-weight: 600;
+    }
+    QFrame#writeConfirmationPanel QPushButton#confirmWriteButton[writeAction="true"]:enabled {
+        color: $write_danger_text;
+        background: $write_danger;
+        border-color: $write_danger;
+        font-weight: 600;
+    }
+    QFrame#writeConfirmationPanel QLabel#duplicateGoing {
+        color: $danger;
         font-weight: 600;
     }
     QFrame#writeConfirmationBand {

@@ -14,7 +14,9 @@ files only.
 
 from __future__ import annotations
 
+import json
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +42,7 @@ from beatneat.automation.rolled_back_approval_operations import (
 from beatneat.automation.service import AutomationService
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.models import (
+    DuplicateRecoveryEventModel,
     IdentificationCandidateModel,
     InventoryRecordModel,
     ReviewDecisionModel,
@@ -300,6 +303,46 @@ def test_the_approvals_given_back_are_ready_to_write(
     for selection in selections:
         tags = ID3(selection["path"])
         assert str(tags["TIT2"]) == "Synthetic Verified Title"
+
+
+@pytest.mark.parametrize("removed", [True, False])
+def test_a_put_back_follows_only_its_proved_folder_move(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, removed: bool
+) -> None:
+    from tests.moved_folder_world import remember, take_over_folder
+
+    service, selections = _library(tmp_path, "moved", 2)
+    try:
+        _failed_bulk_apply_as_in_0861(service, selections, monkeypatch, failing=1)
+        song = Path(selections[0]["path"])
+        remember(service, song)
+        if removed:
+            with service.session_factory.begin() as session:
+                session.add(
+                    DuplicateRecoveryEventModel(
+                        operation_id="a" * 32,
+                        event_index=1,
+                        transaction_kind="library_delete",
+                        event_type="STARTED",
+                        occurred_at=datetime.now(UTC),
+                        payload_document=json.dumps(
+                            {"source_path": str(song), "message": "Started"}
+                        ),
+                    )
+                )
+        old = song.parent
+        new = old.rename(tmp_path / "Moved")
+        take_over_folder(service, old, new)
+        preview = service.invoke(PREVIEW, {})
+        if removed:
+            assert not preview["items"]
+            assert preview["left_out"][0]["reason"] == "newer_decision"
+        else:
+            assert [item["path"] for item in preview["items"]] == [str(new / song.name)], preview[
+                "left_out"
+            ]
+    finally:
+        service.close()
 
 
 def test_files_in_doubt_are_left_out_with_their_reasons(

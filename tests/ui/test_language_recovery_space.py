@@ -125,7 +125,7 @@ def test_database_labels_keep_the_stored_values(qtbot: Any, lang: str, on: str) 
         assert group.values() == {"database_compression": "off"}
         control.setCurrentIndex(0)
         assert group.values() == {"database_compression": "on"}
-        size = DatabaseSizeSettingsGroup(lambda: None)
+        size = DatabaseSizeSettingsGroup(lambda: None, lambda: None)
         qtbot.addWidget(size.actions)
         assert "Make the database smaller" not in size.make_smaller_button.text()
         dialog = MakeDatabaseSmallerDialog(window)

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from html import escape
 from math import ceil
 from pathlib import Path
 from typing import Final
@@ -73,6 +74,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QStyle,
     QStyleOptionComboBox,
+    QStyleOptionHeader,
     QStyleOptionViewItem,
     QStylePainter,
     QTableView,
@@ -83,7 +85,10 @@ from PySide6.QtWidgets import (
 
 from beatneat.domain.analytics import FIRST_YEAR, LAST_YEAR, MAX_TEXT_LENGTH
 from beatneat.domain.library import LibraryNeed, LibraryTrackView, LibraryTrackViewCounts
+from beatneat.domain.scope import ScanRoot
 from beatneat.messages import Message, display_number, inline_field, viewing_draft
+from beatneat.ui import messages_albums
+from beatneat.ui import messages_library as selection_words
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.action_icons import (
@@ -105,6 +110,7 @@ from beatneat.ui.full_auto_panel import FullAutoDecisionPanel
 
 # 0.8.36 (part RD): the pipeline ribbon lives in ui/pipeline_ribbon.py; re-exported here.
 from beatneat.ui.library_labels import badge_word, source_label
+from beatneat.ui.library_selection_details import SelectionDetails
 from beatneat.ui.pane_scroll import PaneScroll
 from beatneat.ui.pipeline_ribbon import PipelineCounts as PipelineCounts
 from beatneat.ui.pipeline_ribbon import PipelineRibbon as PipelineRibbon
@@ -189,6 +195,7 @@ class LibraryCallbacks:
     # 0.9.8: albums that no database knows.
     open_track_list: Callable[[], None] = lambda: None
     open_album_details: Callable[[], None] = lambda: None
+    why_split: Callable[[], None] = lambda: None
     # 0.8.x (unreleased; part C): Files named as another format (Tools' five steps).
     open_content_mismatch: Callable[[], None] = lambda: None
     # 0.7.47: play the selected track in the built-in player, and stop it.
@@ -284,6 +291,50 @@ def _paint_track_surface(painter: QPainter, option: QStyleOptionViewItem) -> boo
     return selected
 
 
+def _semibold(font: QFont) -> QFont:
+    result = QFont(font)
+    result.setWeight(QFont.Weight.DemiBold)
+    return result
+
+
+class TrackHeader(CheckableHeaderView):
+    """Use the same heading weight throughout, with the direction in the accent color."""
+
+    def paintSection(self, painter: QPainter, rect: QRect, logical_index: int) -> None:
+        if (
+            logical_index in (self.checkbox_section, INVENTORY_COVER_COLUMN)
+            or not self.isSortIndicatorShown()
+            or logical_index != self.sortIndicatorSection()
+        ):
+            super().paintSection(painter, rect, logical_index)
+            return
+        option = QStyleOptionHeader()
+        self.initStyleOption(option)
+        self.initStyleOptionForIndex(option, logical_index)
+        option.rect = rect
+        option.sortIndicator = QStyleOptionHeader.SortIndicator.None_
+        text = option.text
+        option.text = ""
+        painter.save()
+        self.style().drawControl(QStyle.ControlElement.CE_Header, option, painter, self)
+        painter.setFont(_semibold(self.font()))
+        painter.setPen(self.palette().text().color())
+        inner = rect.adjusted(5, 0, -18, 0)
+        painter.drawText(
+            inner,
+            Qt.AlignmentFlag.AlignCenter,
+            painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, inner.width()),
+        )
+        painter.setPen(self.palette().highlight().color())
+        up = self.sortIndicatorOrder() == Qt.SortOrder.AscendingOrder
+        x, y = rect.right() - 11, rect.center().y()
+        dy = 1 if up else -1
+        painter.drawLine(x, y - 4 * dy, x, y + 4 * dy)
+        painter.drawLine(x - 3, y - dy, x, y - 4 * dy)
+        painter.drawLine(x + 3, y - dy, x, y - 4 * dy)
+        painter.restore()
+
+
 class LibraryTrackTextDelegate(TextItemDelegate):
     """Draw neutral track text directly from the model's prepared display values."""
 
@@ -311,13 +362,14 @@ class LibraryTrackTextDelegate(TextItemDelegate):
             else:
                 align = Qt.AlignmentFlag.AlignLeft
             role = QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text
-            font = option.font
+            emphasize = getattr(model, "emphasized", None)
+            font = _semibold(option.font) if emphasize and emphasize(column) else option.font
             mode = option.textElideMode
             width = rect.width()
             key = (text, font.key(), mode, width, painter.device().logicalDpiY())
             fitted = self._elided.get(key)
             if fitted is None:
-                fitted = option.fontMetrics.elidedText(text.replace("\n", "\u2028"), mode, width)
+                fitted = QFontMetrics(font).elidedText(text.replace("\n", "\u2028"), mode, width)
                 if len(self._elided) >= 1024:
                     self._elided.pop(next(iter(self._elided)))
                 self._elided[key] = fitted
@@ -350,7 +402,7 @@ class LibraryTrackStateDelegate(LibraryTrackTextDelegate):
         model = index.model()
         key = model.data(index, STATE_KEY_ROLE)
         state = ALL_STATES_BY_KEY.get(key) if isinstance(key, str) else None
-        rect = option.rect.adjusted(5, 2, -4, -2)
+        rect = option.rect.adjusted(5, 0, -4, 0)
         if state is None or rect.width() < 1 or rect.height() < 1:
             super().paint(painter, option, index)
             return
@@ -413,7 +465,9 @@ class LibraryTrackAdornmentDelegate(TextItemDelegate):
         _paint_track_surface(painter, option)
         icon = index.model().data(index, Qt.ItemDataRole.DecorationRole)
         if isinstance(icon, QIcon):
-            edge = min(28, option.rect.width(), option.rect.height())
+            edge = min(24, option.rect.width() - 2, option.rect.height() - 2)
+            if edge < 1:
+                return
             rect = QRect(0, 0, edge, edge)
             rect.moveCenter(option.rect.center())
             icon.paint(painter, rect)
@@ -586,10 +640,11 @@ class LibraryFacetCombo(QComboBox):
         wanted = self.style().sizeFromContents(
             QStyle.ContentsType.CT_ComboBox, option, words_size, self
         )
-        return QSize(wanted.width(), hint.height())
+        return QSize(wanted.width() + 12, hint.height())
 
     def minimumSizeHint(self) -> QSize:
-        return QSize(self.sizeHint().width(), super().minimumSizeHint().height())
+        hint = self.sizeHint()
+        return QSize(hint.width() - 12, hint.height())
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         option = self._option()
@@ -617,7 +672,9 @@ def _track_text_facet(name: str, label: str, tooltip: str, width: int) -> QLineE
     edit.setProperty("libraryFacet", True)
     edit.setPlaceholderText(label)
     edit.setToolTip(tooltip)
-    edit.setFixedWidth(max(width, edit.fontMetrics().horizontalAdvance(label) + 24))
+    text_width = edit.fontMetrics().horizontalAdvance(label)
+    edit.setMinimumWidth(text_width + 24)
+    edit.setMaximumWidth(max(width, text_width + 24))
     enable_search_clear(edit, button=False)
     return edit
 
@@ -754,7 +811,7 @@ class LibraryTrackTable(SelectionCheckBoxTableView):
 def _content_width(sample: str) -> Callable[[QFont], int]:
     """A compact column's width at a font: its widest content sample and the cell padding."""
 
-    return lambda font: QFontMetrics(font).horizontalAdvance(sample) + 28
+    return lambda font: QFontMetrics(_semibold(font)).horizontalAdvance(sample) + 28
 
 
 def state_column_width(font: QFont) -> int:
@@ -890,10 +947,11 @@ class LibraryTrackViewButton(QPushButton):
         self.setMinimumHeight(28)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.title = title
-        row = QHBoxLayout(self)
+        row = self.content_row = QHBoxLayout(self)
         row.setContentsMargins(8, 3, 8, 3)
         row.setSpacing(4)
-        label = QLabel(title)
+        label = self.caption = QLabel(title)
+        label.setTextFormat(Qt.TextFormat.PlainText)
         if viewing_draft():
             label.setWordWrap(True)
         label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -999,7 +1057,7 @@ class LibraryFolderButton(QToolButton):
         # 0.8.36 (part RD, V-04): a long path gives way (elided, whole in the accessible name)
         # instead of squeezing the pipeline counts beside it.
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        self.setMinimumWidth(148)
+        self.setMinimumSize(84, 28)
         self.folder_menu = QMenu(self)
         self.folder_menu.setObjectName("libraryFolderMenu")
         self.folder_menu.setToolTipsVisible(True)
@@ -1011,20 +1069,11 @@ class LibraryFolderButton(QToolButton):
     def set_roots(self, roots: Sequence[Path], *, files: int) -> None:
         self.roots = tuple(roots)
         self.files = files
-        if not self.roots and not files:
-            text = words.LIBRARY_CHOOSE()
-        elif not self.roots:
-            text = words.LIBRARY_SELECTED_FILES(n=files)
-        else:
-            text = str(self.roots[0])
-            more = len(self.roots) - 1 + (1 if files else 0)
-            if more:
-                text = words.LIBRARY_FOLDERS_MORE(
-                    path=text, additional=display_number(more) if viewing_draft() else str(more)
-                )
+        text = selection_words.ADD_MENU()
         self.setText(text)
         listed = "; ".join(str(root) for root in self.roots)
-        self.setAccessibleName(words.LIBRARY_FOLDERS_NAME(list=listed or text))
+        self.setAccessibleName(text)
+        self.setAccessibleDescription(words.LIBRARY_FOLDERS_NAME(list=listed or text))
 
 
 class SelectionActionBar(ActionOverflowBar):
@@ -1049,6 +1098,22 @@ class SelectionActionBar(ActionOverflowBar):
         self.more_button.setAccessibleName(words.LIBRARY_MORE_NAME())
         self.more_button.setToolTip(words.LIBRARY_MORE_TIP())
         self.more_button.show()
+        self._priority: tuple[QAbstractButton, ...] = ()
+
+    def keep_visible(self, *buttons: QAbstractButton) -> None:
+        """Reserve room for the current selection's shortcuts without changing tab order."""
+        if buttons != self._priority:
+            self._priority = buttons
+            self.updateGeometry()
+            self._schedule()
+
+    def minimumSizeHint(self) -> QSize:
+        size = super().minimumSizeHint()
+        size.setWidth(
+            size.width()
+            + sum(button.sizeHint().width() + self._row.spacing() for button in self._priority)
+        )
+        return size
 
     def add_group(self, title: str, buttons: Sequence[QAbstractButton]) -> None:
         for button in buttons:
@@ -1079,7 +1144,9 @@ class SelectionActionBar(ActionOverflowBar):
         used = 0
         fits = True
         overflowed: list[QWidget] = []
-        for slot, widget in shown:
+        # Decide which buttons fit in priority order, then keep the usual visual and menu order.
+        ordered = sorted(shown, key=lambda pair: pair[1] not in self._priority)
+        for slot, widget in ordered:
             width = widget.sizeHint().width()
             need = width + (spacing if used else 0)
             if fits and used + need <= budget:
@@ -1091,7 +1158,7 @@ class SelectionActionBar(ActionOverflowBar):
                 slot.hide()
                 overflowed.append(widget)
         self.more_button.show()
-        self._overflowed = overflowed
+        self._overflowed = [widget for _, widget in shown if widget in overflowed]
         self.updateGeometry()
 
     def _fill_menu(self) -> None:
@@ -1210,7 +1277,7 @@ class TrackDetailsPanel(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(8)
-        heading = QLabel(words.LIBRARY_TRACK_DETAILS())
+        self._title = heading = QLabel(words.LIBRARY_TRACK_DETAILS())
         heading.setObjectName("libraryTrackDetailsTitle")
         heading.setProperty("typeStyle", "heading")
         if viewing_draft():
@@ -1224,13 +1291,15 @@ class TrackDetailsPanel(QFrame):
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(8)
 
-        self.identity = QWidget()
+        self.identity = QWidget(content)
+        self.identity.setProperty("detailSection", True)
         identity_layout = QHBoxLayout(self.identity)
         identity_layout.setContentsMargins(0, 0, 0, 0)
         self.cover = QLabel()
         self.cover.setObjectName("libraryTrackDetailsCover")
         self.cover.setAccessibleName(words.LIBRARY_TRACK_COVER())
-        self.cover.setFixedSize(48, 48)
+        self.cover.setFixedSize(88, 88)
+        identity_layout.setSpacing(12)
         self.cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
         identity_layout.addWidget(self.cover, alignment=Qt.AlignmentFlag.AlignTop)
         text = QVBoxLayout()
@@ -1239,63 +1308,100 @@ class TrackDetailsPanel(QFrame):
         self.track_heading.setObjectName("libraryTrackDetailsHeading")
         self.track_heading.setProperty("typeStyle", "heading")
         self.track_subtitle = QLabel()
-        self.track_subtitle.setObjectName("libraryTrackDetailsSubtitle")
+        self.track_subtitle.setObjectName("libraryTrackArtist")
+        self.album = QLabel()
+        self.album.setObjectName("libraryTrackDetailsSubtitle")
         self.track_state = QLabel()
         self.track_state.setObjectName("libraryTrackDetailsState")
-        for label in (self.track_heading, self.track_subtitle, self.track_state):
+        for label in (self.track_heading, self.track_subtitle, self.album, self.track_state):
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             text.addWidget(label)
+        self.track_state.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        text.setAlignment(self.track_state, Qt.AlignmentFlag.AlignLeft)
+        text.addStretch()
         identity_layout.addLayout(text, 1)
         content_layout.addWidget(self.identity)
         self.identity.hide()
 
-        self.play_button = self._action(
-            words.LIBRARY_PLAY(),
-            "libraryDetailsPlay",
-            None if callbacks is None else callbacks.play_selected,
-        )
-        self.review_button = self._action(
-            words.LIBRARY_SHOW_REVIEW(),
-            "libraryDetailsReview",
-            None if callbacks is None else callbacks.show_in_review,
-        )
-        self.edit_button = self._action(
-            words.LIBRARY_EDIT_TAGS(),
-            "libraryDetailsEdit",
-            None if callbacks is None else callbacks.open_tag_editor,
-        )
-        self.research_button = self._action(
-            words.LIBRARY_RESEARCH(),
-            "libraryDetailsResearch",
-            None if callbacks is None else callbacks.research_selected,
-        )
-        self.fix_button = QPushButton(words.LIBRARY_FIX())
-        self.fix_button.setObjectName("libraryDetailsFix")
+        self.song_info = QWidget(content)
+        self.song_info.setProperty("detailSection", True)
+        info = QVBoxLayout(self.song_info)
+        info.setContentsMargins(0, 0, 0, 0)
+        info.setSpacing(8)
+        info.addWidget(self._divider())
+        self.waiting = self._caption(selection_words.WAITING_REVIEW())
+        self.proposals = QLabel(self.song_info)
+        self.proposals.setTextFormat(Qt.TextFormat.RichText)
+        self.proposals.setWordWrap(True)
+        self.proposals.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        info.addWidget(self.waiting)
+        info.addWidget(self.proposals)
+        self.needs = QWidget(self.song_info)
+        self.needs.setProperty("detailSection", True)
+        needs = QGridLayout(self.needs)
+        needs.setContentsMargins(0, 0, 0, 0)
+        needs.setColumnStretch(0, 1)
+        needs.addWidget(self._caption(words.LIBRARY_NEEDS()), 0, 0)
+        self.issues = TrackDetailValue("")
+        needs.addWidget(self.issues, 1, 0)
+        self.fix_button = self._action(words.LIBRARY_FIX(), "libraryDetailsFix", None)
         self.fix_button.setAccessibleName(words.LIBRARY_FIX_NAME())
-        self.fix_button.hide()
-        actions = QGridLayout()
-        actions.setSpacing(4)
-        if viewing_draft():
-            # Full captions such as “Show in Review” need the inspector's whole width.
-            for row, control in enumerate(
-                (
-                    self.play_button,
-                    self.review_button,
-                    self.edit_button,
-                    self.research_button,
-                    self.fix_button,
-                )
-            ):
-                actions.addWidget(control, row, 0)
-        else:
-            actions.addWidget(self.play_button, 0, 0)
-            actions.addWidget(self.review_button, 0, 1)
-            actions.addWidget(self.edit_button, 1, 0, 1, 2)
-            actions.addWidget(self.research_button, 2, 0, 1, 2)
-            actions.addWidget(self.fix_button, 3, 0, 1, 2)
-        content_layout.addLayout(actions)
+        needs.addWidget(self.fix_button, 0, 1, 2, 1)
+        info.addWidget(self.needs)
+        info.addWidget(self._divider())
+        facts = QGridLayout()
+        facts.setVerticalSpacing(8)
+        facts.setColumnMinimumWidth(0, 65)
+        facts.setColumnStretch(1, 1)
+        facts.setHorizontalSpacing(10)
+        self.facts: list[TrackDetailValue] = []
+        for row, caption_message in enumerate(
+            (words.LIBRARY_LENGTH, words.LIBRARY_QUALITY, words.LIBRARY_INTEGRITY)
+        ):
+            value = TrackDetailValue("")
+            self.facts.append(value)
+            facts.addWidget(self._caption(caption_message()), row, 0)
+            facts.addWidget(value, row, 1)
+        info.addLayout(facts)
+        content_layout.addWidget(self.song_info)
+        self.file_path: Path | None = None
+        self.file_block = QWidget(content)
+        self.file_block.setProperty("detailSection", True)
+        file_layout = QVBoxLayout(self.file_block)
+        file_layout.setSpacing(4)
+        file_layout.setContentsMargins(0, 0, 0, 0)
+        file_layout.addWidget(self._divider())
+        file_layout.addSpacing(3)
+        file_layout.addWidget(self._caption(words.LIBRARY_FILE()))
+        self.file_name = TrackDetailValue("")
+        self.parent_folder = TrackDetailValue("")
+        self.parent_folder.setObjectName("libraryTrackDetailsSubtitle")
+        file_layout.addWidget(self.file_name)
+        file_layout.addWidget(self.parent_folder)
+        links = WrappingRowLayout()
+        self.copy_path = self._link(selection_words.COPY_FULL_PATH())
+        self.copy_path.clicked.connect(self._copy_path)
+        links.addWidget(self.copy_path)
+        self.expand_path = self._link(selection_words.SHOW_FULL_PATH())
+        self.expand_path.setCheckable(True)
+        self.expand_path.toggled.connect(self._toggle_path)
+        links.addWidget(self.expand_path)
+        file_layout.addLayout(links)
+        self.full_path = TrackDetailValue("")
+        self.full_path.hide()
+        file_layout.addWidget(self.full_path)
+        content_layout.addWidget(self.file_block)
+        self.all_details = self._link(selection_words.ALL_DETAILS())
+        self.all_details.setCheckable(True)
+        self.all_details.toggled.connect(self._toggle_fields)
+        self.more_count = self._caption("")
+        disclosure = WrappingRowLayout()
+        disclosure.addWidget(self.all_details)
+        disclosure.addStretch()
+        disclosure.addWidget(self.more_count)
+        content_layout.addLayout(disclosure)
         self._undo: Callable[[], object] | None = None
         self.undo_button = self._action(words.LIBRARY_UNDO(), "libraryDetailsUndo", self._run_undo)
         self.undo_button.setProperty("kind", "write")
@@ -1306,7 +1412,7 @@ class TrackDetailsPanel(QFrame):
         )
         content_layout.addWidget(self.activity_button)
 
-        self.empty_label = QLabel(words.LIBRARY_CHOOSE_TRACK())
+        self.empty_label = QLabel(selection_words.EMPTY())
         self.empty_label.setObjectName("libraryTrackDetailsEmpty")
         self.empty_label.setWordWrap(True)
         content_layout.addWidget(self.empty_label)
@@ -1327,6 +1433,7 @@ class TrackDetailsPanel(QFrame):
         self._grid.setVerticalSpacing(8)
         self._grid.setColumnStretch(1, 1)
         content_layout.addWidget(self._grid_host)
+        self._grid_host.hide()
         content_layout.addStretch(1)
         self._scroll = QScrollArea()
         self._scroll.setObjectName("libraryTrackDetailsScroll")
@@ -1335,9 +1442,12 @@ class TrackDetailsPanel(QFrame):
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._scroll.setWidget(content)
         layout.addWidget(self._scroll, 1)
+        self.multiple = SelectionDetails(self)
+        layout.addWidget(self.multiple, 1)
         self.fields: list[tuple[str, str]] = []
         self._visible_fields: tuple[tuple[str, str, str], ...] = ()
         self._rows: list[tuple[QLabel, TrackDetailValue]] = []
+        self._reset_song(None)
 
     def _action(self, text: str, name: str, run: Callable[[], None] | None) -> QPushButton:
         button = QPushButton(text)
@@ -1348,31 +1458,126 @@ class TrackDetailsPanel(QFrame):
         button.hide()
         return button
 
-    def show_track(self, title: str, subtitle: str, state: str, state_tip: str) -> None:
+    @staticmethod
+    def _divider() -> QFrame:
+        line = QFrame()
+        line.setObjectName("libraryDetailDivider")
+        line.setFixedHeight(1)
+        return line
+
+    @staticmethod
+    def _caption(text: str) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName("libraryTrackDetailsLabel")
+        label.setProperty("typeStyle", "label")
+        label.setWordWrap(True)
+        return label
+
+    @staticmethod
+    def _link(text: str) -> QPushButton:
+        button = QPushButton(text)
+        button.setProperty("kind", "quiet")
+        button.setProperty("detailLink", True)
+        button.setProperty("actionIcon", NO_ACTION_ICON)
+        button.setMinimumHeight(24)
+        return button
+
+    def _toggle_path(self, shown: bool) -> None:
+        self.full_path.setVisible(shown and self.file_path is not None)
+        self.expand_path.setText(
+            selection_words.HIDE_FULL_PATH() if shown else selection_words.SHOW_FULL_PATH()
+        )
+
+    def _toggle_fields(self, shown: bool) -> None:
+        self._grid_host.setVisible(shown)
+        self.all_details.setText(
+            ("⌄ " if shown else "\N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK} ")
+            + selection_words.ALL_DETAILS()
+        )
+        self.more_count.setVisible(not shown and self.file_path is not None)
+
+    @staticmethod
+    def copy_path_text(text: str) -> None:
+        QApplication.clipboard().setText(text)
+
+    def _copy_path(self) -> None:
+        if self.file_path is not None:
+            self.copy_path_text(str(self.file_path))
+
+    def _reset_song(self, path: Path | None) -> None:
+        self.file_path = path
+        self.expand_path.setChecked(False)
+        self.all_details.setChecked(False)
+        for part in (self.song_info, self.file_block, self.all_details, self.more_count):
+            part.setVisible(path is not None)
+        self.full_path.set_value(str(path) if path else "")
+        self.file_name.set_value(path.name if path else "")
+        self.parent_folder.set_value(
+            selection_words.IN_FOLDER(folder=path.parent.name or str(path.parent)) if path else ""
+        )
+        self._scroll.verticalScrollBar().setValue(0)
+
+    def show_track(
+        self,
+        title: str,
+        subtitle: str,
+        state: str,
+        state_tip: str,
+        *,
+        path: Path,
+        album: str,
+        issues: str,
+        facts: tuple[str, str, str],
+    ) -> None:
+        self._single_details()
+        self._title.hide()
+        if path != self.file_path:
+            self._reset_song(path)
+            self._toggle_fields(False)
         self.identity.show()
         self.track_heading.setText(title)
         self.track_subtitle.setText(subtitle)
+        self.album.setText(album)
         self.track_state.setText(state)
         self.track_state.setToolTip(state_tip)
         self.track_state.setVisible(bool(state))
+        self.issues.set_value(issues)
+        self.needs.setVisible(bool(issues))
+        for widget, value in zip(self.facts, facts, strict=True):
+            widget.set_value(value)
         self.cover.show()
         self.empty_label.hide()
         self._say_empty(False)
-        self.play_button.show()
-        self.review_button.show()
-        self.edit_button.show()
-        self.research_button.hide()
+
+    def show_proposals(self, changes: Sequence[tuple[str, str]]) -> None:
+        self.waiting.setVisible(bool(changes))
+        self.proposals.setVisible(bool(changes))
+        self.proposals.setText(
+            "<br>".join(
+                selection_words.BECOMES(field=escape(label), value=f"<b>{escape(value)}</b>")
+                for label, value in changes
+            )
+        )
+
+    def _single_details(self) -> None:
+        if not self.multiple.isHidden():
+            self.multiple.clear()
+        self._title.show()
+        self._scroll.show()
 
     def show_selection(self, count: int, one_album: bool = False) -> None:
+        if count > 1:
+            self._title.hide()
+            self._scroll.hide()
+        else:
+            self._single_details()
         self.identity.setVisible(count > 0)
         self.track_heading.setText(words.LIBRARY_SELECTED_TRACKS(n=count) if count else "")
         self.track_subtitle.setText(words.LIBRARY_ONE_ALBUM() if one_album else "")
         self.track_state.hide()
         self.cover.hide()
         self.fix_button.hide()
-        for button in (self.play_button, self.review_button, self.edit_button):
-            button.hide()
-        self.research_button.setVisible(one_album)
+        self._reset_song(None)
         self.set_undo(None)
         self.set_activity(None)
         self.show_fields(())
@@ -1412,7 +1617,7 @@ class TrackDetailsPanel(QFrame):
     def rows(self) -> tuple[tuple[QLabel, TrackDetailValue], ...]:
         """Each shown field's label and value widgets."""
 
-        return tuple(self._rows[: len(self.fields)])
+        return tuple(self._rows[: len(self._visible_fields)])
 
     def set_recognition_evidence(self, text: str) -> None:
         self._recognition_evidence.setText(text)
@@ -1425,6 +1630,10 @@ class TrackDetailsPanel(QFrame):
         empty = not fields and self.identity.isHidden()
         self.empty_label.setVisible(empty)
         self._say_empty(empty)
+        if self.file_path is None:
+            self._grid_host.setVisible(bool(fields))
+        else:
+            self.more_count.setText(selection_words.MORE_FACTS(n=len(fields)))
         if tuple(fields) == self._visible_fields:
             return
         self._visible_fields = tuple(fields)
@@ -1480,6 +1689,14 @@ class TrackDetailsPanel(QFrame):
 class LibraryWorkspace(QWidget):
     """The Library: folders and counts, filters, the selection bar and the track table."""
 
+    _folder_group: QButtonGroup
+    _folder_list: QVBoxLayout
+    chosen_folder: ScanRoot | None
+    _scan_roots: dict[Path, ScanRoot]
+    folder_options: QToolButton
+    all_folders: LibraryTrackViewButton
+    folder_note: QLabel
+
     pipeline_action_requested = Signal(str)
     pipeline_stage_requested = Signal(int)
     documentation_requested = Signal(str)
@@ -1495,6 +1712,7 @@ class LibraryWorkspace(QWidget):
     library_view_changed = Signal(str)
     library_view_chosen = Signal(str)
     track_view_requested = Signal()
+    folder_chosen = Signal()
     whole_rename_requested = Signal()
     # 0.8.34: the selection bar's Clear was pressed (it also stops a Select all being read).
     selection_cleared = Signal()
@@ -1584,7 +1802,7 @@ class LibraryWorkspace(QWidget):
         self.workspace_splitter.setStretchFactor(0, 0)
         self.workspace_splitter.setStretchFactor(1, 1)
         self.workspace_splitter.setSizes((184, 900))
-        self.folder_button.installEventFilter(self)
+        self.scope_panel.setMinimumWidth(224 if viewing_draft() else 204)
         self.scope_toggle_button.clicked.connect(self._toggle_scope_panel)
         # The Tracks page (everything above) and, once installed, the Albums view.
         self.library_view_stack = QStackedWidget(self)
@@ -1687,17 +1905,88 @@ class LibraryWorkspace(QWidget):
     def update_pipeline_counts(self, counts: PipelineCounts) -> None:
         self.pipeline_counts.update_counts(counts)
 
-    def set_library_roots(self, roots: Sequence[Path], *, files: int = 0) -> None:
+    def set_library_roots(
+        self, roots: Sequence[Path], *, files: int = 0, scan_roots: Sequence[ScanRoot] = ()
+    ) -> None:
         self.folder_button.set_roots(roots, files=files)
+        self._scan_roots = {r.path.absolute(): r for r in scan_roots}
+        for path in self.folder_buttons.keys() - set(roots):
+            button = self.folder_buttons.pop(path)
+            self._folder_group.removeButton(button)
+            button.hide()
+            button.deleteLater()
+        for index, path in enumerate(roots):
+            if path in self.folder_buttons:
+                continue
+            button = LibraryTrackViewButton(str(path), "folder")
+            button.caption.setWordWrap(False)
+            button.caption.setMinimumWidth(20)
+            button.caption.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            button.caption.installEventFilter(self)
+            button.caption.setProperty("folderPath", str(path))
+            self._folder_group.addButton(button)
+            self.folder_buttons[path] = button
+            button.clicked.connect(lambda _checked=False, folder=path: self._pick_folder(folder))
+            self._folder_list.insertWidget(index + 1, button)
+        self.choose_folder_view(self.chosen_folder)
+
+    def _pick_folder(self, path: Path | None) -> None:
+        root = self._scan_roots.get(path) if path is not None else None
+        if path is not None and root is None:
+            return
+        if root is not None and self.chosen_folder and self.chosen_folder.path == root.path:
+            return
+        self.choose_folder_view(root)
+        self.folder_chosen.emit()
+
+    def choose_folder_view(self, choice: ScanRoot | None) -> None:
+        root = self._scan_roots.get(choice.path.absolute()) if choice else None
+        if root and choice:
+            choice = ScanRoot(root.path, root.recursive and choice.recursive)
+            button = self.folder_buttons[root.path.absolute()]
+            self.folder_options.setAccessibleName(
+                selection_words.FOLDER_OPTIONS(folder=str(root.path))
+            )
+            button.content_row.addWidget(self.folder_options)
+            self.folder_options.show()
+            note = (
+                selection_words.WITH_CHILDREN()
+                if choice.recursive
+                else selection_words.WITHOUT_CHILDREN()
+            )
+        else:
+            button = self.all_folders
+            choice = None
+            self.folder_options.hide()
+            self.folder_options.setParent(self.folder_panel)
+            note = ""
+        self.chosen_folder = choice
+        button.setChecked(True)
+        self.folder_note.setText(" ".join(filter(None, (note, words.LIBRARY_SCOPE_NOTE()))))
+
+    def _folder_options(self) -> None:
+        choice = self.chosen_folder
+        if choice is None:
+            return
+        menu = self.folder_options.menu()
+        menu.clear()
+        include = menu.addAction(words.LIBRARY_SUBFOLDERS())
+        include.setCheckable(True)
+        include.setChecked(choice.recursive)
+        include.setEnabled(self._scan_roots[choice.path.absolute()].recursive)
+
+        def change(checked: bool) -> None:
+            if self.chosen_folder == choice:
+                self.choose_folder_view(ScanRoot(choice.path, checked))
+                self.folder_chosen.emit()
+
+        include.triggered.connect(change)
+        manage = menu.addAction(selection_words.MANAGE_SCAN())
+        manage.triggered.connect(self.scan_management.show)
 
     def _fill_folder_menu(self) -> None:
         menu = self.folder_button.folder_menu
         menu.clear()
-        if self.folder_button.roots:
-            menu.addSection(words.LIBRARY_FOLDERS_MENU())
-            for root in self.folder_button.roots:
-                entry = menu.addAction(str(root))
-                entry.setEnabled(False)
         add_folder = menu.addAction(words.LIBRARY_ADD_FOLDER())
         add_folder.setObjectName("libraryAddFolderAction")
         add_folder.setToolTip(words.LIBRARY_ADD_FOLDER_TIP())
@@ -1712,6 +2001,10 @@ class LibraryWorkspace(QWidget):
         recursive.setChecked(self.recursive_checkbox.isChecked())
         recursive.toggled.connect(self.recursive_checkbox.setChecked)
         menu.addSeparator()
+        manage = menu.addAction(selection_words.MANAGE_SCAN())
+        manage.setCheckable(True)
+        manage.setChecked(not self.scan_management.isHidden())
+        manage.toggled.connect(self.scan_management.setVisible)
         folders = menu.addAction(
             words.LIBRARY_FOLDERS_SHOW()
             if self.folder_panel.isHidden()
@@ -1726,14 +2019,17 @@ class LibraryWorkspace(QWidget):
         rename.triggered.connect(self.whole_rename_requested.emit)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched is getattr(self, "folder_button", None) and event.type() in (
-            QEvent.Type.Show,
+        if isinstance(watched, QLabel) and event.type() in (
+            QEvent.Type.Resize,
             QEvent.Type.FontChange,
-            QEvent.Type.StyleChange,
         ):
-            # Allow for the polished font, menu arrow, rail padding and scrollbar.
-            width = self.folder_button.fontMetrics().horizontalAdvance(words.LIBRARY_CHOOSE())
-            self.scope_panel.setMinimumWidth(max(184, width + 76))
+            path = watched.property("folderPath")
+            if isinstance(path, str):
+                watched.setText(
+                    watched.fontMetrics().elidedText(
+                        path, Qt.TextElideMode.ElideMiddle, watched.width()
+                    )
+                )
         table = getattr(self, "inventory_table", None)
         if (
             watched is table
@@ -1877,7 +2173,6 @@ class LibraryWorkspace(QWidget):
         )
         rail_layout.addWidget(self.inventory_needs_filter)
         rail_layout.addSpacing(8)
-        rail_layout.addWidget(self.folder_button)
 
         panel = QFrame()
         panel.setObjectName("libraryScopePanel")
@@ -1885,7 +2180,7 @@ class LibraryWorkspace(QWidget):
         panel.setMinimumWidth(0)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout.setSpacing(4)
 
         heading_row = WrappingRowLayout() if viewing_draft() else QHBoxLayout()
         heading = QLabel(words.LIBRARY_FOLDERS())
@@ -1899,8 +2194,43 @@ class LibraryWorkspace(QWidget):
         self.scope_toggle_button.setObjectName("toggleScanScopeButton")
         self.scope_toggle_button.setAccessibleName(words.LIBRARY_FOLDERS_TOGGLE())
         self.scope_toggle_button.setProperty("kind", "quiet")
-        heading_row.addWidget(self.scope_toggle_button)
-        layout.addLayout(heading_row)
+        self.scope_toggle_button.setParent(panel)
+        self.scope_toggle_button.hide()
+        heading_row.addWidget(self.folder_button)
+        rail_layout.addLayout(heading_row)
+        self.chosen_folder = None
+        self._scan_roots = {}
+        self._folder_group = QButtonGroup(panel)
+        self.folder_buttons: dict[Path, LibraryTrackViewButton] = {}
+        self._folder_list = QVBoxLayout()
+        self._folder_list.setSpacing(4)
+        self.all_folders = LibraryTrackViewButton(selection_words.ALL_FOLDERS(), "all_folders")
+        self._folder_group.addButton(self.all_folders)
+        self.all_folders.setChecked(True)
+        self.all_folders.clicked.connect(lambda: self._pick_folder(None))
+        self._folder_list.addWidget(self.all_folders)
+        layout.addLayout(self._folder_list)
+        self.folder_options = QToolButton(panel)
+        self.folder_options.setObjectName("libraryFolderOptions")
+        self.folder_options.setProperty("actionIcon", NO_ACTION_ICON)
+        self.folder_options.setText("…")
+        self.folder_options.setFixedSize(24, 24)
+        self.folder_options.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        folder_menu = QMenu(self.folder_options)
+        self.folder_options.setMenu(folder_menu)
+        folder_menu.aboutToShow.connect(self._folder_options)
+        self.folder_options.hide()
+        self.folder_note = QLabel(words.LIBRARY_SCOPE_NOTE(), panel)
+        self.folder_note.setObjectName("libraryScopeSummary")
+        self.folder_note.setWordWrap(True)
+        self.folder_note.setContentsMargins(8, 4, 8, 4)
+        layout.addWidget(self.folder_note)
+        rail_layout.addWidget(panel)
+        self.scan_management = QWidget(rail_content)
+        rail_layout.addWidget(self.scan_management)
+        self.scan_management.hide()
+        layout = QVBoxLayout(self.scan_management)
+        layout.setContentsMargins(0, 0, 0, 0)
         self.scope_card = QLabel(words.LIBRARY_SCOPE_NONE())
         self.scope_card.setObjectName("libraryScopeSummary")
         self.scope_card.setWordWrap(True)
@@ -1911,31 +2241,30 @@ class LibraryWorkspace(QWidget):
         self.recursive_checkbox.setAccessibleName(words.LIBRARY_SUBFOLDERS())
         self.recursive_checkbox.setChecked(default_recursive)
         self.recursive_checkbox.setToolTip(words.LIBRARY_SUBFOLDERS_TIP())
-        layout.addWidget(self.recursive_checkbox)
+        self.recursive_checkbox.setParent(self.scan_management)
+        self.recursive_checkbox.hide()
 
-        add_row = QVBoxLayout()
-        add_row.setSpacing(4)
         self.add_button = QPushButton(words.LIBRARY_ADD_FOLDER())
         self.add_button.setObjectName("addFolderButton")
         self.add_button.setAccessibleName(words.LIBRARY_ADD_FOLDER_NAME())
         self.add_button.setToolTip(words.LIBRARY_ADD_FOLDER_TIP())
         self.add_button.clicked.connect(callbacks.choose_folder)
-        add_row.addWidget(self.add_button)
+        self.add_button.setParent(self.scan_management)
+        self.add_button.hide()
 
         self.add_files_button = QPushButton(words.LIBRARY_ADD_FILES())
         self.add_files_button.setObjectName("addFilesButton")
         self.add_files_button.setAccessibleName(words.LIBRARY_ADD_FILES_NAME())
         self.add_files_button.setToolTip(words.LIBRARY_ADD_FILES_LONG())
         self.add_files_button.clicked.connect(callbacks.choose_files)
-        add_row.addWidget(self.add_files_button)
-        layout.addLayout(add_row)
+        self.add_files_button.setParent(self.scan_management)
+        self.add_files_button.hide()
 
-        self.remove_button = QPushButton(words.LIBRARY_REMOVE())
+        self.remove_button = QPushButton(selection_words.REMOVE_SCAN())
         self.remove_button.setObjectName("removeRootButton")
-        self.remove_button.setAccessibleName(words.LIBRARY_REMOVE_NAME())
+        self.remove_button.setAccessibleName(selection_words.REMOVE_SCAN())
         self.remove_button.setToolTip(words.LIBRARY_REMOVE_TIP())
         self.remove_button.clicked.connect(callbacks.remove_scope_item)
-        layout.addWidget(self.remove_button)
 
         self.scope_view = ScopeSelectionCheckBoxTableView()
         self.scope_view.setObjectName("scopeRootsTable")
@@ -1961,11 +2290,8 @@ class LibraryWorkspace(QWidget):
         self.scope_view.setToolTip(words.LIBRARY_SCOPE_TIP())
         layout.addWidget(self.scope_view, 1)
 
-        scope_note = QLabel(words.LIBRARY_SCOPE_NOTE())
-        scope_note.setObjectName("scopeSnapshotNote")
-        scope_note.setWordWrap(True)
-        layout.addWidget(scope_note)
-        rail_layout.addWidget(panel, 1)
+        layout.addWidget(self.remove_button)
+        rail_layout.addStretch()
         return rail
 
     # -- filters, the selection bar and the table -------------------------------------------------
@@ -1985,12 +2311,12 @@ class LibraryWorkspace(QWidget):
         layout.setSpacing(8)
 
         filter_bar = WrappingRowLayout()
-        filter_bar.setSpacing(4)
+        filter_bar.setSpacing(3)
         self.inventory_search_box = QLineEdit()
         self.inventory_search_box.setObjectName("inventorySearchBox")
         self.inventory_search_box.setAccessibleName(words.LIBRARY_FILTER_TRACKS())
         self.inventory_search_box.setPlaceholderText(words.LIBRARY_SEARCH())
-        self.inventory_search_box.setMinimumWidth(120)
+        self.inventory_search_box.setMinimumWidth(180)
         enable_search_clear(self.inventory_search_box)
         self.inventory_search_box.setToolTip(words.LIBRARY_SEARCH_TIP())
         search_key = QShortcut(QKeySequence("/"), self)
@@ -2037,6 +2363,7 @@ class LibraryWorkspace(QWidget):
                 Qt.ItemDataRole.ToolTipRole,
             )
         filter_bar.addWidget(self.inventory_pipeline_filter)
+        filter_bar.let_shrink(self.inventory_pipeline_filter)
 
         self.inventory_format_filter = _track_facet_combo(
             "inventoryFormatFilter",
@@ -2048,6 +2375,7 @@ class LibraryWorkspace(QWidget):
         )
         self.inventory_format_filter.setToolTip(words.LIBRARY_FORMAT_TIP())
         filter_bar.addWidget(self.inventory_format_filter)
+        filter_bar.let_shrink(self.inventory_format_filter)
         self.inventory_quality_filter = _track_facet_combo(
             "inventoryQualityFilter",
             words.LIBRARY_QUALITY(),
@@ -2088,6 +2416,7 @@ class LibraryWorkspace(QWidget):
             self.inventory_plex_filter,
         ):
             filter_bar.addWidget(facet)
+            filter_bar.let_shrink(facet)
 
         # 0.8.6: an Analytics drill-down is named in a chip with Clear (placed below).
         self.analytics_filter_chip = QFrame()
@@ -2240,7 +2569,8 @@ class LibraryWorkspace(QWidget):
             self.table_splitter.hide()
             self.show_auto.hide()
             self.full_auto_panel.show()
-            self.full_auto_panel.queue_table.setFocus()
+            panel = self.full_auto_panel
+            (panel.queue_table if panel.groups.isHidden() else panel.groups).setFocus()
 
         def show_songs() -> None:
             self.table_splitter.show()
@@ -2265,15 +2595,18 @@ class LibraryWorkspace(QWidget):
         self.identification_activity_bar = QFrame()
         self.identification_activity_bar.setObjectName("identificationActivityBar")
         self.identification_activity_bar.setAccessibleName(words.LIBRARY_IDENTIFY_CONTROLS())
-        activity_layout = QHBoxLayout(self.identification_activity_bar)
+        activity_layout = QVBoxLayout(self.identification_activity_bar)
         activity_layout.setContentsMargins(12, 8, 12, 8)
         activity_layout.setSpacing(8)
         self.identification_activity_status = QLabel(words.LIBRARY_IDENTIFY_IDLE())
         self.identification_activity_status.setObjectName("identificationActivityStatus")
         self.identification_activity_status.setAccessibleName(words.LIBRARY_IDENTIFY_STATUS())
-        self.identification_activity_status.setMinimumWidth(0)
-        activity_layout.addWidget(self.identification_activity_status, 1)
-        activity_layout.addWidget(
+        self.identification_activity_status.setWordWrap(True)
+        activity_layout.addWidget(self.identification_activity_status)
+        controls = QHBoxLayout()
+        activity_layout.addLayout(controls)
+        controls.addStretch()
+        controls.addWidget(
             DocumentationLinkButton(
                 "deep-research", lambda section: self.documentation_requested.emit(section)
             )
@@ -2284,14 +2617,14 @@ class LibraryWorkspace(QWidget):
         self.pause_identification_button.setAccessibleName(words.LIBRARY_PAUSE_NAME())
         self.pause_identification_button.setToolTip(words.LIBRARY_PAUSE_TIP())
         self.pause_identification_button.clicked.connect(callbacks.toggle_identification_pause)
-        activity_layout.addWidget(self.pause_identification_button)
+        controls.addWidget(self.pause_identification_button)
 
         self.resume_identification_button = QPushButton(words.LIBRARY_RESUME())
         self.resume_identification_button.setObjectName("resumeIdentificationButton")
         self.resume_identification_button.setAccessibleName(words.LIBRARY_RESUME_NAME())
         self.resume_identification_button.setToolTip(words.LIBRARY_RESUME_TIP())
         self.resume_identification_button.clicked.connect(callbacks.resume_identification)
-        activity_layout.addWidget(self.resume_identification_button)
+        controls.addWidget(self.resume_identification_button)
 
         # 0.8.61: Cancel (it asks first) ends after the current file and forgets the files
         # left, so the next research starts over; completed results stay saved. It replaces
@@ -2301,7 +2634,7 @@ class LibraryWorkspace(QWidget):
         self.cancel_identification_button.setAccessibleName(words.LIBRARY_CANCEL_RESEARCH())
         self.cancel_identification_button.setToolTip(words.LIBRARY_CANCEL_RESEARCH_TIP())
         self.cancel_identification_button.clicked.connect(callbacks.cancel_identification)
-        activity_layout.addWidget(self.cancel_identification_button)
+        controls.addWidget(self.cancel_identification_button)
         self.identification_activity_bar.hide()
         layout.addWidget(self.identification_activity_bar)
 
@@ -2614,6 +2947,13 @@ class LibraryWorkspace(QWidget):
         )
         self.album_details_button.setProperty("writeAction", True)
         self.album_details_button.setEnabled(False)
+        self.why_split_button = button(
+            messages_albums.WHY_SPLIT_TITLE(),
+            "whySplitButton",
+            messages_albums.WHY_SPLIT_TITLE(),
+            messages_albums.SPLIT_TIP(),
+            callbacks.why_split,
+        )
         self.lyrics_button = button(
             words.LIBRARY_LYRICS(),
             "libraryLyricsButton",
@@ -2805,6 +3145,7 @@ class LibraryWorkspace(QWidget):
                 self.release_fill_button,
                 self.track_list_button,
                 self.album_details_button,
+                self.why_split_button,
                 self.artist_names_button,
                 self.release_ids_button,
                 self.credits_button,
@@ -2873,6 +3214,8 @@ class LibraryWorkspace(QWidget):
         if style is not None:
             style.unpolish(self.selection_bar)
             style.polish(self.selection_bar)
+            style.unpolish(self.identify_button)
+            style.polish(self.identify_button)
 
     def _show_track_details(self, shown: bool) -> None:
         self.track_details.setVisible(shown and self._details_fit())
@@ -2907,10 +3250,14 @@ class LibraryWorkspace(QWidget):
         details_width = self._details_width or (
             EMPTY_DETAILS_WIDTH
             if self.track_details.empty
-            else min(320, max(244, round(width * 0.27)))
+            else (304 if width >= 900 else 236)
+            if not self.track_details.multiple.isHidden()
+            else min(320, max(280, round(width * 0.27)))
         )
         room = width - self.table_splitter.handleWidth() - TRACK_LIST_WIDTH
         details_width = max(EMPTY_DETAILS_WIDTH, min(details_width, room))
+        side = 88 if details_width >= 230 else 60
+        self.track_details.cover.setFixedSize(side, side)
         self.table_splitter.setSizes((max(1, width - details_width), details_width))
 
     def set_track_details(self, fields: Sequence[tuple[str, str, str]]) -> None:

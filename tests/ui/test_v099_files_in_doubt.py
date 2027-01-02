@@ -30,9 +30,10 @@ from beatneat.ui.artist_names_tool import ArtistNamesTool
 from beatneat.ui.backup_compare_tool import BackupCompareTool
 from beatneat.ui.content_mismatch_tool import ContentMismatchTool
 from beatneat.ui.earlier_writes_tools import CommentFramesTool, CreditsTool
+from beatneat.ui.messages_tools_split import SPLIT_INTERRUPTED
 from beatneat.ui.release_ids_tool import ReleaseIdsTool
 from beatneat.ui.repair_files_tool import RepairFilesTool, _Plan
-from beatneat.ui.tool_catalog import TOOL_GROUPS
+from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 from beatneat.ui.tool_model import ApplyOutcome, PreviewOutcome
 from beatneat.ui.write_results import failed_unchanged, files_in_doubt, write_problems
 
@@ -192,6 +193,8 @@ _OWN: dict[str, tuple[Callable[[], str], str]] = {
     # Full decode check replaces a damaged song's audio from a backup copy.
     "decode_verify": (lambda: _settled("backup_replacement"), "the reason is in Activity"),
     "backup_compare": (_restored, _WHY),
+    # The writer says itself what became of each song; this is for a run that ended without that.
+    "split_album": (SPLIT_INTERRUPTED, "Activity shows how far it got."),
 }
 # These say nothing of their own: the error of the writer is all they show.
 # Media servers writes cover files for Kodi.
@@ -211,7 +214,7 @@ _NO_MUSIC_FILE = {
 
 
 def test_every_tool_that_writes_is_in_the_table() -> None:
-    writes = {tool.key for group in TOOL_GROUPS for tool in group.tools if tool.writes}
+    writes = {tool.key for tool in TOOLS_BY_KEY.values() if tool.writes}
     assert writes == {*_SHARED, *_OWN, *_THE_WRITERS_WORDS, *_ELSEWHERE, *_NO_MUSIC_FILE}
 
 

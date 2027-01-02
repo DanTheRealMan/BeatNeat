@@ -124,13 +124,26 @@ def _event(window: MainWindow, key: str, path: str, **details: Any) -> None:
         )
 
 
+def _receipt(tmp_path, key):
+    from hashlib import sha256
+
+    path = tmp_path / key
+    path.write_bytes(b"copy")
+    return dict(recovery_path=str(path), size_bytes=4, recovery_sha256=sha256(b"copy").hexdigest())
+
+
 def test_last_and_past_removals_follow_journal_not_suggestions(
-    window: MainWindow, qtbot: Any, monkeypatch: pytest.MonkeyPatch
+    window: MainWindow, qtbot: Any, monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
     _event(window, "a", "M:/Bird.mp3", duplicate_run_id="first", destination="windows_recycle_bin")
     for key, name in (("b", "Sun"), ("c", "Moon")):
         _event(
-            window, key, f"M:/{name}.mp3", duplicate_run_id="second", destination="managed_recovery"
+            window,
+            key,
+            f"M:/{name}.mp3",
+            duplicate_run_id="second",
+            destination="managed_recovery",
+            **_receipt(tmp_path, key),
         )
     _event(window, "d", "M:/Other.mp3", destination="managed_recovery")
     _open(window, qtbot, Comparison(0))
@@ -199,10 +212,19 @@ def test_album_settings(window: MainWindow, qtbot: Any) -> None:
     assert not window.duplicates_workspace.comparison.album_settings.isHidden()
 
 
-def test_undo_fits_and_confirmation_uses_the_recovery_unit(window: MainWindow, qtbot: Any) -> None:
+def test_undo_fits_and_confirmation_uses_the_recovery_unit(
+    window: MainWindow, qtbot: Any, tmp_path
+) -> None:
     from beatneat.ui.duplicates_controller import removal_confirmation
 
-    _event(window, "a", "M:/Sun.mp3", duplicate_run_id="one", destination="managed_recovery")
+    _event(
+        window,
+        "a",
+        "M:/Sun.mp3",
+        duplicate_run_id="one",
+        destination="managed_recovery",
+        **_receipt(tmp_path, "a"),
+    )
     _open(window, qtbot, Comparison(0))
     page = window.duplicates_workspace
     assert not page.last_removal.wordWrap()
@@ -215,7 +237,7 @@ def test_undo_fits_and_confirmation_uses_the_recovery_unit(window: MainWindow, q
             "recovery_capacity": {"allowed": True, "message": "11.0 MiB"},
         }
     )
-    assert " MB" not in spec.summary and "MiB" in spec.summary
+    assert "11,520,000 bytes" in spec.summary and "11.0 MiB" in spec.summary
 
 
 def test_no_matches_keeps_filter_and_names_hidden_groups(window, qtbot):
@@ -250,4 +272,4 @@ def test_partial_restore_counts_only_remaining_undo_candidates(window):
     history = window.duplicates_workspace.removals
     history.show_rows([row], False, 0)
     assert "7" in location(row) and "2" in location(row)
-    assert history.table.cellWidget(0, 4).text() == "Undo (2)…"
+    assert history.table.cellWidget(0, 4).text() == "Undo the other 2…"

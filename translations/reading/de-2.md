@@ -4,9 +4,9 @@
 
 Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor den Varianten zeigen, welche Form bei welcher Anzahl erscheint.
 
-## 1. Warnungen und Bestätigungen (1217)
+## 1. Warnungen und Bestätigungen (1603)
 
-### Zuerst prüfen · mögliche Datenverluste (486)
+### Zuerst prüfen · mögliche Datenverluste (692)
 
 #### Werkzeuge
 
@@ -480,6 +480,41 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 3546 | Check {artist} ({fields}) in Plex. | Prüfen Sie {artist} ({fields}) in Plex. |
 | 3547 | The list kept changing. BeatNeat skipped the remaining changes. Compare again. | Die Liste hat sich mehrmals geändert. BeatNeat hat die übrigen Änderungen übersprungen. Vergleichen Sie erneut. |
 | 3548 | Skipped | Übersprungen |
+| 3565 | Save this {provider} image for personal use in your own library. | Bild von {provider} für den persönlichen Gebrauch in Ihrer Bibliothek speichern. |
+| 3566 | Save the artist image from {provider}. | Künstlerbild von {provider} speichern. |
+| 3567 | Verify the exact artist and image. | Künstler und Bild genau prüfen. |
+| 3568 | Save any previous image for Undo. | Bisheriges Bild für Rückgängig sichern. |
+| 3569 | Read back the result. | Ergebnis erneut lesen. |
+| 3570 | Undo is available from the artist image receipt in Activity. | Rückgängig ist über den Beleg unter Aktivität verfügbar. |
+| 3719 | CSV import summary | CSV-Importübersicht |
+| 3720 | 1 · Wrote tags for {count} track. Undo is in Activity.<br>2 · Wrote tags for {count} tracks. Undo is in Activity. | 1 · Tags für {count} Titel geschrieben. Rückgängig unter Aktivität.<br>2 · Tags für {count} Titel geschrieben. Rückgängig unter Aktivität. |
+| 3721 | To leave out waiting songs, open a smaller CSV and preview it again. | Zum Auslassen wartender Titel kleinere CSV öffnen und Vorschau wiederholen. |
+| 3722 | Cancelled. No tags were changed. {smaller} | Abgebrochen. Keine Tags geändert. {smaller} |
+| 3723 | 1 · Write tags for {count} track<br>2 · Write tags for {count} tracks | 1 · Tags für {count} Titel schreiben<br>2 · Tags für {count} Titel schreiben |
+| 3724 | Writes the listed tag values. A verified backup is kept for each track. | Schreibt die aufgeführten Tags. Für jeden Titel bleibt eine geprüfte Sicherung erhalten. |
+| 3725 | Verify each track again. | Jeden Titel erneut prüfen. |
+| 3726 | Back up and journal the confirmed changes. | Bestätigte Änderungen sichern und protokollieren. |
+| 3727 | 1 · {count} row was refused. Open More to read each reason.<br>2 · {count} rows were refused. Open More to read each reason. | 1 · {count} Zeile abgelehnt. Gründe unter Mehr.<br>2 · {count} Zeilen abgelehnt. Gründe unter Mehr. |
+| 3728 | One Undo in Activity restores the batch. | Einmal Rückgängig unter Aktivität stellt alle wieder her. |
+| 3729 | Nothing was written: the confirmation was closed. | Nichts geschrieben: Bestätigung geschlossen. |
+| 3962 | I have permission to use this {provider} image in my own library. | Ich darf dieses Bild von {provider} in meiner eigenen Bibliothek verwenden. |
+| 3963 | The licence restricts saving this image. Choose another image. | Die Lizenz schränkt das Speichern ein. Anderes Bild wählen. |
+| 3964 | Discovery only. Choose an image with a stated reuse licence. | Nur zur Ansicht. Bild mit angegebener Nutzungslizenz wählen. |
+| 3965 | Confirm personal use before previewing this image. | Vor der Vorschau persönliche Nutzung bestätigen. |
+| 3966 | Preview the selected artist image before saving. | Ausgewähltes Künstlerbild vor dem Speichern prüfen. |
+| 3967 | Preview the updated choice before saving. | Geänderte Auswahl vor dem Speichern prüfen. |
+| 3968 | Preview the image before saving. | Bild vor dem Speichern prüfen. |
+| 3969 | The image choice changed. Preview it again before saving. | Auswahl geändert. Vor dem Speichern erneut prüfen. |
+| 3970 | Restore the artist image that was here before this write. | Künstlerbild vor dieser Änderung wiederherstellen. |
+| 3971 | Verify the current image. | Aktuelles Bild prüfen. |
+| 3972 | Save a recovery copy and restore the previous state. | Sicherung erstellen und vorherigen Zustand wiederherstellen. |
+| 3973 | The image or destination changed. Preview it again. | Bild oder Ziel geändert. Vorschau erneut öffnen. |
+| 4100 | Kept by you | Von dir behalten |
+| 4101 | Change {title} too. You kept its cover. | Auch {title} ändern. Du hast das Cover behalten. |
+| 4102 | 1 · {n} stays as you kept it<br>2 · {n} stay as you kept them | 1 · {n} bleibt wie gewählt<br>2 · {n} bleiben wie gewählt |
+| 4103 | Some covers could not be checked. | Nicht alle Cover konnten geprüft werden. |
+| 4104 | The highest ranked cover is marked. You still confirm. | Das beste Cover wird markiert. Du bestätigst selbst. |
+| 4105 | 1 · {n} song gets this cover<br>2 · {n} songs get this cover | 1 · {n} Titel erhält dieses Cover<br>2 · {n} Titel erhalten dieses Cover |
 
 #### Einstellungen
 
@@ -497,6 +532,45 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 3543 | The recovery folder is full. | Der Wiederherstellungsordner ist voll. |
 | 3544 | Files after this change · {needed} (limit {limit}) | Dateien nach dieser Änderung · {needed} (Limit {limit}) |
 | 3545 | Space after this change · {needed} (limit {limit}) | Platzbedarf nach dieser Änderung · {needed} (Limit {limit}) |
+| 3549 | BeatNeat compares the songs at both places. Then it keeps your reviews, choices and history for the new place. No music file is changed. | BeatNeat vergleicht die Titel an beiden Orten. Danach behält es Ihre Prüfungen, Entscheidungen und den Verlauf für den neuen Ort. Keine Musikdatei wird geändert. |
+| 3550 | This drive may only be disconnected. If it is, connect it again and change nothing here. | Dieses Laufwerk ist vielleicht nur nicht verbunden. Dann verbinden Sie es wieder und ändern hier nichts. |
+| 3551 | The old folder is gone for good. Its drive is not only disconnected. | Den alten Ordner gibt es nicht mehr. Sein Laufwerk ist nicht nur getrennt. |
+| 3552 | 1 · Take over {n} song<br>2 · Take over {n} songs | 1 · {n} Titel übernehmen<br>2 · {n} Titel übernehmen |
+| 3553 | Undo gives the songs of {folder} their old place back in BeatNeat. No music file is changed. | Rückgängig gibt den Titeln aus {folder} in BeatNeat ihren alten Ort zurück. Keine Musikdatei wird geändert. |
+| 3554 | 1 · {n} earlier change to these songs can't be undone any more after this. Its Undo only works at the old place.<br>2 · {n} earlier changes to these songs can't be undone any more after this. Their Undo only works at the old place. | 1 · {n} frühere Änderung an diesen Titeln lässt sich danach nicht mehr rückgängig machen. Das geht nur am alten Ort.<br>2 · {n} frühere Änderungen an diesen Titeln lassen sich danach nicht mehr rückgängig machen. Das geht nur am alten Ort. |
+| 3555 | BeatNeat first copies its database to {folder}. The copy needs {size}, and {free} are free. You can remove it later in Settings &gt; Backups and recovery &gt; Database size. | BeatNeat kopiert zuerst seine Datenbank nach {folder}. Die Kopie braucht {size}, frei sind {free}. Entfernen können Sie sie später unter „Einstellungen &gt; Sicherungen und Wiederherstellung &gt; Größe der Datenbank“. |
+| 3556 | Everything else in BeatNeat waits until this is done, so that no other change mixes up the songs' places. Cancel leaves everything as it was. | Alles andere in BeatNeat wartet, bis das fertig ist. So bringt keine andere Änderung die Orte der Titel durcheinander. „Abbrechen“ lässt alles, wie es war. |
+| 3557 | This can't be undone any more: the music folder moved to {folder} afterwards. | Das lässt sich nicht mehr rückgängig machen: Der Musikordner ist danach nach {folder} umgezogen. |
+| 3558 | Some of these files can't be undone any more: their music folder moved to {folder} afterwards. | Einige dieser Dateien lassen sich nicht mehr zurücksetzen: Ihr Musikordner ist danach nach {folder} umgezogen. |
+| 3559 | BeatNeat copies its whole database before a large change and never removes a copy by itself. Choose the copies that you don't need any more. | Vor einer großen Änderung kopiert BeatNeat seine ganze Datenbank. Es entfernt nie von selbst eine Kopie. Wählen Sie die Kopien, die Sie nicht mehr brauchen. |
+| 3560 | The Undo of the takeover of {folder} uses this copy. Without it, the Undo first makes a new one. | Das Rückgängigmachen der Übernahme von {folder} nutzt diese Kopie. Ohne sie wird dafür zuerst eine neue erstellt. |
+| 3561 | 1 · Move {n} copy ({size}) to the Recycle Bin<br>2 · Move {n} copies ({size}) to the Recycle Bin | 1 · {n} Kopie ({size}) in den Papierkorb verschieben<br>2 · {n} Kopien ({size}) in den Papierkorb verschieben |
+| 3562 | Only you can confirm that the old folder is gone. Open Music folder moved in BeatNeat. | Nur Sie können bestätigen, dass der alte Ordner nicht mehr da ist. Öffnen Sie in BeatNeat „Musikordner umgezogen“. |
+| 3563 | The old folder still has songs. Check both folders before continuing. | Der alte Ordner enthält noch Titel. Prüfen Sie beide Ordner, bevor Sie fortfahren. |
+| 3564 | BeatNeat could not check whether the change was saved. The database copy was kept. Open Music folder moved again to check. | BeatNeat konnte nicht prüfen, ob die Änderung gespeichert wurde. Die Datenbankkopie wurde aufbewahrt. Öffnen Sie „Musikordner umgezogen“ erneut, um nachzusehen. |
+| 3581 | BeatNeat stores the history of every change, research results, the provider cache and fingerprints in its database. This stores the largest of those records compressed and each fingerprint once, then makes the database file smaller at the next start. Nothing is lost: every record reads back exactly as it was. | BeatNeat speichert Änderungen, Rechercheergebnisse, Anbieterdaten und Fingerabdrücke in der Datenbank. Die größten Einträge werden komprimiert, jeder Fingerabdruck nur einmal gespeichert. Beim nächsten Start wird die Datei kleiner. Jeder Eintrag bleibt vollständig lesbar. |
+| 3582 | Before you start, back up the database (Settings &gt; Updates and diagnostics &gt; Diagnostics and maintenance &gt; Create Database Backup…). The smaller copy needs free space on the database's drive at that start, about the size the preview shows. | Zuerst die Datenbank sichern (Einstellungen &gt; Updates und Diagnose &gt; Diagnose und Wartung &gt; Datenbanksicherung erstellen…). Beim Start muss auf dem Datenbanklaufwerk etwa so viel Platz für die kleinere Kopie frei sein wie angezeigt. |
+| 3583 | Nothing is lost: every record reads back exactly as it was, and each step is checked before it is kept. | Kein Verlust: Alle Einträge bleiben unverändert lesbar. Jeder Schritt wird vor der Übernahme geprüft. |
+| 3584 | Done. The database becomes about {size} (now {before}) when BeatNeat next starts with no other BeatNeat process running (stop the background server too): the start writes the smaller copy, checks it and swaps it in, a few minutes for a large database. The current file is kept beside it as {filename}; you can remove it once you are happy. | Fertig. Die Datenbank wird beim nächsten alleinigen Start von BeatNeat etwa {size} groß (jetzt {before}). Auch den Hintergrundserver anhalten. BeatNeat schreibt und prüft die kleinere Kopie und tauscht sie ein. Das dauert bei großen Datenbanken einige Minuten. Die bisherige Datei bleibt als {filename} daneben. Entfernen Sie sie erst, wenn alles stimmt. |
+| 3585 | Compression could not go on: {detail} Nothing is lost; the step that failed was not kept. Continue tries again. | Komprimierung gestoppt: {detail} Nichts verloren. Der fehlgeschlagene Schritt wurde verworfen. Fortsetzen versucht es erneut. |
+| 3586 | The smaller copy could not be scheduled: {detail} The database is unchanged and compressed; try again later. | Kleinere Kopie nicht eingeplant: {detail} Datenbank unverändert und komprimiert. Später erneut versuchen. |
+| 4180 | Checking the backup destination | Sicherungsziel prüfen |
+| 4181 | In Updates and diagnostics, find Database backup. Back up saves BeatNeat’s records. A failure stays beside the button with Try again and View details. Last verified backup describes a separate copy. Settings saved refers only to settings. | Unter Updates und Diagnose finden Sie die Datenbanksicherung. Sichern speichert BeatNeats Daten. Bei einem Fehler bleiben Erneut versuchen und Details ansehen sichtbar. Die letzte geprüfte Sicherung ist eine eigene Kopie. Einstellungen gespeichert betrifft nur Einstellungen. |
+| 4182 | Files kept include those needed for Undo. | Benötigte Kopien zum Rückgängigmachen bleiben erhalten. |
+| 4185 | Drive {volume} in use | Laufwerk {volume} belegt |
+| 4186 | 1 · {n} file can go.<br>2 · {n} files can go. | 1 · {n} Datei kann weg.<br>2 · {n} Dateien können weg. |
+| 4195 | Could not check every file. Review the preview before cleanup. | Nicht alle Dateien konnten geprüft werden. Vorschau vor dem Aufräumen prüfen. |
+| 4206 | The drive has too little free space. | Zu wenig freier Speicher auf dem Laufwerk. |
+| 4207 | The drive fills first. | Das Laufwerk wird zuerst voll. |
+| 4208 | Free space is at or below the warning level. | Freier Speicher auf oder unter der Warngrenze. |
+| 4211 | Database backup failed · {time} | Datenbanksicherung fehlgeschlagen · {time} |
+| 4212 | Failed {time} · {title} | Fehlgeschlagen {time} · {title} |
+| 4214 | File limit reached | Dateigrenze erreicht |
+| 4216 | Last verified backup: {time} · {size} | Letzte geprüfte Sicherung: {time} · {size} |
+| 4219 | BeatNeat’s own records, not your music files. No restore is scheduled. | Nur BeatNeat-Daten, keine Musikdateien. Keine Wiederherstellung geplant. |
+| 4228 | Restore… | Wiederherstellen… |
+| 4234 | Space limit reached | Speichergrenze erreicht |
+| 4235 | In Backups and recovery, compare files, space and drive usage above Backups for Undo. Free recovery space opens a preview. Check what stays for Undo before confirming. | Vergleichen Sie unter Sicherungen und Wiederherstellung die Anzahlen und den Speicherbedarf über den Sicherungen zum Rückgängigmachen. Vor dem Freigeben sehen Sie eine Vorschau. Prüfen Sie vor der Bestätigung, was erhalten bleibt. |
 
 #### Einrichtung
 
@@ -504,6 +578,20 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | ---: | --- | --- |
 | 393 | BeatNeat suggests changes to tags, covers and file names. You approve and apply them. Full file backup (the default) keeps the originals for Undo. | BeatNeat schlägt Änderungen an Tags, Covern und Dateinamen vor. Sie entscheiden, welche Sie freigeben und anwenden. Mit „Full file backup“ (Standard) bleiben die Originale zum Rückgängigmachen erhalten. |
 | 394 | Local removals go to the Windows Recycle Bin (no app Undo). | Lokal entfernte Dateien landen im Windows-Papierkorb (in BeatNeat nicht rückgängig zu machen). |
+| 3600 | Move the whole folder back, including changes you made since the move. | Gesamten Ordner samt späterer Änderungen zurückverschieben. |
+| 3601 | The app's new name is BeatNeat. You can give your library's data the new folder name too, or leave it where it is. You can move it back at any time. | Die App heißt jetzt BeatNeat. Sie können den Datenordner der Bibliothek umbenennen oder unverändert lassen. Sie können ihn jederzeit zurückverschieben. |
+| 3602 | Your songs stay where they are. | Ihre Titel bleiben am selben Ort. |
+| 3603 | Last complete backup — {backup} | Letzte vollständige Sicherung — {backup} |
+| 3604 | Back up first saves your library's data, reviewed covers and saved work separately. | Zuerst sichern speichert Bibliotheksdaten, geprüfte Cover und gespeicherte Arbeiten separat. |
+| 3605 | If a backup program or virus scanner uses the old path, give it the new path. | Bei Sicherungs- und Virenprogrammen den alten Pfad durch den neuen ersetzen. |
+| 3606 | These shortcuts or apps may start an older program. It won't start after the move. Choose Repair in setup to renew the entries. | Diese Verknüpfungen oder Apps starten eventuell ein älteres Programm. Nach dem Umzug startet es nicht mehr. Wählen Sie bei der Einrichtung Reparieren. |
+| 3607 | Save {size} MB in {path} before moving. At 10 MB/s allow about {minutes} min plus time to check the copy. | Vor dem Umzug {size} MB in {path} sichern. Bei 10 MB/s etwa {minutes} Min. plus Prüfung. |
+| 3608 | Skip the extra backup | Zusätzliche Sicherung überspringen |
+| 3617 | BeatNeat can rename the app shortcuts and any server sign-in entry that guided setup manages. Setup removes its old commands. Use beatneat instead of mp3-cleaner and beatneat-setup instead of mp3-cleaner-setup.  | BeatNeat kann App-Verknüpfungen und von der Einrichtung verwaltete Server-Anmeldeeinträge umbenennen. Die alten Befehle werden entfernt. Verwenden Sie beatneat statt mp3-cleaner und beatneat-setup statt mp3-cleaner-setup.  |
+| 3618 | Open beatneat-addons.command instead of mp3-cleaner-addons.command.  | Öffnen Sie beatneat-addons.command statt mp3-cleaner-addons.command.  |
+| 3619 | Your settings and music stay as they are. | Ihre Einstellungen und Musik bleiben unverändert. |
+| 3620 | Review both folders at the next start. Nothing moves until you agree. | Beim nächsten Start beide Ordner prüfen. Ohne Zustimmung wird nichts verschoben. |
+| 3621 |  Left your changed shortcuts in place at {paths}. |  Ihre angepassten Verknüpfungen bleiben hier: {paths}. |
 
 #### Menüs, Dialoge und Hilfe
 
@@ -513,8 +601,126 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 396 | No more files are written. The files already written stay written. Check Activity for available Undo actions. | Es werden keine weiteren Dateien geschrieben. Gespeicherte Änderungen bleiben erhalten. Unter „Aktivität“ sehen Sie, welche Änderungen Sie rückgängig machen können. |
 | 397 | If the sound differs or cannot be compared after an outside edit, listen to the song and approve it again if the proposal fits. | Wenn der Titel nach einer externen Änderung anders klingt oder sich der Ton nicht vergleichen lässt, hören Sie ihn an. Geben Sie ihn erneut frei, wenn der Vorschlag passt. |
 | 2102 | This library was last used by a newer BeatNeat. Open it with that version, or go back with the backup from before the update. | Diese Bibliothek wurde zuletzt mit einer neueren Version von BeatNeat verwendet. Öffnen Sie die Bibliothek mit dieser Version oder nutzen Sie für die Rückkehr die Sicherung, die Sie vor dem Update erstellt haben. |
+| 3737 | When should the server restart? | Wann soll der Server neu starten? |
+| 3738 | When should the server stop? | Wann soll der Server anhalten? |
+| 3739 | It will finish the file in progress and take no new changes. A job that can't pause will finish first. This may take several minutes. | Der Server schließt die aktuelle Datei ab und nimmt keine Änderungen mehr an. Aufgaben ohne Pause werden erst beendet. Das kann mehrere Minuten dauern. |
+| 3740 | Pause work and restart | Arbeit pausieren und neu starten |
+| 3741 | Pause work and stop | Arbeit pausieren und anhalten |
+| 3742 | Close BeatNeat status? | BeatNeat-Status schließen? |
+| 3743 | Closing status leaves the server and its work running. | Beim Schließen des Status läuft der Server mit seinen Aufgaben weiter. |
+| 3744 | Stop server and close | Server anhalten und schließen |
+| 3753 | Stop the server while it works? | Server während der Arbeit anhalten? |
+| 3754 | It finishes the current file. Jobs that can pause continue at the next start. Other jobs finish first. | Die aktuelle Datei wird abgeschlossen. Pausierbare Aufgaben laufen beim nächsten Start weiter. Andere Aufgaben werden zuerst beendet. |
+| 3755 | Pause work and stop | Pausieren und anhalten |
+| 3756 | Stop the server after this job | Server nach dieser Aufgabe anhalten |
+| 3757 | An update is waiting. Finish the update before starting or stopping the server. | Ein Update wartet. Schließen Sie es ab, bevor Sie den Server starten oder anhalten. |
+| 3758 | Of the {kept} processed, any files already written stay written. | Von den {kept} bleiben bereits geschriebene Dateien erhalten. |
+| 3759 | Work already finished on {kept} is kept. | Die abgeschlossene Arbeit an {kept} bleibt erhalten. |
+| 3760 | No completed {unit} reported yet for {job}.  | Noch keine abgeschlossenen Einheiten ({unit}) für {job} gemeldet.  |
+| 3769 | Another program has the server address | Ein anderes Programm belegt die Serveradresse |
+| 3770 | BeatNeat could not verify the program using this address. | BeatNeat konnte das Programm an dieser Adresse nicht prüfen. |
+| 3771 | Check which program is running before trying again. | Prüfen Sie zuerst, welches Programm läuft. |
+| 3772 | No database backup on record | Keine Datenbanksicherung verzeichnet |
+| 3773 | BeatNeat has no record of a verified database backup. | BeatNeat hat keine geprüfte Datenbanksicherung verzeichnet. |
+| 3774 | The database backup is overdue | Datenbanksicherung überfällig |
+| 3775 | Disk space is low | Wenig Speicherplatz |
+| 3776 | {names} · Less than {percent} % free. Make room before changing files. | {names} · Weniger als {percent} % frei. Vor Dateiänderungen Platz schaffen. |
+| 3777 | Disk space is unknown | Freier Speicherplatz unbekannt |
+| 3778 | Check that the data drive is available and retry. | Datenlaufwerk prüfen und erneut versuchen. |
+| 3779 | Music folders could not be checked | Musikordner konnten nicht geprüft werden |
+| 3780 | The check could not finish. | Die Prüfung konnte nicht abgeschlossen werden. |
+| 3781 | The folder check ran out of time | Zeit für die Ordnerprüfung abgelaufen |
+| 3782 | Some music folders did not answer | Einige Musikordner antworteten nicht |
+| 3783 | Check the drive or connection, then choose Check now to retry. | Laufwerk oder Verbindung prüfen und Jetzt prüfen wählen. |
+| 3784 | A startup check could not finish | Eine Startprüfung konnte nicht abgeschlossen werden |
+| 3785 | Open Activity to see which changes still need you. | Unter Aktivität sehen Sie, welche Änderungen noch Ihre Aufmerksamkeit brauchen. |
+| 3786 | Not enough room for the next backup of the database ({size}). | Zu wenig Platz für die nächste Datenbanksicherung ({size}). |
+| 3787 | Make room or choose a different drive for the next backup. | Platz schaffen oder für die nächste Sicherung ein anderes Laufwerk wählen. |
+| 3788 | Opening this window checks the server once. Choose Check now to check the music folders and the recovery drive. This can wake a sleeping drive. | Beim Öffnen wird der Server einmal geprüft. Jetzt prüfen prüft auch Musikordner und Wiederherstellungslaufwerk. Dabei kann ein Laufwerk aufwachen. |
+| 3789 | Choose Check now to check your music folders and recovery drive. | Wählen Sie „Jetzt prüfen“, um die Musikordner und das Wiederherstellungslaufwerk zu prüfen. |
+| 3814 | Open the local diagnostics folder. Original files can contain private details. | Lokalen Diagnoseordner öffnen. Originaldateien können private Angaben enthalten. |
+| 3815 | Report saved. Nothing was sent. | Bericht gespeichert. Nichts gesendet. |
+| 3837 | This window writes the library database. It took writing over from the background server, which is stopped; {give} starts it again and lets it write. | Dieses Fenster schreibt die Bibliotheksdatenbank. Es hat den Schreibzugriff vom nun angehaltenen Hintergrundserver übernommen. Mit {give} startet er wieder und darf schreiben. |
+| 3838 | Closing: handing writing back to the background server… | Schließen: Schreibzugriff geht zurück an den Hintergrundserver… |
+| 3839 | This window stopped the background server for Take over writing, but that server did not say how it was started (an older version), so it can't be started again automatically. Until it runs, nothing writes in the background (automation, operation runs, Plex health and sync from the API). | Dieses Fenster hat den Hintergrundserver für Schreibzugriff übernehmen angehalten. Die ältere Version meldete die Startweise nicht. Ein automatischer Neustart ist daher nicht möglich. Bis zum Start schreibt nichts im Hintergrund (Automatisierung, Vorgänge, Plex-Zustand und Abgleich über die API). |
+| 3840 | The background server didn't restart | Der Hintergrundserver ist nicht neu gestartet |
+| 3841 | When BeatNeat closed at {when}, it couldn't start the background server it had stopped for Take over writing: {reason} | Beim Schließen um {when} konnte BeatNeat den für die Übernahme angehaltenen Hintergrundserver nicht starten: {reason} |
+| 3842 | BeatNeat will finish or safely stop active work as it closes. | Beim Schließen beendet BeatNeat aktive Arbeiten oder hält sie sicher an. |
+| 3843 | Change refused ·  | Änderung abgelehnt ·  |
+| 3844 | {action} did not start: answer the open question first | {action} nicht gestartet: Beantworten Sie zuerst die offene Frage. |
+| 3845 | Not started · what writes changed while the question was open; click {button} again | Nicht gestartet · Der Schreibzugriff hat während der Frage gewechselt. Klicken Sie erneut auf {button}. |
+| 3846 | Not started · what you clicked changed while this window switched to writing; click {button} again | Nicht gestartet · Die Auswahl hat sich beim Wechsel zum Schreiben geändert. Klicken Sie erneut auf {button}. |
+| 3847 | Not started · this window stays read-only; nothing changed | Nicht gestartet · Dieses Fenster bleibt schreibgeschützt. Nichts geändert. |
+| 3848 | read-only: startup recovery failed. Close BeatNeat and start it again. | schreibgeschützt: Wiederherstellung beim Start fehlgeschlagen. BeatNeat schließen und neu starten. |
+| 3849 | The application database is unavailable. | Die Anwendungsdatenbank ist nicht verfügbar. |
+| 3850 | Hand writing to the server is not available ·  | Übergabe an Server nicht möglich ·  |
+| 3851 | Hand-over cancelled · nothing changed; this window keeps writing | Übergabe abgebrochen · Nichts geändert. Dieses Fenster schreibt weiter. |
+| 3852 | Give writing back is not available · this window did not take writing over from the background server, or it is not writing now | Rückgabe nicht möglich · Dieses Fenster hat den Schreibzugriff nicht vom Hintergrundserver übernommen oder schreibt gerade nicht. |
+| 3853 | Give writing back cancelled · nothing changed; this window keeps writing | Rückgabe abgebrochen · Nichts geändert. Dieses Fenster schreibt weiter. |
+| 3854 | The background server still runs. Once it answers read-only beside this window, {button} (the writer chip's menu) hands writing to it. | Der Hintergrundserver läuft noch. Sobald er im Lesemodus antwortet, übergibt {button} im Schreibmenü den Schreibzugriff. |
+| 3855 | The background server did not say how it was started (an older version), so it can't be started from here. Start it with: {hint}. Once it answers, {button} hands writing to it. | Der ältere Hintergrundserver meldete seine Startweise nicht. Starten Sie ihn selbst mit {hint}. Sobald er antwortet, übergibt {button} den Schreibzugriff. |
+| 3856 | It started again, but it can't take writing from this window: {reason} This window keeps writing. | Er läuft wieder, kann den Schreibzugriff aber nicht übernehmen: {reason} Dieses Fenster schreibt weiter. |
+| 3857 | The background server runs again, read-only; this window keeps writing. {button} (the writer chip's menu) hands writing to it. | Der Hintergrundserver liest wieder. Dieses Fenster schreibt weiter. Mit {button} im Schreibmenü übergeben Sie den Schreibzugriff. |
+| 3858 | The background server runs again, but this window no longer writes, so nothing was handed over.  | Der Hintergrundserver läuft wieder. Dieses Fenster schreibt nicht mehr und hat daher nichts übergeben.  |
+| 3859 | The background server runs again, read-only; this window keeps writing. Once it answers, {button} (the writer chip's menu) hands writing to it. | Der Hintergrundserver liest wieder. Dieses Fenster schreibt weiter. Sobald er antwortet, übergibt {button} im Schreibmenü den Schreibzugriff. |
+| 3860 | It started again but has not answered yet, so this window keeps writing. Once it answers, {button} (the writer chip's menu) hands writing to it. | Er ist neu gestartet, antwortet aber noch nicht. Dieses Fenster schreibt weiter. Sobald er antwortet, übergibt {button} im Schreibmenü den Schreibzugriff. |
+| 3861 | It could not be started again: {reason} This window keeps writing. | Neustart nicht möglich: {reason} Dieses Fenster schreibt weiter. |
+| 3862 | Give writing back stopped · nothing changed; this window keeps writing | Rückgabe angehalten · Nichts geändert. Dieses Fenster schreibt weiter. |
+| 3863 | Starting the background server failed ({message}). This window keeps writing. | Start des Hintergrundservers fehlgeschlagen ({message}). Dieses Fenster schreibt weiter. |
+| 3864 | Hand-over cancelled · this window is not writing now, so there is nothing to hand over | Übergabe abgebrochen · Dieses Fenster schreibt nicht und kann nichts übergeben |
+| 3865 | Hand-over not started · try again in a moment | Übergabe nicht gestartet · gleich erneut versuchen |
+| 3866 | Handing writing to the server · it takes at most about a minute and cannot stop halfway | Übergabe · dauert höchstens etwa eine Minute und lässt sich nicht unterbrechen |
+| 3867 | The hand-over to the server failed ({message}). If the server did not take writing, the next change made here takes it back; the server also takes it by itself within about 20 seconds. | Übergabe an den Server fehlgeschlagen ({message}). Hat der Server den Schreibzugriff nicht übernommen, holt die nächste Änderung hier ihn zurück. Der Server übernimmt ihn auch selbst in etwa 20 Sekunden. |
+| 3868 | Take over writing is not available ·  | Übernahme nicht möglich ·  |
+| 3869 | Take over writing is not available · nothing was asked of the lease holder | Übernahme nicht möglich · Keine Anfrage an das schreibende Programm |
+| 3870 | Take over cancelled · nothing was asked of the server; the window stays read-only | Übernahme abgebrochen · Keine Anfrage an den Server. Fenster bleibt schreibgeschützt |
+| 3871 | Taking over writing · stopping; once asked to drain, the server keeps draining | Übernahme wird angehalten · Der Server beendet bereits angeforderte Arbeiten weiter |
+| 3872 | Taking over writing · draining now, without waiting for the server to be idle | Übernahme · Server schließt Aufgaben jetzt ab, ohne auf Leerlauf zu warten |
+| 3873 | Take over stopped · nothing was asked of the server; the window stays read-only | Übernahme angehalten · Keine Anfrage an den Server. Fenster bleibt schreibgeschützt |
+| 3874 | Took over writing · the background server has exited; startup recovery runs first, changes are refused until it has finished | Schreibzugriff übernommen · Hintergrundserver beendet. Änderungen erst nach der Wiederherstellung beim Start möglich |
+| 3875 | {button} asks the server from here, after checking that it still holds the lease (refused once it has started exiting). | {button} fragt den Server nach Prüfung des Schreibzugriffs. Beim Beenden lehnt er die Anfrage ab. |
+| 3876 | Take over writing failed ({message}); this window stays read-only. | Übernahme fehlgeschlagen ({message}). Dieses Fenster bleibt schreibgeschützt. |
+| 3877 | Drain not cancelled · Take over writing is waiting for the server again; stop waiting first (the Taking over… chip's menu) | Anhalten nicht abgebrochen · Übernahme wartet erneut auf den Server. Zuerst Warten im Menü Übernahme… beenden |
+| 3878 | Cancelling the server's drain failed ({message}); it may still be draining. This window stays read-only. | Abbruch fehlgeschlagen ({message}). Der Server beendet eventuell noch Aufgaben. Dieses Fenster bleibt schreibgeschützt. |
+| 3898 | Ask the background server that holds the database writer lease to drain and exit, then take the lease (asks for confirmation first). | Hintergrundserver nach Bestätigung zum Abschließen und Beenden auffordern, dann Schreibzugriff übernehmen. |
+| 3899 | Stop waiting; the window stays read-only and the server keeps draining. | Warten beenden. Fenster bleibt schreibgeschützt und Server schließt Aufgaben weiter ab. |
+| 3900 | Let the background server on this computer write instead of this window: once nothing runs here, the server takes writing and this window becomes read-only (asks for confirmation first). | Nach Bestätigung schreibt der lokale Hintergrundserver, sobald hier nichts mehr läuft. Dieses Fenster liest dann nur. |
+| 3901 | Start the background server again and let it write instead of this window: once nothing runs here, it takes writing and this window becomes read-only (asks for confirmation first). | Nach Bestätigung Hintergrundserver neu starten. Sobald hier nichts mehr läuft, schreibt er und dieses Fenster liest nur. |
+| 3902 | Let the background server on this computer write instead of this window (offered while it runs read-only beside this window). | Lokalen Hintergrundserver statt dieses Fensters schreiben lassen, wenn der Server nur liest. |
+| 3903 | Ask the background server that writes now to stop, then write here (offered while this window is read-only beside it). | Schreibenden Hintergrundserver anhalten und hier schreiben. Verfügbar, wenn dieses Fenster nur liest. |
+| 3904 | Start the background server this window took writing from again, and let it write (offered after Take over writing, while that server is stopped). | Angehaltenen Hintergrundserver nach Übernahme des Schreibzugriffs neu starten und wieder schreiben lassen. |
+| 3905 | The background server on this computer is running read-only, because this window writes the library database. Hand writing to it? | Der lokale Hintergrundserver liest nur, weil dieses Fenster die Bibliotheksdatenbank schreibt. Schreibzugriff an ihn übergeben? |
+| 3906 | This window first waits until nothing runs here, then stops starting changes. | Dieses Fenster wartet auf das Ende aller Aufgaben und beginnt dann keine Änderungen mehr. |
+| 3907 | The server takes writing and checks for interrupted work first. | Der Server übernimmt den Schreibzugriff und prüft zunächst unterbrochene Arbeiten. |
+| 3908 | This window becomes read-only. Changes that can run on the server go through it; Take over writing… brings writing back here. | Dieses Fenster liest nur. Mögliche Änderungen laufen über den Server. Schreibzugriff übernehmen… holt den Zugriff zurück. |
+| 3909 | If the server has not taken writing within {seconds} seconds, this window takes it back and says so. | Übernimmt der Server nicht binnen {seconds} Sekunden, holt dieses Fenster den Schreibzugriff zurück und meldet es. |
+| 3910 | This window could not read which process holds the database writer lease, so it asks nothing of any process. When that process stops, the next change made here takes the lease (startup recovery runs first). | Dieses Fenster konnte nicht feststellen, wer schreibt. Es fragt kein Programm an. Sobald das schreibende Programm beendet ist, übernimmt die nächste Änderung hier den Zugriff. Zuerst läuft die Wiederherstellung. |
+| 3911 | After it stops, the next change made here takes the lease (startup recovery runs first). | Nach dem Beenden übernimmt die nächste Änderung hier den Zugriff. Zuerst läuft die Wiederherstellung. |
+| 3912 | {name} holds the database writer lease: another BeatNeat window. A desktop window cannot be drained, so this window asks nothing of it. Close that window (it releases the lease when it closes).  | {name} schreibt die Datenbank in einem anderen BeatNeat-Fenster. Dieses Fenster kann es nicht anhalten und fragt es nicht an. Schließen Sie das andere Fenster, um den Zugriff freizugeben.  |
+| 3913 | {name} holds the database writer lease: the automation MCP server. This window can drain only the background server, so it asks nothing of the MCP server; the client that started it stops it (or drains it over MCP).  | {name}, der MCP-Server, schreibt die Datenbank. Hier lässt sich nur der Hintergrundserver anhalten. Keine Anfrage an MCP. Das Programm, das ihn gestartet hat, muss ihn anhalten.  |
+| 3914 | {name} holds the database writer lease. This window can drain only the background server, so it asks nothing of this process.  | {name} schreibt die Datenbank. Nur der Hintergrundserver lässt sich hier anhalten. Keine Anfrage an dieses Programm.  |
+| 3915 | {name} holds the database writer lease, but it runs on another computer ({host}); this window drains only a background server on this computer, so it asks nothing of it. Drain it where it runs (beatneat automation drain).  | {name} schreibt die Datenbank auf einem anderen Computer ({host}). Dieses Fenster hält nur lokale Server an und fragt dort nichts an. Dort beatneat automation drain ausführen.  |
+| 3916 | Take over writing from the background server? | Schreibzugriff vom Hintergrundserver übernehmen? |
+| 3917 | {wait} (recommended): this window asks for the drain only after the server has run no operation for {duration}. A client's ledger batch runs as separate operations (approve, Full Auto, verify); waiting keeps a batch from being cut between them. It waits at most {limit} and then asks nothing. {now} asks at once: a batch between two of its steps is left half done (recoverable). | {wait} (empfohlen): Dieses Fenster wartet, bis der Server {duration} lang nichts ausgeführt hat. Genehmigen, Vollautomatik und Prüfen sind einzelne Vorgänge. So wird eine Gruppe nicht dazwischen unterbrochen. Nach {limit} endet das Warten ohne Anfrage. {now} fragt sofort an und kann eine Gruppe zwischen zwei Schritten unterbrechen. Sie lässt sich wiederherstellen. |
+| 3919 | This window took writing over from the background server, which stopped. Give writing back to it? | Dieses Fenster hat den Schreibzugriff vom Hintergrundserver übernommen. Dieser wurde angehalten. Schreibzugriff zurückgeben? |
+| 3920 | BeatNeat starts the server again, as it does when this window closes. | BeatNeat startet den Server erneut, wie beim Schließen dieses Fensters. |
+| 3921 | Once it answers, this window waits until nothing runs here, then hands writing to it. | Nach seiner Antwort wartet dieses Fenster, bis hier nichts mehr läuft. Dann übergibt es den Schreibzugriff. |
+| 3922 | The server checks for interrupted work first, then writes. This window becomes read-only; Take over writing… brings writing back here. | Der Server prüft zuerst unterbrochene Arbeiten und schreibt dann. Dieses Fenster liest nur. Schreibzugriff übernehmen… holt ihn zurück. |
+| 3923 | If the server has not taken writing within {seconds} seconds of the hand-over, this window takes it back and says so. | Übernimmt der Server den Schreibzugriff nicht binnen {seconds} Sekunden, holt dieses Fenster ihn zurück und meldet es. |
+| 3924 | Hand writing to the server? | Schreibzugriff an den Server übergeben? |
+| 3925 | Give writing back to the background server? | Schreibzugriff an den Hintergrundserver zurückgeben? |
+| 3926 | This window hands writing over only when nothing runs in it. Running now: | Dieses Fenster übergibt den Schreibzugriff erst nach Abschluss aller Aufgaben. Derzeit läuft: |
+| 3927 | {wait} waits until it has finished (its progress shows meanwhile; stop it in the activity strip to hand over sooner). Cancel changes nothing. | {wait} wartet auf den Abschluss und zeigt den Fortschritt. Für eine frühere Übergabe in der Aktivitätsleiste anhalten. Abbrechen ändert nichts. |
+| 3928 | Ask the server to drain at once, without waiting for it to be idle. | Server sofort zum Abschließen auffordern, ohne Leerlauf abzuwarten. |
+| 3929 | Stop the take-over: before the drain request nothing is asked of the server; after it, the server keeps draining. | Übernahme stoppen. Vor der Anfrage passiert nichts. Danach schließt der Server seine Aufgaben weiter ab. |
+| 3930 | Stop waiting and keep writing here; nothing has changed yet. | Warten beenden und hier weiterschreiben. Noch wurde nichts geändert. |
+| 3931 | The hand-over takes at most about a minute; it cannot stop halfway. | Die Übergabe dauert höchstens etwa eine Minute und kann nicht unterbrochen werden. |
+| 3950 | Waiting for the background server to connect. Try Undo again once it connects. | Die Verbindung zum Hintergrundserver wird hergestellt. Versuchen Sie es danach erneut mit „Rückgängig“. |
+| 3951 | Some checks have no result. | Für einige Prüfungen liegt kein Ergebnis vor. |
+| 3952 | Could not check free space on the recovery drive. | Der freie Speicherplatz auf dem Wiederherstellungslaufwerk konnte nicht geprüft werden. |
+| 3957 | Disk space is getting low. | Der Speicherplatz wird knapp. |
 
-### Weitere Warnungen und Bestätigungen (731)
+### Weitere Warnungen und Bestätigungen (911)
 
 #### Werkzeuge
 
@@ -1213,6 +1419,43 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 3529 | Plex answered, but with another library or folder than the saved one. Look at them in Settings, then save. | Plex hat geantwortet, aber mit einer anderen Bibliothek oder einem anderen Ordner als gespeichert. Sehen Sie beides in den Einstellungen an und speichern Sie dann. |
 | 3530 | BeatNeat hasn't reached your Plex server with these settings yet. | BeatNeat hat Ihren Plex-Server mit diesen Einstellungen noch nicht erreicht. |
 | 3531 | Not all of it is done: a part could not be checked, or can't be put right here. | Nicht alles ist erledigt: Ein Teil konnte nicht geprüft werden oder lässt sich hier nicht in Ordnung bringen. |
+| 3571 | There is no saved artist image to undo. | Kein gespeichertes Künstlerbild zum Rückgängigmachen. |
+| 3572 | Choose an image with a stated reuse licence. | Bild mit angegebener Nutzungslizenz wählen. |
+| 3573 | The artist image operation returned an unexpected response. | Unerwartete Antwort beim Bearbeiten des Künstlerbilds. |
+| 3574 | The exact save preview could not be displayed. | Speichervorschau nicht verfügbar. |
+| 3575 | The current image could not be displayed. | Aktuelles Bild nicht darstellbar. |
+| 3576 | The change stopped. Check the artist image receipt in Activity. | Änderung angehalten. Beleg unter Aktivität prüfen. |
+| 3577 | The thumbnail did not match the requested artist image. | Vorschaubild passt nicht zum angeforderten Künstlerbild. |
+| 3578 |  Some sources could not be reached. |  Einige Quellen waren nicht erreichbar. |
+| 3579 | The thumbnail is unavailable. | Vorschaubild nicht verfügbar. |
+| 3580 | The selected sources returned no images for this artist. | Keine Bilder für diesen Künstler in den gewählten Quellen. |
+| 3730 | Choose the spreadsheet's encoding, then read its columns. | Textkodierung der Tabelle wählen, dann Spalten lesen. |
+| 3731 | Preview changes to review the current and proposed tags. | In der Vorschau aktuelle und vorgeschlagene Tags prüfen. |
+| 3732 | The tag import could not finish. See Activity for the outcome. | Tag-Import nicht abgeschlossen. Ergebnis unter Aktivität. |
+| 3733 | There are no changes ready to apply. | Keine Änderungen zum Anwenden bereit. |
+| 3734 | Nothing was imported. | Nichts importiert. |
+| 3735 | Ready to review and confirm. | Bereit zur Prüfung und Bestätigung. |
+| 3736 | The summary could not be saved: {error} | Übersicht nicht gespeichert: {error} |
+| 4176 | From the newest accuracy report in Analytics &gt; Quality &gt; Accuracy. | Aus dem aktuellen Bericht unter Analysen &gt; Qualität &gt; Genauigkeit. |
+
+#### Analysen
+
+| Nr. | Englisch | Deutscher Entwurf |
+| ---: | --- | --- |
+| 4167 | Growth and storage | Wachstum und Speicherplatz |
+| 4168 | Quality | Qualität |
+| 4169 | Changes and services | Änderungen und Dienste |
+| 4170 | Pages of {group} | Seiten von {group} |
+| 4171 | Every chart opens its tracks in Library. Nothing here changes files. | Jedes Diagramm öffnet die Titel in der Bibliothek. Hier werden keine Dateien geändert. |
+| 4172 | Choose a tab, then a page below it. The count beside the filters shows how many tracks match. | Wählen Sie einen Reiter und darunter eine Seite. Neben den Filtern steht die Anzahl der passenden Titel. |
+| 4173 | Choose one of five tabs. Collection starts with Growth and storage. Quality has Health and Accuracy. Genre explorer sits beside Quality. Changes and services has Changes, Plex and Providers. Each tab remembers your last page until you close the window. Whole library marks figures that ignore the filters. Accuracy pauses the filters. | Wählen Sie einen der fünf Reiter. Sammlung beginnt mit Wachstum und Speicherplatz. Qualität enthält Zustand und Genauigkeit. Der Genre-Explorer steht neben Qualität. Änderungen und Dienste enthält Änderungen, Plex und Anbieter. Jeder Reiter merkt sich die letzte Seite, bis Sie das Fenster schließen. „Gesamte Bibliothek“ steht bei Zahlen, für die die Filter nicht gelten. Unter „Genauigkeit“ sind die Filter vorübergehend aus. |
+| 4174 | The server runs reports in the background. You can pause, continue or cancel them. Find them in Analytics &gt; Quality &gt; Accuracy. Choose Run report now for a new one. | Der Server erstellt Berichte im Hintergrund. Sie können sie anhalten, fortsetzen oder abbrechen. Sie finden sie unter Analysen &gt; Qualität &gt; Genauigkeit. Wählen Sie für einen neuen Bericht „Bericht jetzt erstellen“. |
+| 4175 | Reading {page}… | {page} wird gelesen… |
+| 4238 | Whole library | Gesamte Bibliothek |
+| 4239 | 1 · {n} track<br>2 · {n} tracks | 1 · {n} Titel<br>2 · {n} Titel |
+| 4240 | Filters are off because Accuracy measures your decisions in Review. | Die Filter sind aus, weil Genauigkeit Ihre Entscheidungen unter „Prüfen“ auswertet. |
+| 4241 | Choose Folders, Genres or Years above the tabs. The count beside them tells you how many tracks match. A track with two chosen genres counts once. Clear filters shows everything again. | Wählen Sie über den Reitern Ordner, Genres oder Jahre. Daneben steht die Anzahl der passenden Titel. Ein Titel mit zwei gewählten Genres zählt einmal. Mit „Filter löschen“ sehen Sie wieder alles. |
+| 4242 | Each page reads its figures in the background. When you change filters, the previous figures disappear until the new ones are ready. | Jede Seite liest ihre Zahlen im Hintergrund. Wenn Sie die Filter ändern, verschwinden die bisherigen Zahlen, bis die neuen vorliegen. |
 
 #### Einstellungen
 
@@ -1242,6 +1485,63 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 2121 | Navidrome, Kodi, Music Assistant and Emby read this list. Jellyfin reads it when its library option Prefer non-standard artists tag is on. | Navidrome, Kodi, Music Assistant und Emby lesen diese Liste. Jellyfin liest sie, wenn in der Bibliothek die Option „Prefer non-standard artists tag“ aktiviert ist. |
 | 2140 | Fill missing conductor | Fehlenden Dirigenten ergänzen |
 | 2141 | Use one confirmed conductor from the approved recording in manual Apply and Fill. | Beim manuellen Anwenden und Ergänzen eine bestätigte Dirigentin oder einen bestätigten Dirigenten der freigegebenen Aufnahme übernehmen. |
+| 3587 | Preview how much smaller the database gets, then compress its largest records and write a smaller copy. Nothing is lost. | Platzersparnis prüfen, dann die größten Einträge komprimieren und eine kleinere Kopie schreiben. Nichts geht verloren. |
+| 3588 | About {saving} smaller: the database goes from {before} to about {after}. | Etwa {saving} kleiner: von {before} auf etwa {after}. |
+| 3589 | About {duration} to compress, then a few minutes to write the smaller copy. | Komprimierung etwa {duration}, danach einige Minuten für die kleinere Kopie. |
+| 3590 | Database compression is off in Settings, so nothing is compressed. Turn it on (Database compression) to make the database smaller. | Datenbankkomprimierung ist ausgeschaltet. Zum Verkleinern in den Einstellungen einschalten. |
+| 3591 | The database is already stored compressed: nothing to gain. | Die Datenbank ist bereits komprimiert. Keine Ersparnis möglich. |
+| 3592 | Review what changes, then make the database smaller. | Änderungen prüfen und Datenbank verkleinern. |
+| 3593 | Making the database smaller is off in Safe Mode. | Im abgesicherten Modus kann die Datenbank nicht verkleinert werden. |
+| 3594 | 1 · Cancelled. {count} record compressed so far ({saved} saved) stays compressed; nothing is lost.<br>2 · Cancelled. {count} records compressed so far ({saved} saved) stay compressed; nothing is lost. | 1 · Abgebrochen. {count} Eintrag bleibt komprimiert ({saved} gespart). Kein Verlust.<br>2 · Abgebrochen. {count} Einträge bleiben komprimiert ({saved} gespart). Kein Verlust. |
+| 3595 | 1 · Paused. {count} record compressed so far ({saved} saved); nothing is lost. Continue picks up where it left off.<br>2 · Paused. {count} records compressed so far ({saved} saved); nothing is lost. Continue picks up where it left off. | 1 · Pause. {count} Eintrag komprimiert ({saved} gespart). Kein Verlust. Fortsetzen macht hier weiter.<br>2 · Pause. {count} Einträge komprimiert ({saved} gespart). Kein Verlust. Fortsetzen macht hier weiter. |
+| 3596 | BeatNeat will write and check the smaller copy at the next launch. | Beim nächsten Start schreibt und prüft BeatNeat die kleinere Kopie. |
+| 3597 | Database maintenance could not finish | Datenbankwartung nicht abgeschlossen |
+| 3598 | The preview could not be completed: {detail} | Vorschau nicht abgeschlossen: {detail} |
+| 3599 | Making the database smaller is off in Safe Mode | Verkleinern im abgesicherten Modus ausgeschaltet |
+| 4177 | Add-ons | Erweiterungen |
+| 4178 | BeatNeat updates | BeatNeat-Updates |
+| 4179 | Back up… | Sichern… |
+| 4183 | {used} of {limit} | {used} von {limit} |
+| 4184 | 1 · Older than {n} day:<br>2 · Older than {n} days: | 1 · Älter als {n} Tag:<br>2 · Älter als {n} Tage: |
+| 4187 | Files | Dateien |
+| 4188 | {free}% free, warns at {limit}% | {free} % frei, Warnung bei {limit} % |
+| 4189 | Tag history: {size} in the database. | Tag-Verlauf: {size} in der Datenbank. |
+| 4190 | 1 · {n} stays.<br>2 · {n} stay. | 1 · {n} bleibt.<br>2 · {n} bleiben. |
+| 4191 | {amount} left | {amount} übrig |
+| 4192 | No limit | Keine Grenze |
+| 4193 | 1 · Room for about {n} more file<br>2 · Room for about {n} more files | 1 · Platz für etwa {n} weitere Datei<br>2 · Platz für etwa {n} weitere Dateien |
+| 4194 | Space | Speicher |
+| 4196 | Recovery space | Speicher für Wiederherstellung |
+| 4197 | Add or remove… | Hinzufügen oder entfernen… |
+| 4198 | Check now | Jetzt prüfen |
+| 4199 | Clear | Löschen |
+| 4200 | Counting recovery files | Wiederherstellungsdateien zählen |
+| 4201 | Counting… | Zähle… |
+| 4202 | Backup usage is unavailable | Sicherungsumfang nicht verfügbar |
+| 4203 | Crash report | Absturzbericht |
+| 4204 | Database backup | Datenbanksicherung |
+| 4205 | Database backup in Updates and diagnostics | Datenbanksicherung unter Updates und Diagnose |
+| 4209 | Export… | Exportieren… |
+| 4210 | Extra parts, such as speech and mood. | Zusatzfunktionen wie Sprache und Stimmung. |
+| 4213 | The file limit comes first. | Zuerst greift die Dateigrenze. |
+| 4215 | Import… | Importieren… |
+| 4217 | Copies of your music files are in Backups and recovery | Ihre Musikkopien finden Sie unter Sicherungen und Wiederherstellung |
+| 4218 | None on this computer. | Kein Bericht auf diesem Computer. |
+| 4220 | Normal mode. After an unexpected shutdown, restart with --safe-mode. | Normaler Modus. Nach einem Absturz mit --safe-mode neu starten. |
+| 4221 | Take your settings to another computer. Passwords and folder paths stay out. | Einstellungen auf einen anderen Computer übertragen. Passwörter und Ordnerpfade bleiben hier. |
+| 4222 | 1 · {name} · {n} changed<br>2 · {name} · {n} changed | 1 · {name} · {n} geändert<br>2 · {name} · {n} geändert |
+| 4223 | See the changed settings | Geänderte Einstellungen ansehen |
+| 4224 | Export portable profile… | Portables Profil exportieren… |
+| 4225 | Open the profile row above the groups for See the changed settings, Pinned settings, Saved profiles, reset, export and import. Switching groups keeps unsaved changes. | Öffnen Sie die Profilzeile über den Gruppen für geänderte und angeheftete Einstellungen, gespeicherte Profile, Zurücksetzen, Export und Import. Beim Gruppenwechsel bleiben Änderungen erhalten. |
+| 4226 | Import profile… | Profil importieren… |
+| 4227 | Release page | Versionsseite |
+| 4229 | Try again | Erneut versuchen |
+| 4230 | Settings saved just now | Einstellungen gerade gespeichert |
+| 4231 | Settings file | Einstellungsdatei |
+| 4232 | View details | Details ansehen |
+| 4233 | The space limit comes first. | Zuerst greift die Speichergrenze. |
+| 4236 | SQLite | SQLite |
+| 4237 | Checks GitHub when you ask. No library data is sent. | Prüft GitHub auf Wunsch. Keine Bibliotheksdaten werden gesendet. |
 
 #### Einrichtung
 
@@ -1249,6 +1549,30 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | ---: | --- | --- |
 | 1556 | Undo needs a Recovery folder for copies of your songs. | Für Rückgängig braucht BeatNeat einen Wiederherstellungsordner mit Kopien Ihrer Lieder. |
 | 1557 | Choose a recovery folder outside the Library. | Wählen Sie einen Wiederherstellungsordner außerhalb der Bibliothek. |
+| 3609 | The folders changed. Reopen BeatNeat to check them. | Ordner geändert. BeatNeat zur Prüfung erneut öffnen. |
+| 3610 | Wait for the current step to finish before starting a move. | Vor dem Umzug diesen Schritt abwarten. |
+| 3611 | Ask to move back in Settings &gt; Updates and diagnostics. | Unter Einstellungen &gt; Updates und Diagnose zurückverschieben lassen. |
+| 3612 | Done opens BeatNeat. Restart any server or AI apps you use. | Fertig öffnet BeatNeat. Server und KI-Apps neu starten. |
+| 3613 | Later leaves everything in place. You can ask again in Settings. | Später lässt alles unverändert. In den Einstellungen erneut anfordern. |
+| 3614 | {close} clears this request. You can ask again in Settings &gt; Updates and diagnostics. | {close} löscht diese Anfrage. Unter Einstellungen &gt; Updates und Diagnose erneut anfordern. |
+| 3615 | Waiting for a safe place to stop… | Warten auf sicheren Haltepunkt… |
+| 3616 | BeatNeat couldn't clear the request. It may appear again. | BeatNeat konnte die Anfrage nicht löschen. Sie kann erneut erscheinen. |
+| 3622 | One AI app still starts the old command. | Eine KI-App startet noch den alten Befehl. |
+| 3623 | {number} AI apps still start the old command. | {number} KI-Apps starten noch den alten Befehl. |
+| 3624 | Switch to the beatneat command to reconnect. You can review the commands now or later in Settings &gt; AI providers &gt; AI apps. | Zum erneuten Verbinden auf beatneat wechseln. Befehle jetzt oder später unter Einstellungen &gt; KI-Anbieter &gt; KI-Apps prüfen. |
+| 3625 | Check the library folders and try again. | Bibliotheksordner prüfen und erneut versuchen. |
+| 3626 | Close BeatNeat and its server and apps. Reopen BeatNeat to review the move. | BeatNeat, Server und Apps schließen. BeatNeat erneut öffnen, um den Umzug zu prüfen. |
+| 3627 | Wait for setup to finish, then try again. | Einrichtung abwarten und erneut versuchen. |
+| 3628 | Sign-in choices are unavailable in Safe Mode. | Im abgesicherten Modus sind keine Anmeldeoptionen verfügbar. |
+| 3629 | Finish the open setup dialog before reviewing your sign-in choices. | Vor dem Prüfen der Anmeldeoptionen die Einrichtung abschließen. |
+| 3630 | BeatNeat couldn't finish updating the shortcuts and command. | BeatNeat konnte die Aktualisierung der Verknüpfungen und des Befehls nicht abschließen. |
+| 3631 | BeatNeat couldn't verify your sign-in choices. | BeatNeat konnte die Anmeldeoptionen nicht prüfen. |
+| 3632 | Try again in Settings &gt; Updates and diagnostics. | Unter Einstellungen &gt; Updates und Diagnose erneut versuchen. |
+| 3953 | Get an AcoustID approval code and approve it in your browser. | Holen Sie einen AcoustID-Bestätigungscode und bestätigen Sie ihn im Browser. |
+| 3958 | Could not connect to AcoustID. Try again. | Verbindung zu AcoustID fehlgeschlagen. Erneut versuchen. |
+| 3959 | Sign in to AcoustID in your browser and approve this code. | Im Browser bei AcoustID anmelden und diesen Code bestätigen. |
+| 3960 | Open the address below in your browser and approve this code. | Adresse unten im Browser öffnen und Code bestätigen. |
+| 3961 | Paste your AcoustID user API key here. | AcoustID-Benutzer-API-Schlüssel hier einfügen. |
 
 #### Menüs, Dialoge und Hilfe
 
@@ -1266,3 +1590,70 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1700 | Filename notes | Hinweise zu Dateinamen |
 | 1701 | Close | Schließen |
 | 1702 | Show all {count} notes | Alle {count} Hinweise anzeigen |
+| 3745 | Another user or app may be running it. You can only watch. | Vielleicht nutzt ein anderer Benutzer oder eine andere App den Server. Sie können nur zusehen. |
+| 3746 | After an update, close this icon and open it again. | Nach einem Update dieses Symbol schließen und erneut öffnen. |
+| 3747 | If the server still runs the earlier version, restart it. | Läuft noch die ältere Serverversion, starten Sie den Server neu. |
+| 3748 | Check interrupted work in BeatNeat | Unterbrochene Arbeiten in BeatNeat prüfen |
+| 3749 | Can't reach the server | Server nicht erreichbar |
+| 3750 | The server stopped unexpectedly | Der Server wurde unerwartet beendet |
+| 3751 | Use Task Scheduler to make changes | Änderungen über die Aufgabenplanung vornehmen |
+| 3752 | Start it again from the terminal | Vom Terminal aus neu starten |
+| 3761 | Another program has this address. | Ein anderes Programm belegt diese Adresse. |
+| 3762 | Only status is available. | Nur der Status ist verfügbar. |
+| 3763 | Check the server before continuing. | Prüfen Sie zuerst den Server. |
+| 3764 | Open BeatNeat to check the recovery details. | Details zur Wiederherstellung in BeatNeat prüfen. |
+| 3765 | The server is waiting for an update. | Der Server wartet auf ein Update. |
+| 3766 | It may change your library. | Er darf Ihre Bibliothek ändern. |
+| 3767 | Getting low | Wird knapp |
+| 3768 | Check disk space in Health | Speicherplatz unter Zustand prüfen |
+| 3790 | BeatNeat could not verify the local server. | BeatNeat konnte den lokalen Server nicht prüfen. |
+| 3791 | Choose Check now to retry. After an update, reopen this icon and check that both versions match. | Mit Jetzt prüfen erneut versuchen. Nach einem Update dieses Symbol erneut öffnen und beide Versionen vergleichen. |
+| 3792 | The server stopped unexpectedly | Der Server wurde unerwartet beendet |
+| 3793 | The last server process has exited. | Der letzte Serverprozess wurde beendet. |
+| 3794 | Choose Start in BeatNeat status, then check again. | Im BeatNeat-Status Starten wählen und erneut prüfen. |
+| 3795 | Stopped. Choose Start in BeatNeat status to check it again. | Angehalten. Im BeatNeat-Status Starten wählen, um erneut zu prüfen. |
+| 3796 | Starting. Check again when the server is ready. | Startet. Erneut prüfen, sobald der Server bereit ist. |
+| 3797 | Stopping safely. Check again after the next start. | Sicherer Stopp. Nach dem nächsten Start erneut prüfen. |
+| 3798 | Open backups and choose when to make a copy. | Sicherungen öffnen und Zeitpunkt wählen. |
+| 3799 | 1 · Home asks for a backup every {days} day.<br>2 · Home asks for a backup every {days} days. | 1 · Die Startseite erinnert alle {days} Tag an eine Sicherung.<br>2 · Die Startseite erinnert alle {days} Tage an eine Sicherung. |
+| 3800 | Disk space · Getting low | Speicherplatz wird knapp |
+| 3801 | Choose Check now to try the saved folders. | Mit Jetzt prüfen die gespeicherten Ordner prüfen. |
+| 3802 | The server needs a restart. | Serverneustart erforderlich. |
+| 3803 | Open BeatNeat and follow the update instructions. | BeatNeat öffnen und den Update-Anweisungen folgen. |
+| 3804 | Health details are unavailable | Keine Zustandsdetails verfügbar |
+| 3805 | The server answered without these checks. | Der Server antwortete ohne diese Prüfungen. |
+| 3806 | Choose Check now to retry. If this continues, check that both versions match. | Mit Jetzt prüfen erneut versuchen. Falls das Problem bleibt, beide Versionen vergleichen. |
+| 3807 | The built-in application key is invalid. BeatNeat ignores it. | Der eingebaute Anwendungsschlüssel ist ungültig. BeatNeat ignoriert ihn. |
+| 3808 | Use your own application key in Settings &gt; Identification and research &gt; Online sources. | Eigenen Anwendungsschlüssel unter Einstellungen &gt; Erkennung und Recherche &gt; Onlinequellen verwenden. |
+| 3809 | Did not answer · {age} | Keine Antwort · {age} |
+| 3810 | Check Plex in BeatNeat. This icon only watches it. | Plex in BeatNeat prüfen. Dieses Symbol beobachtet Plex nur. |
+| 3811 | Allow time for search to start, then choose Check now. | Warten, bis die Suche startet, dann Jetzt prüfen wählen. |
+| 3812 | {count} of {total} checks need you. | {count} von {total} Prüfungen brauchen Ihre Aufmerksamkeit. |
+| 3813 | 1 check needs you. | 1 Prüfung braucht Ihre Aufmerksamkeit. |
+| 3816 | Could not open the folder. | Ordner konnte nicht geöffnet werden. |
+| 3817 | The diagnostics folder is unavailable. Choose Refresh to retry. | Diagnoseordner nicht verfügbar. Mit Aktualisieren erneut versuchen. |
+| 3818 |  Some entries could not be read. |  Einige Einträge konnten nicht gelesen werden. |
+| 3879 | start {action} again here once this window writes | {action} hier erneut starten, sobald dieses Fenster schreibt |
+| 3880 | only your last click continues once this window writes: {action} | Sobald dieses Fenster schreibt, wird nur der letzte Klick ausgeführt: {action} |
+| 3881 | Not started · the window you clicked in has closed; open it and {action} again | Nicht gestartet · Das angeklickte Fenster ist geschlossen. Öffnen Sie es und wiederholen Sie {action}. |
+| 3882 | This window writes now · {action} again here | Dieses Fenster schreibt jetzt · {action} hier wiederholen |
+| 3883 | Not started · the window you clicked {button} in has closed; open it and click {again} again | Nicht gestartet · Das Fenster mit {button} wurde geschlossen. Öffnen Sie es und klicken Sie erneut auf {again}. |
+| 3884 | startup recovery is running; try again in a moment. | Wiederherstellung beim Start läuft. Versuchen Sie es gleich erneut. |
+| 3885 | this window is handing writing to the server; {verb} again in a moment. | Dieses Fenster übergibt den Schreibzugriff an den Server. Gleich erneut versuchen: {verb}. |
+| 3886 | startup recovery is running | Wiederherstellung beim Start läuft |
+| 3887 | read-only (startup recovery failed) | schreibgeschützt (Wiederherstellung fehlgeschlagen) |
+| 3888 | An interrupted change could not be closed | Eine unterbrochene Änderung konnte nicht abgeschlossen werden |
+| 3889 | Some files didn't follow their album | Einige Dateien blieben beim Verschieben des Albums zurück |
+| 3890 | The database writer changed. Review the action again. | Ein anderes Programm schreibt jetzt die Datenbank. Prüfen Sie die Aktion erneut. |
+| 3891 | This window writes the library database. The background server on this computer runs read-only beside it. | Dieses Fenster schreibt die Bibliotheksdatenbank. Der lokale Hintergrundserver liest nur. |
+| 3892 | This window writes the library database. No read-only background server answers on this computer, so there is nothing to hand writing to. | Dieses Fenster schreibt die Bibliotheksdatenbank. Kein schreibgeschützter Hintergrundserver antwortet auf diesem Computer. Eine Übergabe ist nicht möglich. |
+| 3893 | This window checks for interrupted work before it writes. | Dieses Fenster prüft vor dem Schreiben, ob Arbeiten unterbrochen wurden. |
+| 3894 | This window is read-only: its check for interrupted work failed. | Dieses Fenster ist schreibgeschützt: Prüfung auf unterbrochene Arbeiten fehlgeschlagen. |
+| 3895 | Take over writing · still cancelling the server's drain; try again once the server has answered | Übernahme · Anhalten des Servers wird noch abgebrochen. Nach seiner Antwort erneut versuchen |
+| 3896 | Still read-only · take over writing failed | Weiter schreibgeschützt · Übernahme fehlgeschlagen |
+| 3897 | Drain not cancelled · cancelling the drain failed | Anhalten nicht abgebrochen · Abbruch fehlgeschlagen |
+| 3918 | Take over writing is not available | Schreibzugriff kann nicht übernommen werden |
+| 3932 | Something is still running here | Hier läuft noch etwas |
+| 3954 | Who writes | Wer schreibt |
+| 3955 | Estimating time left | Restzeit wird geschätzt |
+| 3956 | {left} left | Noch {left} |

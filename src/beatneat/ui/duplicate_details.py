@@ -83,7 +83,9 @@ def kept_kind(entry: Mapping[str, Any]) -> str:
 
 def megabytes(value: object) -> str:
     number = value if isinstance(value, int | float) and not isinstance(value, bool) else 0
-    return f"{number / 1_000_000:,.1f} MB"
+    from beatneat.ui.storage_sizes import storage_size
+
+    return storage_size(number)
 
 
 def why_text(item: Mapping[str, Any]) -> str:

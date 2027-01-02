@@ -26,6 +26,7 @@ from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.sound_steps import SoundSteps
 from beatneat.ui.sound_trim import SoundTrim
 from beatneat.ui.sound_workshop import SoundLeveling
+from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 from beatneat.ui.tool_server_service import ToolServerService
 
 
@@ -89,7 +90,9 @@ def test_the_three_older_tools_are_the_workshop_with_their_step(
             ("audio_trim", StepKind.CUT, SoundTrim),
             ("lossless", StepKind.SAVE, SoundSteps),
         ):
-            tools.rows[key].open_button.click()
+            tools._finder.setText(TOOLS_BY_KEY[key].name)
+            assert tools.list_page.results.matches[0].opens == key
+            tools.rows["sound_workshop"].open_button.click()
             shop = tools._sound_workshop
             page = tools.pages.currentWidget()
             assert shop is not None and shop.page is page and isinstance(page, kind), key

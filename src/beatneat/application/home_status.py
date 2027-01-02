@@ -35,6 +35,7 @@ from beatneat.db.models import (
 )
 from beatneat.db.operation_run_repository import OperationRunRepository, RunCard
 from beatneat.db.writer_lease import LeaseHolder, _process_exists, live_holder_record
+from beatneat.domain.identification import INBOX_WRITE_PROVIDER
 
 _API_WRITER: Final = "automation API server"
 _MAX_STATUS_BYTES: Final = 96 * 1024
@@ -715,6 +716,7 @@ def recent_decision_weeks(session: Session, *, now: datetime) -> tuple[DecisionW
             decision.decided_at >= datetime.combine(first, time.min, tzinfo=UTC),
             decision.decided_at <= now.astimezone(UTC),
             decision.origin == "manual",
+            decision.provider != INBOX_WRITE_PROVIDER,
         )
         .group_by(monday, decision.decision)
     )

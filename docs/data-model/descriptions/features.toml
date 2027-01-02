@@ -47,6 +47,12 @@ name = "Scan"
 summary = "Walks the library folders, records every audio file and reads its tags and audio facts."
 docs = "../user-guide/scanning-and-the-library.md"
 
+[features.moved-folder]
+group = "find"
+name = "Music folder moved"
+summary = "Compares a music folder that moved with its new place, and gives its songs the new place."
+docs = "../user-guide/scanning-and-the-library.md#when-the-music-folder-moved"
+
 [features.intake]
 group = "find"
 name = "Intake"

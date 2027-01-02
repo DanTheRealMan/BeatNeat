@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from beatneat.application.sound_choice import changes_the_level
 from beatneat.application.sound_sizes import PACKED, lossy_kbps, packed_bytes, plain_bytes
-from beatneat.application.volume_reachability import volume_root
+from beatneat.application.volume_reachability import volume_root_finder
 from beatneat.db.models import AppSettingModel
 from beatneat.domain.format_conversion import (
     ConversionPlanningError,
@@ -336,13 +336,14 @@ def no_room(
 
     if free is None:
         return None
-    stays = recovery is None or _drive(recovery) == _drive(target)
+    root_of = volume_root_finder()
+    drive = _drive(target, root_of)
+    stays = recovery is None or _drive(recovery, root_of) == drive
     needed = new_bytes - (0 if stays else replaced_bytes)
     if needed <= free:
         return None
     return (
-        f"The drive {_drive(target)} has {_size(free)} free, and the new files need about "
-        f"{_size(needed)}."
+        f"The drive {drive} has {_size(free)} free, and the new files need about {_size(needed)}."
     )
 
 
@@ -351,10 +352,13 @@ def no_room_now(
 ) -> str | None:
     """Why the next files of a write don't fit, else None: each folder with what goes into it."""
 
+    # Start again for every pre-write check, even within the same sound job.
+    root_of = volume_root_finder()
     needed: dict[str, tuple[Path, int]] = {}
     for folder, size in places:
-        first, before = needed.get(_drive(folder), (folder, 0))
-        needed[_drive(folder)] = (first, before + size)
+        drive = _drive(folder, root_of)
+        first, before = needed.get(drive, (folder, 0))
+        needed[drive] = (first, before + size)
     for drive, (folder, size) in needed.items():
         there = free(folder)
         if there is not None and size > there:
@@ -362,12 +366,12 @@ def no_room_now(
     return None
 
 
-def _drive(path: Path) -> str:
+def _drive(path: Path, root_of: Callable[[Path], Path]) -> str:
     """The letter of a drive or the name of a share. Linux and macOS have neither: there it is
     the folder the drive is at."""
 
     letter = os.path.splitdrive(path)[0].casefold().upper()
-    return letter or str(volume_root(path)).rstrip("\\")
+    return letter or str(root_of(path)).rstrip("\\")
 
 
 def _size(count: int) -> str:

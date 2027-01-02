@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Backups and recovery](safety.md) · Next: [Updates and diagnostics](updates.md)
 
-How the window looks, what shows on Home and which notifications appear. This page explains the 28 settings of **Settings > Appearance**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+How the window looks, what shows on Home and which notifications appear. This page explains the 29 settings of **Settings > Appearance**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 28 Appearance settings at a glance</summary>
+<summary>The 29 Appearance settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -20,6 +20,7 @@ How the window looks, what shows on Home and which notifications appear. This pa
 | `startup_screen` | [Appearance → Appearance → Startup screen](#setting-startup-screen) | Only when startup is slow | `always` · `slow` · `never` | When the desktop shows its startup checklist. | yes |
 | `library_checkup` | [Appearance → Appearance → Library check-up](#setting-library-checkup) | When idle, after library changes | `idle_changes` · `never` | Whether Tools refreshes its saved findings automatically. | yes |
 | `library_checkup_deep_schedule` | [Appearance → Appearance → Scheduled deep check-up](#setting-library-checkup-deep-schedule) | Off | `off` | When the background server runs deeper read-only audits every week. | yes |
+| `main_menu_form` | [Appearance → Appearance → Main menu](#setting-main-menu-form) | Fit the window | `fit_window` · `wide` · `narrow` | Whether the menu at the left is wide, narrow, or fits the window. | yes |
 | `duplicates_menu_visibility` | [Appearance → Appearance → Show Duplicates in the menu](#setting-duplicates-menu-visibility) | Only when there's something to decide | `when_needed` · `always` | Whether Duplicates shows in the menu when there is nothing to review. | yes |
 | `navigation_history_scope` | [Appearance → Appearance → Back and Forward go through](#setting-navigation-history-scope) | Every place you open | `places` · `workspaces` | What the top bar's Back and Forward step through. | yes |
 | `home_sections` | [Appearance → Home → Home sections](#setting-home-sections) | All sections in dashboard order | Checked sections · Unchecked sections | Which Home sections to show, in the order you choose. | yes |
@@ -131,14 +132,14 @@ How the window looks, what shows on Home and which notifications appear. This pa
 
 **Choices and their effect**
 
-- **Automatic** (`automatic`): Comfortable below 1,600 px and Wide at 1,600 px and up.
+- **Automatic** (`automatic`): Keep text comfortable and let tables use the available space.
 - **Comfortable** (`comfortable`): About 90 characters per line when there is room.
 - **Wide** (`wide`): About 140 characters per line when there is room.
 - **Full window** (`full`): Use all available space for running text.
 
-**Default.** Automatic picks a reading measure from the window width and switches to Wide at 1,600 px.
+**Default.** Automatic keeps lines to about 90 characters even in a wide window.
 
-**Example.** Automatic uses Comfortable in a 1366 pixel window and Wide in a 1920 pixel window. Choose Comfortable to keep the guide at that reading width in both.
+**Example.** In a wide window, choose Wide for longer lines or Automatic for shorter lines.
 
 **Works with other settings.** Text size changes how many pixels a line of the same measure uses.
 
@@ -273,6 +274,32 @@ How the window looks, what shows on Home and which notifications appear. This pa
 **What never changes.** The audits may read audio and backups and contact configured Plex. They do not change music or Plex.
 
 *Settings → Appearance → Appearance → Scheduled deep check-up · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-main-menu-form"></a>
+<details>
+<summary><b>Main menu</b> · <code>main_menu_form</code> · default: Fit the window</summary>
+
+**What it decides.** Whether the menu at the left shows its names beside the pictures or below them.
+
+**Choices and their effect**
+
+- **Fit the window** (`fit_window`): The wide menu, and the narrow one while the window is too small for both the wide menu and the page (below about 1,200 pixels at Medium text).
+- **Always wide** (`wide`): Names beside the pictures, with exact numbers.
+- **Always narrow** (`narrow`): Names below the pictures. A number above 999 shows as 999+; point at it for the exact number.
+
+**Default.** The menu is wide when the window has room, and narrow in a small window.
+
+**Example.** At 1,440 pixels the menu is wide. Make the window 1,080 wide and it is narrow.
+
+**Works with other settings.** The button at the bottom of the menu changes the same choice. Pressed back to the form the window would give, it returns to Fit the window. A window that can only read keeps the button's choice until it closes.
+
+**When to change it.** Choose Always narrow for wide tables, or Always wide on a large screen.
+
+**What never changes.** This setting changes the menu display. No page, number or key changes with it.
+
+*Settings → Appearance → Appearance → Main menu · exported and imported with settings profiles.*
 
 </details>
 
@@ -709,7 +736,7 @@ The notification-area icon that carries it is shown only while a notification wa
 <details>
 <summary><b>Starting profile</b> · <code>settings_starting_profile</code> · default: Recommended</summary>
 
-**What it decides.** Which starting profile your settings are compared with. A profile gives a value to every portable setting: its own few values, and today's default for all the others. The profile card above the Settings groups names the profile and counts the settings whose value differs from it; each of them is marked Changed from profile, and its Reset puts the profile's value back.
+**What it decides.** Which starting profile your settings are compared with. A profile gives a value to every portable setting: its own few values, and today's default for all the others. The profile menu above the Settings groups names the profile and counts the settings whose value differs from it; each of them is marked Changed from profile, and its Reset puts the profile's value back.
 
 Choosing another profile in the card sets that profile's values for every portable setting as unsaved changes: the save bar lists each one, old value to new, and nothing is saved until you press Save. Machine paths, keyring references, the speech add-on's machine settings and Network privacy are never part of a profile, so a profile never changes them. the settings presets lists the profiles, their values and what differs from the chosen one.
 
@@ -722,9 +749,11 @@ Choosing another profile in the card sets that profile's values for every portab
 
 **Default.** Recommended: it is exactly today's defaults, so a new installation shows no setting changed from its profile, and an existing one sees how far it moved from them.
 
-**Example.** You chose Recommended and set Backup retention to 60 days. The card says '1 setting changed from it' and Backup retention is marked Changed from profile; Reset puts 30 back as an unsaved change. Choosing Careful sets its nine values, and Backup retention becomes 90: the save bar lists the ten changes until you Save or Discard.
+**Example.** With Recommended, set Retention (days) to 60. The profile row says 'Recommended · 1 changed'. Open See the changed settings.
 
-**Works with other settings.** Settings profiles (Export Portable Profile…, Import Profile…) carry the chosen profile like every portable setting. A profile's values go through the same validated save as any other change: rules without a winner, the recovery limit and every other check still apply.
+Reset puts 30 back as an unsaved change. Choosing Careful sets its nine values, and Backup retention becomes 90: the save bar lists the ten changes until you Save or Discard.
+
+**Works with other settings.** Settings profiles (Export portable profile…, Import profile…) carry the chosen profile like every portable setting. A profile's values go through the same validated save as any other change: rules without a winner, the recovery limit and every other check still apply.
 
 **When to change it.** Choose the profile closest to how you want BeatNeat to work, then change single settings from there; the marks show what you changed.
 

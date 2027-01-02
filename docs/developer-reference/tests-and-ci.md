@@ -87,7 +87,9 @@ Titles and performers are optional labels, never filenames.
 Run `tests/unit/application/test_cue_sample_continuity.py` with ffmpeg to include FLAC.
 The test puts different pulses on each side of a cut, in both channels, at 44.1 and 48 kHz.
 It compares the decoded slices and the full reassembled stream, including the last 17 frames.
-This tests the planner only. It does not prove a writer, a split operation or Undo.
+This tests the planner only. The writer, its proof, an interruption at each step and Undo are in
+`tests/unit/application/test_v0913_split_writer.py` and
+`tests/unit/automation/test_v0913_split_album_operations.py` (0.9.13).
 
 </details>
 

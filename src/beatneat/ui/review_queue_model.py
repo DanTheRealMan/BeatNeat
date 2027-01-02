@@ -42,7 +42,7 @@ from beatneat.domain.source_damage import DAMAGED_SOURCE_BADGE, OUTDATED_LABEL
 from beatneat.messages import viewing_draft
 from beatneat.ui import review_messages as words
 from beatneat.ui.design_system import review_state_parts
-from beatneat.ui.review_confidence import warning_text
+from beatneat.ui.review_confidence import check_caption, warning_text
 from beatneat.ui.review_labels import row_labels
 from beatneat.ui.review_queue_index import (
     CELL_KEYS,
@@ -138,6 +138,8 @@ class ReviewQueueModel(TextTableModel):
         # 0.8.36 (part RA): the queue index the cells are exactly (its sort ranks and orders,
         # worked out off the GUI thread, sort the rows: ``ReviewQueueIndex.prepare_sort``).
         self._orders_source: ReviewQueueIndex | None = None
+        # Live State text invalidates cached sorts, not the evidence for the rows.
+        self._warning_source: ReviewQueueIndex | None = None
         self._stale_columns: frozenset[int] = frozenset()
         # The full order (column, descending) the rows are in, when they are one (or its rows
         # of a filter); set by the sort that produced them.
@@ -187,8 +189,18 @@ class ReviewQueueModel(TextTableModel):
             return None
         return self._value(self._rows[row], index.column(), int(role))
 
+    def confidence_warning(self, row: int) -> bool:
+        if self._warning_source is None or not 0 <= row < len(self._rows):
+            return False
+        item = self._warning_source.items[self._rows[row]]
+        return not item.apply_undone and bool(approval_warnings(item))
+
     def text_for_paint(self, row: int, column: int) -> str:
         text = self._cells[self._rows[row]][CELL_TEXTS][column]
+        if column == CONFIDENCE_COLUMN and self._warning_source is not None:
+            item = self._warning_source.items[self._rows[row]]
+            if not item.apply_undone:
+                return check_caption(item) or text
         if column in (CHANGES_COLUMN, EVIDENCE_COLUMN) and viewing_draft():
             return row_labels(text)
         return text
@@ -197,11 +209,14 @@ class ReviewQueueModel(TextTableModel):
         cells = self._cells[source]
         if (
             column == CONFIDENCE_COLUMN
-            and role in (_ACCESSIBLE, Qt.ItemDataRole.ToolTipRole)
-            and self._orders_source is not None
+            and role in (_DISPLAY, _ACCESSIBLE, Qt.ItemDataRole.ToolTipRole)
+            and self._warning_source is not None
         ):
-            reasons = approval_warnings(self._orders_source.items[source])
+            item = self._warning_source.items[source]
+            reasons = approval_warnings(item)
             if reasons:
+                if role == _DISPLAY:
+                    return cells[CELL_TEXTS][column] if item.apply_undone else check_caption(item)
                 tip = "\n".join(map(warning_text, reasons))
                 return tip if role != _ACCESSIBLE else f"{cells[CELL_TEXTS][column]} {tip}"
         if role in (_DISPLAY, _ACCESSIBLE) and viewing_draft():
@@ -294,6 +309,7 @@ class ReviewQueueModel(TextTableModel):
             self._full_orders = {}
         self._cells_source = cells_source
         self._orders_source = orders
+        self._warning_source = orders
         self._stale_columns = stale_columns
         self._from_full = None
         self._rows = rows if row_positions is not None and isinstance(rows, list) else list(rows)

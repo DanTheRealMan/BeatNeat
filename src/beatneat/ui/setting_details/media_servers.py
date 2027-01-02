@@ -648,13 +648,14 @@ DETAILS.update(
         "kodi_clean": SettingDetails(
             decides=(
                 "Kodi's Clean drops every song whose file Kodi can't find, with its history; "
-                "this decides whether Tools > Media servers offers it."
+                "this decides whether Tools > Plex and players > Media servers offers it."
             ),
             options=(
                 choice(
                     "on_request",
                     "On request",
-                    "Tools > Media servers > Kodi > Clean library lists the songs it would remove "
+                    "Tools > Plex and players > Media servers > Kodi > Clean library lists the "
+                    "songs it would remove "
                     "and runs it when you confirm. It is refused while a mapped folder or a Kodi "
                     "music source is not reachable, or while Kodi lists songs outside your mapped "
                     "folders.",
@@ -689,7 +690,8 @@ DETAILS.update(
             default="On, your answer: Kodi never rechecks an embedded cover once cached.",
             interactions=(
                 "Used when a Kodi device is on, for every enabled device, a device sharing a "
-                "library included. Refresh replacements in Tools > Media servers > Kodi > Cached "
+                "library included. Refresh replacements in Tools > Plex and players > Media "
+                "servers > Kodi > Cached "
                 "pictures. For new pictures use More > Scan saved folders in Kodi after saving in "
                 "Album covers there."
             ),

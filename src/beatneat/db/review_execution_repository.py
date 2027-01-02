@@ -15,7 +15,11 @@ from beatneat.application.mutation_plan import (
     serialize_mutation_manifest,
 )
 from beatneat.db.models import ReviewDecisionModel, ReviewExecutionSnapshotModel
-from beatneat.domain.identification import LYRICS_WRITE_PROVIDER, TAG_EDITOR_WRITE_PROVIDER
+from beatneat.domain.identification import (
+    INBOX_WRITE_PROVIDER,
+    LYRICS_WRITE_PROVIDER,
+    TAG_EDITOR_WRITE_PROVIDER,
+)
 
 
 def grouped_metadata_decision(decision_id: str | InstrumentedAttribute[str | None]) -> Exists:
@@ -25,6 +29,22 @@ def grouped_metadata_decision(decision_id: str | InstrumentedAttribute[str | Non
         decision.id == decision_id,
         decision.provider.in_((LYRICS_WRITE_PROVIDER, TAG_EDITOR_WRITE_PROVIDER)),
         decision.batch_id != decision.id,
+    )
+
+
+def inbox_decision_matches(decision: ReviewDecisionModel, manifest: MutationManifest) -> bool:
+    """An ordinary approval can never supply authority for an Inbox write, or vice versa."""
+    if manifest.managed_values.inbox is None:
+        return decision.provider != INBOX_WRITE_PROVIDER
+    return (
+        decision.provider == INBOX_WRITE_PROVIDER
+        and decision.provider_recording_id == manifest.manifest_id
+        and decision.keep_current_filename
+        and decision.origin == "full_auto"
+        and (
+            manifest.artwork is None
+            or manifest.artwork.provenance.context_id == decision.candidate_id
+        )
     )
 
 
@@ -55,6 +75,7 @@ class ReviewExecutionSnapshotRepository:
             or decision.candidate_id != authorization.review_candidate_id
             or decision.path != str(manifest.source.path)
             or decision.proposed_lyrics != manifest.managed_values.lyrics
+            or not inbox_decision_matches(decision, manifest)
             or (decision.provider == TAG_EDITOR_WRITE_PROVIDER)
             != (manifest.managed_values.tag_patch is not None)
             or (

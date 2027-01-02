@@ -19,6 +19,37 @@ from beatneat.db.engine import create_database
 MIGRATION_DIR = Path(__file__).resolve().parents[2] / "src/beatneat/db/migrations/versions"
 
 
+@pytest.mark.parametrize("early", [False, True])
+def test_interrupt_during_mcp_startup_is_a_quiet_stop(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], early: bool
+) -> None:
+    from beatneat import __main__
+
+    def interrupt(*args: object, **kwargs: object) -> None:
+        raise KeyboardInterrupt
+
+    if early:
+        monkeypatch.setattr(__main__.InstallationGuard, "capture", interrupt)
+    else:
+        monkeypatch.setattr("beatneat.cli._run_automation", interrupt)
+    entry = __main__.main if early else main
+    try:
+        status = entry(["automation", "mcp", "--transport", "stdio"])
+    except KeyboardInterrupt:
+        pytest.fail("The interrupt escaped from MCP startup")
+    assert status == 0
+    assert capsys.readouterr() == ("", "")
+
+
+def test_other_commands_do_not_swallow_interrupts(monkeypatch: pytest.MonkeyPatch) -> None:
+    def interrupt(_args: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("beatneat.cli._run_automation", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        main(["automation", "api"])
+
+
 def test_version_flag_prints_package_version(capsys: pytest.CaptureFixture[str]) -> None:
     """The console script can report its version without constructing Qt objects."""
     assert main(["--version"]) == 0

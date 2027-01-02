@@ -72,6 +72,30 @@ def _select_every_page(qtbot, tmp_path):
     return window
 
 
+@pytest.mark.parametrize("finished", [False, True])
+def test_shift_end_after_select_all_does_not_replay_the_old_count(qtbot, tmp_path, finished):
+    window = _paged_window(qtbot, tmp_path, count=65, page=20)
+    window.navigation.setCurrentRow(Workspace.LIBRARY)
+    window.show()
+    view = window.library_workspace
+    table = view.inventory_table
+    table.setCurrentIndex(table.model().index(0, INVENTORY_TITLE_COLUMN))
+    qtbot.keyClick(table, Qt.Key_A, Qt.ControlModifier)
+    assert window._inventory_select_all_pending
+    assert "Preparing selection" in window.status_label.text()
+    qtbot.waitUntil(lambda: not window._inventory_select_all_pending)
+    assert window.library_actions_controller.inventory_selection_count() == 65
+    assert view.selection_count_label.text() == "65 selected"
+    details = view.track_details.multiple
+    details._count()
+    if finished:
+        details._activity("")
+    qtbot.keyClick(table, Qt.Key_End, Qt.ShiftModifier)
+    assert window.library_actions_controller.inventory_selection_count() == 1
+    assert view.selection_count_label.text() == "1 selected"
+    assert "65" not in window.status_label.text()
+
+
 def _checked_library(qtbot, tmp_path, *, load_all=False):
     window = _paged_window(qtbot, tmp_path, count=65, page=20)
     window.navigation.setCurrentRow(Workspace.LIBRARY)

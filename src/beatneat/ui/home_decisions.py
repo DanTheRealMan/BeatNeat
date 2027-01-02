@@ -61,6 +61,7 @@ from beatneat.ui.action_icons import NO_ACTION_ICON, set_action_icon
 from beatneat.ui.documentation_rendering import theme_tokens
 from beatneat.ui.home_dashboard import freshness
 from beatneat.ui.home_glyphs import HomeGlyph
+from beatneat.ui.theme import SPACE
 from beatneat.ui.widget_paint import widget_painter
 
 # Under this card width the path turns vertical (the board's narrow layout).
@@ -263,18 +264,14 @@ class _Link(QWidget):
             )
             self._layout.setColumnStretch(1, 1)
             shown = (self._down, self._short)
-            self.setFixedWidth(16777215)
-            self.setMinimumWidth(0)
         else:
-            self._layout.setContentsMargins(0, 0, 0, 0)
+            # Let the actual font, letter spacing and translation size the gap between cards.
+            self._layout.setContentsMargins(SPACE[1], 0, SPACE[1], 0)
             self._layout.setColumnStretch(1, 0)
             self._layout.addWidget(self._word, 0, 0, Qt.AlignmentFlag.AlignHCenter)
             self._layout.addWidget(self._right, 1, 0, Qt.AlignmentFlag.AlignHCenter)
             self._layout.addWidget(self._note, 2, 0, Qt.AlignmentFlag.AlignHCenter)
             shown = (self._word, self._right, self._note)
-            # A translated verb or note may be wider than the English arrow.
-            if not viewing_draft():
-                self.setFixedWidth(64)
         for widget in shown:
             widget.show()
 
@@ -655,9 +652,9 @@ class DecisionsPanel(QFrame):
         # squeezed narrower than its contents.
         self._wide_minimum = COMPACT_WIDTH
         self._widgets_ready = False
-        # The arrangement follows the width one pass of the event loop after a resize or a
-        # change of contents, never inside the resize: showing or moving widgets while Qt lays
-        # the card out can recurse inside Qt until the stack overflows.
+        # Narrowing must move the buttons before Qt paints the smaller card. A change of
+        # height while moving them must not start a second layout inside the first.
+        self._fitting_width = False
         self._width_timer = QTimer(self)
         self._width_timer.setSingleShot(True)
         self._width_timer.setInterval(0)
@@ -974,6 +971,22 @@ class DecisionsPanel(QFrame):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
+        if (
+            self._widgets_ready
+            and self.width() < self._wide_minimum
+            and event.oldSize().width() != self.width()
+            and not self._fitting_width
+        ):
+            self._fitting_width = True
+            try:
+                self._follow_width()
+                # Qt assigned the previous columns their smaller widths before this event.
+                # Give the rows their new widths before the first paint at this size.
+                self._flow_layout.activate()
+                for stage in (self.review_stage, self.approved_stage, self.written_stage):
+                    stage._grid.activate()
+            finally:
+                self._fitting_width = False
         self._width_timer.start()
 
     def event(self, event: QEvent) -> bool:
@@ -1194,8 +1207,8 @@ class DecisionsPanel(QFrame):
     def _place_buttons(self) -> None:
         """Each queue row, and each stage on the vertical path, puts its button on a line of
         its own when the card is too narrow for it beside the count and the words (wide counts,
-        Large text, the narrowest card). Measured from the card's width, so it follows the
-        deferred width pass (``_follow_width``), never a resize in progress."""
+        Large text, the narrowest card). Use the card's new width even when Qt has yet to
+        move the individual rows."""
 
         box = getattr(self, "_queues_box", None)
         layout = box.layout() if isinstance(box, QWidget) else None

@@ -71,8 +71,9 @@ from beatneat.ui.restored_songs_words import (
     kept_copies_keep_values,
     restored_songs_words,
 )
+from beatneat.ui.storage_sizes import removal_size
 from beatneat.ui.window_jobs import JobController, JobControls, WindowJob
-from beatneat.ui.window_text import folder_and_name, format_bytes, safe_status_error
+from beatneat.ui.window_text import folder_and_name, safe_status_error
 from beatneat.ui.worker_delivery import JobDelivery
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
@@ -615,7 +616,7 @@ class LibraryDeleteController(JobController):
                     eyebrow=msg.DUP_CONFIRM_FALLBACK(),
                     kind="remove",
                     summary=(
-                        msg.DELETE_SUMMARY(n=count, size=format_bytes(byte_count))
+                        msg.DELETE_SUMMARY(n=count, size=removal_size(byte_count))
                         + (" " + msg.DUP_REVIEW_BEFORE(n=proposals) if proposals else "")
                         + f" {msg.SCOPE_RESCAN()}"
                     ),
@@ -1112,7 +1113,7 @@ class LibraryDeleteController(JobController):
                 title=title,
                 eyebrow=removal.REMOVAL_EYEBROW(),
                 kind="write",
-                summary=removal.REMOVAL_SUMMARY(files=noun, size=format_bytes(byte_count)),
+                summary=removal.REMOVAL_SUMMARY(files=noun, size=removal_size(byte_count)),
                 rows=tuple(
                     ChangeRow(
                         " · ".join(

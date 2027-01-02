@@ -165,8 +165,9 @@ def test_the_albums_grid_and_list_fill_the_width(
             columns = grid.viewport().width() // cell
             assert grid.viewport().width() - columns * cell < columns, size
         controller.set_layout("list")
-        _settle(qtbot)
         table = window.albums_view.table
+        assert abs(table.horizontalHeader().length() - table.viewport().width()) <= 2
+        _settle(qtbot)
         assert abs(table.horizontalHeader().length() - table.viewport().width()) <= 2
     finally:
         window.close()

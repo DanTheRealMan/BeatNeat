@@ -41,6 +41,9 @@ _ELSEWHERE = {"genres", *tools_open_audio.SCOPED_AUDIO_TOOLS}
 
 
 def test_every_tool_is_registered_once_and_can_be_opened() -> None:
+    from beatneat.ui.tool_places import TOOL_PLACES
+
+    assert {k for k, p in TOOL_PLACES.items() if p.enabled} == {*TOOLS_BY_KEY, "duplicates"}
     files = [_GROUPS[key] for key in ("plex", "tags", "audio")]
     adapters = [adapter.key for tools, _openers in files for adapter in tools]
     openers = [key for _tools, mapping in files for key in mapping]
@@ -132,10 +135,12 @@ def test_an_old_key_opens_the_new_tool_at_its_scope(
     window.navigation.setCurrentRow(Workspace.TOOLS)
     # From Tools itself (a card, the check-up) and from Library > More.
     window.tools_workspace.open_tool("old_ids")
-    page = window.tools_workspace.run_page
+    page = window.tools_workspace.current_moved_page()  # it opens in Activity since 0.9.13
+    assert page is not None
     assert page.adapter is ADAPTERS["release_ids"]
     assert page.query()["folder"] == "C:/Music"
     window.tools_wiring.open_tool("old_repair")
+    page = window.tools_workspace.run_page
     assert page.adapter is not None and page.adapter.key == "repair_files"
 
 

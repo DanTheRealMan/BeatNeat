@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.review_pace import BulkReviewPace
 from beatneat.messages import display_number
+from beatneat.ui import messages_review
 from beatneat.ui import review_messages as words
 from beatneat.ui.review_facets import GROUPS, Facet
 from beatneat.ui.review_labels import facet_label, group_label
@@ -84,7 +85,7 @@ _LIST_MESSAGES: Final = (
         "The decisions you recorded for tracks (keep, hold, your values, a chosen or rejected "
         "release, a cover), stale first: revoke, reconcile, open the track.",
     ),
-    ("inbox", words.QUEUE_INTAKE, "New music waiting in the intake folder."),
+    ("inbox", words.QUEUE_INTAKE, messages_review.INBOX_HINT.text),
 )
 
 
@@ -165,9 +166,12 @@ class ReviewStateSegment(ResponsiveChoice):
     def set_counts(self, counts: Mapping[str, int]) -> None:
         """Each state's count: ``counts[key]`` or ``counts["state:" + key]``."""
 
+        self.prefer_menu = True
         for key, button in self.buttons.items():
             raw = counts.get(f"state:{key}", counts.get(key, 0))
             count = max(0, int(raw or 0))
+            if count:
+                self.prefer_menu = False
             button.setText(words.STATE_NUMBER(word=self._labels[key], count=count))
             button.setAccessibleName(words.STATE_A11Y(word=self._labels[key], count=count))
         self.adapt()
@@ -563,6 +567,8 @@ class ReviewFiltersRail(QScrollArea):
         self.headings["other"] = other
         self.list_buttons: dict[str, ReviewRailEntry] = {}
         for key, label, tooltip in _LIST_MESSAGES:
+            if key == "inbox":
+                tooltip = messages_review.INBOX_HINT()
             button = ReviewRailEntry(f"list:{key}", label(), tooltip)
             button.clicked.connect(lambda _checked=False, name=key: self.list_requested.emit(name))
             self.list_buttons[key] = button

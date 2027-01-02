@@ -156,7 +156,9 @@ class _CombinedApply:
     def still_eligible(self, window: MainWindow) -> bool:
         """Narrowing to one row must not grant a single-song exception to a group."""
         selection = window.review_selection_controller
-        if selection.selection_click() != self.pending:
+        # A mixed group narrows to its pending rows. A single remaining song
+        # can now have controls which did not exist in the group's summary.
+        if not self.pending.still_shown(selection.selection_click()):
             return False
         if not self.mixed:
             return True
@@ -2207,7 +2209,7 @@ class ReviewApprovalsController(JobController):
             if not queue.select_review_paths(paths):
                 self._stop_combined_apply()
                 return
-        if selection.selection_click() != click:
+        if not click.still_shown(selection.selection_click()):
             self._stop_combined_apply()
             return
 
@@ -2220,7 +2222,7 @@ class ReviewApprovalsController(JobController):
                 return
             spans = selection.selection_spans()
             if (
-                selection.selection_click() != click
+                not click.still_shown(selection.selection_click())
                 or not selection.shows_selection(spans)
                 or any(
                     (item := queue.review_item_at_row(row)).review_state
@@ -2532,11 +2534,13 @@ class ReviewApprovalsController(JobController):
             cleared_fields=proposal_clears(item, candidate),
             hide=(page.proposed_genre_chips, page.review_genre_choice_note),
         )
+        page.show_tag_rows()
 
     @Slot()
     def cancel_inline_values(self) -> None:
         page = self._window.review_page
         page.review_inline_values.close()
+        page.show_tag_rows()
         page.approve_button.setFocus()
         self._window.review_selection_controller.update_review_decision_actions()
         self._window.review_selection_controller.update_review_operator_guidance()

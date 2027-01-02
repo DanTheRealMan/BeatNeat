@@ -47,6 +47,7 @@ from beatneat.ui.plex_nfo_dialog import (
 from beatneat.ui.segmented_choice import SegmentedChoice
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.table_fit import TableFit, fit_table
+from beatneat.ui.tool_header import PAGE_TOUCHES
 from beatneat.ui.tool_server_service import ToolServerService, ToolService
 from beatneat.ui.tool_shell import ToolShell
 from beatneat.ui.tool_status_line import ago
@@ -173,7 +174,7 @@ class PlexSidecarsPage(ToolShell):
             words.TOOLS_CATALOG_PLEX_SIDECARS_NAME(),
             "plex",
             description=words.PLEX_SIDECARS_SUBTITLE(),
-            touches=("files", "undo"),
+            touches=PAGE_TOUCHES["plex_sidecars"],
             writing=lambda: self._runner.phase in _WRITES,
             running=lambda: self._runner.busy and self._runner.phase != "check",
         )

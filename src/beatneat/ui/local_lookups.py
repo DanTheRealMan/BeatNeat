@@ -13,11 +13,21 @@ from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QLineEdit
 from sqlalchemy import func, select
 
+from beatneat.application.gui_yield import release_pausing
 from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.curation_rules import preferred_spellings
 from beatneat.ui import local_choices
-from beatneat.ui.local_choices import Listed, Names, best_rows, in_order, part_at_cursor, units
+from beatneat.ui.local_choices import (
+    CountedNames,
+    Listed,
+    Names,
+    best_rows,
+    counted_names,
+    in_order,
+    part_at_cursor,
+    units,
+)
 from beatneat.ui.service_task import TaskRunner
 
 TEXT_FIELDS = frozenset(
@@ -64,7 +74,7 @@ class LibraryIndex:
         self.names: Counter[str] = Counter()
         self.folders: Counter[str] = Counter()
         self.aliases: dict[str, str] = {}
-        self.fields: dict[str, Names[Row]] = {}
+        self.fields: dict[str, Names[Row] | CountedNames] = {}
 
     def add(self, path: str, artist: str, album: str, album_artist: str, year: int | None) -> None:
         folder = os.path.dirname(path)
@@ -89,12 +99,15 @@ class LibraryIndex:
         for name, preferred in named.items():
             if name in self.names and preferred not in self.names:
                 shown[preferred] += self.names[name]
-        artists: list[Row] = self._counted(shown) + [
+        self.counts("artist", shown)
+        aliases: list[Row] = [
             (folded(name), "", Match(preferred, self.names[name], alias=name))
             for name, preferred in named.items()
             if name in self.names or preferred in self.names
         ]
-        self.fields["artist"] = Names(sorted(artists, key=lambda row: -_match(row).count))
+        if aliases:
+            artists = [*self.fields["artist"], *aliases]
+            self.fields["artist"] = Names(sorted(artists, key=lambda row: -_match(row).count))
         albums = in_order(
             [
                 (
@@ -115,23 +128,18 @@ class LibraryIndex:
         self.folders.clear()
 
     def counts(self, field: str, values: Mapping[str, int]) -> None:
-        self.fields[field] = Names(self._counted(values))
-
-    def _counted(self, values: Mapping[str, int]) -> list[Row]:
-        rows = in_order(
-            [(folded(name), name, count) for name, count in values.items() if name],
-            lambda row: (-row[2], row[0], row[1]),
-        )
-        return [(key, name, count) for key, name, count in rows]
+        named = {name: count for name, count in values.items() if name}
+        self.fields[field] = counted_names(named, fold=folded)
+        release_pausing(named)
 
     def matches(self, field: str, text: str, other: str = "") -> list[Match]:
         names = self.fields.get(field)
         if names is None:
             return []
         if linked := folded(other.strip()):
-            names = Names(
-                [row for row in names.rows if linked in row[1] and isinstance(row[2], Match)]
-            )
+            # Counted names know nothing of the field beside them.
+            rows = () if isinstance(names, CountedNames) else names
+            names = Names([row for row in rows if linked in row[1] and isinstance(row[2], Match)])
 
         def spelling(row: Row) -> str:
             match = _match(row)
@@ -161,18 +169,15 @@ def read_index(factory: Any, kind: str, pairs: str, root: str = "") -> LibraryIn
             field = kind[5:]
             if field in TEXT_FIELDS:
                 column = getattr(r, field)
-                index.counts(
-                    field,
-                    dict(
-                        session.execute(
-                            select(column, func.count())
-                            .where(*scope, column.is_not(None))
-                            .group_by(column)
-                        )
-                        .tuples()
-                        .all()
-                    ),
+                found = session.execute(
+                    select(column, func.count())
+                    .where(*scope, column.is_not(None))
+                    .group_by(column)
+                    .execution_options(yield_per=2000)
                 )
+                names = {name: count for name, count in found}
+                index.counts(field, names)
+                release_pausing(names)
             return index
         if kind == "folder":
             for path in session.scalars(

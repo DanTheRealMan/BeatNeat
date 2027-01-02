@@ -24,6 +24,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
+from beatneat.ui.messages_playlist_additions import ADD_CHECK, ADD_WRITE
+
 
 @dataclass(frozen=True, slots=True)
 class RunKind:
@@ -53,7 +55,7 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     "review.stopped_batch_undo.execute": RunKind("Undoing Review changes", "files", "undo", True),
     "library.process": RunKind("Processing to approval", "tracks", "cohort", False),
     "library.intake.run": RunKind(
-        "Checking the intake folders", "files", "folder", False, title="Intake check"
+        "Checking the intake folders", "files", "folder", True, title="Intake check"
     ),
     "library.lyrics.batch.lookup": RunKind("Finding lyrics", "tracks", "search", False),
     "library.tempo_key.batch.measure": RunKind("Measuring BPM and key", "tracks", "chart", False),
@@ -144,6 +146,11 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     "library.sound.execute": RunKind("Changing the sound of songs", "songs", "apply", True),
     "library.sound.copies.update": RunKind("Updating copies", "copies", "apply", True),
     "library.sound.undo": RunKind("Putting songs back", "songs", "undo", True),
+    "library.split_album.find": RunKind(
+        "Looking for albums in one file", "files", "scan", False, title="Albums in one file"
+    ),
+    "library.split_album.execute": RunKind("Splitting an album into songs", "songs", "apply", True),
+    "library.split_album.undo": RunKind("Undoing the split of an album", "songs", "undo", True),
     "library.convert_formats.execute": RunKind("Converting formats", "files", "export", True),
     "library.convert_formats.preview": RunKind(
         "Planning a conversion", "files", "check", False, title="Plan a conversion"
@@ -358,6 +365,10 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     "library.playlists.arrange.resolve": RunKind(
         "Finishing a playlist change", "songs", "undo", True, title="Playlist change finished"
     ),
+    "playlists.songs.add.preview": RunKind(ADD_CHECK.text, "songs", "check"),
+    "playlists.songs.add.execute": RunKind(ADD_WRITE.text, "songs", "sync", True),
+    "playlists.songs.add.undo.preview": RunKind(ADD_CHECK.text, "songs", "check"),
+    "playlists.songs.add.undo.execute": RunKind(ADD_WRITE.text, "songs", "undo", True),
     "library.playlists.export.preview": RunKind(
         "Preparing a playlist file", "songs", "check", False, title="Playlist file ready"
     ),
@@ -366,6 +377,15 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     ),
     "library.playlists.copies.renew": RunKind(
         "Renewing playlist copies", "playlists", "sync", True, title="Playlist copies renewed"
+    ),
+    "library.moved_folder.compare": RunKind(
+        "Comparing a moved folder", "songs", "check", False, title="Moved folder compared"
+    ),
+    "library.moved_folder.takeover.execute": RunKind(
+        "Taking over a moved folder", "songs", "sync", False, title="Moved folder taken over"
+    ),
+    "library.moved_folder.undo.execute": RunKind(
+        "Undoing a folder takeover", "songs", "undo", False, title="Folder takeover undone"
     ),
     "media_servers.kodi.covers.refresh": RunKind(
         "Refreshing Kodi's covers", "covers", "sync", False, title="Kodi covers refreshed"

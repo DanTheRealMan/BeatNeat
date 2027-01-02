@@ -209,7 +209,7 @@ def _always_show_evidence(window: MainWindow) -> tuple[str, object]:
 def _save_bar(window: MainWindow) -> tuple[str, object]:
     _check(window, "scanHiddenFoldersCheckBox").setChecked(True)
     window.save_settings()
-    assert window.settings_save_status.text().startswith("Saved"), (
+    assert window.settings_save_status.text().startswith("Settings saved just now"), (
         window.settings_save_status.text()
     )
     return "scan_hidden_folders", True
@@ -294,7 +294,7 @@ def test_the_users_edit_wins_over_the_same_setting_saved_meanwhile_and_the_save_
     assert committed.scan_batch_size == 640
     assert window._user_settings == committed
     status = window.settings_save_status
-    assert status.text().startswith("Saved"), status.text()
+    assert status.text().startswith("Settings saved just now"), status.text()
     assert setting_topic("library_recent_changes_days") in status.toolTip()
     assert setting_topic("scan_batch_size") not in status.toolTip()
 

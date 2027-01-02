@@ -19,6 +19,7 @@ _MAIN_GROUP = {
     "cover-only": "covers",
     "cover-facts": "covers",
     "trim-songs": "audio",
+    "split-albums": "audio",
     "tool-backup-compare": "audio",
     "settings": "appearance",
     "maintenance": "updates",

@@ -59,7 +59,15 @@ def test_a_first_opening_finds_its_modules_loaded_a_few_at_a_time() -> None:
     )
     assert pages and not pages & start  # the start itself loads no more than before
     assert pages <= start.union(*steps)
-    assert all(steps), "a module of the list is loaded already: it needs no step of its own"
+    # Activity uses the wrapping label and its dependencies before Duplicates opens.
+    # Only those two imports can already be present. LazyPages skips them in the same turn.
+    early = {"beatneat.ui.duplicate_why", "beatneat.ui.duplicate_why_panel"}
+    assert start.intersection(lazy_pages.LOADED_AHEAD) == early
+    for name, added in zip(lazy_pages.LOADED_AHEAD, steps, strict=True):
+        if name in early:
+            assert added == []
+        else:
+            assert name in added, name
     assert max(map(len, steps)) <= 4
 
 
@@ -85,7 +93,8 @@ def test_the_workshop_and_playlists_load_on_a_worker_after_show(
     qtbot.waitUntil(lambda: seen.keys() == pages, timeout=10000)
     assert all(thread is not threading.main_thread() for thread in seen.values())
     qtbot.waitUntil(lambda: window.lazy_pages._sound_ready, timeout=10000)
-    assert not window.tools_workspace._sound_steps_page.isVisible()
+    assert window.tools_workspace._sound_workshop is None
+    assert window.tools_workspace._sound_steps_page is None
     window.tools_wiring.open_tool("sound_workshop")
     assert window.tools_workspace._sound_steps_page.isVisible()
     assert window.tools_wiring._playlists_page is None

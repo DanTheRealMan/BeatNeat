@@ -69,3 +69,70 @@ TOTAL = Message(
     "Current Library count.",
     fields={"done": "number", "total": "number"},
 )
+
+LEFT_IDENTIFY = Message(
+    "home.left_identify",
+    "of {total} · {left} left to identify",
+    "Home library figures and checks.",
+    fields={"total": "number", "left": "number"},
+)
+
+LEFT_PRINT = Message(
+    "home.left_print",
+    "of {total} · {left} left to fingerprint",
+    "Home library figures and checks.",
+    fields={"total": "number", "left": "number"},
+)
+
+LEFT_COVER = Message(
+    "home.left_cover",
+    "of {total} · {left} without a cover",
+    "Home library figures and checks.",
+    fields={"total": "number", "left": "number"},
+)
+
+COVERS_COMPLETE = Message(
+    "home.covers_complete",
+    "of {total} · no cover missing",
+    "Home library figures and checks.",
+    fields={"total": "number"},
+)
+
+LOSSLESS_TRACKS = Message(
+    "home.lossless_tracks",
+    "Lossless: {count} of {total} tracks",
+    "Home library figures and checks.",
+    fields={"count": "number", "total": "number"},
+)
+
+WRITTEN_PERIOD = Message(
+    "home.written_period",
+    "{count} written in the last {days} days",
+    "Home library figures and checks.",
+    fields={"count": "number", "days": "number"},
+)
+
+LIBRARY_ISSUES = Message(
+    "home.library_issues",
+    "Library issues",
+    "Home library figures and checks.",
+)
+
+READY_SEND = Message(
+    "home.ready_send",
+    "{count} ready to send",
+    "Home library figures and checks.",
+    fields={"count": "number"},
+)
+
+SEND_WHEN = Message(
+    "home.send_when",
+    "nothing is wrong · send them when you like",
+    "Home library figures and checks.",
+)
+
+SERIOUS_FIRST = Message(
+    "home.serious_first",
+    "most serious first",
+    "Home library figures and checks.",
+)

@@ -1039,12 +1039,9 @@ def main(argv: list[str]) -> int:
     def tool_windows() -> dict[str, Any]:
         from PySide6.QtWidgets import QDialog
 
-        from beatneat.ui.tool_catalog import TOOL_GROUPS
+        from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 
-        keys = []
-        for group in TOOL_GROUPS:
-            for entry in getattr(group, "entries", None) or getattr(group, "tools", ()):
-                keys.append(entry.key)
+        keys = list(TOOLS_BY_KEY)
         closed: list[str] = []
 
         def close_dialogs() -> None:

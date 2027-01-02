@@ -65,6 +65,13 @@ def capture_place(window: MainWindow) -> Place | None:
     if index < 0 or index == Workspace.RESEARCH:
         return None
     workspace = Workspace(index)
+    if workspace in (Workspace.ACTIVITY, Workspace.REVIEW) and window.lazy_pages.is_built(
+        Workspace.TOOLS
+    ):
+        tools = window.tools_workspace
+        if tools.current_moved_page() is not None:
+            key, title = tools.place()
+            return Place(index, key, label=_label(index, title))
     if workspace == Workspace.LIBRARY:
         return _library_place(window)
     if workspace == Workspace.REVIEW:
@@ -77,8 +84,7 @@ def capture_place(window: MainWindow) -> Place | None:
     if workspace == Workspace.ANALYTICS and window.lazy_pages.is_built(Workspace.ANALYTICS):
         analytics = window.analytics_workspace
         tab = analytics.current_tab()
-        text = analytics.tab_bar.tabText(analytics.tab_bar.currentIndex())
-        return Place(index, tab, label=_label(index, _tab_name(text)))
+        return Place(index, tab, label=_label(index, analytics.current_title()))
     if workspace == Workspace.SETTINGS and hasattr(window, "settings_workspace"):
         group = window.settings_workspace.current_group()
         found = GROUPS_BY_KEY.get(group)
@@ -142,6 +148,18 @@ def restore_place(window: MainWindow, place: Place, go_to: Callable[[int], None]
     if workspace == Workspace.DOCUMENTATION:
         # The guide builds that part before it shows, as a documentation link opens it.
         window.documentation_workspace.prepare(place.key or "overview")
+    if workspace in (
+        Workspace.ACTIVITY,
+        Workspace.REVIEW,
+        Workspace.TOOLS,
+    ) and place.key.startswith("tool:"):
+        from beatneat.ui.tool_places import TOOL_PLACES
+
+        key = place.key[5:].partition("/")[0]
+        if key in TOOL_PLACES and TOOL_PLACES[key].page in ("activity", "review"):
+            window.lazy_pages.ensure(Workspace.TOOLS)
+            window.tools_workspace.restore_place(place.key)
+            return
     go_to(workspace)
     if workspace == Workspace.LIBRARY:
         window.library_page.restore_navigation_place(place.key, dict(place.state))
@@ -167,6 +185,7 @@ def restore_place(window: MainWindow, place: Place, go_to: Callable[[int], None]
 
 
 def _restore_review(window: MainWindow, place: Place) -> None:
+    window.review_workspace.pages.setCurrentIndex(0)
     state = place.value("state")
     if isinstance(state, str) and state != getattr(window, "_review_state_filter", "all"):
         window.review_queue_controller.set_review_state_filter(state)
@@ -179,7 +198,7 @@ def _restore_review(window: MainWindow, place: Place) -> None:
 def _restore_activity(window: MainWindow, key: str) -> None:
     activity = window.activity_workspace
     if not key.startswith("journal:"):
-        if activity.journal_shown:
+        if activity.pages.currentIndex() != 0:
             activity.show_feed()
         return
     tab = key.removeprefix("journal:")

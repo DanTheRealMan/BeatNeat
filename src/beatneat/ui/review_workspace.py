@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSplitter,
+    QStackedLayout,
     QVBoxLayout,
     QWidget,
 )
@@ -55,8 +56,10 @@ from beatneat.messages import viewing_draft
 from beatneat.ui import messages_review as run_words
 from beatneat.ui import review_messages as words
 from beatneat.ui.design_system import ConfidenceBarDelegate
+from beatneat.ui.documentation_rendering import navigation_icon
 from beatneat.ui.documentation_workspace import DocumentationLinkButton
 from beatneat.ui.focus_order import stop_while_it_scrolls
+from beatneat.ui.page_parts import show_part
 from beatneat.ui.review_bulk import ReviewSelectionSummary
 from beatneat.ui.review_keys import with_key
 from beatneat.ui.review_rail import (
@@ -67,6 +70,7 @@ from beatneat.ui.review_rail import (
 )
 from beatneat.ui.review_why_panel import ReviewWhyPanel
 from beatneat.ui.table_fit import TableFit
+from beatneat.ui.theme_restyle import restyle
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
 # The state segment of the title row, in order: (filter key, label). 0.8.58: All is no
@@ -105,12 +109,9 @@ REVIEW_QUEUE_FIT: Final = TableFit(
     elastic={0: 5, 1: 5, 2: 5, 3: 5, 5: 5, 6: 5, 7: 5, 8: 5, 9: 5},
     compact={4: _confidence_width},
     weights={0: 190, 1: 150, 2: 180, 3: 180, 5: 90, 6: 170, 7: 110, 8: 170, 9: 150},
-    # 0.8.37 (part RD2, V-04): a queue too narrow to give each column 12 characters (1366 px)
-    # hides Integrity, then Provider, Changes (0.8.58), Album and Artist; Title and Confidence
-    # stay. The proposal and the hover card show every value.
-    give_way=(7, 5, 8, 3, 1),
-    # 0.8.58: ten characters (the list shares Review with the filters rail).
-    comfort=10,
+    # Keep what changes beside the title, even when the filters share the width.
+    give_way=(7, 5, 3, 1, 8),
+    comfort=8,
     short={4: _short_confidence_width},
     short_below=13,
 )
@@ -124,8 +125,9 @@ EVIDENCE_WIDTH: Final = 400
 # The queue's narrowest useful width: opening the evidence in a window too narrow for this, the
 # proposal and the drawer sets the queue aside until the evidence closes.
 QUEUE_WIDTH: Final = 380
-# Review's narrowest width with the filters rail beside the list and the proposal.
-RAIL_PAGE_WIDTH: Final = 740
+# Keep room for two covers and the translated comparison columns. Narrow
+# windows use the existing Filters button and the very same controls.
+RAIL_PAGE_WIDTH: Final = 1000
 # The queue's default share of the width it shares with the proposal.
 DEFAULT_QUEUE_SHARE: Final = 2 / 3
 # The proposal's narrowest width; its decision row wraps onto more lines rather than clip.
@@ -246,7 +248,9 @@ class ReviewApplyBar(QFrame):
     def _render(self) -> None:
         count = self._approved
         self.summary_label.setText(
-            words.QUEUE_APPROVED_WAITING(n=count) if self._held_reason else words.READY(n=count)
+            words.QUEUE_APPROVED_WAITING(n=count)
+            if self._held_reason
+            else run_words.APPROVED_FILES(n=count)
         )
         self.recovery_button.setVisible(self._needs_recovery and count > 0)
         self.show_button.setText(words.SHOW(n=count))
@@ -345,13 +349,22 @@ class ReviewWorkspace(QWidget):
 
     def __init__(self, parent: QWidget | None = None, *, show_evidence: bool = False) -> None:
         super().__init__(parent)
+        self.album_open = False
         self.setObjectName("reviewPage")
-        outer = QVBoxLayout(self)
+        self.pages = QStackedLayout(self)
+        queue = QWidget()
+        self.pages.addWidget(queue)
+        outer = QVBoxLayout(queue)
         outer.setContentsMargins(16, 16, 16, 0)
         outer.setSpacing(12)
 
+        # The Inbox takes all of this room for its own pages (``show_whole``).
+        self._whole = False
+        self._before_whole = (False, show_evidence)
+
         # A narrow window puts the states on a line of their own (0.9.10: it cut their words).
-        title_row = WrappingRowLayout()
+        self.title_bar = QWidget()
+        title_row = WrappingRowLayout(self.title_bar)
         title_row.setSpacing(12)
         title = QLabel(words.REVIEW_NAME())
         title.setObjectName("reviewTitle")
@@ -396,7 +409,7 @@ class ReviewWorkspace(QWidget):
             "Hide the filters and the list to give the proposal the width, or show them again."
         )
         title_row.addWidget(self.queue_toggle_button)
-        outer.addLayout(title_row)
+        outer.addWidget(self.title_bar)
 
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -410,6 +423,8 @@ class ReviewWorkspace(QWidget):
         self.workspace_splitter.setObjectName("reviewWorkspaceSplitter")
         self.workspace_splitter.setChildrenCollapsible(True)
         body.addWidget(self.workspace_splitter, 1)
+        self._outer = outer
+        self._body = body
         outer.addLayout(body, 1)
 
         # The list: its toolbar, the chips, the table and the other lists (filled by the window).
@@ -436,6 +451,33 @@ class ReviewWorkspace(QWidget):
         proposal_outer = QVBoxLayout(self.inspector_panel)
         proposal_outer.setContentsMargins(0, 0, 0, 0)
         proposal_outer.setSpacing(0)
+        self.choose_song = QFrame()
+        self.choose_song.setObjectName("reviewChooseSong")
+        prompt = QVBoxLayout(self.choose_song)
+        prompt.setContentsMargins(20, 12, 20, 12)
+        prompt.setSpacing(12)
+        prompt.addStretch()
+        emblem = QLabel()
+        emblem.setPixmap(navigation_icon("review").pixmap(40, 40))
+        prompt.addWidget(emblem, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.choose_heading = QLabel(run_words.CHOOSE_SONG())
+        self.choose_heading.setObjectName("reviewPromptTitle")
+        self.choose_help = QLabel(run_words.CHOOSE_HELP())
+        self.choose_help.setObjectName("reviewProposalSummary")
+        self.start_first = QPushButton(run_words.START_FIRST())
+        self.start_first.setProperty("actionIcon", "forward")
+        self.walk_hint = QLabel(run_words.WALK_LIST())
+        self.walk_hint.setProperty("typeStyle", "caption")
+        for label in (self.choose_heading, self.choose_help, self.walk_hint):
+            label.setWordWrap(True)
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        prompt.addWidget(self.choose_heading)
+        prompt.addWidget(self.choose_help)
+        prompt.addWidget(self.start_first, 0, Qt.AlignmentFlag.AlignHCenter)
+        prompt.addWidget(self.walk_hint)
+        prompt.addStretch()
+        proposal_outer.addWidget(self.choose_song, 1)
+        self.choose_song.hide()
         # 0.8.58: several selected rows: what they share and why, instead of one proposal.
         self.selection_summary = ReviewSelectionSummary()
         proposal_outer.addWidget(self.selection_summary, 1)
@@ -453,6 +495,13 @@ class ReviewWorkspace(QWidget):
         self.proposal_content = proposal_content
         proposal_pages = QVBoxLayout(proposal_content)
         proposal_pages.setContentsMargins(0, 0, 0, 0)
+        self.reading_song = QLabel()
+        self.reading_song.setTextFormat(Qt.TextFormat.PlainText)
+        self.reading_song.setWordWrap(True)
+        self.reading_song.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.reading_song.setContentsMargins(16, 8, 16, 8)
+        self.reading_song.hide()
+        proposal_pages.addWidget(self.reading_song)
         self.metadata_proposal = QWidget()
         # Named so the style sheet keeps the Proposal card's surface behind it (a plain QWidget
         # takes the window's bg, which showed at the rounded corners of its controls).
@@ -643,6 +692,11 @@ class ReviewWorkspace(QWidget):
             "Library with them shown; Identify there makes proposals and writes no file."
         )
 
+    def add_album_page(self, page: QWidget) -> None:
+        """The covers of a whole album take the room of the queue, above the Apply changes panel."""
+
+        self._outer.insertWidget(self._outer.indexOf(self.apply_panel), page, 1)
+
     def add_progress_line(self, line: QWidget) -> None:
         """Review's progress line (0.8.20) across the top of the Apply changes panel."""
 
@@ -657,13 +711,13 @@ class ReviewWorkspace(QWidget):
     def summary_shown(self) -> bool:
         return not self.selection_summary.isHidden()
 
-    def show_selection_summary(self, shown: bool) -> None:
+    def show_selection_summary(self, shown: bool, *, empty: bool = False) -> None:
         """Several rows selected: their summary instead of the Proposal and Why cards."""
 
-        if shown == self.summary_shown:
-            return
-        self.selection_summary.setVisible(shown)
-        self.proposal_scroll.setVisible(not shown)
+        show_part(self.choose_song, empty)
+        show_part(self.selection_summary, shown)
+        show_part(self.proposal_scroll, not shown and not empty)
+        show_part(self.decision_bar, not empty)
 
     # -- the evidence drawer ------------------------------------------------------------------
 
@@ -681,9 +735,39 @@ class ReviewWorkspace(QWidget):
         if self.queue_panel.isHidden() or self._queue_dragged_shut:
             self._toggle_queue()
 
+    def show_whole(self, whole: bool) -> None:
+        """Give the list's place all of Review: the Inbox has a heading and a way back of its
+        own, and nothing to choose in the panes beside it."""
+
+        if whole == self._whole:
+            return
+        if whole:
+            self._leave_filters()
+            self._before_whole = (self.queue_panel.isHidden(), self.evidence_visible)
+        self._whole = whole
+        self.title_bar.setVisible(not whole)
+        self.apply_panel.setVisible(not whole)
+        page, queue = self.layout(), self.queue_panel.layout()
+        if page is not None and queue is not None:
+            page.setContentsMargins(*((0, 0, 0, 0) if whole else (16, 16, 16, 0)))
+            queue.setContentsMargins(*((0, 0, 0, 0) if whole else (12, 12, 12, 12)))
+        self.queue_panel.setProperty("whole", whole)
+        restyle(self.queue_panel)
+        queue_hidden, evidence = self._before_whole
+        self.queue_panel.setVisible(whole or not queue_hidden)
+        self.inspector_panel.setVisible(not whole)
+        self.evidence_drawer.setVisible(evidence and not whole)
+        self._show_rail()
+        self.apply_split()
+
     def set_evidence_visible(self, visible: bool) -> None:
         """Open or close the evidence drawer; the proposal keeps its selection and scroll."""
 
+        if self._whole:
+            # The drawer opens with the proposals again.
+            self._before_whole = (self._before_whole[0], visible)
+            self.inspector_toggle_button.setChecked(visible)
+            return
         if visible == self.evidence_visible:
             self.inspector_toggle_button.setChecked(visible)
             return
@@ -761,7 +845,7 @@ class ReviewWorkspace(QWidget):
     def reveal_apply_destination(self) -> None:
         """Expose and highlight the decision row and the apply bar."""
 
-        if self.inspector_panel.isHidden():
+        if self.inspector_panel.isHidden() and not self._whole:
             self.inspector_panel.show()
         self.set_active_phase(5)
         self.decision_bar.raise_()
@@ -821,6 +905,9 @@ class ReviewWorkspace(QWidget):
 
         splitter = self.workspace_splitter
         if splitter.count() < 3 or splitter.width() <= 0:
+            return
+        if self._whole:
+            splitter.setSizes((splitter.width(), 0, 0))
             return
         queue_open = not self.queue_panel.isHidden()
         drawer_open = not self.evidence_drawer.isHidden()
@@ -928,8 +1015,7 @@ class ReviewWorkspace(QWidget):
 
         window = self.window()
         if isinstance(window, MainWindow):
-            self._leave_filters()
-            window.tools_wiring.open_tool("rolled_back_approvals")
+            window.open_earlier_tool("rolled_back_approvals")
 
     def _leave_filters(self) -> None:
         self.filters_button.setChecked(False)
@@ -954,6 +1040,17 @@ class ReviewWorkspace(QWidget):
         """The filters rail goes with the list. 0.9.10: with Help open in a narrow window it
         leaves its room to the list, which had none."""
 
+        self._outer.setStretchFactor(self._body, 0 if self.album_open else 1)
+        if self.album_open:
+            self.filters_button.hide()
+            self.workspace_splitter.hide()
+            self.filters_rail.hide()
+            return
+        if self._whole:
+            self.workspace_splitter.show()
+            self.filters_button.hide()
+            self.filters_rail.hide()
+            return
         wide = self.width() >= RAIL_PAGE_WIDTH
         focused = self.focusWidget()
         if wide and self.filters_button.isChecked():

@@ -1,5 +1,9 @@
 ## Cómo decidir y aplicar los cambios
 
+**Ver las portadas** abre el álbum de la canción elegida en la biblioteca. En una ventana estrecha, los títulos aparecen debajo de las imágenes. Usa las flechas o **Omitir** para cambiar de álbum en la lista. **Volver a la lista** muestra la propuesta.
+
+**Usar para este álbum** guarda la elección para el número de canciones indicado. Se excluyen las que ya tienen esa imagen u otra elección guardada. Para incluir una canción cuya portada conservaste, marca su casilla. **Conservar las portadas actuales** guarda las portadas de las canciones sin decisión. Comprueba primero la información que falta en Álbumes. La decisión abarca hasta 256 canciones. Puedes revocarla en las decisiones de revisión. La elección para el modo automático deja intactas las aprobaciones y la lista de escritura. Para escribir archivos aún hacen falta una vista previa y una confirmación.
+
 **Escribir archivos** cuenta los archivos del lote. Mostrar todos los cambios enumera cada edición y la ubicación de cada archivo. La vista previa cuenta por separado las carátulas nuevas y las sustituciones.
 
 Puedes aprobar propuestas antes de elegir una carpeta de recuperación. Si Aplicar espera esa carpeta, usa **Elegir carpeta…** en Revisión para abrir el ajuste de copias para deshacer. Vuelve a Revisión para ver la vista previa de los cambios aprobados.
@@ -8,9 +12,7 @@ Puedes aprobar propuestas antes de elegir una carpeta de recuperación. Si Aplic
 Los cambios esperan en la barra ámbar de la parte inferior de Revisión hasta que los apliques juntos.
 De forma predeterminada, BeatNeat te pide confirmación antes de escribir.
 
-**La columna derecha** muestra la propuesta seleccionada en la tarjeta **Propuesta**, con
-**¿Por qué esta propuesta?** contraído bajo el encabezado. Debajo verás la tarjeta de decisiones,
-que las reúne todas. Nada de esto escribe en archivos. Al pasar el puntero sobre cada botón verás
+**La columna derecha** muestra la propuesta seleccionada. **Esta canción** se refiere solo a la canción elegida. Si la selección cambia mientras pulsas un botón, revisa la propuesta y vuelve a pulsarlo. Al pasar el puntero sobre cada botón verás
 su tecla («Aprobar (A)»). Con `?` verás todas las teclas agrupadas por tarea en la Ayuda.
 
 | Control | Tecla | Qué hace |
@@ -48,7 +50,7 @@ de nuevo las opciones candidatas de la propuesta (los valores propios del reviso
 La decisión de aprobar sigue en Actividad, pero ya no autoriza a aplicar los cambios. No se escribe
 nada. Desde la terminal, la API HTTP y MCP se usa `review.unapprove`.
 
-**La barra de Aplicar.** Mientras haya cambios aprobados sin escribir, verás una barra ámbar en la parte inferior de Revisión. Muestra «3 cambios listos para aplicar», qué se modificará («Etiquetas de 3 archivos · 1 archivo cambia de nombre · 2 archivos se mueven a sus carpetas de álbum»), **Revisar (3)** (el estado Aprobadas, que muestra solo los cambios aprobados) y **Aplicar 3 cambios…**, también disponible con `Ctrl+Enter`. Es la única zona ámbar de Revisión. Con ambos ajustes de copia puedes deshacer en Actividad todo el lote una vez terminado.
+**La barra de Aplicar.** Mientras haya cambios aprobados sin escribir, verás una barra ámbar en la parte inferior de Revisión. Muestra «**Archivos aprobados para escribir**: 3», qué se modificará («Etiquetas de 3 archivos · 1 archivo cambia de nombre · 2 archivos se mueven a sus carpetas de álbum»), **Revisar (3)** (el estado Aprobadas, que muestra solo los cambios aprobados) y **Aplicar 3 cambios…**, también disponible con `Ctrl+Enter`. Es la única zona ámbar de Revisión. Con ambos ajustes de copia puedes deshacer en Actividad todo el lote una vez terminado.
 
 - Si has aprobado una sola canción, haz clic una vez en **Aplicar**. Revisión espera a que se cargue la propuesta, aunque se actualice la lista. Si mientras esperas cambia tu selección o alguna de las propuestas, Revisión cancela toda la operación y te pide que vuelvas a seleccionar las canciones.
 - Aplica todas las canciones aprobadas juntas con cualquiera de los dos modos de copia. La confirmación indica cuántas copias se harán y cuánto ocuparán aproximadamente. Si hay espacio, puedes subir los límites solo para esta operación.

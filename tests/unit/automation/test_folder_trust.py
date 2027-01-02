@@ -39,7 +39,7 @@ def test_nearest_folder_is_local_and_separate_from_intake(tmp_path):
     file = tmp_path / "profile.json"
     profiles.export(settings, file)
     profile = json.loads(file.read_text(encoding="utf-8"))
-    assert profile["schema"].endswith("v118")
+    assert profile["schema"].endswith("v119")
     assert "trusted_tag_folders" not in profile["settings"]
     assert str(main) not in json.dumps(profile, ensure_ascii=False).replace("\\\\", "\\")
     assert profiles.preview_import(file, settings).settings.trusted_tag_folders == rules

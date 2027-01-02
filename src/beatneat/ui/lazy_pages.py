@@ -65,7 +65,9 @@ LOADED_AHEAD: Final = (
     "beatneat.ui.duplicates_presenter",
     "beatneat.ui.duplicate_patterns_view",
     "beatneat.ui.duplicate_why_panel",
+    "beatneat.ui.duplicate_grid",
     "beatneat.ui.duplicates_workspace",
+    "beatneat.ui.duplicate_removal_job",
     "beatneat.ui.duplicates_controller",
     "beatneat.application.genre_history.store",
     "beatneat.application.genre_history.plays",
@@ -236,21 +238,16 @@ class LazyPages(WindowController):
             if name not in sys.modules:
                 importlib.import_module(name)
                 return
-        if self._tool_imports is not None and not self._sound_ready:
-            # An initial Library read can last minutes. Neither step needs its results.
-            if (
-                self._tool_imports.is_alive()
-                or QApplication.activePopupWidget()
-                or QApplication.activeModalWidget()
-            ):
+        if self._tool_imports is not None:
+            if self._tool_imports.is_alive():
                 return
+            # Warm the imports and directory, never the hidden workshop controls.
             if not self.is_built(Workspace.TOOLS):
+                if QApplication.activePopupWidget() or QApplication.activeModalWidget():
+                    return
                 self.ensure(Workspace.TOOLS)
                 return
-            from beatneat.ui.tools_open_audio import prepare_sound_steps
-
             self._sound_ready = True
-            prepare_sound_steps(self._window.tools_wiring)
         if self._load_timer is not None:
             self._load_timer.stop()
 

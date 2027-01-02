@@ -5,8 +5,8 @@ from __future__ import annotations
 import os
 import re
 import struct
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import suppress
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
 from hashlib import sha256
@@ -71,6 +71,7 @@ from beatneat.application.playlist_turns import PlaylistTurnTimeout, playlist_tu
 from beatneat.application.playlists_left import PLAYLISTS_LEFT, playlists_left_sentences
 from beatneat.application.recovery_retirement import PRIVATE_FOLDER
 from beatneat.application.write_space import drive_full, space_status
+from beatneat.audio.album_split import JOINED_SAMPLES
 from beatneat.audio.decoded_audio import DecodeUnavailableError
 from beatneat.audio.fingerprint import FingerprintGenerationError
 from beatneat.audio.format_conversion_codec import ConversionEncoding, conversion_encoding
@@ -182,6 +183,12 @@ _ORIGINAL_STAYS: Final = "original_stays"
 _ORIGINAL_SOUND: Final = "original_sound"
 # In the Undo of a copy that took over a correction since: the entry of that update.
 FOLLOWED: Final = "followed"
+# 0.9.13, in the start entry of a song that is cut out of an album in one file: which album of the
+# run it belongs to, how many songs that has, and which one it is.
+SPLIT: Final = "split"
+_SPLIT_STOPPED: Final = (
+    "The album was not split, because all its songs belong together. The big file is as it was."
+)
 _NO_COPY: Final = "BeatNeat made no copy of the original, because it was to stay at its place."
 # 0.9.11: two writes want the same song at the same time. The first one makes it.
 SOMEONE_ELSE: Final = (
@@ -326,7 +333,17 @@ def leveling_result_text(method: object) -> str:
         "identical_pcm": "Verified the playback tags.",
         "verified_mp3_frame_gain": "Verified the MP3 volume change.",
         "verified_aac_global_gain": "Verified the AAC volume change.",
+        JOINED_SAMPLES: "The song holds exactly its part of the big file.",
     }.get(str(method), "Verified the new audio level.")
+
+
+@dataclass(slots=True)
+class _KeptOpen:
+    """0.9.13: an original that stays open for many entries, with what one read of it showed."""
+
+    file: exact_files.Held
+    sound: str | None = None
+    sound_read: bool = False
 
 
 class FormatConversionTransactions:
@@ -344,11 +361,47 @@ class FormatConversionTransactions:
         # a different failure and must keep its own recovery advice.
         self.changed_sources: dict[str, PathIdentity] = {}
         self.changed_outputs: dict[str, PathIdentity] = {}
+        self._kept_open: _KeptOpen | None = None
+
+    @contextmanager
+    def holding(
+        self, original: Path, data: exact_files.Content | None = None
+    ) -> Iterator[exact_files.Held]:
+        """0.9.13: keep one original open while many entries need it: the songs that are cut out of
+        it, or their Undo. It is read once. After that a look tells whether it is still that file;
+        a drive that can't tell is read again (``exact_files.Held.check``)."""
+
+        with exact_files.hold(original, data) as held:
+            self._kept_open = _KeptOpen(held)
+            try:
+                yield held
+            finally:
+                self._kept_open = None
+
+    def _is_kept_open(self, path: Path, data: exact_files.Content) -> bool:
+        """Whether this is the original that is held, and it is unchanged."""
+
+        kept = self._kept_open
+        if kept is None or kept.file.path != path or kept.file.data != data:
+            return False
+        kept.file.check()
+        return True
+
+    def _original_sound(self, path: Path) -> str | None:
+        kept = self._kept_open
+        if kept is None or kept.file.path != path:
+            return _sound_of(path)
+        if not kept.sound_read:
+            kept.sound, kept.sound_read = _sound_of(path), True
+        return kept.sound
 
     def _require_original(self, work: ConversionWork) -> os.stat_result:
+        original = work.original
         try:
+            if self._is_kept_open(original.path, (original.size_bytes, original.sha256_hex)):
+                return checked_source_status(original.path)
             return _require_current(work.original)
-        except _ChangedIdentity:
+        except (_ChangedIdentity, exact_files.Changed):
             with self._directory_lock:
                 self.changed_sources[work.operation_id] = work.original
             raise
@@ -465,6 +518,29 @@ class FormatConversionTransactions:
             (),
             message="Confirmed copy update started.",
             more={"copy_tags": dict(copy_tags)},
+        )
+
+    def begin_split(
+        self,
+        original: PathIdentity,
+        target: Path,
+        *,
+        part: Mapping[str, Any],
+        recovery_root: Path,
+        run_id: str,
+        operation_id: str,
+    ) -> ConversionWork | JournalEntry:
+        """0.9.13: bind one new song to the album in one file that it is cut out of. The big file
+        stays. ``part``: the album's id in this run, its number of songs, and this song's number."""
+
+        return self._begin_write(
+            ConversionPreviewItem(original.path, target, "ready", source_identity=original),
+            recovery_root,
+            run_id,
+            operation_id,
+            (),
+            message="Confirmed split of an album in one file started.",
+            more={SPLIT: dict(part), _ORIGINAL_STAYS: True},
         )
 
     def _begin_write(
@@ -675,7 +751,7 @@ class FormatConversionTransactions:
                     original_audio = media_audio_payload_digest(paths.backup)
                     if original_audio == media_audio_payload_digest(paths.stage):
                         payload = original_audio.hex()
-            sound = _sound_of(paths.source) if paths.original_stays else None
+            sound = self._original_sound(paths.source) if paths.original_stays else None
             if paths.original_stays:
                 self._require_original(work)
             elif not _matches_bytes(paths.backup, _bytes(original)):
@@ -832,9 +908,101 @@ class FormatConversionTransactions:
         except PlaylistTurnTimeout as error:
             return self.discard_prepared(stage, conversion_error(error))
 
+    def publish_split(self, stages: Sequence[ConversionStage]) -> tuple[JournalEntry, ...]:
+        """0.9.13: give all songs of one album their places, or none of them.
+
+        The caller has proven that they are the big file when they are joined. Each proof is noted
+        before the first song gets its place, so a start after a stop knows every one of them."""
+
+        first = self._entry(stages[0].work.operation_id)
+        album = str(first.started[SPLIT]["album"])
+        if any(stage.error or not stage.proof for stage in stages):
+            raise ValueError("Only an album whose songs were all checked can be split.")
+        events = [self._stage_event(stage, "The song passed its checks.") for stage in stages]
+        self.journal.append_many([event for event in events if event is not None])
+        for stage in stages:
+            try:
+                self._publish(stage, None, settles=False)
+            except _CHECK_ERRORS as error:
+                reason = f"{conversion_error(error)} {_SPLIT_STOPPED}"
+                return self.settle_split(first.run_id, album, reason=reason)
+        return self.split_entries(first.run_id, album)
+
+    def split_entries(self, run_id: str, album: str) -> tuple[JournalEntry, ...]:
+        """The songs of one album that this run splits, in the order they began."""
+
+        return tuple(
+            entry
+            for entry in self.journal.run_entries(run_id)
+            if (part := entry.started.get(SPLIT)) is not None and part.get("album") == album
+        )
+
+    def split_is_whole(self, entries: Sequence[JournalEntry]) -> bool:
+        """Whether every one of these songs is at its place now, byte for byte as it was written."""
+
+        return bool(entries) and all(
+            entry.state == "COMMITTED" and _owns(_Paths.from_entry(entry).target, _proof(entry))
+            for entry in entries
+        )
+
+    def settle_split(
+        self,
+        run_id: str,
+        album: str,
+        *,
+        reason: str = f"{INTERRUPTED} {_SPLIT_STOPPED}",
+        settlement: str = "interrupted",
+    ) -> tuple[JournalEntry, ...]:
+        """0.9.13: an album is split as a whole or not at all. When every song got its place, it is
+        done. Else the songs that did go back to recovery, and only then the others are closed: as
+        long as one of them is open, the next start knows that the album waits."""
+
+        entries = [
+            self.settle(entry)
+            if entry.state == "STAGED"
+            and _owned_identity(_Paths.from_entry(entry).target, _proof(entry)) is not None
+            else entry
+            for entry in self.split_entries(run_id, album)
+        ]
+        had_its_place = {"COMMITTED", "UNDO_STARTED", "UNDO_FAILED", "UNDONE"}
+        songs = int(entries[0].started[SPLIT]["songs"]) if entries else 0
+        if len(entries) != songs or any(entry.state not in had_its_place for entry in entries):
+            for entry in reversed(entries):
+                if entry.state in had_its_place - {"UNDONE"}:
+                    # A song that somebody changed since stays, and its row says so.
+                    with suppress(*_CHECK_ERRORS):
+                        self.undo(entry.entry_id)
+            for entry in entries:
+                if entry.state in {"STARTED", "STAGED"}:
+                    self._settle_forward(entry, reason=reason, settlement=settlement)
+        return self.split_entries(run_id, album)
+
+    def _settle_open_splits(self, open_entries: Iterable[JournalEntry]) -> set[str]:
+        """The albums whose split stopped in the middle. Gives the songs that were decided here."""
+
+        waiting = {
+            (entry.run_id, str(part["album"]))
+            for entry in open_entries
+            if entry.state in {"STARTED", "STAGED"}
+            and (part := entry.started.get(SPLIT)) is not None
+        }
+        decided: set[str] = set()
+        for run_id, album in sorted(waiting):
+            songs = self.split_entries(run_id, album)
+            decided.update(entry.entry_id for entry in songs)
+            if availability.drives_answer([(it.started, it.outcome) for it in songs]):
+                self.settle_split(run_id, album)
+        return decided
+
     def _publish(
-        self, stage: ConversionStage, playlist_batch: PlaylistUpdateBatch | None
+        self,
+        stage: ConversionStage,
+        playlist_batch: PlaylistUpdateBatch | None,
+        *,
+        settles: bool = True,
     ) -> JournalEntry:
+        """``settles`` False: a song that can't get its place is left to the caller."""
+
         paths = stage.work.paths
         original = stage.work.original
         operation_id = stage.work.operation_id
@@ -913,6 +1081,8 @@ class FormatConversionTransactions:
                 discard_prepared_playlist_swaps(swaps, operation_id)
                 self.journal.append(event)
                 entry = self._entry(operation_id)
+            if not settles:
+                raise
             return self._settle_forward(entry, reason=conversion_error(error))
         discard_prepared_playlist_swaps(swaps, operation_id)
         return self._entry(operation_id)
@@ -1102,7 +1272,9 @@ class FormatConversionTransactions:
             "UNDO_STARTED",
             entry.run_id,
             entry.scope,
-            "Undo of the conversion started.",
+            "Undo of the split started."
+            if SPLIT in entry.started
+            else "Undo of the conversion started.",
             {**_proof(entry), **({_MISSED: True} if missed else {})},
         )
         if entry.started.get("playlist_bound") is not True:
@@ -1254,7 +1426,14 @@ class FormatConversionTransactions:
         examined = len(album_receipts)
         self._clear_unrecorded_copies()
         still_open: set[str] = set()
-        for entry in self.journal.head_entries((*_WAITING, *_HELD)):
+        heads = self.journal.head_entries((*_WAITING, *_HELD))
+        # 0.9.13: before the single songs, or a split would end with some songs of an album.
+        split = self._settle_open_splits(heads)
+        examined += len(split)
+        for entry in heads:
+            if entry.entry_id in split:
+                still_open.add(entry.entry_id)
+                continue
             waits = (
                 entry.entry_id in album_receipts
                 or entry.outcome.get(_ALBUM_COMPENSATION) is not None
@@ -1418,6 +1597,9 @@ class FormatConversionTransactions:
 
         backup, original = _Paths.from_entry(entry).backup, entry.started["source_bytes"]
         noted = entry.outcome.get(_ORIGINAL_SOUND)
+        with suppress(*_CHECK_ERRORS):
+            if self._is_kept_open(Path(entry.scope), (original["size"], original["sha256"])):
+                return Path(entry.scope), None
         unsure = None
         for place in self._old_places(entry):
             try:
@@ -1851,7 +2033,8 @@ class FormatConversionTransactions:
             if now.missed:
                 beside = self._beside(entry, paths, proof)
                 left_over = {_MISSED: True, **({_LEFT_AT: str(beside)} if beside else {})}
-            done = " ".join(filter(None, (_UNDONE, _left_over_words(left_over))))
+            undone = "The split was undone." if SPLIT in entry.started else _UNDONE
+            done = " ".join(filter(None, (undone, _left_over_words(left_over))))
             if not (gone or target_is_output or (paths.replaced_in_place and restored)):
                 raise _AsItStands
             # The new file only goes while the copy in recovery is whole. Once it is gone, that copy

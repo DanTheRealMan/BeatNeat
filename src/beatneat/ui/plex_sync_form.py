@@ -86,6 +86,7 @@ from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import attach_empty_state
 from beatneat.ui.tool_action_bar import set_kind
 from beatneat.ui.tool_chips import CountChip, CountChips
+from beatneat.ui.tool_header import PAGE_TOUCHES
 from beatneat.ui.tool_inspector import InspectorAction, WhyInspector
 from beatneat.ui.tool_left_open import LeftOpen, files_left_out
 from beatneat.ui.tool_model import Change, Why
@@ -204,7 +205,7 @@ class PlexSyncForm(ToolShell):
             form_title("Sync to Plex"),
             "plex",
             description=msg.PLEX_SYNC_SUBTITLE(),
-            touches=("plex", "no_undo"),
+            touches=PAGE_TOUCHES["plex_sync"],
             writing=lambda: self.phase == "execute",
             running=lambda: self.busy,
         )

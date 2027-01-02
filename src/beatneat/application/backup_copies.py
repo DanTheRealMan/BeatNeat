@@ -71,6 +71,7 @@ from beatneat.application.duplicate_recycle import (
 from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore, payload_path
 from beatneat.db.identification_carry import PRIOR_EVIDENCE
 from beatneat.db.models import DuplicateRecoveryEventModel, InventoryRecordModel
+from beatneat.db.moved_places import MovedPlaces
 from beatneat.db.repositories import InventoryRepository, normalize_path
 from beatneat.domain.genre_restore import MirrorRoot, mirror_paths, parse_mirror_root
 
@@ -475,7 +476,9 @@ def measure_original(
 # -- the restore ------------------------------------------------------------------------------
 
 
-def _completed_removal(store: DuplicateRecoveryEventStore, operation_id: str) -> dict[str, Any]:
+def _completed_removal(
+    store: DuplicateRecoveryEventStore, operation_id: str
+) -> tuple[dict[str, Any], datetime]:
     events = store.load_operation(operation_id)
     completed = next(
         (
@@ -487,9 +490,9 @@ def _completed_removal(store: DuplicateRecoveryEventStore, operation_id: str) ->
         None,
     )
     details = None if completed is None else completed.payload.get("details")
-    if not isinstance(details, dict):
+    if completed is None or not isinstance(details, dict):
         raise DuplicateRecycleError("Unknown completed duplicate removal.")
-    return details
+    return details, completed.occurred_at
 
 
 def _restored_already(
@@ -530,8 +533,11 @@ def restore_from_backup(
     file is read again and identified and researched as a changed file. No tag is written."""
 
     store = DuplicateRecoveryEventStore(session_factory)
-    details = _completed_removal(store, operation_id)
+    details, removed_at = _completed_removal(store, operation_id)
     target = Path(str(details.get("path") or ""))
+    with session_factory() as session:
+        # 0.9.13: its music folder may be at another place now.
+        target = MovedPlaces(session).now(target, removed_at)
     recorded_size = details.get("size_bytes")
     recorded_sha = details.get("recovery_sha256")
     if not target.is_absolute() or ".." in target.parts:
@@ -825,7 +831,7 @@ def undo_context(
 
     store = DuplicateRecoveryEventStore(session_factory)
     try:
-        details = _completed_removal(store, restore.parent_operation_id)
+        details, _removed_at = _completed_removal(store, restore.parent_operation_id)
     except DuplicateRecycleError:
         details = {}
     context: dict[str, object] = {

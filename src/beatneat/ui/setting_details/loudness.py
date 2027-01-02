@@ -15,7 +15,9 @@ _LEVELING_SAFETY = (
 
 DETAILS = {
     "loudness_tags_enabled": SettingDetails(
-        decides="Whether Tools > Loudness tags can prepare and apply ReplayGain tag changes.",
+        decides="Whether Tools > Files and sound > Sound workshop > Level the volume can "
+        "prepare and apply "
+        "ReplayGain tag changes.",
         options=(
             on("Measure selected tracks, preview the tags and confirm a write."),
             off("Use the read-only loudness audit at any time."),

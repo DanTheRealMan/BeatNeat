@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QLabel, QToolButton, QWidget
 from tests.ui.test_accuracy_report_ui import _document
 from tests.unit.application.library_analytics_support import varied_library
 
@@ -29,8 +29,10 @@ from beatneat.domain.analytics import AnalyticsFilters
 from beatneat.messages import LANGUAGES, display_number, load_catalog, using_catalog
 from beatneat.ui import review_messages as words
 from beatneat.ui.accuracy_report_panel import AccuracyReportPanel
-from beatneat.ui.analytics_workspace import AnalyticsWorkspace
+from beatneat.ui.analytics_workspace import AnalyticsSection, AnalyticsWorkspace
+from beatneat.ui.appearance import appearance_stylesheet
 from beatneat.ui.charts import ChartCard, counted
+from beatneat.ui.fonts import register_bundled_fonts
 
 
 def _empty(tab: str, filters: AnalyticsFilters) -> AnalyticsResult:
@@ -42,16 +44,62 @@ def _options() -> FilterOptions:
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
+def test_five_translated_tabs_fit_beside_the_menu_at_1080(qtbot: Any, language: str) -> None:
+    register_bundled_fonts()
+    with using_catalog(load_catalog(language)):
+        workspace = AnalyticsWorkspace(
+            _empty,
+            _options,
+            background=lambda: False,
+            accuracy_panel=QWidget(),
+            sections=(
+                AnalyticsSection(
+                    "genre_explorer",
+                    words.ANALYTICS_EXPLORER_TAB(),
+                    words.ANALYTICS_EXPLORER_DESCRIPTION(),
+                    QWidget,
+                ),
+            ),
+        )
+        qtbot.addWidget(workspace)
+        workspace.setStyleSheet(appearance_stylesheet("light", "medium"))
+        workspace.resize(1080 - 204, 590)
+        workspace.show()
+        groups = workspace.tab_bar
+        qtbot.waitUntil(groups.isVisible)
+        assert groups.count() == 5
+        assert groups.width() <= 1080 - 204
+        assert groups.tabRect(4).right() < groups.width()
+        assert not any(button.isVisible() for button in groups.findChildren(QToolButton))
+        for index in range(5):
+            rect = groups.tabRect(index)
+            assert rect.height() >= 24
+            assert rect.width() >= groups.fontMetrics().horizontalAdvance(groups.tabText(index))
+        assert groups.tabText(2) != "Quality"
+        assert groups.tabText(3) == words.ANALYTICS_EXPLORER_TAB()
+        assert groups.tabText(4) != "Changes and services"
+        workspace.show_tab("collection")
+        assert workspace.page_bar.tabText(0) != "Growth and storage"
+        workspace.show_tab("accuracy")
+        assert groups.currentIndex() == 2
+        workspace.show_tab("genre_explorer")
+        assert groups.currentIndex() == 3
+        workspace.shutdown()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
 def test_tab_keys_genre_values_and_years_survive_the_catalog(qtbot: Any, language: str) -> None:
     with using_catalog(load_catalog(language)):
         workspace = AnalyticsWorkspace(_empty, _options, background=lambda: False)
         qtbot.addWidget(workspace)
         assert workspace.findChild(QLabel, "analyticsTitle").text() == words.NAV_ANALYTICS()
-        for index, tab in enumerate(TABS):
+        for tab in TABS:
             workspace.show_tab(tab.tab)
             assert workspace.current_tab() == tab.tab
-            assert workspace.tab_bar.tabData(index) == tab.tab
-            assert workspace.tab_bar.tabToolTip(index) != tab.description
+            assert workspace.tab_bar.tabData(workspace.tab_bar.currentIndex()) == tab.group
+            bar = workspace.tab_bar if tab.tab == "overview" else workspace.page_bar
+            assert bar.tabData(bar.currentIndex()) == tab.tab
+            assert bar.tabToolTip(bar.currentIndex()) != tab.description
         workspace._fill_choices()
         qtbot.waitUntil(lambda: workspace._options is not None)
         choices = workspace.genres_choice

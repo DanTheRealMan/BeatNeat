@@ -436,6 +436,22 @@ def test_back_returns_to_activitys_journal_tab_and_analytics_tab(window: MainWin
     assert not window.activity_workspace.journal_shown
 
 
+def test_analytics_history_records_pages_even_within_one_group(window: MainWindow) -> None:
+    open_workspace(window, Workspace.ANALYTICS)
+    _settle()
+    workspace = window.analytics_workspace
+    for page in ("genres", "time", "accuracy", "genre_explorer"):
+        workspace.show_tab(page)
+        _settle()
+        assert _labels(window)[-1].endswith(workspace.current_title())
+    for page in ("accuracy", "time", "genres", "overview"):
+        _back(window)
+        assert workspace.current_tab() == page
+    for page in ("genres", "time", "accuracy", "genre_explorer"):
+        _forward(window)
+        assert workspace.current_tab() == page
+
+
 def test_back_from_settings_with_unsaved_changes_asks_first(window: MainWindow) -> None:
     _go(window, Workspace.LIBRARY)
     retention = window.settings_workspace.open_field("backup_retention_days")

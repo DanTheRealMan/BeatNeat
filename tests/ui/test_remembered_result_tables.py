@@ -179,8 +179,11 @@ def test_the_main_result_tables_restore_column_layouts(qtbot: Any, tmp_path: Pat
     reopened = MainWindow(factory)
     qtbot.addWidget(reopened)
     reopened.navigation.setCurrentRow(Workspace.REVIEW)
+    # The lookup page is built on first use, independently of the recheck tool.
+    assert reopened.research_workspace.results_table.objectName() in saved
     for name, (left, right) in saved.items():
         table = reopened.findChild(QTableView, name)
+        assert table is not None, name
         assert table.horizontalHeader().visualIndex(right) < table.horizontalHeader().visualIndex(
             left
         )

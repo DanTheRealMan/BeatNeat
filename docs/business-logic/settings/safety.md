@@ -198,7 +198,7 @@ Not bound into a preview: each write measures again with the saved values. The a
 
 **Example.** With a 3,000-file limit and 2,999 files in recovery, a write that needs two backups is refused.
 
-**Works with other settings.** Only enforced with Recovery capacity limit set to Limit by file count or Limit by files and disk space; it counts the files under Recovery folder, which Settings \> Backups and recovery \> Backups and Undo \> Current backup usage shows. Retention (Retention (days)) and Clear all backups lower the count.
+**Works with other settings.** Only enforced with Recovery capacity limit set to Limit by file count or Limit by files and disk space; it counts the files under Recovery folder, which Settings \> Backups and recovery \> Backups and Undo shows above Backups for Undo. Retention (Retention (days)) and Clear all backups lower the count.
 
 **When to change it.** Raise it when Full file backup has filled it with backups you want to keep for Undo and the disk has room; lower it to be stopped earlier on a small backup disk.
 
@@ -887,7 +887,7 @@ This setting decides whether the other files whose plan writes the same field ar
 
 **Example.** If the original held Recorded at Harbor Hall and the current ID3v1 trailer still exists with a blank comment, the credits repair can put the proven text back.
 
-**Works with other settings.** Tools \> Copied comments has its own switch for the same restoration, Restore the comment with a copied frame, used when a copied `COMM:ID3v1 Comment:eng` frame is the comment's only copy; the two are independent. The repair is rehearsed (Rehearse tag writes, Rehearse tag writes, checks that the trailer exists), isolated (Isolate a refused class) and undone per Backup strategy; the execute plans again with the saved value, so preview again after changing it.
+**Works with other settings.** In Activity \> Repair earlier changes, Copied comments has its own switch, Restore the comment with a copied frame, used when a copied `COMM:ID3v1 Comment:eng` frame is the comment's only copy; the two are independent. The repair is rehearsed (Rehearse tag writes, Rehearse tag writes, checks that the trailer exists), isolated (Isolate a refused class) and undone per Backup strategy; the execute plans again with the saved value, so preview again after changing it.
 
 **When to change it.** Turn it off if Library \> Credits should leave ID3v1 trailers alone; leave it on to get the original comment back where older players read it.
 
@@ -901,7 +901,7 @@ This setting decides whether the other files whose plan writes the same field ar
 <details>
 <summary><b>Restore the comment with a copied frame</b> · <code>comment_frames_restore_trailer</code> · default: On</summary>
 
-**What it decides.** What Tools \> Copied comments (its check, repair plan and confirmation) does with a `COMM:ID3v1 Comment:eng` frame that a write of an earlier BeatNeat version copied from the ID3v1 trailer, when an earlier save also emptied the trailer's comment, so the frame is the comment's only copy. The repair normally removes a copied frame only while the trailer still holds the same comment; this setting decides the case where it does not. Read by the audit and by each repair plan, from every interface; the settings update saves it.
+**What it decides.** How Copied comments in Activity \> Repair earlier changes (its check, repair plan and confirmation) handles a `COMM:ID3v1 Comment:eng` frame that a write of an earlier BeatNeat version copied from the ID3v1 trailer, when an earlier save also emptied the trailer's comment, so the frame is the comment's only copy. The repair normally removes a copied frame only while the trailer still holds the same comment; this setting decides the case where it does not. Read by the audit and by each repair plan, from every interface; the settings update saves it.
 
 **Choices and their effect**
 
@@ -914,7 +914,7 @@ This setting decides whether the other files whose plan writes the same field ar
 
 **Works with other settings.** Library \> Credits restores the same emptied comment with Restore ID3v1 comments; the two switches are independent. Without a trailer the frame is always kept (`id3v1_trailer_missing`). The repair is rehearsed (Rehearse tag writes) and undone per Backup strategy; the execute plans again and refuses on any change, so preview again after changing it.
 
-**When to change it.** Turn it off when Tools \> Copied comments should only touch files whose trailer still holds the comment and leave the others for a separate decision.
+**When to change it.** Turn it off when Copied comments should only touch files whose trailer still holds the comment and leave the others for a separate decision.
 
 **What never changes.** A frame is removed only with exactly its proven value, only where evidence of the file before the tool's writes shows it absent, and through the verified metadata transaction (backup, staged copy, verification of the frame's absence and of the trailer comment, Undo per the backup strategy); a frame present before the tool's writes (`already_present`) or unproven is always kept.
 

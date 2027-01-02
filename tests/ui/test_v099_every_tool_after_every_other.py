@@ -84,10 +84,14 @@ def _gone(owner: object) -> list[str]:
 
 
 def _open(window: MainWindow, key: str) -> QWidget:
+    if window.navigation.currentRow() != Workspace.TOOLS:
+        window.navigation.setCurrentRow(Workspace.TOOLS)
     window.tools_workspace.open_tool(key)
     # What a tool left behind is deleted at the next turn of the event loop.
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    page = window.tools_workspace.pages.currentWidget()
+    page = (
+        window.tools_workspace.current_moved_page() or window.tools_workspace.pages.currentWidget()
+    )
     assert page is not None
     return page
 
@@ -154,6 +158,7 @@ def test_every_tool_opens_as_itself_after_every_other_one(
     window: MainWindow, checks: list[str]
 ) -> None:
     keys = [*TOOLS_BY_KEY, *_TASKS]
+    assert {"lossless", "audio_trim", "cover_facts", "rolled_back_approvals"} <= set(keys)
     _walk(window, [keys[place] for place in every_pair(len(keys))], checks)
 
 
@@ -177,6 +182,8 @@ def test_a_tool_that_fails_while_it_opens_opens_at_the_next_click(
 
     page = _open(window, "release_ids")
     assert isinstance(page, ToolRunPage)
+    built = []
+    window.tools_workspace.widgets_built.connect(built.append)
     build = ToolRunPage._build_picture_panel
 
     def fails(*_args: Any) -> None:
@@ -185,6 +192,10 @@ def test_a_tool_that_fails_while_it_opens_opens_at_the_next_click(
     monkeypatch.setattr(ToolRunPage, "_build_picture_panel", fails)
     with pytest.raises(RuntimeError, match="A part is gone"):
         _open(window, "credits")
-    assert page.adapter is None
+    assert page.adapter.key == "release_ids"
+    failed = window.tools_workspace.moved_pages.get("credits")
+    assert failed is None or failed.adapter is None
     monkeypatch.setattr(ToolRunPage, "_build_picture_panel", build)
-    _is_itself(_open(window, "credits"), "credits", checks)
+    credits = _open(window, "credits")
+    _is_itself(credits, "credits", checks)
+    assert built.count(credits) == 1

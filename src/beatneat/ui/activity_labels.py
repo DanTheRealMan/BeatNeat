@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import PureWindowsPath
+
 from beatneat.application.activity_feed import (
     CHANGES_IN_DETAIL,
     CHUNK_RUN_PREFIX,
+    ActivityChunk,
     ActivityEntry,
+    ActivityLink,
     ActivityTrack,
     DecisionDescription,
     FieldChange,
@@ -17,6 +21,7 @@ from beatneat.application.activity_feed import (
     WorkflowDescription,
     WriteDescription,
 )
+from beatneat.application.playlist_addition_words import place_name
 from beatneat.application.plex_activity import NO_UNDO
 from beatneat.application.program_activity import ProgramChange
 from beatneat.db.bulk_write_runs import MOOD_FILL, TEMPO_KEY_FILL
@@ -26,15 +31,16 @@ from beatneat.domain.identification import (
     CREDITS_PROVIDER,
     DUPLICATE_COPIES_PROVIDER,
     GENRE_REPAIR_PROVIDER,
+    INBOX_WRITE_PROVIDER,
     RELEASE_IDS_PROVIDER,
     TAG_EDITOR_WRITE_PROVIDER,
 )
-from beatneat.messages import viewing_draft
+from beatneat.messages import display_time, viewing_draft
 from beatneat.ui import messages_activity as activity
 from beatneat.ui import messages_pages as pages
 from beatneat.ui import review_messages as msg
 from beatneat.ui.activity_jobs import job_name
-from beatneat.ui.home_activity import _change_title, series_words, with_older
+from beatneat.ui.home_activity import _change_title, day_label, series_words, undo_lost, with_older
 from beatneat.ui.program_words import program_words
 from beatneat.ui.tool_texts import tool_text
 
@@ -134,15 +140,128 @@ def said_undone(detail: str) -> str:
     return detail.replace(later, "") + later
 
 
+def match_name(hit: ActivityTrack) -> str:
+    """A file name can itself contain the separator used for artist and album."""
+    if hit.path and hit.title == PureWindowsPath(hit.path).name:
+        return hit.title
+    return hit.title.partition(" · ")[0]
+
+
+def _matching_words(entry: ActivityEntry) -> tuple[str, str] | None:
+    """Only a single matching receipt can supply the highlighted name."""
+    hit = entry.match
+    write = entry.description
+    change = entry.change
+    if not hit or entry.at_least or entry.outcome in {"failed", "stopped"}:
+        return None
+    name = match_name(hit)
+    if isinstance(write, WorkflowDescription) and entry.source == "full_auto":
+        if write.state != "COMPLETED" or write.fields_unverified or not write.written:
+            return None
+        title = activity.FOUND_CHANGE(name=name)
+        details = [PureWindowsPath(hit.path).name] if hit.path else []
+        if write.written > 1:
+            title += " " + activity.FOUND_MORE(n=write.written - 1)
+            details.append(activity.FOUND_PART(n=write.written))
+        details.append(msg.ACTIVITY_WRITE_AUTO())
+        return title, " · ".join(details)
+    if not isinstance(write, WriteDescription):
+        return None
+    category = change.category if change else entry.journal
+    parts = [PureWindowsPath(hit.path).name] if hit.path else []
+    if entry.count > 1:
+        parts.append(activity.FOUND_PART(n=entry.count))
+    if hit.kept_path and hit.path == hit.kept_path:
+        title = pages.ACTIVITY_KEPT_PATH(path=name)
+        parts.insert(0, entry.title)
+    elif change and change.is_undo:
+        title = activity.FOUND_RESTORE(name=name)
+    elif category in {"duplicate_removal", "recovery"}:
+        # The other removals may have been different songs.
+        title = activity.FOUND_REMOVE(name=name, n=1)
+        if hit.destination:
+            parts.append(
+                pages.ACTIVITY_BIN()
+                if hit.destination == "windows_recycle_bin"
+                else pages.ACTIVITY_RECOVERY()
+            )
+    elif category == "artwork":
+        title = activity.FOUND_COVER(name=name)
+    elif category in {"tags", "batch", "file", "bulk"}:
+        title = (
+            activity.FOUND_GENRE if entry.source == GENRE_REPAIR_PROVIDER else activity.FOUND_CHANGE
+        )(name=name)
+        if entry.source in _TOOLS:
+            parts.append(_TOOLS[entry.source][0]())
+        elif entry.source == "full_auto":
+            parts.append(msg.ACTIVITY_WRITE_AUTO())
+        elif entry.source == "review":
+            parts.append(msg.ACTIVITY_WRITE_REVIEW())
+        if write.moved:
+            parts.append(msg.ACTIVITY_WRITE_MOVED(n=write.moved))
+    else:
+        return None
+    if entry.count > 1 and category not in {"duplicate_removal", "recovery"}:
+        title += " " + activity.FOUND_MORE(n=entry.count - 1)
+    if write.already_back and not entry.links:
+        parts.append(msg.ACTIVITY_GROUP_BACK(n=write.already_back))
+    if write.group_unavailable:
+        parts.append(msg.ACTIVITY_GROUP_NO_BACKUP())
+    if write.carry_unfinished:
+        parts.append(msg.LOOK_ALIKES_CARRY_UNFINISHED())
+    return title, " · ".join(parts)
+
+
+def related_receipt(entry: ActivityEntry) -> ActivityLink | None:
+    if not entry.links:
+        return None
+    if entry.matched_query and not entry.match:
+        return None
+    if not entry.match or (entry.change and entry.change.is_undo):
+        return entry.links[0] if len(entry.links) == 1 else None
+    return next((link for link in entry.links if entry.match.operation in link.copies), None)
+
+
+def _linked_words(entry: ActivityEntry, detail: str) -> str:
+    link = related_receipt(entry)
+    if not entry.change:
+        return detail
+    if not link:
+        write = entry.description
+        if isinstance(write, WriteDescription) and write.already_back:
+            return detail + " · " + msg.ACTIVITY_GROUP_BACK(n=write.already_back)
+        return detail
+    when = f"{day_label(link.at).lower()}, {display_time(link.at)}"
+    if entry.change.is_undo:
+        if entry.count == 1 and len(link.copies) > 1:
+            note = activity.LINK_ORIGIN(n=len(link.copies), when=when)
+        else:
+            note = activity.LINK_GROUP(when=when)
+        if not entry.match:
+            detail = ", ".join(track.title.partition(" · ")[0] for track in entry.tracks[:3])
+            if (
+                isinstance(entry.description, WriteDescription)
+                and entry.description.carry_unfinished
+            ):
+                note += " · " + msg.LOOK_ALIKES_CARRY_UNFINISHED()
+    else:
+        note = activity.LINK_BACK(n=len(link.copies), when=when)
+    return " · ".join(filter(None, (detail, note)))
+
+
 def entry_words(entry: ActivityEntry) -> tuple[str, str]:
-    title, detail = _entry_words(entry)
+    matched = _matching_words(entry)
+    title, detail = matched or _entry_words(entry)
+    if entry.links:
+        detail = _linked_words(entry, detail)
+    detail = " · ".join([detail, *undo_lost(entry)])
     if entry.related_steps:
         covers = sum(journal == "artwork" for journal, _ in entry.related_steps)
         if covers and entry.journal in {"file", "bulk"} and entry.outcome != "undone":
             detail += " · " + pages.ACTIVITY_COVERS_TOGETHER(n=covers)
         if entry.outcome == "undone":
             detail = said_undone(detail)
-    if entry.refreshes:
+    if entry.refreshes and not matched:
         detail += " · " + " · ".join(track.title for track in entry.refreshes)
     return title, detail
 
@@ -170,6 +289,7 @@ def _entry_words(entry: ActivityEntry) -> tuple[str, str]:
         change
         and isinstance(facts, WriteDescription)
         and entry.song_names
+        and not entry.matched_query
         and not change.is_undo
         and not entry.at_least
     ):
@@ -314,6 +434,8 @@ def _write(entry: ActivityEntry, write: WriteDescription) -> tuple[str, str]:
                 entry, (msg.HOME_RESTORED if undo else msg.HOME_WROTE)(n=change.count)
             )
             parts.append(msg.ACTIVITY_FILTER_DUPLICATES())
+        elif entry.source == INBOX_WRITE_PROVIDER:
+            parts.append(pages.ACTIVITY_INBOX_FOLDER())
         elif entry.source == "full_auto":
             parts.append(msg.ACTIVITY_WRITE_AUTO())
         else:
@@ -348,7 +470,7 @@ def _write(entry: ActivityEntry, write: WriteDescription) -> tuple[str, str]:
         parts.append(msg.HOME_LATER_UNDONE())
     if entry.chunks:
         parts.append(msg.ACTIVITY_WRITE_CHUNKS(n=len(entry.chunks)))
-    if write.already_back:
+    if write.already_back and not entry.links:
         title += " · " + msg.ACTIVITY_GROUP_BACK(n=write.already_back)
     if write.group_unavailable:
         parts.append(
@@ -440,6 +562,17 @@ def field_words(change: FieldChange) -> str:
     )
 
 
+def undo_item_words(entry: ActivityEntry, item: ActivityChunk) -> str:
+    """What a row's details call one part with its own Undo."""
+
+    facts = entry.description
+    additions = facts.additions if isinstance(facts, ProgramChange) else ()
+    return next(
+        (place_name(songs) for songs in additions if songs.addition_id == item.operation_id),
+        item.title,
+    )
+
+
 def track_words(entry: ActivityEntry, index: int, track: ActivityTrack) -> tuple[str, str]:
     if entry.journal == "artwork" and track.path and track.current_name:
         return track.title, pages.ACTIVITY_KEPT_NAME(name=track.current_name)
@@ -480,6 +613,13 @@ def track_words(entry: ActivityEntry, index: int, track: ActivityTrack) -> tuple
             msg.ACTIVITY_SCAN_FOLDERS(),
             msg.ACTIVITY_SCAN_SELECTED() if facts.selected_files else track.detail,
         )
+    if track.addition is not None:
+        songs, said = track.addition
+        several = isinstance(facts, ProgramChange) and len(facts.additions) > 1
+        return track.title, f"{place_name(songs)} · {said()}" if several else said()
+    if isinstance(facts, ProgramChange) and facts.additions:
+        songs = facts.additions[index]
+        return place_name(songs), msg.PLEX_PLAYLISTS_SONGS(n=songs.count)
     if isinstance(facts, ProgramChange) and facts.source in {
         "jriver_playlists",
         "plex_removed_copies",

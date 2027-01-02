@@ -9,17 +9,22 @@ what it opens, so nothing happens that the list did not announce.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from typing import Final
 
 from beatneat.messages import Message
+from beatneat.ui import messages_tool_places as places
 from beatneat.ui import review_messages as m
-from beatneat.ui.tool_catalog import ToolEntry
+from beatneat.ui.tool_catalog import TOOLS_BY_KEY, ToolEntry
+from beatneat.ui.tool_places import PAGE_NAMES, TOOL_PLACES
 from beatneat.ui.tool_words import tool_description, tool_name
 
 # What a shortcut's result says it opens, by its action.
 _SHORTCUT_NOTES: Final[Mapping[str, Message]] = {"audio_leveling_tags": m.TOOLS_LIST_TAGS_ONLY}
+# These existing aliases also match another tool. Prefer joining a divided album
+# and converting a lossless file, without changing longer queries or hiding alternatives.
+_PREFERRED_ALIASES: Final = {"split albums": "album_duplicates", "lossless": "lossless"}
 # "Closest" offers a tool for a word that is spelled at least this much like one of its words.
 _LIKENESS: Final = 0.75
 MAX_CLOSEST: Final = 3
@@ -38,9 +43,33 @@ class ToolMatch:
     opens: str = ""
 
 
+def _placed(match: ToolMatch) -> ToolMatch:
+    """Name the row and its part, keeping the original key for opening it."""
+
+    place = TOOL_PLACES.get(match.key)
+    if not place or (place.page == "tools" and place.row == match.key):
+        return match
+    if place.page != "tools":
+        title = PAGE_NAMES[place.page]()
+    elif place.row == "duplicates":
+        title = m.TOOLS_LIST_DUPLICATES()
+    else:
+        title = tool_name(place.row, TOOLS_BY_KEY[place.row].name)
+    if match.action:
+        title = f"{title} · {match.name}"
+    elif place.part:
+        title = f"{title} · {place.part()}"
+    old = tool_name(match.key, TOOLS_BY_KEY[match.key].name)
+    return replace(
+        match,
+        key=place.row,
+        name=f"{title} ({places.PLACE_WAS(name=old)})",
+        opens=match.opens or match.key,
+    )
+
+
 def find_tools(query: str, entries: Iterable[ToolEntry]) -> tuple[ToolMatch, ...]:
-    """The tools ``query`` names, best first: shortcuts, then names that start with it, other
-    names, descriptions, and last the tools another word for them matches."""
+    """Show shortcuts and preferred exact aliases before partial names and descriptions."""
 
     terms = query.casefold().split()
     if not terms:
@@ -58,6 +87,11 @@ def find_tools(query: str, entries: Iterable[ToolEntry]) -> tuple[ToolMatch, ...
                 ranked.append(
                     (0, position, ToolMatch(entry.key, phrases[0], text, shortcut.action))
                 )
+        place = TOOL_PLACES.get(entry.key)
+        if place and place.part:
+            entry = replace(
+                entry, search_aliases=(*entry.search_aliases, place.part.text, place.part())
+            )
         rank = _rank(phrase, terms, entry, name, what)
         if rank is not None:
             task = _task_words(phrase, terms, entry, rank)
@@ -65,10 +99,12 @@ def find_tools(query: str, entries: Iterable[ToolEntry]) -> tuple[ToolMatch, ...
             shown = m.TOOLS_LIST_MATCHES(words=alias) if alias else what
             if task.casefold() == phrase:
                 rank = 1
+            if _PREFERRED_ALIASES.get(phrase) == entry.key:
+                rank = 0
             opens = entry.alias_keys.get(task, "")
             ranked.append((rank, position, ToolMatch(entry.key, name, shown, opens=opens)))
     ranked.sort(key=lambda item: item[:2])
-    return tuple(match for _rank_, _position, match in ranked)
+    return tuple(_placed(match) for _rank_, _position, match in ranked)
 
 
 def closest_tools(query: str, entries: Iterable[ToolEntry]) -> tuple[ToolMatch, ...]:
@@ -93,7 +129,7 @@ def closest_tools(query: str, entries: Iterable[ToolEntry]) -> tuple[ToolMatch, 
         if score:
             scored.append((-score, position, ToolMatch(entry.key, name, what)))
     scored.sort(key=lambda item: item[:2])
-    return tuple(match for _score, _position, match in scored[:MAX_CLOSEST])
+    return tuple(_placed(match) for _score, _position, match in scored[:MAX_CLOSEST])
 
 
 def _rank(phrase: str, terms: list[str], entry: ToolEntry, name: str, what: str) -> int | None:

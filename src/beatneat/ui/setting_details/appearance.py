@@ -15,6 +15,28 @@ _HOME_SAFETY = (
 )
 
 
+def menu_details(*, display: bool = False) -> SettingDetails:
+    from beatneat.messages import Message
+    from beatneat.ui import messages_settings as menu
+
+    def text(message: Message) -> str:
+        return message() if display else message.text
+
+    return SettingDetails(
+        decides=text(menu.MENU_DECIDES),
+        options=(
+            choice("fit_window", text(menu.MENU_FIT), text(menu.MENU_FIT_EFFECT)),
+            choice("wide", text(menu.MENU_WIDE), text(menu.MENU_WIDE_EFFECT)),
+            choice("narrow", text(menu.MENU_NARROW), text(menu.MENU_NARROW_EFFECT)),
+        ),
+        default=text(menu.MENU_DEFAULT),
+        example=text(menu.MENU_EXAMPLE),
+        interactions=text(menu.MENU_INTERACTIONS),
+        when_to_change=text(menu.MENU_WHEN),
+        safety=text(menu.MENU_SAFETY),
+    )
+
+
 def batch_details(*, display: bool = False) -> SettingDetails:
     from beatneat.messages import Message
     from beatneat.ui import messages_settings as batches
@@ -440,6 +462,7 @@ DETAILS: dict[str, SettingDetails] = {
             "They do not change music or Plex."
         ),
     ),
+    "main_menu_form": menu_details(),
     "duplicates_menu_visibility": SettingDetails(
         decides="Whether Duplicates stays in the workspace menu when the queue is empty.",
         options=(
@@ -567,7 +590,9 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         options=(
             choice(
-                "automatic", "Automatic", "Comfortable below 1,600 px and Wide at 1,600 px and up."
+                "automatic",
+                "Automatic",
+                "Keep text comfortable and let tables use the available space.",
             ),
             choice(
                 "comfortable", "Comfortable", "About 90 characters per line when there is room."
@@ -575,17 +600,11 @@ DETAILS: dict[str, SettingDetails] = {
             choice("wide", "Wide", "About 140 characters per line when there is room."),
             choice("full", "Full window", "Use all available space for running text."),
         ),
-        default=(
-            "Automatic picks a reading measure from the window width and switches to Wide at "
-            "1,600 px."
-        ),
+        default=("Automatic keeps lines to about 90 characters even in a wide window."),
         when_to_change="Choose a shorter line for reading or a wider line to reduce scrolling.",
         interactions="Text size changes how many pixels a line of the same measure uses.",
         safety="This layout preference is saved with the desktop appearance settings.",
-        example=(
-            "Automatic uses Comfortable in a 1366 pixel window and Wide in a 1920 pixel "
-            "window. Choose Comfortable to keep the guide at that reading width in both."
-        ),
+        example=("In a wide window, choose Wide for longer lines or Automatic for shorter lines."),
         row_only=True,
     ),
     "table_row_height_mode": SettingDetails(
@@ -845,7 +864,7 @@ DETAILS: dict[str, SettingDetails] = {
             "every 24 hours after; Weekly uses seven days, and Only when I check never asks on its "
             "own. The desktop application and the background server (`beatneat automation "
             "api`) each run the scheduled checks while they run; the check is the same as the "
-            "explicit one (Check for Verified Updates, `beatneat update-check`, Check for "
+            "explicit one (BeatNeat updates, Check now, `beatneat update-check`, Check for "
             "updates) and reads Releases to check. A check runs in the background: in the desktop "
             "it never blocks the window, a running job or a maintenance action (while one runs a "
             "due check waits and is tried again in five minutes) and it never shows a dialog; a "
@@ -860,8 +879,8 @@ DETAILS: dict[str, SettingDetails] = {
             choice(
                 "on_request",
                 "Only when I check",
-                "No scheduled check: GitHub is contacted only when you press Check for "
-                "Verified Updates, run `beatneat update-check` or call Check for updates. "
+                "No scheduled check: GitHub is contacted only when you press Check now "
+                "in BeatNeat updates, run `beatneat update-check` or call Check for updates. "
                 "The last result is still shown at start.",
             ),
             choice(
@@ -905,7 +924,7 @@ DETAILS: dict[str, SettingDetails] = {
             "failed scheduled check is retried after 15 minutes, doubling with every further "
             "failure up to six hours, and never before its regular time; one process never "
             "starts two scheduled checks within a minute. A newer release shows a notice in "
-            "the activity strip and enables Open Release Page. A refused GitHub token, a rate "
+            "the activity strip and enables Release page. A refused GitHub token, a rate "
             "limit or a token that cannot be read is such a failure: the status line names "
             "the cause."
         ),
@@ -919,7 +938,7 @@ DETAILS: dict[str, SettingDetails] = {
             "SQLite updates can allow a source installation to update SQLite automatically. "
             "A BeatNeat installer is offered only for an immutable, final, digest-bound, "
             "attested release with the exact asset name, and opening it stays your choice "
-            "(Open Release Page); a pre-release is announced only. No file, tag, decision or "
+            "(Release page); a pre-release is announced only. No file, tag, decision or "
             "database row of your library changes, no library data is sent, and the background "
             "server's scheduler never takes the database writer lease."
         ),

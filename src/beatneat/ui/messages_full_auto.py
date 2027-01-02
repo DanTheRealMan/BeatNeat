@@ -509,3 +509,161 @@ CONTINUE_SUMMARY = Message(
     "Ask about the songs left when you continue a paused Full Auto run.",
     "Full Auto on the desktop.",
 )
+
+RUN_NAME = Message(
+    "full_auto.run_name",
+    "Full Auto",
+    "Full Auto results on the desktop.",
+)
+
+RUN_CHECKED = Message(
+    "full_auto.run_checked",
+    "{count} checked",
+    "Full Auto results on the desktop.",
+    fields={"count": "number"},
+)
+
+RUN_WRITTEN = Message(
+    "full_auto.run_written",
+    "{count} written",
+    "Full Auto results on the desktop.",
+    fields={"count": "number"},
+)
+
+RUN_SAME = Message(
+    "full_auto.run_same",
+    "{count} unchanged",
+    "Full Auto results on the desktop.",
+    fields={"count": "number"},
+)
+
+RUN_HELD = Message(
+    "full_auto.run_held",
+    "{count} left out",
+    "Full Auto results on the desktop.",
+    fields={"count": "number"},
+)
+
+RUN_FAILED = Message(
+    "full_auto.run_failed",
+    "{count} failed",
+    "Full Auto results on the desktop.",
+    fields={"count": "number"},
+)
+
+NO_FILE = Message(
+    "full_auto.no_file",
+    "No file was changed.",
+    "Full Auto results on the desktop.",
+)
+
+RETRY_SONGS = Message(
+    "full_auto.retry_songs",
+    "{n} song is tried again when the service answers.",
+    "Full Auto results on the desktop.",
+    plural="{n} songs are tried again when the service answers.",
+    fields={"n": "number"},
+)
+
+ALBUM_FOUND = Message(
+    "full_auto.album_found",
+    "Album found",
+    "Full Auto results on the desktop.",
+)
+
+UNCERTAIN_ALBUM = Message(
+    "full_auto.uncertain_album",
+    "Album not certain",
+    "Full Auto results on the desktop.",
+)
+
+CHECK_ALBUM = Message(
+    "full_auto.check_album",
+    "Check which album these songs came from.",
+    "Full Auto results on the desktop.",
+)
+
+SOME_FIELDS = Message(
+    "full_auto.some_fields",
+    "Only some fields could be verified",
+    "Full Auto results on the desktop.",
+)
+
+FIELDS_WAIT = Message(
+    "full_auto.fields_wait",
+    "The suggested changes wait in Review.",
+    "Full Auto results on the desktop.",
+)
+
+NO_ANSWER = Message(
+    "full_auto.no_answer",
+    "A music service did not answer",
+    "Full Auto results on the desktop.",
+)
+
+RETRY_HELP = Message(
+    "full_auto.retry_help",
+    "BeatNeat tries this song again by itself.",
+    "Full Auto results on the desktop.",
+)
+
+NO_REPLY = Message(
+    "full_auto.no_reply",
+    "No answer yet",
+    "Full Auto results on the desktop.",
+)
+
+HELD_SONG = Message(
+    "full_auto.held_song",
+    "Left out, nothing written",
+    "Full Auto results on the desktop.",
+)
+
+RUN_MATCHING_TAGS = Message(
+    "full_auto.same_tags",
+    "The tags already match",
+    "Full Auto results on the desktop.",
+)
+
+MATCHING_FIELDS = Message(
+    "full_auto.matching_fields",
+    "Title, artist, album, date and genre are the same as the ones found.",
+    "Full Auto results on the desktop.",
+)
+
+ALL_FIELDS = Message(
+    "full_auto.all_fields",
+    "Show all 10 fields",
+    "Full Auto results on the desktop.",
+)
+
+FEWER_FIELDS = Message(
+    "full_auto.fewer_fields",
+    "Hide fields",
+    "Full Auto results on the desktop.",
+)
+
+RUN_TIME = Message(
+    "full_auto.run_time",
+    "Finished today, {time}",
+    "Full Auto results on the desktop.",
+    fields={"time": "text"},
+)
+
+RUN_ACTIVITY = Message(
+    "full_auto.run_activity",
+    "Show in Activity",
+    "Full Auto results on the desktop.",
+)
+
+RUN_ATTENTION = Message(
+    "full_auto.run_attention",
+    "Needs attention",
+    "Full Auto results on the desktop.",
+)
+
+OPEN_GROUP = Message(
+    "full_auto.open_group",
+    "Open in Review",
+    "Full Auto results on the desktop.",
+)

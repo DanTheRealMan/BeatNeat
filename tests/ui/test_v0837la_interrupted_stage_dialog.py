@@ -40,7 +40,7 @@ def test_the_preview_says_what_goes_and_what_is_kept() -> None:
         "confirmation_id": "c",
     }
     lines = preview_lines(preview)
-    assert lines[0] == "Clears the copies of 2 folders: 3 files, 3.0 KiB."
+    assert lines[0] == "Clears the copies of 2 folders: 3 files, 3,072 bytes."
     assert lines[1].startswith("1 folder kept: its operation still needs recovery attention")
     assert "Windows Recycle Bin" in lines[2]
     assert forbidden_display_tokens(" ".join(lines)) == []
@@ -97,7 +97,7 @@ def test_the_dialog_previews_confirms_and_recycles(
 
     dialog.start_preview()
     qtbot.waitUntil(lambda: dialog.preview is not None, timeout=20_000)
-    assert "Clears the copies of 1 folder: 1 file, 2.0 KiB." in dialog.preview_label.text()
+    assert "Clears the copies of 1 folder: 1 file, 2.05 KB." in dialog.preview_label.text()
     assert dialog.confirm_button.isEnabled()
 
     dialog.confirm()
@@ -105,7 +105,7 @@ def test_the_dialog_previews_confirms_and_recycles(
     assert questions == ["Clear 1 folder of interrupted-stage copies?"]
     assert recycled == ["ab" * 16]
     assert not folder.exists()
-    assert dialog.status.text().startswith("Cleared the copies of 1 folder (1 file, 2.0 KiB)")
+    assert dialog.status.text().startswith("Cleared the copies of 1 folder (1 file, 2.05 KB)")
     assert notices == ["Interrupted copies cleared"]
     dialog.reject()
     window.close()

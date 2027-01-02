@@ -272,7 +272,7 @@ album, so Full Auto keeps uncertain metadata and artwork as they are.
 ## Research selected tracks
 
 Check one or more rows in Library and choose **Research album**: the page opens and starts with
-those tracks. Or open **Tools > Research** and choose there. Research uses the AcoustID and
+those tracks. Or open **Tools > Songs and albums > Research** and choose there. Research uses the AcoustID and
 MusicBrainz pipeline and saves proposals for Review. It writes no file. Apply and Undo take place
 in Review and Activity.
 

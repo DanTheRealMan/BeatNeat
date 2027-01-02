@@ -9,7 +9,11 @@ from PySide6.QtWidgets import QComboBox, QMessageBox
 from tests.ui.test_v08xs_settings_workspace import _open_settings, _saved, _window
 
 from beatneat.application.album_artwork_cohort import AlbumArtworkCohort
-from beatneat.application.settings_profile import V0911_PROFILE_FIELDS, SettingsProfileService
+from beatneat.application.settings_profile import (
+    V0911_PROFILE_FIELDS,
+    V0913_PROFILE_FIELDS,
+    SettingsProfileService,
+)
 from beatneat.config import UserSettings
 from beatneat.ui.cover_only_dialog import CoverOnlyTrack
 from beatneat.ui.write_cover_page import AuditedCover, ReviewedCover, WriteCoverTool
@@ -20,10 +24,10 @@ def test_cover_scope_travels_with_v118_and_older_profiles_leave_it_alone() -> No
     assert UserSettings().artwork_scope == "ask"
     chosen = UserSettings(artwork_scope="album", full_auto_moderate_evidence="skip")
     profile = profiles.portable_document(chosen)
-    assert profile["schema"].endswith("-v118")
+    assert profile["schema"].endswith("-v119")
     assert profiles.preview_document(profile, UserSettings()).settings == chosen
     profile["schema"] = "mp3-cleaner-settings-profile-v117"
-    for field in V0911_PROFILE_FIELDS:
+    for field in V0911_PROFILE_FIELDS | V0913_PROFILE_FIELDS:
         del profile["settings"][field]
     assert (
         profiles.preview_document(

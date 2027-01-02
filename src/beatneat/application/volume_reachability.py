@@ -19,6 +19,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Final, Literal
 
@@ -163,10 +164,12 @@ def _volume_root(path: Path | str, mount_table: _LinuxMountTable | None) -> Path
 
 
 def volume_root_finder() -> Callable[[Path | str], Path]:
-    """``volume_root`` for many paths. Linux's list of drives is read only once."""
+    """Resolve many paths using the Linux table at the first lookup, local to this pass."""
 
-    mount_table = _linux_mount_table()
-    return lambda path: _volume_root(path, mount_table)
+    # Most scans have no errors, so never need the table. Cache even a failed read
+    # for this pass only. The native mount-point fallback still checks each path.
+    table = cache(_linux_mount_table)
+    return lambda path: _volume_root(path, table())
 
 
 def volume_roots(paths: Iterable[Path | str]) -> list[Path]:
@@ -372,6 +375,7 @@ __all__ = [
     "volume_answers",
     "volume_answers_cached",
     "volume_root",
+    "volume_root_finder",
     "volume_roots",
     "wait_for_volumes",
     "was_away",

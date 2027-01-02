@@ -264,7 +264,7 @@ The automatic rewrites (the genre repair, the artist-name unification, the credi
 
 **Example.** With the editor on, select four tracks in Library and preview replacing 'Vol.' with 'Volume' in the album tag.
 
-**Works with other settings.** Maximum tracks per tag edit bounds one selection. Field write policies still apply, and writes need a recovery folder.
+**Works with other settings.** Edit tags groups fields under Song, Release and Credits. Release date accepts a year, a year and month or a full date. Maximum tracks per tag edit bounds one selection. Field write policies still apply, and writes need a recovery folder.
 
 **When to change it.** Enable it when you want to correct selected tags in one reviewed batch.
 
@@ -774,7 +774,9 @@ The automatic rewrites (the genre repair, the artist-name unification, the credi
 <details>
 <summary><b>Maximum tracks per tag edit</b> · <code>tag_editor_batch_size</code> · default: 50</summary>
 
-**What it decides.** The most selected tracks one tag edit can preview. An edit of up to 256 tracks is one batch. A larger edit is previewed and written in chunks of 256 on the job runner, with a percentage, an estimated time left, and Pause, Continue and Cancel. It still has one preview, one confirmation and one Undo for the whole edit.
+**What it decides.** The most selected tracks one tag edit can preview. An edit of up to 256 tracks is one batch. A larger edit is previewed and written in chunks of 256 on the job runner, with a percentage, an estimated time left, and Pause, Continue and Cancel.
+
+It still has one preview, one confirmation and one Undo for the whole edit. Library details shows this limit and a link to change it for larger selections.
 
 **Choices and their effect**
 

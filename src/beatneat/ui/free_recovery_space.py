@@ -30,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import QDate, Qt, Slot
 from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
@@ -51,15 +51,17 @@ from beatneat.application.backup_retention import (
     BackupRetentionService,
     ClearDestination,
     RetentionScope,
-    kept_for_interrupted_words,
     network_recycle_folder,
     resolve_destination,
 )
 from beatneat.application.duplicate_recycle import is_network_path
 from beatneat.db.engine import SessionFactory
-from beatneat.ui import review_messages as msg
+from beatneat.messages import text_locale
+from beatneat.ui import messages_recovery_space as msg
+from beatneat.ui import review_messages as common
 from beatneat.ui.job_controls import track_progress
 from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.storage_sizes import removal_size
 from beatneat.ui.window_jobs import JobControls, WindowJob
 from beatneat.ui.window_text import format_bytes, safe_status_error
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
@@ -67,21 +69,13 @@ from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, con
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
 
-TITLE: Final = msg.RECOVERY_FREE_TITLE.text
-SAFE_LABEL: Final = msg.RECOVERY_FREE_SAFE.text
-SAFE_NOTE: Final = msg.RECOVERY_FREE_SAFE_NOTE.text
-UNDO_LABEL: Final = msg.RECOVERY_FREE_UNDO.text
-UNDO_NOTE: Final = msg.RECOVERY_FREE_UNDO_NOTE.text
-INTRO: Final = (
-    "Full file backup (the default) keeps the originals for Undo. Remove older backups to "
-    "free space in the recovery folder. Library files are never touched, and nothing is "
-    "removed until you confirm the preview."
-)
-NETWORK_NOTE: Final = (
-    "On a network share the Windows Recycle Bin cannot take them, so they are removed from the "
-    "recovery folder. The NAS may keep them in its own recycle bin until it is emptied, so the "
-    "space may not come back until then."
-)
+TITLE: Final = common.RECOVERY_FREE_TITLE.text
+SAFE_LABEL: Final = common.RECOVERY_FREE_SAFE.text
+SAFE_NOTE: Final = common.RECOVERY_FREE_SAFE_NOTE.text
+UNDO_LABEL: Final = common.RECOVERY_FREE_UNDO.text
+UNDO_NOTE: Final = common.RECOVERY_FREE_UNDO_NOTE.text
+INTRO: Final = msg.RECOVERY_SPACE_INTRO.text
+NETWORK_NOTE: Final = msg.RECOVERY_SPACE_NETWORK.text
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,35 +106,39 @@ def read_cleanup_preview(
 
 
 def _changes(count: int) -> str:
-    return f"{count:,} change{'' if count == 1 else 's'}"
+    return msg.RECOVERY_SPACE_CHANGES(n=count, count=count)
+
+
+def _files(count: int) -> str:
+    return msg.RECOVERY_SPACE_FILES(n=count, count=count)
+
+
+def _days(count: int) -> str:
+    return msg.RECOVERY_SPACE_DAYS(n=count, count=count)
 
 
 def _these(count: int, *, capital: bool = False) -> str:
     """ "this change" or "these 12 changes"."""
 
-    text = "this change" if count == 1 else f"these {count:,} changes"
+    text = msg.RECOVERY_SPACE_THIS() if count == 1 else msg.RECOVERY_SPACE_THESE(count=count)
     return text[0].upper() + text[1:] if capital else text
 
 
 def _cutoff_text(cutoff: datetime) -> str:
-    return cutoff.astimezone().strftime("%d %b %Y").lstrip("0")
+    day = cutoff.astimezone().date()
+    return text_locale().toString(QDate(day.year, day.month, day.day), "d MMM yyyy")
 
 
 def destination_text(preview: CleanupPreview) -> str:
     """Where the backups go, in plain words (the coordinator's wording for a network share)."""
 
     if preview.destination == "recycle_bin":
-        return "They go to the Windows Recycle Bin, where you can restore them until it is emptied."
+        return msg.RECOVERY_SPACE_BIN()
     if preview.network and preview.recycle_folder:
-        return (
-            "On a network share the Windows Recycle Bin cannot take them, so they are removed "
-            f"from the recovery folder. This share has a recycle bin folder "
-            f"({preview.recycle_folder}): while the NAS recycle bin is on, it keeps them until it "
-            "is emptied, so the space may not come back until then."
-        )
+        return msg.RECOVERY_SPACE_SHARE(folder=preview.recycle_folder)
     if preview.network:
-        return NETWORK_NOTE
-    return "They are removed from the recovery folder."
+        return msg.RECOVERY_SPACE_NETWORK()
+    return msg.RECOVERY_SPACE_REMOVED()
 
 
 def preview_lines(preview: CleanupPreview) -> tuple[str, ...]:
@@ -150,51 +148,40 @@ def preview_lines(preview: CleanupPreview) -> tuple[str, ...]:
     cutoff = _cutoff_text(plan.cutoff)
     lines: list[str] = []
     if not plan.entries:
-        lines.append(
-            f"Nothing to remove: no change older than {plan.retention_days:,} days (before "
-            f"{cutoff}) has a backup this choice removes."
-        )
+        lines.append(msg.RECOVERY_SPACE_EMPTY(days=_days(plan.retention_days), cutoff=cutoff))
     else:
         lines.append(
-            f"Removes the backups of {_changes(plan.operation_count)} older than "
-            f"{plan.retention_days:,} days (before {cutoff}): {plan.file_count:,} "
-            f"file{'' if plan.file_count == 1 else 's'}, {format_bytes(plan.total_bytes)}."
+            msg.RECOVERY_SPACE_REMOVES(
+                changes=_changes(plan.operation_count),
+                days=_days(plan.retention_days),
+                cutoff=cutoff,
+                files=_files(plan.file_count),
+                size=removal_size(plan.total_bytes),
+            )
         )
         if preview.destination == "recycle_bin":
-            space = (
-                f"Space that comes back: {format_bytes(plan.total_bytes)} once the Recycle Bin "
-                "is emptied."
-            )
+            space = msg.RECOVERY_SPACE_SPACE(size=removal_size(plan.total_bytes))
         elif preview.network:
-            space = (
-                f"Space that comes back: up to {format_bytes(plan.total_bytes)}, once the NAS "
-                "recycle bin is emptied if the share keeps one."
-            )
+            space = msg.RECOVERY_SPACE_NETWORK_SPACE(size=removal_size(plan.total_bytes))
         else:
-            space = f"Space that comes back: {format_bytes(plan.total_bytes)}."
+            space = msg.RECOVERY_SPACE_FREED(size=removal_size(plan.total_bytes))
         lines.append(space)
         if plan.scope == "undo_copies":
-            lines.append(f"Undo is lost: {_these(plan.operation_count)} can no longer be undone.")
+            lines.append(msg.RECOVERY_SPACE_LOST(changes=_these(plan.operation_count)))
         else:
-            lines.append(
-                "Undo is kept: these changes failed, were rolled back or were already undone; "
-                "every change you can still undo keeps its backup."
-            )
+            lines.append(msg.RECOVERY_SPACE_KEPT())
         lines.append(destination_text(preview))
     if plan.remaining:
         lines.append(
-            f"{_changes(plan.remaining)} older than the cutoff remain for the next run "
-            f"(at most {plan.limit:,} at a time); run Free recovery space again to continue."
+            msg.RECOVERY_SPACE_REMAINING(
+                n=plan.remaining, changes=_changes(plan.remaining), limit=plan.limit
+            )
         )
-    if words := kept_for_interrupted_words(plan.kept_for_interrupted):
-        lines.append(f"{words}.")
+    if count := plan.kept_for_interrupted:
+        lines.append(msg.RECOVERY_SPACE_INTERRUPTED(n=count, count=count))
     if plan.scope == "no_longer_needed" and plan.kept_for_undo:
-        one = plan.kept_for_undo == 1
         lines.append(
-            f"{_changes(plan.kept_for_undo)} older than the cutoff "
-            f"{'keeps its backup' if one else 'keep their backups'} because Undo still needs "
-            f"{'it' if one else 'them'}. Choose Also the Undo backups of older changes to remove "
-            f"{'it' if one else 'them'} too."
+            msg.RECOVERY_SPACE_NEEDED(n=plan.kept_for_undo, changes=_changes(plan.kept_for_undo))
         )
     return tuple(lines)
 
@@ -203,34 +190,39 @@ def confirmation_spec(preview: CleanupPreview, root: Path) -> WriteConfirmationS
     """The one confirmation (kind "remove") for a previewed page."""
 
     plan = preview.plan
-    size = format_bytes(plan.total_bytes)
+    size = removal_size(plan.total_bytes)
     undo = (
-        f"{_these(plan.operation_count, capital=True)} can no longer be undone."
+        msg.RECOVERY_SPACE_CANNOT(changes=_these(plan.operation_count, capital=True))
         if plan.scope == "undo_copies"
-        else "Every change you can still undo keeps its backup."
+        else msg.RECOVERY_SPACE_KEEP()
     )
     where = (
-        "the Windows Recycle Bin"
+        msg.RECOVERY_SPACE_RECYCLE()
         if preview.destination == "recycle_bin"
-        else "removal from the network recovery folder"
+        else msg.RECOVERY_SPACE_REMOVAL()
     )
     problems = (
-        (f"Undo is lost: {_these(plan.operation_count)} can no longer be undone.",)
+        (msg.RECOVERY_SPACE_LOST(changes=_these(plan.operation_count)),)
         if plan.scope == "undo_copies"
         else ()
     )
     return WriteConfirmationSpec(
-        title=f"Free {size} of recovery space?",
+        title=msg.RECOVERY_SPACE_QUESTION(size=size),
         eyebrow=(
-            "Moves backups to the Recycle Bin"
+            msg.RECOVERY_SPACE_MOVES()
             if preview.destination == "recycle_bin"
-            else "Removes backups"
+            else msg.RECOVERY_SPACE_DELETES()
         ),
         kind="remove",
         summary=(
-            f"The backups of {_changes(plan.operation_count)} older than "
-            f"{plan.retention_days:,} days ({plan.file_count:,} files, {size}) go to {where}. "
-            f"{undo}"
+            msg.RECOVERY_SPACE_SUMMARY(
+                changes=_changes(plan.operation_count),
+                days=_days(plan.retention_days),
+                files=_files(plan.file_count),
+                size=size,
+                where=where,
+                undo=undo,
+            )
         ),
         scope=str(root),
         rows=tuple(
@@ -238,17 +230,17 @@ def confirmation_spec(preview: CleanupPreview, root: Path) -> WriteConfirmationS
             for row in (
                 ChangeRow(
                     "",
-                    "Backups of older changes",
-                    f"{_changes(plan.operation_count)} · {plan.file_count:,} files · {size}",
-                    "In the Windows Recycle Bin"
+                    msg.RECOVERY_SPACE_OLDER(),
+                    " · ".join((_changes(plan.operation_count), _files(plan.file_count), size)),
+                    msg.RECOVERY_SPACE_IN_BIN()
                     if preview.destination == "recycle_bin"
-                    else "Removed from the recovery folder",
+                    else msg.RECOVERY_SPACE_GONE(),
                 ),
                 ChangeRow(
                     "",
-                    "Undo of these changes",
-                    "Available",
-                    "No longer possible",
+                    msg.RECOVERY_SPACE_UNDO(),
+                    msg.RECOVERY_SPACE_AVAILABLE(),
+                    msg.RECOVERY_SPACE_IMPOSSIBLE(),
                 )
                 if plan.scope == "undo_copies"
                 else None,
@@ -256,24 +248,26 @@ def confirmation_spec(preview: CleanupPreview, root: Path) -> WriteConfirmationS
             if row is not None
         ),
         problems=problems,
-        unchanged=("every library file", "the Activity history", "settings and decisions"),
+        unchanged=(
+            msg.RECOVERY_SPACE_LIBRARY(),
+            msg.RECOVERY_SPACE_ACTIVITY(),
+            msg.RECOVERY_SPACE_SETTINGS(),
+        ),
         steps=(
-            "Check every planned backup file is exactly as it was in the preview; stop and remove "
-            "nothing if one changed.",
+            msg.RECOVERY_SPACE_VERIFY(),
             (
-                "Move the planned backup folders to the Windows Recycle Bin together."
+                msg.RECOVERY_SPACE_MOVE()
                 if preview.destination == "recycle_bin"
-                else "Remove the planned backup files and their emptied folders from the network "
-                "recovery folder (the NAS may keep them in its own recycle bin)."
+                else msg.RECOVERY_SPACE_REMOVE()
             ),
-            "Measure the recovery folder again.",
+            msg.RECOVERY_SPACE_MEASURE(),
         ),
         reversibility=(
-            "Restore them from the Windows Recycle Bin until it is emptied."
+            msg.RECOVERY_SPACE_RESTORE()
             if preview.destination == "recycle_bin"
-            else "Only the NAS recycle bin, if the share has one, can give them back."
+            else msg.RECOVERY_SPACE_NAS()
         ),
-        confirm_label=msg.RECOVERY_FREE_CONFIRM(size=size),
+        confirm_label=common.RECOVERY_FREE_CONFIRM(size=size),
     )
 
 
@@ -287,7 +281,7 @@ class FreeRecoverySpaceDialog(QDialog):
         self.preview: CleanupPreview | None = None
         self.removed: BackupRetentionResult | None = None
         self.setObjectName("freeRecoverySpaceDialog")
-        self.setWindowTitle(msg.RECOVERY_FREE_TITLE())
+        self.setWindowTitle(common.RECOVERY_FREE_TITLE())
         self.setModal(True)
         available = window.height() if window.height() > 0 else 760
         self.resize(660, max(420, min(720, available - 40)))
@@ -310,11 +304,11 @@ class FreeRecoverySpaceDialog(QDialog):
         heading = QLabel(self.windowTitle())
         heading.setObjectName("freeRecoverySpaceHeading")
         layout.addWidget(heading)
-        intro = QLabel(INTRO)
+        intro = QLabel(msg.RECOVERY_SPACE_INTRO())
         intro.setObjectName("freeRecoverySpaceIntro")
         intro.setWordWrap(True)
         layout.addWidget(intro)
-        folder = QLabel(f"Recovery folder: {root}")
+        folder = QLabel(msg.RECOVERY_SPACE_FOLDER(root=str(root)))
         folder.setObjectName("freeRecoverySpaceFolder")
         folder.setWordWrap(True)
         folder.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -328,20 +322,20 @@ class FreeRecoverySpaceDialog(QDialog):
         self.days.setObjectName("freeRecoverySpaceDaysSpinBox")
         self.days.setRange(1, 3650)
         self.days.setValue(max(1, min(3650, days)))
-        self.days.setSuffix(msg.RECOVERY_FREE_DAYS())
-        self.days.setAccessibleName(msg.RECOVERY_FREE_AGE())
+        self.days.setSuffix(common.RECOVERY_FREE_DAYS())
+        self.days.setAccessibleName(common.RECOVERY_FREE_AGE())
         self.days.valueChanged.connect(self._forget_preview)
-        form.addRow(msg.RECOVERY_FREE_OLDER(), self.days)
+        form.addRow(common.RECOVERY_FREE_OLDER(), self.days)
         layout.addLayout(form)
 
-        self.safe = QRadioButton(msg.RECOVERY_FREE_SAFE())
+        self.safe = QRadioButton(common.RECOVERY_FREE_SAFE())
         self.safe.setObjectName("freeRecoverySpaceSafeRadio")
         self.safe.setChecked(True)
-        self.safe.setAccessibleDescription(msg.RECOVERY_FREE_SAFE_NOTE())
-        self.undo = QRadioButton(msg.RECOVERY_FREE_UNDO())
+        self.safe.setAccessibleDescription(common.RECOVERY_FREE_SAFE_NOTE())
+        self.undo = QRadioButton(common.RECOVERY_FREE_UNDO())
         self.undo.setObjectName("freeRecoverySpaceUndoRadio")
-        self.undo.setAccessibleDescription(msg.RECOVERY_FREE_UNDO_NOTE())
-        scope_caption = QLabel(msg.RECOVERY_FREE_SCOPE())
+        self.undo.setAccessibleDescription(common.RECOVERY_FREE_UNDO_NOTE())
+        scope_caption = QLabel(common.RECOVERY_FREE_SCOPE())
         scope_caption.setObjectName("freeRecoverySpaceCaption")
         layout.addWidget(scope_caption)
         for button in (self.safe, self.undo):
@@ -354,14 +348,14 @@ class FreeRecoverySpaceDialog(QDialog):
             explanation.setIndent(28)
             layout.addWidget(explanation)
 
-        self.status = QLabel("Preview what would be removed first.")
+        self.status = QLabel(msg.RECOVERY_SPACE_FIRST())
         self.status.setObjectName("freeRecoverySpaceStatus")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         # The preview: one line per fact, the loss of Undo in a red-outlined line of its own.
         self.preview_box = QFrame()
         self.preview_box.setObjectName("freeRecoverySpacePreview")
-        self.preview_box.setAccessibleName("Preview of what would be removed")
+        self.preview_box.setAccessibleName(msg.RECOVERY_SPACE_PREVIEW())
         self.preview_lines_layout = QVBoxLayout(self.preview_box)
         self.preview_lines_layout.setContentsMargins(16, 12, 16, 12)
         self.preview_lines_layout.setSpacing(8)
@@ -374,16 +368,16 @@ class FreeRecoverySpaceDialog(QDialog):
         row = QHBoxLayout(buttons)
         row.setContentsMargins(20, 12, 20, 16)
         row.setSpacing(8)
-        self.preview_button = QPushButton(msg.TOOL_RUN_PREVIEW())
+        self.preview_button = QPushButton(common.TOOL_RUN_PREVIEW())
         self.preview_button.setObjectName("freeRecoverySpacePreviewButton")
         self.preview_button.clicked.connect(self.start_preview)
         row.addWidget(self.preview_button)
         row.addStretch(1)
-        self.close_button = QPushButton(msg.CLOSE())
+        self.close_button = QPushButton(common.CLOSE())
         self.close_button.setObjectName("freeRecoverySpaceCloseButton")
         self.close_button.clicked.connect(self.reject)
         row.addWidget(self.close_button)
-        self.confirm_button = QPushButton(msg.RECOVERY_FREE_EMPTY())
+        self.confirm_button = QPushButton(common.RECOVERY_FREE_EMPTY())
         self.confirm_button.setObjectName("freeRecoverySpaceConfirmButton")
         # Moving backups out of the recovery folder: the red-outline remove button.
         self.confirm_button.setProperty("kind", "remove")
@@ -399,9 +393,9 @@ class FreeRecoverySpaceDialog(QDialog):
         self._runner.progress.connect(self._on_progress)
         self._activity_job: WindowJob[Any] = WindowJob(
             "free_recovery_space",
-            label="Freeing recovery space",
+            label=msg.RECOVERY_SPACE_FREEING(),
             busy=lambda: self._runner.busy,
-            controls=JobControls(stop_note="Each verified cleanup is one step."),
+            controls=JobControls(stop_note=msg.RECOVERY_SPACE_STEP()),
         )
         self._window.register_tool_job(self._activity_job)
 
@@ -438,7 +432,13 @@ class FreeRecoverySpaceDialog(QDialog):
             label.setWordWrap(True)
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             label.setProperty("lead", index == 0)
-            label.setProperty("tone", "danger" if line.startswith("Undo is lost") else "")
+            loses_undo = (
+                self.preview is not None
+                and self.preview.plan.scope == "undo_copies"
+                and bool(self.preview.plan.entries)
+                and index == 2
+            )
+            label.setProperty("tone", "danger" if loses_undo else "")
             self.preview_lines_layout.addWidget(label)
         self.preview_box.setVisible(bool(lines))
 
@@ -449,8 +449,8 @@ class FreeRecoverySpaceDialog(QDialog):
         self.preview = None
         self._set_preview_lines(())
         self.confirm_button.setEnabled(False)
-        self.confirm_button.setText(msg.RECOVERY_FREE_EMPTY())
-        self.status.setText("Preview what would be removed first.")
+        self.confirm_button.setText(common.RECOVERY_FREE_EMPTY())
+        self.status.setText(msg.RECOVERY_SPACE_FIRST())
 
     @Slot(bool)
     def _on_busy(self, busy: bool) -> None:
@@ -470,14 +470,14 @@ class FreeRecoverySpaceDialog(QDialog):
     @Slot()
     def start_preview(self) -> None:
         if self._runner.busy:
-            self.status.setText("Available when the running recovery folder check finishes.")
+            self.status.setText(msg.RECOVERY_SPACE_WAIT())
             return
         session_factory = self._window._session_factory
         root, days, scope = self._root, self.days.value(), self.scope
         self.preview = None
         self._set_preview_lines(())
-        self.status.setText("Checking the recovery folder's backups in the background…")
-        self._activity_job.label = "Checking recovery space"
+        self.status.setText(msg.RECOVERY_SPACE_CHECKING())
+        self._activity_job.label = msg.RECOVERY_SPACE_CHECK()
         self._activity_job.begin(None)
         activity = self._window.maintenance_controller.activity("Review recovery space", str(root))
         self._runner.start(
@@ -493,12 +493,14 @@ class FreeRecoverySpaceDialog(QDialog):
         plan = preview.plan
         self._set_preview_lines(preview_lines(preview))
         if plan.entries:
-            self.status.setText("Review what goes, then free the space.")
-            self.confirm_button.setText(msg.RECOVERY_FREE_SIZE(size=format_bytes(plan.total_bytes)))
+            self.status.setText(msg.RECOVERY_SPACE_REVIEW())
+            self.confirm_button.setText(
+                common.RECOVERY_FREE_SIZE(size=removal_size(plan.total_bytes))
+            )
             self.confirm_button.setEnabled(not self._window._safe_mode)
         else:
-            self.status.setText("Nothing to free with this choice.")
-            self.confirm_button.setText(msg.RECOVERY_FREE_EMPTY())
+            self.status.setText(msg.RECOVERY_SPACE_NOTHING())
+            self.confirm_button.setText(common.RECOVERY_FREE_EMPTY())
             self.confirm_button.setEnabled(False)
 
     # -- confirm and remove ---------------------------------------------------------------
@@ -507,15 +509,15 @@ class FreeRecoverySpaceDialog(QDialog):
     def confirm(self) -> None:
         preview = self.preview
         if self._runner.busy:
-            self.status.setText("Available when the running recovery folder check finishes.")
+            self.status.setText(msg.RECOVERY_SPACE_WAIT())
             return
         if preview is None or not preview.plan.entries:
             return
         if self._window._safe_mode:
-            self.status.setText("Freeing recovery space is off in Safe Mode.")
+            self.status.setText(msg.RECOVERY_SPACE_SAFE())
             return
         if not confirm_write(self, confirmation_spec(preview, self._root)):
-            self.status.setText("Nothing was removed.")
+            self.status.setText(msg.RECOVERY_SPACE_NONE())
             return
         if self._window.maintenance_controller._blocked(self.status.setText):
             return
@@ -523,12 +525,12 @@ class FreeRecoverySpaceDialog(QDialog):
         # when another program holds the writer lease.
         refused = getattr(self._window, "writer_lease_controller", None)
         if refused is not None and refused.change_refused(
-            self.status.setText, action="free recovery space", ask=True
+            self.status.setText, action=msg.RECOVERY_SPACE_ACTION(), ask=True
         ):
             return
         plan, destination = preview.plan, preview.destination
-        self.status.setText("Removing the previewed backups in the background…")
-        self._activity_job.label = "Freeing recovery space"
+        self.status.setText(msg.RECOVERY_SPACE_REMOVING())
+        self._activity_job.label = msg.RECOVERY_SPACE_FREEING()
         self._activity_job.begin(plan.file_count)
         activity = self._window.maintenance_controller.activity(
             "Free recovery space", str(self._root)
@@ -554,7 +556,7 @@ class FreeRecoverySpaceDialog(QDialog):
         if phase == "remove" and isinstance(result, BackupRetentionResult):
             self.show_result(result)
             self._window.shell.announce(
-                "Recovery space cleanup finished",
+                msg.RECOVERY_SPACE_COMPLETE(),
                 self.status.text(),
                 elapsed_seconds=self._activity_job.progress.elapsed_seconds(),
             )
@@ -564,25 +566,25 @@ class FreeRecoverySpaceDialog(QDialog):
         preview = self.preview
         remaining = preview.plan.remaining if preview is not None else 0
         where = (
-            "to the Windows Recycle Bin"
+            msg.RECOVERY_SPACE_TO_BIN()
             if result.destination == "recycle_bin"
-            else "from the recovery folder"
+            else msg.RECOVERY_SPACE_FROM()
         )
-        text = (
-            f"Removed the backups of {_changes(result.operation_count)} "
-            f"({result.file_count:,} files, {format_bytes(result.total_bytes)}) {where}."
+        text = msg.RECOVERY_SPACE_RESULT(
+            changes=_changes(result.operation_count),
+            files=_files(result.file_count),
+            size=format_bytes(result.total_bytes),
+            where=where,
         )
         if result.destination != "recycle_bin" and preview is not None and preview.network:
-            text += " The NAS may keep them in its own recycle bin until it is emptied."
+            text += msg.RECOVERY_SPACE_NAS_KEPT()
         if remaining:
-            text += (
-                f" {_changes(remaining)} older than the cutoff remain: preview again to continue."
-            )
+            text += msg.RECOVERY_SPACE_MORE(n=remaining, changes=_changes(remaining))
         self.status.setText(text)
         self.preview = None
         self._set_preview_lines(())
         self.confirm_button.setEnabled(False)
-        self.confirm_button.setText(msg.RECOVERY_FREE_EMPTY())
+        self.confirm_button.setText(common.RECOVERY_FREE_EMPTY())
         controls = getattr(self._window, "backup_controls", None)
         if controls is not None:
             controls.refresh_backup_usage()
@@ -591,15 +593,15 @@ class FreeRecoverySpaceDialog(QDialog):
     def _on_failed(self, phase: str, message: str) -> None:
         detail = safe_status_error(message)
         if phase == "remove":
-            self.status.setText(f"Nothing was removed: {detail} Preview again.")
+            self.status.setText(msg.RECOVERY_SPACE_FAILED(detail=detail))
         else:
-            self.status.setText(f"The preview could not be completed: {detail}")
+            self.status.setText(msg.RECOVERY_SPACE_PREVIEW_FAILED(detail=detail))
         self.status.setToolTip(detail)
         self.preview = None
         self.confirm_button.setEnabled(False)
         self._window.activity_controller.mark_stale()
         if phase == "remove":
-            self._window._show_operation_failure("Recovery space cleanup could not finish", detail)
+            self._window._show_operation_failure(msg.RECOVERY_SPACE_ERROR(), detail)
 
     def done(self, result: int) -> None:
         # A preview still running is not wanted any more (a removal finishes; it is short).

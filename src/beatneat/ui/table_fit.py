@@ -393,6 +393,8 @@ class TableFitter(QObject):
             return
         character = max(1, QFontMetrics(self._table.font()).averageCharWidth())
         comfortable = int(self._fit.comfort * character) + CELL_PADDING
+        # Measure with the compact alternative before giving up a whole column.
+        self._short = bool(self._fit.short)
         candidates = frozenset(self._given_way)
         widths = {
             column.logical: (
@@ -418,6 +420,7 @@ class TableFitter(QObject):
             self._applying = applying
         self._given_way = hide
         if self._fit.short:
+            self._short = False
             least = int(self._fit.short_below * character) + CELL_PADDING
             wish = sum(
                 least if column.role == "elastic" else column.width for column in self.plan()

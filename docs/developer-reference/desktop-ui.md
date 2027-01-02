@@ -512,12 +512,16 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
   resolve**, `MainWindow.open_recovery_check`.
 - Changes outside the music files (`application/program_activity.read_program_changes`): Kodi's
   Clean and cached pictures, JRiver's playlist repair, Plex playlists, imported M3U files, playlist
-  files, playlist repeats, the entries of removed copies and given-back approvals.
+  files, playlist repeats, the entries of removed copies, songs added to playlists and given-back
+  approvals.
   - Each `ProgramChange` is one row; its source is one of `PROGRAM_SOURCES`, and
     `PROGRAM_UNDO_OPERATIONS` names its Undo. A source without one says "No Undo".
-  - The six journals are read again only when one has a new event. A follow-up that started
+  - The journals are read again only when one has a new event. A follow-up that started
     automatically after a write is no row.
   - `ui/program_words.program_words` gives the shown words, equal to the feed's English ones.
+  - Songs added to playlists: `ProgramChange.additions` has one `AddedSongs` for each playlist of a
+    click (`run_id`). `ActivityWiring._addition_undo` runs the preview of each playlist, asks once
+    (`addition_question`) and then confirms them. The rows read no saved list; only the details do.
   - `ui/program_undo.py` has the question and the answer of each Undo. The tool and Activity use
     the same functions.
   - `tests/ui/test_v099_activity_programs.py` names the journal of every change a tool makes, and

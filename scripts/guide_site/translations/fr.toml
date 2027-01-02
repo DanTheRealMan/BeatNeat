@@ -13,7 +13,7 @@ l’artiste de l’album. Voir les [règles de sélection de l’album](album-ch
 '''
 
 [sections."recovery.intro"]
-source_sha256 = "c2a461dff85c6c0f9359b1c4914d84d5e13a0c8f3ac9c873f4d0d77a9ccde73e"
+source_sha256 = "1260a5ff5ffe24e157d670949ae00a6de1d5671a4cc56da9fba99a01fb19677d"
 approved = false
 text = '''
 # Activité, annulation et récupération
@@ -41,6 +41,9 @@ Si un renommage ne peut pas être annulé, BeatNeat indique chaque morceau et ch
 en cause, avec la raison. L’album reste alors tel quel. Si vous avez renommé plusieurs albums à la
 fois, l’annulation rétablit tous ceux qui peuvent l’être et nomme les autres. Corrigez ce que
 BeatNeat indique, puis réessayez.
+
+Les morceaux que vous avez ajoutés à des listes de lecture en un clic forment une seule ligne.
+L’annulation ne retire que ces morceaux. [Ajouter des morceaux](plex.md) indique lesquels restent.
 
 L’annulation traite chaque fichier de liste de lecture séparément :
 
@@ -278,7 +281,7 @@ volumineuse, vous devez intervenir dans le dossier avant de réessayer.
 '''
 
 [sections."recovery.activity"]
-source_sha256 = "22170e8aa681af2278c12ed2519eaefe413901551f214622f2e63e7f8035adc3"
+source_sha256 = "599cce5e2be39ec69d86ad9e1e610293ef96197af8c1d599d34c068837d62f98"
 approved = false
 parts = 2
 continued_list = false
@@ -306,13 +309,13 @@ sauvegardes sont conservées, même si vous avez ouvert un autre outil ou redém
 '''
 
 [sections."recovery.undo-album-pictures"]
-source_sha256 = "2891ede207c41585b5ebc06ce626dc30171400d257ce2cce415f159126ad3180"
+source_sha256 = "48ffd2a6e2099968d9e664d4f858723381381d7b9d1759f51ea5c41ac51bbfd2"
 approved = false
 text = '''
 ### Annuler les modifications d’images d’album
 
 Quand vous [enregistrez plusieurs nouvelles pochettes à la fois](media-servers.md#save-a-shared-album-cover)
-dans **Outils > Serveurs multimédias > Kodi > Pochettes d’album**, cherchez la ligne qui les regroupe dans **Activité**.
+dans **Outils > Plex et lecteurs > Serveurs multimédias > Kodi > Pochettes d’album**, cherchez la ligne qui les regroupe dans **Activité**.
 Pour annuler la modification d’une seule pochette, ouvrez la ligne et choisissez
 **Annuler pour cette image…** à côté du fichier correspondant.
 
@@ -344,7 +347,7 @@ de récupération. Si vous annulez l’opération ou si la confirmation expire, 
 pour examiner les images restantes.
 
 L’annulation préserve les morceaux et les pochettes en cache dans Kodi. Pour mettre à jour
-l’affichage dans Kodi, actualisez le dossier dans **Outils > Serveurs multimédias > Kodi > Images en cache**.
+l’affichage dans Kodi, actualisez le dossier dans **Outils > Plex et lecteurs > Serveurs multimédias > Kodi > Images en cache**.
 Lancez une analyse du dossier dans Kodi pour afficher à nouveau une image intégrée.
 '''
 
@@ -563,26 +566,31 @@ parts = 2
 continued_list = true
 
 [sections."recovery.backup-retention-and-cleanup"]
-source_sha256 = "4ec90743706c4c1bfbfd49bd687cbadbdabe04d75b14275a7e69c181a43ff2bb"
+source_sha256 = "b1a8bd74cbe83cc369544a2e8ab74bee3c314527c4656d8dd0445a4ad8f320bf"
 approved = false
 parts = 2
 continued_list = false
 
 [sections."recovery.current-backup-usage"]
-source_sha256 = "95c044f8cfeb58e322d2f9eb67b15a400d02e9c7aaa5b94c81aabb4ae5d474ea"
+source_sha256 = "6aa61fc0ffd10a75fb8e0388a4d0adaa27bb43bace70f415d18b8be8d59fbc78"
 approved = false
 text = '''
 ## Espace occupé par les sauvegardes
 
 Si une modification devait dépasser une limite, **Voir la limite dans les réglages** affiche la limite concernée. **Ouvrir la récupération** indique l’espace utilisé. Vos sauvegardes restent intactes dans les deux cas.
 
-Dans Paramètres > Sauvegarde et récupération, la ligne
-**Espace occupé par les sauvegardes** indique le nombre total de fichiers
-ordinaires, le nombre total d’octets et l’espace libre sur le disque de sauvegarde.
+Ouvrez **Paramètres > Sauvegarde et récupération > Sauvegardes et annulation**.
+Au-dessus de **Backups for Undo**, comparez le nombre de fichiers et l’espace occupé
+aux limites en vigueur. L’espace libre sur le disque a un seuil d’alerte. L’estimation
+repose sur la taille moyenne des fichiers comptés. Un gros fichier peut prendre plus de
+place. BeatNeat vérifie toujours l’espace nécessaire avant chaque écriture.
 
-- La mesure se fait en arrière-plan. Jusqu’au premier résultat, la ligne affiche
-  « Measuring backup usage in the background… »
-  (Mesure de l’espace occupé par les sauvegardes en arrière-plan…).
+Le panneau distingue l’historique des balises et compte les anciennes copies que les
+règles de nettoyage permettent de supprimer. Les autres fichiers restent en place,
+y compris les copies nécessaires pour annuler. Choisissez **Libérer de l’espace de récupération…**
+pour vérifier à nouveau, voir la liste et décider. Le comptage ne supprime rien.
+
+- **Comptage…** signifie que BeatNeat lit encore les données en arrière-plan.
   Un grand dossier réseau peut demander une minute. L’infobulle indique quand la mesure a été
   effectuée. Depuis la version 0.8.34, l’application de bureau parcourt le dossier dans un
   processus distinct, un seul parcours à la fois. Même le parcours d’un très grand dossier sur
@@ -631,7 +639,7 @@ Les deux limites sont activées par défaut. Le paramètre **Limite de capacité
 '''
 
 [sections."recovery.database-size-and-make-the-database-smaller"]
-source_sha256 = "92661ec48f3292b05ab21d456143fef02ec0b1fad4ea0cc390f003e2ffa7f186"
+source_sha256 = "bc6c681416db5816bdb59fff4c2fd37915f650e89407a2204adbf04184c028ce"
 approved = false
 text = '''
 ## Taille de la base de données et « Réduire la taille de la base de données »
@@ -676,7 +684,7 @@ prochain démarrage.
 Avant de commencer, prenez les précautions suivantes.
 
 - **Sauvegardez la base de données** (Paramètres > Mises à jour et diagnostic >
-  Diagnostic et maintenance > **Sauvegarder la base de données…**).
+  Diagnostic et maintenance > **Sauvegarde de la base** > **Sauvegarder…**).
   La compression est sans perte et BeatNeat conserve l’ancien fichier au redémarrage. Par
   précaution, faites tout de même une sauvegarde ailleurs avant toute modification importante.
 - **Espace libre**. Le disque qui contient la base doit disposer, une seule fois, d’un espace
@@ -692,6 +700,19 @@ Le paramètre **Compression de la base de données** (`database_compression`,
 enregistrements. Avec « Désactivé », ils sont conservés en texte brut et la commande
 Réduire la taille de la base de données… est indisponible.
 Les enregistrements existants restent lisibles dans les deux cas.
+'''
+
+[sections."recovery.database-copies"]
+source_sha256 = "d5de69a673a5ba66e5a7cedb188c8123e1688c64cdf6f35ea48b0b0802f1e9a7"
+approved = false
+text = '''
+### Les copies que BeatNeat fait de sa base de données
+
+BeatNeat copie toute sa base de données avant une mise à jour qui la modifie, avant une restauration, avant de la réduire et avant la reprise d’un dossier de musique déplacé. Il ne supprime jamais une copie de lui-même. **Paramètres > Sauvegarde et récupération > Taille de la base de données** indique combien de copies existent et leur taille totale. **Voir les copies…** montre chacune avec sa date, sa taille et sa raison.
+
+- Choisissez les copies dont vous n’avez plus besoin et cliquez sur **Mettre à la corbeille**. L’espace est libre une fois la corbeille vidée.
+- Tant que vous pouvez annuler la reprise d’un dossier déplacé, sa copie l’indique. Sans la copie, l’annulation en fait d’abord une nouvelle.
+- Une copie utilisée à ce moment ne peut pas être choisie.
 '''
 
 [sections."recovery.checking-a-backup-with-a-library-manifest"]
@@ -1127,12 +1148,14 @@ choisissez **Aide > Plus > Configurer BeatNeat**.
 '''
 
 [sections."review.intro"]
-source_sha256 = "44b4ec83e695bd54a2b2995d442070f884d6c0a221f163485caa7afbe08578c5"
+source_sha256 = "7c0ebcbef14fe7dd0bd4f3d5e0ee2beb1d5466154969a3ae7a2f545ff9f4a47a"
 approved = false
 text = '''
 # Vérifier et appliquer les modifications
 
 **[Guide d’utilisation](../user-guide.md)** · Précédent : [Identification et recherche](identification-and-research.md) · Suivant : [Mode automatique et traitement par lot](full-auto.md)
+
+Si Vérification ne contient aucune proposition, choisissez votre dossier de musique avec **Ajouter un dossier…**. Dès qu’un dossier ou un fichier figure dans la liste, cliquez sur **Analyser**. **Identifier d’autres morceaux…** affiche les morceaux prêts à être identifiés.
 
 Dans Vérification, comparez les valeurs actuelles du fichier aux modifications proposées.
 Chaque ligne conserve une proposition et les éléments qui la justifient. Vous pouvez approuver
@@ -1188,21 +1211,18 @@ flowchart LR
 '''
 
 [sections."review.reading-a-proposal"]
-source_sha256 = "c8e06f1c453e999588c66ab9465db43aa04f6ea18aec4fd30fe09c97986383a3"
+source_sha256 = "cd4e9a388985b9beb101718100f14010faff0bed0cbdcff982e11ebcb107cdb5"
 approved = false
 text = '''
 ## Lire une proposition
 
-Vérification s’appuie uniquement sur les dossiers enregistrés des candidats et sur les éléments
-de preuve conservés. Sélectionnez une proposition pour examiner les valeurs actuelles et
-proposées, le fournisseur des données, l’heure de leur collecte, les éléments qui confirment
-ou contredisent la proposition, son niveau de fiabilité et un aperçu du nom de fichier et du
-chemin adaptés aux règles du système de fichiers.
+Choisissez un morceau ou **Commencer par le premier**. Le titre actuel ou le nom du fichier apparaît en haut, suivi du nouveau titre. **Vérifier le titre** repère la ligne concernée. Les avertissements sur l’ensemble de l’enregistrement figurent au-dessus de la comparaison.
+
+Comparez les colonnes **Actuellement** et **Proposition**. Les modifications, les suppressions et les valeurs conservées restent visibles. **Voir tous les tags** affiche les autres lignes. La correction ouvre tous les champs. Si la pochette change, les deux images apparaissent en premier. **Agrandir pour comparer** agrandit les images disponibles. Un aperçu peut être plus petit que l’image complète. Vérifiez les légendes et l’option **Conserver cette pochette**.
 
 Quand vous vérifiez un album ou relancez une recherche, BeatNeat conserve votre approbation inutilisée si la même proposition arrive en tête pour le même fichier. L’enregistrement, la parution et toutes les valeurs proposées doivent être identiques. Vos choix de champs sont conservés. La ligne indique si vous devez approuver à nouveau. Vérifiez les nouvelles valeurs avant de décider.
 
-- **Fiabilité.** La liste et la proposition sélectionnée indiquent le niveau de fiabilité utilisé
-  dans Vérification. L’infobulle de la proposition précise le mode actif et son seuil. Pour
+- **Fiabilité.** Un avertissement remplace le score dans la liste. **Pourquoi cette proposition ?** indique la fiabilité. L’infobulle précise le mode et son seuil. Pour
   atteindre ou dépasser le seuil configuré en mode de confiance étalonnée, il faut deux types
   de preuves indépendants.
 - **Choix de l’édition.** Pour un seul fichier, le sélecteur **Édition** du volet de la
@@ -1289,10 +1309,55 @@ le rôle de producteur de TIPL/IPLS et TPUB.
 '''
 
 [sections."review.the-review-queue"]
-source_sha256 = "05bebda1814ac264724ac07bae716190d24f49e5a75db47f53b79b1ef52d6710"
+source_sha256 = "4d7a3628edee67ec72fa7641465a5afad633e5de3fbe6635766adbf664cab699"
 approved = false
 parts = 2
 continued_list = true
+
+[sections."review.inbox-folders"]
+source_sha256 = "e507616fd6163b6748d5cb5d66a67014246d017156716ff7f866b334e77be669"
+approved = false
+text = '''
+## Dossiers de réception
+
+Dans **Paramètres > Boîte de réception**, choisissez **+ Ajouter un dossier…**. Sélectionnez le dossier qui reçoit les nouveaux morceaux. Lisez **En clair** et les vérifications qui suivent. Choisissez **Enregistrer, préparer seulement** pour préparer les propositions. Chaque dossier peut avoir ses propres choix. **Reprendre le choix commun** supprime cette exception. Les choix grisés sont indisponibles.
+
+Pour ajouter les morceaux terminés à une liste de lecture, choisissez son nom et au moins un programme. Pour **Fichier de liste**, choisissez le dossier où placer le fichier. **Modifier…** permet d’en choisir un autre. Si vous annulez, la case reste vide. **Tous les dossiers** contient les choix par défaut de cet ordinateur. Chaque dossier peut avoir les siens. S’il manque la destination, le programme ou le dossier de la liste, le morceau attend avant toute modification. Depuis **En attente de votre choix**, ouvrez les réglages du dossier, enregistrez le choix manquant et vérifiez l’autorisation. **Vérifier** reprend aussi un morceau déjà classé.
+
+Ouvrez **Vérification > Boîte de réception** pour voir la nouvelle musique et ce qui vous attend :
+
+- Chaque dossier a une carte avec son état. **Choix** ouvre juste en dessous ses réglages les plus importants.
+- **En attente de votre choix** indique le titre lu dans le fichier et la raison de l’attente. Sans balises, le nom du fichier reste affiché. **Choisir…** ouvre la proposition dans Vérification. **Comparer…** affiche les copies côte à côte. Choisissez la copie à garder pour voir les conséquences de ce choix. Sans aperçu, **Continuer** reste désactivé et les deux fichiers restent à leur place. **Nommer…** ouvre le morceau dans la bibliothèque pour modifier ses balises. Si une pochette doit être intégrée, le morceau attend avant toute modification de ses balises.
+- **En cours** indique l’étape actuelle. **Classés aujourd’hui** indique l’heure et la destination des morceaux de cette page. **Afficher…** ouvre le dossier des fichiers restants. La barre d’activité compte séparément les morceaux classés et en attente pendant la vérification.
+- **Vérifier** lance la vérification du dossier choisi. Dès que le nombre de morceaux est connu, vous voyez la progression et une estimation du temps restant. **Arrêter** suspend le traitement à un moment sûr. Choisissez **Continuer** pour reprendre.
+
+Chaque dossier commence par **Préparer seulement**. Choisir une destination ou une liste ne modifie aucun fichier. Une vérification peut omettre les morceaux en cours de copie.
+
+Pour laisser BeatNeat travailler seul, ouvrez **Autorisation…** pour ce dossier dans l’application de bureau. Lisez les étapes et confirmez une fois. Selon vos choix, BeatNeat peut écrire les étiquettes et la pochette, ajouter le tempo, la tonalité, l’ambiance et le volume de lecture, comparer les copies, renommer et classer les morceaux et les ajouter à une liste. Il vérifie une sauvegarde avant d’écrire. Les copies mises de côté vont dans le dossier de récupération. BeatNeat ne supprime jamais définitivement un morceau et ne modifie pas le son. En cas de doute, le morceau attend pendant que les autres avancent. Pour étendre l’autorisation, il faut un nouvel aperçu. Dans **Paramètres > Boîte de réception**, vous voyez si un dossier travaille seul. Choisissez **Retirer** pour qu’il ne fasse plus de changements de lui-même.
+
+La barre d’enregistrement compte les changements de tous les dossiers. **Abandonner** rétablit les choix enregistrés. Si un changement demande une nouvelle autorisation, le dossier se limite à préparer après l’enregistrement. Vous pouvez répondre tout de suite ou ouvrir plus tard **Afficher…** dans l’onglet du dossier.
+
+Avec **Garder la meilleure**, une meilleure copie peut remplacer l’ancienne même si les fichiers portent le même nom. **Garder la nouvelle** fonctionne aussi dans ce cas. BeatNeat vérifie que les morceaux correspondent et enregistre l’ancienne copie dans le dossier de récupération avant de réutiliser le nom. Vous gardez votre note, vos écoutes et vos places dans les listes. Les étoiles ou le nombre d’écoutes qu’un lecteur a enregistrés dans l’ancien fichier ne peuvent pas être transférés. BeatNeat laisse alors les deux copies en place et vous demande votre choix. Si un autre fichier prend ce nom, BeatNeat le laisse intact et vous indique où regarder. **Annuler** remet les deux copies dans leurs dossiers d’origine.
+
+Si la limite quotidienne est dépassée, choisissez **Les classer…**. Vérifiez les morceaux, albums, destinations, copies à placer dans le dossier de récupération et listes de lecture. Confirmez une fois pour ces morceaux. La limite reste inchangée. En cas de changement, vérifiez à nouveau.
+
+Depuis **Accueil > Votre intervention**, ouvrez le dossier arrêté ou en attente de votre réponse. **Activité > Boîte de réception** regroupe les morceaux de chaque traitement par album. Ouvrez un album pour voir les morceaux et leur destination. Une vérification vide ne crée pas d’entrée. Choisissez **Annuler…** à côté d’un morceau ou sous le traitement entier. Vérifiez les changements avant de confirmer. Il faut parfois annuler ensemble les ajouts à une liste. En cas d’annulation partielle, vous voyez les morceaux ou les entrées conservés et pourquoi. Un morceau que vous avez modifié garde sa place dans la liste. Avant votre confirmation, BeatNeat indique les autres entrées de listes qui pourraient ne plus être lues quand un morceau quitte la bibliothèque, ainsi que les listes qu’il n’a pas pu vérifier. Si vous le modifiez après l’aperçu, rouvrez la fenêtre d’annulation. Dans **Activité > Tout**, ouvrez un traitement récent pour voir ses changements ou choisissez **Annuler…** sur sa ligne pour vérifier tout le traitement.
+'''
+
+[sections."review.inbox-copies"]
+source_sha256 = "3c4e9aee59524a5406472353be342e6755ea6adc70793118f417f2746f01affd"
+approved = false
+text = '''
+### Choisir entre plusieurs copies
+
+**Comparer…** lit les deux fichiers affichés. Vérifiez le format et le débit, la taille, la durée, les étiquettes, les dimensions de la pochette, les notes, les écoutes, les listes de lecture connues et le dossier. Les notes et les écoutes du fichier apparaissent à côté de celles de la bibliothèque. **Meilleur son** suit les mêmes règles que **Garder la meilleure**. En cas d’égalité ou de doute, aucune copie ne porte cette mention.
+
+Dans **Comparer…**, choisissez l’enregistrement à garder. Si vous gardez le nouveau, choisissez les étiquettes et la pochette. Vous pouvez compléter les champs vides avec l’autre copie. La plus grande pochette intégrée reste en place. Survolez chaque étape pour voir les chemins complets. Si le nouveau morceau doit porter le même nom, BeatNeat place d’abord l’ancienne copie dans le dossier de récupération et la vérifie. Si le nom est différent, BeatNeat classe et vérifie d’abord le nouveau morceau. Si vous gardez les deux, la copie de la bibliothèque reste intacte. S’il y a plusieurs copies, vous pouvez toutes les garder.
+
+Vous pouvez remplacer un seul morceau d’un album complet s’il reste dans le même dossier, avec le même album, le même artiste de l’album, le même disque et le même numéro de piste. Si les nouvelles étiquettes laissaient un vide, essayez **Les anciens** ou gardez les deux copies. Si le nouveau morceau est arrivé avec un album entier, vous pouvez ne garder que la copie de la bibliothèque lorsque cet album y est déjà complet. La comparaison indique quel choix laisserait un morceau de côté.
+
+Confirmez une fois. Seul ce morceau continue. Si un fichier change, ouvrez de nouveau **Comparer…**. Sans autorisation, ouvrez la proposition dans Révision et choisissez **Appliquer**. Si le dossier est arrêté, choisissez **Décider plus tard**, vérifiez les morceaux en échec, puis choisissez **Continuer** dans le dossier. En cas de doute sur un album, **Ouvrir la proposition** permet de vérifier la correspondance. **Toujours garder la meilleure…** change le choix pour ce dossier. Vérifiez le nombre de morceaux en attente et l’autorisation avant d’accepter. Dans **Activité**, vous pouvez annuler les changements d’un morceau ou de toute une série.
+'''
 
 [sections."review.review-an-album"]
 source_sha256 = "ca68620b81fbf9945e97c027e8320ec19ce3f400da3304a86b3953de819305d9"
@@ -1417,14 +1482,12 @@ besoin d’aucune modification, le bouton indique **Approuver les N tels quels**
 '''
 
 [sections."review.why-this-proposal"]
-source_sha256 = "865045259f266589013df4601bceb1e6a4bfa967de0cfdf9d872c0d0aabfacae"
+source_sha256 = "1634791bae20a360b4a85011ed71d0c50997e96e679b26884767f67f9b3192cd"
 approved = false
 text = '''
 ## Pourquoi cette proposition ?
 
-La rubrique **Pourquoi cette proposition ?** se trouve sous l’en-tête de la fiche de proposition.
-Elle est repliée au départ. Si la place le permet, elle affiche la même fiabilité que l’en-tête.
-Cliquez sur le titre ou sur le chevron pointant vers le bas pour la déplier. Le chevron pointant
+**Pourquoi cette proposition ?** suit la comparaison. Cette rubrique est repliée au départ et affiche la fiabilité si la place le permet. Cliquez sur le titre ou sur le chevron pointant vers le bas pour la déplier. Le chevron pointant
 vers le haut la replie. Si le titre a le focus, appuyez sur **Espace** ou **Entrée**. Pour
 modifier le comportement au démarrage, allez dans **Paramètres > Identification et recherche > Vérification > « Pourquoi cette proposition ? » au démarrage** et choisissez **Réduit · Recommandé**, **Développé** ou **Comme à la fermeture**.
 
@@ -1495,7 +1558,7 @@ enregistrer la recherche dans le cache du fournisseur.
 '''
 
 [sections."review.deciding-and-applying"]
-source_sha256 = "06ea45403bc14e218a57d760d32c062f986040c509ee8529b31b7f9d9a7bab5b"
+source_sha256 = "f11742d168ad5021f2a9d07a38ba13f14e9a3275f8ee9e54ba624fb337a70966"
 approved = false
 parts = 4
 continued_list = false
@@ -2034,12 +2097,12 @@ où chacun peut en ajouter un.
 '''
 
 [sections."review.artist-alphabet-look-up"]
-source_sha256 = "1034701f9421f45cb2f0767c81a347a197714d73f92327b03347dc5e1413c36c"
+source_sha256 = "b255d1d47aeceef3ae6a016775ff356cabf0ea3d99dfb98593a7d59eb8e1f5da"
 approved = false
 text = '''
 ### Rechercher les noms
 
-Ouvrez **Outils > Tags et noms > Noms des artistes**. Choisissez **Plus > Rechercher les noms dans
+Ouvrez **Outils > Pochettes, noms et genres > Noms des artistes**. Choisissez **Plus > Rechercher les noms dans
 votre alphabet…**. BeatNeat compte les artistes pour lesquels il doit interroger MusicBrainz et vous
 demande d’abord confirmation. Il envoie une requête par artiste et enregistre chaque réponse. La
 recherche suivante est donc rapide. Aucun fichier ne change pour le moment. Les recherches en ligne
@@ -2342,7 +2405,7 @@ Vous n’avez pas besoin d’afficher d’abord l’aperçu.
 '''
 
 [sections."review.write-a-cover"]
-source_sha256 = "c3f300c0567889f88a4703c5e42d1be0905a3bd8026614a875d0fd2e0b0fee02"
+source_sha256 = "cddb9bd8d1af2bce43e3285aa3caa769819b0ad497a2efb81184f7974ffb3cf8"
 approved = false
 text = '''
 ## Écrire une pochette
@@ -2359,6 +2422,9 @@ Si un fichier a changé depuis la dernière analyse, analysez-le à nouveau avan
 
 Chaque fiche d’album compare la pochette actuelle à votre choix. Pour un album **Mixte**, dépliez la liste des morceaux pour voir chaque image. Dans Bibliothèque, **Utiliser cette image pour tous…** affiche un aperçu si une seule image arrive en tête et respecte vos réglages de pochettes.
 
+- **Dans cet album** affiche les images des morceaux vérifiés. Si une image existe en
+  plusieurs tailles, vous voyez la plus grande. Choisissez **Comparer en grand** pour
+  mieux voir les détails. **Semble agrandie** est une indication sans effet sur le choix.
 - **Trouvées en ligne** recherche des pochettes d’album. **Modifier la recherche** montre les mots recherchés.
   Cette source peut aussi trouver une [image de substitution](identification-and-research.md#representative-covers-0786).
 - **Pochettes enregistrées** contient les images que vous avez déjà vérifiées.
@@ -2366,7 +2432,17 @@ Chaque fiche d’album compare la pochette actuelle à votre choix. Pour un albu
   autorisée.
 - **Arrêter** met fin à une recherche à tout moment. La pochette reste telle qu’elle était.
 
-Cliquez sur une pochette pour l’utiliser pour l’album. Un clic sur **Actuellement** ou **Nouvelle** montre les deux en taille réelle.
+Sur un petit écran, **Plus** donne accès au fichier image et à l’adresse web. Le même choix
+est disponible dans **Bibliothèque > Albums > Choisir une pochette**. Les **Réglages des pochettes**
+s’appliquent à la recherche et aux tailles. Le seuil des petites pochettes peut être différent
+de la taille minimale que vous souhaitez écrire.
+
+Cliquez sur une image pour la vérifier. **Nouvelle** montre l’image vérifiée. Ce choix ne modifie
+aucun fichier. Si vous avez choisi de garder la pochette d’un morceau, celui-ci reste exclu,
+même avec une seule image pour tous les albums. Pour l’inclure, cochez la case à côté du
+morceau dans la fenêtre de sélection.
+
+Sur la fiche de l’album, un clic sur **Actuellement** ou **Nouvelle** montre les deux en taille réelle.
 La carte compte ensuite les morceaux : combien reçoivent la pochette, combien l’ont déjà et combien en ont une
 plus grande et la gardent. **Afficher … morceaux** en donne la liste. Cochez un morceau dont la pochette est plus grande pour la remplacer
 quand même. Les morceaux protégés par votre règle pour les pochettes et les fichiers illisibles sont signalés.
@@ -2473,12 +2549,12 @@ Activez **Synced lyrics file (Fichier de paroles synchronisées)** pour écrire 
 '''
 
 [sections."review.look-up-an-album-or-the-library"]
-source_sha256 = "c82f423de6d4ba1a7facaadd9f3abc765705c38bf3c30c39794917622830f1b9"
+source_sha256 = "7506174b20df0392d2034076426546ce19801c9be41a7ae022159413de2ce86b"
 approved = false
 text = '''
 ### Rechercher les paroles d’un album ou de la bibliothèque
 
-Ouvrez **Bibliothèque > Plus > Paroles…**. Choisissez **Album** et saisissez le titre et l’artiste de l’album tels qu’ils apparaissent dans la bibliothèque ou choisissez **Entire Library (Toute la bibliothèque)**. En l’absence de tag d’artiste de l’album, la recherche utilise l’artiste du morceau. **Look up lyrics (Rechercher des paroles)** reprend les réglages et le contrôle de durée de la recherche par morceau. Les morceaux qui ont déjà des paroles ou dont l’emplacement du fichier de paroles synchronisées est occupé sont écartés.
+Ouvrez **Bibliothèque > Plus > Contrôler et réparer les fichiers > Paroles…**. Choisissez **Album** et saisissez le titre et l’artiste de l’album tels qu’ils apparaissent dans la bibliothèque ou choisissez **Entire Library (Toute la bibliothèque)**. En l’absence de tag d’artiste de l’album, la recherche utilise l’artiste du morceau. **Look up lyrics (Rechercher des paroles)** reprend les réglages et le contrôle de durée de la recherche par morceau. Les morceaux qui ont déjà des paroles ou dont l’emplacement du fichier de paroles synchronisées est occupé sont écartés.
 
 **Pause (Mettre en pause)** conserve la progression de la recherche. **Continue (Reprendre)** reprend la recherche là où elle s’était arrêtée.
 **Cancel… (Annuler…)** demande confirmation avant d’effacer cette progression. Les paroles déjà enregistrées sont conservées. Si vous atteignez la limite de requêtes ou si le fournisseur est momentanément indisponible, réessayez plus tard avec **Continue (Reprendre)**. Vous pouvez fermer la fenêtre après la mise en pause et rouvrir la dernière recherche depuis **Paroles…**.
@@ -2547,14 +2623,14 @@ text = '''
 '''
 
 [sections."review.credits-and-comment-frames-that-earlier-writes-changed"]
-source_sha256 = "768cc6f04dc2cbf6e84d32fc792b30bb7ba0db7aca7cada06091acd4ca1e4048"
+source_sha256 = "fd3de801d513a2220b940ed78bea6d226c5f81e11e7d623af5aaceeae92f596e"
 approved = false
 text = '''
 ## Crédits et trames de commentaire modifiés par des écritures antérieures
 
 Deux outils réparent des fichiers qu’une version antérieure de BeatNeat a modifiés d’une façon qui
 n’a plus cours : **Crédits** et **Commentaires copiés** (nommé Trames de commentaire jusqu’à la
-version 0.9.8). Ouvrez-les depuis **Outils > Tags et noms** ou depuis **Bibliothèque > Plus**.
+version 0.9.8). Ouvrez-les depuis **Activité > Réparer les modifications passées** ou depuis **Bibliothèque > Plus**.
 
 Tous deux utilisent [la nouvelle page d’outil](tools.md#the-new-tool-page) et fonctionnent de la même façon :
 
@@ -2650,7 +2726,7 @@ Le terminal, l’API HTTP et MCP proposent les mêmes opérations : `library.cr
 '''
 
 [sections."review.musicbrainz-release-ids-in-written-files"]
-source_sha256 = "2c29a9031abcbc96db8854b47213f2df8f6557a28f8dc87ee8b0884963d7e470"
+source_sha256 = "6f4bcec13a26d76a4560fc110a04ea11cdd57e003bad13b13b29ac3c29ce33ef"
 approved = false
 text = '''
 ## Identifiants de parution MusicBrainz dans les fichiers écrits
@@ -2671,7 +2747,7 @@ lot et le mode automatique veillent donc à ce que ces données correspondent à
 L’identifiant de l’enregistrement est distinct. À son ouverture, la fenêtre de confirmation de la
 commande Appliquer répertorie les identifiants que BeatNeat va définir ou supprimer.
 
-**Bibliothèque > Plus > Identifiants de parution…** (ou **Outils > Tags et noms > Identifiants de parution**)
+**Bibliothèque > Plus > Tags et noms > Identifiants de parution…** (ou **Activité > Réparer les modifications passées > Identifiants de parution**)
 repère les fichiers dont les identifiants désignent encore la parution à laquelle ils
 appartenaient auparavant (par exemple une compilation Various Artists), comme des fichiers modifiés
 par une ancienne écriture. L’outil s’ouvre sur la [nouvelle page d’outil](tools.md#the-new-tool-page).
@@ -2928,14 +3004,13 @@ est activé.
 '''
 
 [sections."review.format-conversion"]
-source_sha256 = "13a60e1d773ae64b52bf3536bd5bd16f3dde2ba4a5d090e103dca5a358a7375a"
+source_sha256 = "0a2a033653ae7943c9678f48968801f0ad458745b42e0406f962fc2f19ad6378"
 approved = false
 text = '''
 ## Conversion de format
 
 **Conversion de format** ouvre l’[Atelier du son](tools.md#sound-workshop) avec l’étape **Enregistrer en**
-déjà choisie, pour les morceaux sélectionnés dans la bibliothèque. Choisissez **Outils > Fichiers audio >
-Conversion de format**, ou **Conversion de format…** dans la Bibliothèque.
+déjà choisie, pour les morceaux sélectionnés dans la bibliothèque. Choisissez **Outils > Fichiers et son > Atelier du son > Convertir**, ou **Conversion de format…** dans la Bibliothèque.
 
 1. **Quels morceaux.** Choisissez les morceaux sélectionnés dans la bibliothèque (10 000 au maximum), un
    album, un dossier ou toute la bibliothèque. La page compte les morceaux de chaque type de fichier.
@@ -3348,7 +3423,7 @@ BeatNeat ne conserve dans la base de données que les chiffres de consommation e
 '''
 
 [sections."privacy.update-checks"]
-source_sha256 = "2513c80715317201a2d39d60506937988aea7a44807493fc12392e7a4bcfcb92"
+source_sha256 = "ebe8ee84e5a4ed65ef8896f0bdb2b6c63fba991e6abfc66a5132dc2c31a753d7"
 approved = false
 text = '''
 ### Vérification des mises à jour
@@ -3380,7 +3455,7 @@ réglages dans **Paramètres > Mises à jour et diagnostic > Updates (Mises à j
 - **SQLite updates (Mises à jour de SQLite) > Check and notify only (Vérifier et avertir uniquement)**
   permet les vérifications sans téléchargement du paquet. **Never check (Ne jamais vérifier)**
   désactive les vérifications planifiées de SQLite. Vous pouvez toujours choisir
-  **Check SQLite Now (Vérifier SQLite maintenant)**. Si les mises à jour automatiques sont
+  **Vérifier** dans la ligne **SQLite**. Si les mises à jour automatiques sont
   activées, une vérification manuelle peut aussi télécharger une mise à jour.
 '''
 
@@ -4430,12 +4505,12 @@ et restent désactivés dans cet exemple.
 '''
 
 [sections."app.tour.tools-list"]
-source_sha256 = "00eea35e23515242d2d13db01a5e8e0d09423572296162cadff291c409f0fa72"
+source_sha256 = "f6d36ecf960fee203b64af49c4b840e2fc2e1f8f1f5e8f6030ce09bae672cf3a"
 approved = false
 text = '''
 # Bilan de la bibliothèque
 
-Consultez les résultats des contrôles enregistrés et choisissez « Examiner » suivi du nombre pour les parcourir. Tous les outils figurent dans la liste ci-dessous. Ctrl+K permet d’en trouver un.
+Voir les résultats affiche les résultats enregistrés. Ouvrez un résultat pour le vérifier. Ctrl+K trouve aussi les anciens noms.
 '''
 
 [sections."app.tour.tools-steps"]
@@ -4469,14 +4544,12 @@ Filtrez Activité par type ou recherchez un morceau, un artiste, un album ou un 
 '''
 
 [sections."app.tour.analytics"]
-source_sha256 = "ff8cbe4fad0f6c4e7586e9a9ab71b275b0d6a1b5424a6a39cda1f10e65335a93"
+source_sha256 = "a1e66e07b2651e7c6b4e1c94760cc482e9d4388b8b8e660ea3c5099cace03a87"
 approved = false
 text = '''
 # Toute la bibliothèque dans Statistiques
 
-Les graphiques présentent les formats, les durées, les années, les genres, l’état et les
-modifications et disposent chacun d’un tableau. Cliquez sur une barre pour ouvrir les morceaux
-dans la Bibliothèque.
+Choisissez un onglet, puis une page en dessous. Le nombre à côté des filtres indique les titres correspondants.
 '''
 
 [sections."app.tour.settings"]
@@ -4532,7 +4605,7 @@ ce qu’il ne fait qu’après votre clic. Vous choisissez qui répond et ce que
 '''
 
 [sections."start.intro"]
-source_sha256 = "51770b109a81e597cb076111559f4303ae57b51e8be8bc2bcbee655635b7b7ac"
+source_sha256 = "9f642febf65e572952287e86e4181ce55e69953edace29e80ce419e6cdc6b0cf"
 approved = false
 text = '''
 # Guide d’utilisation
@@ -4544,7 +4617,7 @@ Commencez par [un seul album](#quick-start). Analysez le dossier, comparez les p
 dans Vérification et choisissez les modifications à écrire. Chaque chapitre ci-dessous
 présente une partie de l’application de bureau.
 
-Dans **Outils**, recherchez un outil par son nom ou filtrez la liste selon ce qu’il peut modifier. Ouvrez **Réglages de cet outil** pour voir les choix enregistrés. **Cette exécution** indique les choix en cours. **Modifier la valeur par défaut** définit le choix initial des prochaines vérifications. Après un changement, consultez le nouvel aperçu. Si la vérification nécessite un service ou si vous l’avez mise en pause, relancez-la quand vous le souhaitez.
+Dans Outils, choisissez **Voir les résultats** pour consulter les résultats enregistrés. Dans **Outils**, recherchez un outil par son nom ou filtrez la liste selon ce qu’il peut modifier. Ouvrez **Réglages de cet outil** pour voir les choix enregistrés. **Cette exécution** indique les choix en cours. **Modifier la valeur par défaut** définit le choix initial des prochaines vérifications. Après un changement, consultez le nouvel aperçu. Si la vérification nécessite un service ou si vous l’avez mise en pause, relancez-la quand vous le souhaitez.
 
 Pour mettre à jour les images dans **Synchroniser avec Plex**, choisissez **Pochettes uniquement**. Avant de confirmer, vérifiez quels albums partagent une image. Si Plex a aussi modifié un champ que vous aviez exclu, BeatNeat le signale dès qu’il peut vérifier les deux valeurs.
 
@@ -4920,7 +4993,7 @@ Ajoutez d’abord un dossier de musique.
 '''
 
 [sections."start.contents"]
-source_sha256 = "c34f792dd7748cd16912c84264c3414880b1743cee58b1ba64765243e9ed3f19"
+source_sha256 = "db1b5474051cf4f75ddf256cc6c1567a19e1bf7555d9afbb1ae7fed40ec79ffa"
 approved = false
 parts = 2
 continued_list = true

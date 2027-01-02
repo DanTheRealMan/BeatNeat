@@ -84,10 +84,15 @@ def test_the_checkup_ranks_completed_audits_and_finds_tools(
         assert reads and all(thread != get_ident() for thread in reads)
         assert not workspace.run_page_built and not started
 
-        assert workspace.list_page.checkup_panel.review_button.text() == "Review 2 findings"
-        workspace.list_page.checkup_panel.review_button.click()
+        card = workspace.list_page.checkup_panel
+        assert card.toggle.text() == "Show findings 2"
+        card.toggle.click()
+        assert workspace.pages.currentWidget() is workspace.list_page
+        assert {"release_ids", "artist_names"} == set(card.rows)
+        card.menu.actions()[-1].trigger()
         assert workspace.pages.currentWidget() is checkup
         first, second = checkup._visible_rows()
+        assert "release_ids" not in workspace.rows
         assert first.objectName() == "toolsFinding_release_ids"
         assert second.objectName() == "toolsFinding_artist_names"
         assert "11" in first.accessibleName() and first.toolTip() == (
@@ -122,11 +127,12 @@ def test_the_checkup_ranks_completed_audits_and_finds_tools(
         workspace.find_tool()  # Ctrl+K is the window's: test_v0910_find_tool_anywhere
         qtbot.waitUntil(finder.hasFocus)
         finder.setText("audio format")
-        assert workspace.list_page.results.matches[0].key == "lossless"
-        assert not workspace.rows["release_ids"].isVisibleTo(workspace)
+        found = workspace.list_page.results.matches[0]
+        assert (found.key, found.opens) == ("sound_workshop", "lossless")
+        assert not workspace.rows["artist_names"].isVisibleTo(workspace)
         finder.clear()
-        # Tags and names has something to do, so it is the open group.
-        assert workspace.rows["release_ids"].isVisibleTo(workspace)
+        # Covers, names and genres has something to do, so it is the open group.
+        assert workspace.rows["artist_names"].isVisibleTo(workspace)
         assert not workspace.rows["plex_artists"].isVisibleTo(workspace)
     finally:
         workspace.shutdown()

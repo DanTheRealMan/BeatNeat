@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from mutagen import MutagenError
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Slot
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -37,7 +37,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidgetItem,
     QPushButton,
-    QScrollArea,
     QVBoxLayout,
 )
 
@@ -58,7 +57,6 @@ from beatneat.db.review_repository import ReviewDecisionTarget
 from beatneat.domain.identification import CandidateRecord, ReviewQueueItem, carries_exact_values
 from beatneat.domain.pipeline import ReviewState
 from beatneat.installation_guard import check_installation_admission
-from beatneat.messages import display_number
 from beatneat.providers.artwork import ArtworkImageBytes
 from beatneat.providers.artwork_policy import REVIEWER_FILE_PROVIDER
 from beatneat.providers.coverartarchive import CoverArtRelease
@@ -67,6 +65,7 @@ from beatneat.providers.reviewer_artwork import (
     ReviewerImageChoice,
     read_reviewer_image_file,
 )
+from beatneat.ui import messages_review as comparison_text
 from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.artwork_search_indicator import CoverSearchIndicator
@@ -78,6 +77,7 @@ from beatneat.ui.background_workers import (
     ScanCancellationToken,
 )
 from beatneat.ui.blocking_job import blocking_job_reason
+from beatneat.ui.cover_views import cover_size, large_view, picture_scroll
 from beatneat.ui.image_decode import decode_image
 from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit
 from beatneat.ui.review_items import (
@@ -91,7 +91,7 @@ from beatneat.ui.review_records import (
     CurrentCoverRead,
     SharedArtworkProposal,
 )
-from beatneat.ui.review_selection_reads import COVER_PREVIEW_SIZE, read_current_cover
+from beatneat.ui.review_selection_reads import read_current_cover
 from beatneat.ui.window_jobs import JobController, JobControls, WindowJob
 from beatneat.ui.window_text import safe_status_error
 from beatneat.ui.window_widgets import FitPixmapLabel
@@ -112,10 +112,10 @@ _COVER_IGNORED_JOBS = ("identification", "library_processing")
 
 
 def cover_size_text(byte_count: int) -> str:
-    """A cover's file size as every cover caption in Review states it (0.8.65): whole kB of
+    """A cover's file size as every cover caption in Review states it (0.8.65): whole KB of
     1,024 bytes, at least 1. The current cover and the proposed cover share it."""
 
-    return f"{display_number(max(1, round(byte_count / 1024)))} kB"
+    return cover_size(byte_count, review=True)
 
 
 def proposed_cover_measure_text(
@@ -1138,11 +1138,8 @@ class ArtworkLookupController(JobController):
 
         if self._artwork_preview_dialog is not None:
             self._artwork_preview_dialog.close()
-        dialog = QDialog(self._window)
-        dialog.setObjectName("fullResolutionArtworkDialog")
-        dialog.setWindowTitle(title)
+        dialog = large_view(self._window, title, "fullResolutionArtworkDialog")
         dialog.resize(900, 700)
-        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         layout = QVBoxLayout(dialog)
         controls = QHBoxLayout()
         zoom_out_button = QPushButton("Zoom Out")
@@ -1165,13 +1162,11 @@ class ArtworkLookupController(JobController):
         controls.addWidget(zoom_status)
         controls.addStretch(1)
         layout.addLayout(controls)
-        scroll = QScrollArea(dialog)
-        scroll.setWidgetResizable(True)
         image_label = FitPixmapLabel()
         image_label.setObjectName("fullResolutionArtworkImage")
         image_label.setAccessibleName(title)
         image_label.set_source_pixmap(pixmap)
-        scroll.setWidget(image_label)
+        scroll = picture_scroll(dialog, image_label, title, fit=True)
 
         def update_zoom_status(prefix: str = "") -> None:
             zoom_status.setText(f"{prefix}{image_label.zoom_percent}%")
@@ -2009,6 +2004,8 @@ class ArtworkLookupController(JobController):
         decodes it off the GUI thread, ``review_selection_reads.read_current_cover``)."""
 
         page = self._window.review_page
+        page.cover_comparison.hide()
+        page.cover_images[0] = QImage()
         page.current_cover_art_preview.clear()
         page.current_cover_art_preview.setEnabled(False)
         page.current_cover_art_preview.unsetCursor()
@@ -2027,16 +2024,30 @@ class ArtworkLookupController(JobController):
             page.current_cover_art_preview.setText(words.NO_PREVIEW())
             page.current_cover_art_status.setText(words.INVALID_ART())
             return
+        page.cover_images[0] = cover.image
         page.current_cover_art_preview.setPixmap(QPixmap.fromImage(cover.scaled))
         page.current_cover_art_preview.setEnabled(True)
         page.current_cover_art_preview.setCursor(Qt.CursorShape.PointingHandCursor)
         page.current_cover_art_status.setText(
-            f"{cover.image.width()} x {cover.image.height()} · {cover_size_text(len(artwork.data))}"
+            f"{cover.image.width()} x {cover.image.height()} px\n"
+            f"{cover_size_text(len(artwork.data))} · {comparison_text.IN_FILE()}"
+        )
+        page.place_cover_pair(
+            self._window.review_selection.artwork_candidate is not None,
+            self._cover_in_scope(),
         )
         page.current_cover_art_preview.setToolTip(
             words.DETAIL_EMBEDDED(
                 description=artwork.description, mime=artwork.mime_type, file=path.name
             )
+        )
+
+    def _cover_in_scope(self) -> bool:
+        settings = self._window._user_settings
+        return self._window.review_apply_controller.selected_cover_in_apply() or bool(
+            settings.embed_artwork
+            and settings.backup_directory
+            and self._window.review_selection.artwork_payload is None
         )
 
     def render_proposed_cover_art(
@@ -2050,6 +2061,8 @@ class ArtworkLookupController(JobController):
 
         page = self._window.review_page
         preview = page.proposed_cover_art_preview
+        page.cover_comparison.hide()
+        page.cover_images[1] = QImage()
         preview.clear()
         approved = bool(
             approved
@@ -2082,31 +2095,32 @@ class ArtworkLookupController(JobController):
                 else words.DETAIL_INSPECT()
             )
             image_bytes = payload or candidate.thumbnail
-            # 0.8.65: the full picture's dimensions and size in kB, as the current cover's
+            # 0.8.65: the full picture's dimensions and size in KB, as the current cover's
             # caption gives them; a preview says its size comes with the download.
             dimensions = proposed_cover_measure_text(payload, candidate.thumbnail)
-            pixmap = (
-                QPixmap()
-                if image_bytes is None
-                else QPixmap.fromImage(decode_image(image_bytes.data))
-            )
-            if not pixmap.isNull():
-                preview.setPixmap(
-                    pixmap.scaled(
-                        COVER_PREVIEW_SIZE,
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                )
-            else:
+            if image_bytes is not None:
+                page.cover_images[1] = decode_image(image_bytes.data)
+            if page.cover_images[1].isNull():
                 preview.setText(words.DETAIL_CHOSEN() + "\n" + words.DETAIL_DEMAND())
+            source = (
+                comparison_text.LOCAL_COVER()
+                if candidate.image.provider_key == REVIEWER_FILE_PROVIDER
+                else comparison_text.LINK_COVER()
+                if candidate in self._reviewer_artwork_candidates
+                else candidate.image.provider_name.strip()
+            )
+            dimensions = " · ".join(filter(None, (dimensions, source)))
+            settings = self._window._user_settings
             if keep_current:
                 page.proposed_cover_art_status.setText(words.DETAIL_EXCLUDED(dimensions=dimensions))
+            elif not settings.embed_artwork or not settings.backup_directory:
+                page.proposed_cover_art_status.setText(dimensions)
             elif approved:
                 page.proposed_cover_art_status.setText(words.DETAIL_INCLUDED(dimensions=dimensions))
             else:
                 page.proposed_cover_art_status.setText(words.DETAIL_PENDING(dimensions=dimensions))
         preview.setProperty("approvalState", state)
+        page.place_cover_pair(candidate is not None, self._cover_in_scope())
         style = preview.style()
         style.unpolish(preview)
         style.polish(preview)

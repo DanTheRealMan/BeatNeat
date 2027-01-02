@@ -32,6 +32,7 @@ from beatneat.ui.measuring_page import (
 )
 from beatneat.ui.measuring_parts import MeasureColumn, MeasureRow, scope_words
 from beatneat.ui.navigation_map import Workspace
+from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 from beatneat.ui.tool_changes import CHANGE_ROLE, LEFT_OUT_ROLE, CellNote
 from beatneat.ui.tool_chips import CountChip
 from beatneat.ui.tool_model import Change, Why
@@ -837,7 +838,12 @@ def test_a_tool_receives_the_whole_large_library_selection(
     monkeypatch.setattr(selection, "selected_inventory_paths", lambda: songs)
     window.navigation.setCurrentRow(Workspace.TOOLS)
     workspace = window.tools_workspace
-    workspace.rows[key].open_button.click()
+    if key == "audio_leveling":
+        workspace._finder.setText(TOOLS_BY_KEY[key].name)
+        assert workspace.list_page.results.matches[0].opens == key
+        workspace.rows["sound_workshop"].open_button.click()
+    else:
+        workspace.rows[key].open_button.click()
     page = workspace.pages.currentWidget()
     # 0.9.11: Audio leveling is a page of the Sound workshop.
     shown = {"audio_leveling": "sound_leveling"}.get(key, key)

@@ -24,9 +24,20 @@ _RULES: Final = Template(
         background: transparent;
         border: 0;
     }
+    QScrollArea#tagEditorScroll, QScrollArea#tagEditorScroll > QWidget,
+    QScrollArea#tagEditorScroll > QWidget > QWidget {
+        background: $surface;
+        border: 0;
+    }
+    QLabel#tagEditorHeading {
+        color: $text2;
+        border-bottom: 1px solid $line;
+        padding-bottom: 8px;
+    }
     QTableView#inventoryTable {
         background: $surface;
         alternate-background-color: $raised;
+        gridline-color: $line;
     }
     QComboBox[libraryFacet="true"], QLineEdit[libraryFacet="true"] {
         background: $surface;
@@ -35,11 +46,20 @@ _RULES: Final = Template(
         min-height: $pointer_min;
     }
     QComboBox[libraryFacet="true"] {
-        padding-left: 8px;
-        padding-right: 12px;
+        padding-left: 5px;
+        padding-right: 0;
     }
     QComboBox[libraryFacet="true"]::drop-down {
-        width: 23px;
+        width: 20px;
+    }
+    QLineEdit[libraryFacet="true"] {
+        padding-left: 4px;
+        padding-right: 4px;
+    }
+    QPushButton#clearInventoryFiltersButton, QPushButton#libraryDetailsToggle,
+    QPushButton#libraryColumnsButton {
+        padding-left: 6px;
+        padding-right: 6px;
     }
     QComboBox[libraryFacet="true"]:focus, QLineEdit[libraryFacet="true"]:focus {
         border: 2px solid $focus;
@@ -140,6 +160,15 @@ _RULES: Final = Template(
         background: $accent_bg;
         border-color: $accent_bg;
     }
+    QFrame#librarySelectionBar QPushButton {
+        padding-left: 8px;
+        padding-right: 8px;
+    }
+    QFrame#librarySelectionBar[hasSelection="true"] QPushButton#identifySelectedButton:disabled {
+        color: $text;
+        background: $accent_bg;
+        border-color: $accent;
+    }
     QLabel#librarySelectionCount {
         color: $text;
         font-weight: 600;
@@ -150,6 +179,40 @@ _RULES: Final = Template(
         border: 1px solid $line;
         border-radius: $panel_radius;
     }
+    QFrame#libraryTrackDetails QWidget[detailSection="true"],
+    QFrame#libraryTrackDetails QWidget#libraryTrackDetailsGrid {
+        background: transparent;
+        border: 0;
+    }
+    QFrame#libraryTrackDetails QFrame#libraryDetailDivider {
+        border: 0;
+        background: $line;
+    }
+    QFrame#libraryTrackDetails QPushButton[detailLink="true"] {
+        background: transparent;
+        color: $accent;
+        font-weight: 600;
+        padding: 1px 2px;
+        border: 1px solid transparent;
+    }
+    QFrame#libraryTrackDetails QPushButton[detailLink="true"]:hover {
+        background: $accent_bg;
+    }
+    QFrame#libraryTrackDetails QPushButton[detailLink="true"]:focus {
+        border: 2px solid $focus;
+    }
+    QToolButton#libraryFolderOptions {
+        color: $accent;
+        background: transparent;
+        border: 0;
+        padding: 0;
+    }
+    QToolButton#libraryFolderOptions:focus {
+        border: 2px solid $focus;
+    }
+    QToolButton#libraryFolderOptions::menu-indicator {
+        width: 0;
+    }
     QFrame#libraryTrackDetails:focus {
         border: 2px solid $focus;
     }
@@ -157,6 +220,45 @@ _RULES: Final = Template(
     QScrollArea#libraryTrackDetailsScroll > QWidget > QWidget {
         background: transparent;
         border: 0;
+    }
+    QFrame#libraryTrackDetails QLabel#libraryTrackDetailsState {
+        background: $accent_bg;
+        border-radius: 9px;
+        padding: 2px 7px;
+    }
+    QScrollArea#selectionMiddle {
+        border: 0;
+        border-top: 1px solid $line;
+        border-bottom: 1px solid $line;
+        background: transparent;
+    }
+    QScrollArea#selectionMiddle > QWidget > QWidget {
+        background: $surface;
+    }
+    QLabel#selectionTotals, QLabel#selectionDifferent {
+        color: $text2;
+    }
+    QToolButton#selectionFold, QPushButton#selectionChangeLimit {
+        padding: 0;
+        background: transparent;
+        text-align: left;
+        border: 0;
+        color: $accent;
+        font-weight: 600;
+    }
+    QToolButton#selectionFold {
+        color: $text;
+        border-radius: 0;
+        border-top: 1px solid $line;
+        border-bottom: 1px solid $line;
+    }
+    QToolButton#selectionFold:focus, QPushButton#selectionChangeLimit:focus {
+        border: 2px solid $focus;
+    }
+    QTableView#selectionSongs {
+        background: $raised;
+        border: 1px solid $line;
+        border-radius: $panel_radius;
     }
     QLabel#libraryTrackDetailsTitle {
         color: $text;
@@ -201,6 +303,55 @@ _RULES: Final = Template(
     QScrollArea#duplicatesReasonsScroll, QWidget#duplicatesReasons {
         background: transparent;
         border: 0;
+    }
+    QWidget#duplicateSavedRow, QWidget#duplicateSavedRow QLabel {
+        background: transparent;
+    }
+    QFrame#copyComparisonGrid, QFrame#duplicateApprovalCard {
+        background: $surface;
+        border: 1px solid $line;
+        border-radius: $panel_radius;
+    }
+    QFrame#copyComparisonGrid[single="true"] {
+        border: 2px solid $accent;
+    }
+    QLabel#duplicatesGroupNote[changed="true"] {
+        border: 1px solid $accent;
+        background: $accent_bg;
+        border-radius: $control_radius;
+        padding: 3px 8px;
+    }
+    QFrame#copyComparisonGrid QLabel, QFrame#duplicateGridHeader,
+    QFrame#duplicateGridHeader QCheckBox, QFrame#duplicateApprovalCard QLabel {
+        background: transparent;
+        border: 0;
+    }
+    QFrame#copyComparisonGrid QLabel#duplicateComparisonValue[better="true"] {
+        font-weight: 600;
+    }
+    QFrame#duplicateGridHeader QLabel#duplicateCopyTag {
+        background: $accent_bg;
+        color: $accent;
+        font-weight: 600;
+        border-radius: 9px;
+        padding: 3px 7px;
+    }
+    QFrame#duplicateGridHeader QPushButton#duplicateCopyPlayButton {
+        min-height: 26px;
+        padding: 1px 8px;
+    }
+    QFrame#duplicateGridHeader QComboBox {
+        min-height: 24px;
+        padding: 1px 4px;
+    }
+    QLabel#duplicatePlanKeep {
+        background: transparent;
+        border: 0;
+    }
+    QPushButton#duplicateCopyArrow {
+        min-height: 24px;
+        min-width: 24px;
+        padding: 0;
     }
     QLabel#duplicateComparisonTitle {
         color: $text;

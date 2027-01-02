@@ -1260,7 +1260,10 @@ class MetadataMutationExecutor:
                     # Preserve the journal's exact prepared after evidence, if present.
                     outcome_payload = {**payload, FAILURE_KEY: failure}
                 companions_restored = compensate_companion_moves(
-                    companions_moved, operation_id=operation_id, failure=exc
+                    companions_moved,
+                    operation_id=operation_id,
+                    library_root=manifest.library_root,
+                    failure=exc,
                 )
                 playlists_restored = not playlists_started or settle_or_keep(
                     self._event_store.session_factory,
@@ -1890,7 +1893,10 @@ class MetadataMutationExecutor:
                 failure["staged_copy_left"] = str(staged)
             outcome_payload: dict[str, object] = {**payload, FAILURE_KEY: failure}
             companions_restored = compensate_companion_moves(
-                companions_moved, operation_id=operation_id, failure=exc
+                companions_moved,
+                operation_id=operation_id,
+                library_root=receipt.manifest.library_root,
+                failure=exc,
             )
             playlists_restored = not playlists_started or take_undo_back(
                 self._event_store.session_factory,
@@ -2265,7 +2271,10 @@ def _require_exact_artwork(
         or artwork is None
         or not binding.matches(artwork)
         or binding.provenance.context_id != authorization.review_candidate_id
-        or manifest.source.path.suffix.casefold() != ".mp3"
+        or (
+            manifest.managed_values.inbox is None
+            and manifest.source.path.suffix.casefold() != ".mp3"
+        )
     ):
         raise MetadataMutationError(
             "The cover does not exactly match the reviewed single-rewrite manifest; Apply was "

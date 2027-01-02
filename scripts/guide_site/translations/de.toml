@@ -13,7 +13,7 @@ den Albuminterpreten auswählt. Siehe [Regeln zur Albumauswahl](album-choice-rul
 '''
 
 [sections."recovery.intro"]
-source_sha256 = "c2a461dff85c6c0f9359b1c4914d84d5e13a0c8f3ac9c873f4d0d77a9ccde73e"
+source_sha256 = "1260a5ff5ffe24e157d670949ae00a6de1d5671a4cc56da9fba99a01fb19677d"
 approved = false
 text = '''
 # Aktivität, Rückgängig machen und Wiederherstellung
@@ -40,6 +40,10 @@ Lässt sich eine Umbenennung nicht rückgängig machen, nennt BeatNeat jeden Tit
 an dem es liegt, und den Grund. Das Album bleibt dann, wie es ist. Haben Sie mehrere Alben auf
 einmal umbenannt, setzt BeatNeat alle Alben zurück, bei denen es möglich ist, und nennt die übrigen.
 Beheben Sie die genannte Ursache, und versuchen Sie es dann erneut.
+
+Titel, die Sie mit einem Klick zu Wiedergabelisten hinzugefügt haben, stehen in einer Zeile. Beim
+Rückgängigmachen werden nur diese Titel wieder entfernt. [Titel hinzufügen](plex.md) erklärt,
+welche bleiben.
 
 Beim Rückgängigmachen entscheidet BeatNeat über jede Wiedergabelistendatei einzeln:
 
@@ -292,7 +296,7 @@ es erneut versuchen.
 '''
 
 [sections."recovery.activity"]
-source_sha256 = "22170e8aa681af2278c12ed2519eaefe413901551f214622f2e63e7f8035adc3"
+source_sha256 = "599cce5e2be39ec69d86ad9e1e610293ef96197af8c1d599d34c068837d62f98"
 approved = false
 parts = 2
 continued_list = false
@@ -322,13 +326,13 @@ gestartet haben:
 '''
 
 [sections."recovery.undo-album-pictures"]
-source_sha256 = "2891ede207c41585b5ebc06ce626dc30171400d257ce2cce415f159126ad3180"
+source_sha256 = "48ffd2a6e2099968d9e664d4f858723381381d7b9d1759f51ea5c41ac51bbfd2"
 approved = false
 text = '''
 ### Änderungen an Albumbildern rückgängig machen
 
 Sie können [mehrere neue Cover zusammen speichern](media-servers.md#save-a-shared-album-cover).
-Den Vorgang aus **Werkzeuge > Medienserver > Kodi > Albumcover** finden Sie unter **Aktivität** in einer
+Den Vorgang aus **Werkzeuge > Plex und Player > Medienserver > Kodi > Albumcover** finden Sie unter **Aktivität** in einer
 gemeinsamen Zeile. Möchten Sie nur die Änderung an einem Cover
 rückgängig machen, öffnen Sie die Zeile und wählen neben der Datei
 **Bild rückgängig machen…**.
@@ -362,7 +366,7 @@ die Zeile erneut, um die übrigen Bilder zu prüfen.
 
 Die Titel und die in Kodi zwischengespeicherten Cover bleiben beim Rückgängigmachen
 unverändert. Um die Anzeige in Kodi zu aktualisieren, aktualisieren Sie den
-Ordner unter **Werkzeuge > Medienserver > Kodi > Bild-Cache**. Damit ein eingebettetes
+Ordner unter **Werkzeuge > Plex und Player > Medienserver > Kodi > Bild-Cache**. Damit ein eingebettetes
 Bild wieder erscheint, lassen Sie Kodi den Ordner neu einlesen.
 '''
 
@@ -589,26 +593,31 @@ parts = 2
 continued_list = true
 
 [sections."recovery.backup-retention-and-cleanup"]
-source_sha256 = "4ec90743706c4c1bfbfd49bd687cbadbdabe04d75b14275a7e69c181a43ff2bb"
+source_sha256 = "b1a8bd74cbe83cc369544a2e8ab74bee3c314527c4656d8dd0445a4ad8f320bf"
 approved = false
 parts = 2
 continued_list = false
 
 [sections."recovery.current-backup-usage"]
-source_sha256 = "95c044f8cfeb58e322d2f9eb67b15a400d02e9c7aaa5b94c81aabb4ae5d474ea"
+source_sha256 = "6aa61fc0ffd10a75fb8e0388a4d0adaa27bb43bace70f415d18b8be8d59fbc78"
 approved = false
 text = '''
 ## Aktuelle Speicherbelegung durch Sicherungen
 
 Würde ein Schreibvorgang ein Limit überschreiten, führt **Limit in den Einstellungen öffnen** zum betreffenden Limit. **Wiederherstellung öffnen** zeigt die aktuelle Belegung. Ihre Sicherungen bleiben in beiden Fällen unverändert.
 
-**Aktuelle Speicherbelegung durch Sicherungen** unter Einstellungen >
-Sicherungen und Wiederherstellung zeigt die Gesamtzahl der regulären
-Dateien, die Gesamtgröße in Bytes und den freien Platz auf dem Sicherungslaufwerk an.
+Öffnen Sie **Einstellungen > Sicherungen und Wiederherstellung > Sicherungen und Rückgängig machen**.
+Über **Backups for Undo** sehen Sie die Anzahl der Dateien und den belegten Platz im
+Vergleich zu den aktiven Grenzen. Für den freien Platz auf dem Laufwerk gibt es eine
+Warnschwelle. Die Schätzung nutzt die durchschnittliche Größe der gezählten Dateien.
+Eine große Datei kann mehr Platz brauchen. Vor jedem Schreiben prüft BeatNeat den Bedarf.
 
-- Die Messung läuft im Hintergrund. Bis zum ersten Ergebnis sehen Sie
-  „Measuring backup usage in the background…“
-  (Speicherbelegung durch Sicherungen wird im Hintergrund ermittelt…).
+Der Tag-Verlauf steht getrennt. Die Anzeige zählt ältere Kopien, die nach den Regeln für
+die sichere Bereinigung entfernt werden können. Andere Dateien bleiben erhalten, auch
+solche, die Sie zum Rückgängigmachen brauchen. Mit **Wiederherstellungsspeicher freigeben…**
+prüfen Sie erneut, sehen die Vorschau und entscheiden dann. Das Zählen löscht nichts.
+
+- **Zähle…** bedeutet, dass BeatNeat die Werte noch im Hintergrund ermittelt.
   Bei einem großen Netzwerkordner kann das eine Minute dauern. Die Kurzinfo
   nennt den Zeitpunkt der Messung. Seit 0.8.34 durchsucht die Desktop-App den Ordner in
   einem eigenen Prozess. Es läuft immer nur eine Suche gleichzeitig. So bleibt das Fenster
@@ -658,7 +667,7 @@ Standardmäßig gelten beide Grenzwerte (**Grenze für den Wiederherstellungsspe
 '''
 
 [sections."recovery.database-size-and-make-the-database-smaller"]
-source_sha256 = "92661ec48f3292b05ab21d456143fef02ec0b1fad4ea0cc390f003e2ffa7f186"
+source_sha256 = "bc6c681416db5816bdb59fff4c2fd37915f650e89407a2204adbf04184c028ce"
 approved = false
 text = '''
 ## Größe der Datenbank und „Datenbank verkleinern“
@@ -708,7 +717,7 @@ verkleinern lassen.
 Beachten Sie vor dem Start folgende Punkte.
 
 - **Sichern Sie die Datenbank** (Einstellungen > Updates und Diagnose >
-  Diagnose und Wartung > **Datenbanksicherung erstellen…**).
+  Diagnose und Wartung > **Datenbanksicherung** > **Sichern…**).
   Die Komprimierung ist verlustfrei. Die alte Datei bleibt beim Neustart erhalten.
   Dennoch empfiehlt sich vor jeder größeren Änderung eine Sicherung an einem anderen Ort.
 - **Freier Speicherplatz**. Das Datenbanklaufwerk braucht einmalig etwa so viel freien
@@ -724,6 +733,19 @@ standardmäßig „Ein · Empfohlen“) bestimmt, wie neue Datensätze
 gespeichert werden. Bei „Aus“ werden sie als Klartext gespeichert und
 „Datenbank verkleinern…“ ist nicht verfügbar. Bereits gespeicherte
 Datensätze lassen sich in beiden Fällen korrekt lesen.
+'''
+
+[sections."recovery.database-copies"]
+source_sha256 = "d5de69a673a5ba66e5a7cedb188c8123e1688c64cdf6f35ea48b0b0802f1e9a7"
+approved = false
+text = '''
+### Die Kopien, die BeatNeat von seiner Datenbank macht
+
+BeatNeat kopiert seine ganze Datenbank vor einem Update, das sie ändert, vor einer Wiederherstellung, vor dem Verkleinern und vor der Übernahme eines verschobenen Musikordners. Es entfernt nie von selbst eine Kopie. **Einstellungen > Sicherungen und Wiederherstellung > Größe der Datenbank** zeigt, wie viele Kopien es gibt und wie groß sie zusammen sind. **Kopien ansehen…** nennt jede mit Datum, Größe und dem Anlass.
+
+- Wählen Sie die Kopien, die Sie nicht mehr brauchen, und klicken Sie auf **In den Papierkorb verschieben**. Der Platz ist frei, nachdem Sie ihn geleert haben.
+- Solange Sie die Übernahme eines verschobenen Ordners rückgängig machen können, steht das bei ihrer Kopie. Fehlt die Kopie, erstellt das Rückgängigmachen zuerst eine neue.
+- Eine Kopie, die gerade benutzt wird, lässt sich nicht auswählen.
 '''
 
 [sections."recovery.checking-a-backup-with-a-library-manifest"]
@@ -1178,12 +1200,14 @@ die Einrichtung erneut über **Hilfe > Mehr > BeatNeat einrichten**.
 '''
 
 [sections."review.intro"]
-source_sha256 = "44b4ec83e695bd54a2b2995d442070f884d6c0a221f163485caa7afbe08578c5"
+source_sha256 = "7c0ebcbef14fe7dd0bd4f3d5e0ee2beb1d5466154969a3ae7a2f545ff9f4a47a"
 approved = false
 text = '''
 # Prüfen und anwenden
 
 **[Benutzerhandbuch](../user-guide.md)** · Zurück: [Erkennung und Recherche](identification-and-research.md) · Weiter: [Vollautomatik und Stapelverarbeitung](full-auto.md)
+
+Wenn es unter „Prüfen“ noch keine Vorschläge gibt, wählen Sie mit **Ordner hinzufügen…** Ihren Musikordner aus. Sobald ein Ordner oder eine Datei in der Liste steht, starten Sie mit **Jetzt scannen** den Scan. **Weitere erkennen…** zeigt Titel an, die zur Erkennung bereit sind.
 
 Unter „Prüfen“ vergleichen Sie die aktuellen Angaben in einer Datei mit den vorgeschlagenen
 Änderungen. Jede Zeile enthält einen gespeicherten Vorschlag und die zugehörigen Belege.
@@ -1239,22 +1263,18 @@ flowchart LR
 '''
 
 [sections."review.reading-a-proposal"]
-source_sha256 = "c8e06f1c453e999588c66ab9465db43aa04f6ea18aec4fd30fe09c97986383a3"
+source_sha256 = "cd4e9a388985b9beb101718100f14010faff0bed0cbdcff982e11ebcb107cdb5"
 approved = false
 text = '''
 ## Einen Vorschlag lesen
 
-Unter „Prüfen“ erscheinen nur gespeicherte Angaben zu möglichen Treffern und den
-zugehörigen Belegen. Wählen Sie einen Vorschlag aus, um die aktuellen und die
-vorgeschlagenen Werte zu vergleichen. Sie sehen den Anbieter, den Zeitpunkt des Abrufs,
-Belege für und gegen den Vorschlag, seine Verlässlichkeit und eine Vorschau des
-bereinigten Dateinamens und Pfads.
+Wählen Sie ein Lied oder **Mit dem ersten beginnen**. Oben steht der aktuelle Titel oder der Dateiname. Darunter sehen Sie den neuen Titel. **Titel prüfen** markiert die Titelzeile. Hinweise zur gesamten Aufnahme stehen über dem Vergleich.
+
+Vergleichen Sie **Jetzt** mit **Vorschlag**. Änderungen, entfernte und beibehaltene Werte bleiben sichtbar. **Alle Tags anzeigen** öffnet die unveränderten Zeilen. Beim Korrigieren sind alle Felder geöffnet. Bei einem neuen Cover sehen Sie beide Bilder zuerst. **Groß vergleichen** zeigt die verfügbaren Bilder vergrößert. Eine Vorschau kann kleiner als das vollständige Bild sein. Prüfen Sie die Bildangaben und die Auswahl **Dieses Cover beibehalten**.
 
 Wenn Sie ein Album prüfen oder erneut recherchieren, bleibt eine noch nicht genutzte Freigabe erhalten, sofern für dieselbe Datei derselbe Vorschlag an erster Stelle steht. Aufnahme, Veröffentlichung und alle vorgeschlagenen Tag-Werte müssen übereinstimmen. Ihre Feldauswahl bleibt erhalten. Ist eine neue Freigabe nötig, steht das in der Zeile. Prüfen Sie vor Ihrer Entscheidung die neuen Werte.
 
-- **Verlässlichkeit.** Die Warteschlange und der ausgewählte Vorschlag zeigen die
-  Verlässlichkeit nach dem aktuell für „Prüfen“ geltenden Verfahren an. Die Kurzinfo
-  zum Vorschlag nennt das Verfahren und den Schwellenwert. Damit die kalibrierte
+- **Verlässlichkeit.** In der Liste ersetzt ein Warnhinweis den Wert. Unter **Warum dieser Vorschlag?** sehen Sie die Verlässlichkeit. Die Kurzinfo nennt das Verfahren und den Schwellenwert. Damit die kalibrierte
   Verlässlichkeit den eingestellten Schwellenwert erreichen oder überschreiten kann,
   sind zwei voneinander unabhängige Arten von Belegen erforderlich.
 - **Ausgabe auswählen.** Bei einer einzelnen Datei zeigt das Auswahlfeld **Ausgabe**
@@ -1345,10 +1365,55 @@ TCOM, die Produzentenrolle in TIPL/IPLS und TPUB.
 '''
 
 [sections."review.the-review-queue"]
-source_sha256 = "05bebda1814ac264724ac07bae716190d24f49e5a75db47f53b79b1ef52d6710"
+source_sha256 = "4d7a3628edee67ec72fa7641465a5afad633e5de3fbe6635766adbf664cab699"
 approved = false
 parts = 2
 continued_list = true
+
+[sections."review.inbox-folders"]
+source_sha256 = "e507616fd6163b6748d5cb5d66a67014246d017156716ff7f866b334e77be669"
+approved = false
+text = '''
+## Eingangsordner
+
+Öffnen Sie **Einstellungen > Eingang** und wählen Sie **+ Ordner hinzufügen…**. Wählen Sie den Ordner für neue Musik. Lesen Sie **Kurz gesagt** und die Prüfungen darunter. Mit **Speichern, nur vorbereiten** lassen Sie BeatNeat Vorschläge vorbereiten. Jeder Ordner kann eine eigene Wahl haben. **Zurück zur Wahl für alle Ordner** entfernt die Ausnahme. Abgeblendete Optionen sind nicht verfügbar.
+
+Sollen fertige Titel in eine Wiedergabeliste, wählen Sie ihren Namen und mindestens ein Programm. Für **Listendatei** wählen Sie den Ordner, in dem die Datei liegen soll. Mit **Ändern…** wählen Sie einen anderen. Wenn Sie abbrechen, bleibt das Kästchen leer. Unter **Alle Ordner** stehen die Vorgaben für diesen Computer. Jeder Ordner kann eine eigene Wahl haben. Fehlt das Ziel, das Programm oder der Ordner der Wiedergabeliste, wartet der Titel, bevor sich etwas ändert. Öffnen Sie über **Wartet auf Sie** die Einstellungen des Ordners, speichern Sie die fehlende Wahl und prüfen Sie die Erlaubnis. **Jetzt prüfen** setzt auch einen Titel fort, der schon abgelegt ist.
+
+Öffnen Sie **Prüfen > Eingang**. Dort sehen Sie neue Musik und was auf Sie wartet:
+
+- Jeder Ordner hat eine Karte mit seinem Zustand. **Optionen** öffnet darunter die wichtigsten Einstellungen.
+- **Wartet auf Sie** zeigt den Namen aus der Datei und den Grund. Dateien ohne Tags behalten ihren Dateinamen. **Wählen…** öffnet den Vorschlag, **Vergleichen…** zeigt die Kopien nebeneinander. Wählen Sie, welche Kopie bleibt. Sie sehen dann die Folgen Ihrer Wahl. Ohne Vorschau bleibt **Weiter** deaktiviert und beide Dateien bleiben an ihrem Platz. **Benennen…** führt zum Titel in der Sammlung, wo Sie die Tags bearbeiten können. Muss ein Cover eingebettet werden, wartet der Titel vor der Änderung der Tags.
+- **Unterwegs** zeigt den aktuellen Schritt. **Heute abgelegt** zeigt Zeit und Ort für die Titel auf dieser Seite. **Zeigen…** öffnet den Ordner mit den übrigen Dateien. Die Aktivitätsleiste zählt abgelegte und wartende Titel der laufenden Prüfung getrennt.
+- **Jetzt prüfen** prüft den gewählten Ordner. Sobald die Zahl der Titel feststeht, sehen Sie den Fortschritt und eine Schätzung der Restzeit. **Anhalten** pausiert den Ordner an einer sicheren Stelle. Mit **Weiter** kann die Prüfung fortgesetzt werden.
+
+Jeder Ordner beginnt mit **Nur vorbereiten**. Die Wahl eines Ziels oder einer Wiedergabeliste ändert keine Dateien. Eine Prüfung kann Titel übergehen, die noch kopiert werden.
+
+Soll BeatNeat selbstständig arbeiten, öffnen Sie in der Desktop-App **Erlaubnis…** für diesen Ordner. Lesen Sie die Schritte und bestätigen Sie einmal. Je nach Erlaubnis kann BeatNeat Tags und ein Cover schreiben, Tempo, Tonart, Stimmung und Wiedergabelautstärke ergänzen, Kopien vergleichen, Titel umbenennen, ablegen und einer Wiedergabeliste hinzufügen. Vor dem Schreiben prüft es eine Sicherung. Ausgesonderte Kopien kommen in den Wiederherstellungsordner. BeatNeat löscht keinen Titel endgültig und ändert den Klang nicht. Unsichere Titel können warten, während die anderen weiterlaufen. Für eine weitergehende Erlaubnis ist eine neue Vorschau nötig. Ob ein Ordner selbstständig arbeitet, sehen Sie unter **Einstellungen > Eingang**. Mit **Zurücknehmen** beenden Sie weitere Änderungen ohne Ihre Zustimmung.
+
+Die Speicherleiste zählt die Änderungen aller Ordner. **Verwerfen** stellt die gespeicherte Wahl wieder her. Braucht eine Änderung eine neue Erlaubnis, bereitet der Ordner nach dem Speichern nur vor. Sie können sofort antworten oder später im Reiter des Ordners **Zeigen…** öffnen.
+
+Mit **Die bessere behalten** kann eine bessere Kopie den bisherigen Titel auch bei gleichem Dateinamen ersetzen. Das gilt auch für **Die neue behalten**. BeatNeat prüft, ob die Titel übereinstimmen, und sichert die alte Kopie im Wiederherstellungsordner, bevor die neue den Namen erhält. Bewertung, Wiedergaben und Listenplätze bleiben erhalten. Hat ein Player Sterne oder einen Wiedergabezähler in der alten Datei gespeichert, lassen sie sich nicht übertragen. Dann lässt BeatNeat beide Kopien an ihrem Platz und fragt Sie. Belegt inzwischen eine andere Datei den Namen, lässt BeatNeat sie in Ruhe und zeigt Ihnen, wo Sie nachsehen können. **Rückgängig** bringt beide Kopien in ihre ursprünglichen Ordner zurück.
+
+Wurde die Tagesgrenze überschritten, wählen Sie **Ablegen…**. Prüfen Sie Titel, Alben, Ziele, Kopien für den Wiederherstellungsordner und Wiedergabelisten. Bestätigen Sie einmal für diese Titel. Die Grenze bleibt gleich. Prüfen Sie nach Änderungen erneut.
+
+Unter **Start > Braucht dich** gelangen Sie zum Ordner, der angehalten wurde oder auf Ihre Antwort wartet. **Aktivität > Eingang** gruppiert die Titel jedes Durchlaufs nach Album. Öffnen Sie ein Album für die Titel und ihre Speicherorte. Eine leere Prüfung erzeugt keinen Eintrag. Wählen Sie **Rückgängig…** neben einem Titel oder unter dem Durchlauf. Prüfen Sie die Änderungen vor der Bestätigung. Gemeinsam hinzugefügte Titel müssen unter Umständen zusammen zurück. Bei einer teilweisen Rücknahme sehen Sie, welche Titel oder Listeneinträge bleiben und warum. Ein geänderter Titel behält seinen Eintrag in der Wiedergabeliste. Vor der Bestätigung nennt BeatNeat weitere Listeneinträge, die sich vielleicht nicht mehr abspielen lassen, wenn ein Titel die Bibliothek verlässt, und die Listen, die es nicht prüfen konnte. Ändern Sie einen Titel nach der Vorschau, öffnen Sie die Rücknahme erneut. Unter **Aktivität > Alles** sehen Sie die Änderungen eines kürzlichen Durchlaufs zusammen. Wählen Sie in seiner Zeile **Rückgängig…**, um den ganzen Durchlauf zu prüfen.
+'''
+
+[sections."review.inbox-copies"]
+source_sha256 = "3c4e9aee59524a5406472353be342e6755ea6adc70793118f417f2746f01affd"
+approved = false
+text = '''
+### Über Kopien entscheiden
+
+**Vergleichen…** liest die beiden angezeigten Dateien. Prüfen Sie Format und Bitrate, Größe, Länge, Tags, Covermaße, Bewertungen, Wiedergaben, bekannte Wiedergabelisten und Ordner. Sie sehen Bewertungen und Wiedergaben aus der Datei neben denen aus der Bibliothek. Für **Besserer Klang** gelten dieselben Regeln wie für **Die bessere behalten**. Bei Gleichstand oder im Zweifel erhält keine Kopie die Markierung.
+
+Wählen Sie unter **Vergleichen…**, welche Aufnahme Sie behalten möchten. Wenn Sie die neue behalten, wählen Sie die Tags und das Cover. Sie können Lücken aus der anderen Kopie füllen. Das größere eingebettete Cover bleibt. Zeigen Sie auf einen Schritt, um die vollständigen Pfade zu sehen. Braucht der neue Titel denselben Namen, verschiebt BeatNeat zuerst die alte Kopie in den Wiederherstellungsordner und prüft sie. Bei einem anderen Namen legt BeatNeat zuerst den neuen Titel ab und prüft ihn. Wenn Sie beide behalten, bleibt die Kopie in der Bibliothek unverändert. Bei mehreren Treffern können Sie alle behalten.
+
+Sie können einen einzelnen Titel eines vollständigen Albums ersetzen, wenn er im selben Ordner bleibt und Album, Albuminterpret, CD und Titelnummer gleich sind. Entstünde durch die neuen Tags eine Lücke, wählen Sie **Die alten** oder behalten Sie beide Kopien. Kam der neue Titel mit einem ganzen Album, können Sie nur die Kopie in der Bibliothek behalten, wenn dort schon das ganze Album liegt. Der Vergleich erklärt, bei welcher Wahl ein Titel fehlen würde.
+
+Bestätigen Sie einmal. Nur dieser Titel wird weiterbearbeitet. Wenn sich eine Datei ändert, öffnen Sie **Vergleichen…** erneut. Ohne Erlaubnis öffnen Sie den Vorschlag unter Prüfen und wählen **Anwenden**. Wurde der Ordner angehalten, wählen Sie **Später entscheiden**, prüfen Sie fehlgeschlagene Titel und wählen Sie im Ordner **Weiter**. Bei einem unsicheren Album führt **Vorschlag öffnen** zur Prüfung. **Immer die bessere behalten…** ändert die Wahl für den Ordner. Prüfen Sie vorher die Anzahl der wartenden Titel und die Erlaubnis. Unter **Aktivitäten** können Sie einen Titel oder den ganzen Durchlauf rückgängig machen.
+'''
 
 [sections."review.review-an-album"]
 source_sha256 = "ca68620b81fbf9945e97c027e8320ec19ce3f400da3304a86b3953de819305d9"
@@ -1418,12 +1483,12 @@ Wenn ein Cover vorgeschlagen wird und Sie die Datei unverändert freigeben möch
 '''
 
 [sections."review.why-this-proposal"]
-source_sha256 = "865045259f266589013df4601bceb1e6a4bfa967de0cfdf9d872c0d0aabfacae"
+source_sha256 = "1634791bae20a360b4a85011ed71d0c50997e96e679b26884767f67f9b3192cd"
 approved = false
 text = '''
 ## Warum dieser Vorschlag?
 
-**Warum dieser Vorschlag?** steht auf der Karte „Vorschlag“ direkt unter der Kopfzeile und ist anfangs eingeklappt. Wenn der Platz reicht, sehen Sie hier dieselbe Verlässlichkeit wie in der Kopfzeile. Zum Aufklappen klicken Sie auf die Überschrift oder den Pfeil nach unten. Der Pfeil nach oben klappt den Bereich wieder ein. Wenn die Überschrift den Fokus hat, drücken Sie die **Leertaste** oder die **Eingabetaste**. Für die Anzeige beim Start wählen Sie unter **Einstellungen > Erkennung und Recherche > Prüfen > „Warum dieser Vorschlag?“ beim Start** eine der Optionen **Eingeklappt · Empfohlen**, **Ausgeklappt** oder **Wie zuletzt**.
+**Warum dieser Vorschlag?** folgt auf den Vergleich und ist anfangs eingeklappt. Wenn der Platz reicht, sehen Sie hier die Verlässlichkeit. Zum Aufklappen klicken Sie auf die Überschrift oder den Pfeil nach unten. Der Pfeil nach oben klappt den Bereich wieder ein. Wenn die Überschrift den Fokus hat, drücken Sie die **Leertaste** oder die **Eingabetaste**. Für die Anzeige beim Start wählen Sie unter **Einstellungen > Erkennung und Recherche > Prüfen > „Warum dieser Vorschlag?“ beim Start** eine der Optionen **Eingeklappt · Empfohlen**, **Ausgeklappt** oder **Wie zuletzt**.
 
 Wenn Sie die Erläuterung aufklappen, wird die Karte „Vorschlag“ länger und Sie können darin scrollen. Die Erläuterung umfasst die folgenden Abschnitte.
 
@@ -1451,7 +1516,7 @@ Die Option **Veröffentlichungsbelege von Wikidata** ist unter **Einstellungen >
 '''
 
 [sections."review.deciding-and-applying"]
-source_sha256 = "06ea45403bc14e218a57d760d32c062f986040c509ee8529b31b7f9d9a7bab5b"
+source_sha256 = "f11742d168ad5021f2a9d07a38ba13f14e9a3275f8ee9e54ba624fb337a70966"
 approved = false
 parts = 4
 continued_list = false
@@ -1915,12 +1980,12 @@ mit einem Link zu seiner MusicBrainz-Seite auf. Dort kann jeder einen Namen hinz
 '''
 
 [sections."review.artist-alphabet-look-up"]
-source_sha256 = "1034701f9421f45cb2f0767c81a347a197714d73f92327b03347dc5e1413c36c"
+source_sha256 = "b255d1d47aeceef3ae6a016775ff356cabf0ea3d99dfb98593a7d59eb8e1f5da"
 approved = false
 text = '''
 ### Namen nachschlagen
 
-Öffnen Sie **Werkzeuge > Tags und Namen > Interpretennamen**. Wählen Sie **Mehr > Namen in Ihrem
+Öffnen Sie **Werkzeuge > Cover, Namen und Genres > Interpretennamen**. Wählen Sie **Mehr > Namen in Ihrem
 Alphabet nachschlagen…**. BeatNeat zählt die Interpreten, nach denen es bei MusicBrainz fragen
 muss, und bittet Sie zuerst um Bestätigung. Es sendet eine Anfrage pro Interpret und speichert
 jede Antwort. Das nächste Nachschlagen geht deshalb schnell. Noch ändert sich keine Datei.
@@ -2184,7 +2249,7 @@ text = '''
 '''
 
 [sections."review.write-a-cover"]
-source_sha256 = "c3f300c0567889f88a4703c5e42d1be0905a3bd8026614a875d0fd2e0b0fee02"
+source_sha256 = "cddb9bd8d1af2bce43e3285aa3caa769819b0ad497a2efb81184f7974ffb3cf8"
 approved = false
 text = '''
 ## Ein Cover schreiben
@@ -2201,6 +2266,9 @@ Wenn sich eine Datei seit dem letzten Scan geändert hat, scannen Sie sie vor de
 
 Jede Albumkarte vergleicht das aktuelle Cover mit Ihrer Wahl. Klappen Sie bei **Gemischt** die Titelliste auf, um das Bild jedes Lieds zu sehen. In der Bibliothek zeigt **Dieses Bild für alle verwenden…** eine Vorschau, wenn ein Bild eindeutig am häufigsten ist und Ihren Covereinstellungen entspricht.
 
+- **In diesem Album** zeigt die Bilder der geprüften Titel. Gibt es ein Bild in mehreren
+  Größen, sehen Sie die größte. Mit **Groß vergleichen** sehen Sie mehr Einzelheiten.
+  **Wirkt vergrößert** ist nur ein Hinweis und hat keinen Einfluss auf die Auswahl.
 - **Online gefunden** sucht nach Albumcovern. **Suche ändern** zeigt die Wörter, nach denen gesucht wird.
   Dort finden Sie auch ein [Ersatzbild](identification-and-research.md#representative-covers-0786).
 - **Gespeicherte Cover** sind die Bilder, die Sie schon einmal geprüft haben.
@@ -2208,7 +2276,17 @@ Jede Albumkarte vergleicht das aktuelle Cover mit Ihrer Wahl. Klappen Sie bei **
   HTTPS-Bilds an.
 - **Stopp** beendet eine Suche jederzeit. Das Cover bleibt, wie es war.
 
-Klicken Sie auf ein Cover, um es für das Album zu verwenden. Ein Klick auf **Jetzt** oder **Neu** zeigt
+Auf kleinen Bildschirmen finden Sie Bilddatei und Webadresse unter **Mehr**. Dieselbe Auswahl
+öffnet sich unter **Bibliothek > Alben > Cover auswählen**. Die **Cover-Einstellungen** gelten
+für die Suche und die Bildgrößen. Die Grenze für kleine Cover und die Mindestgröße zum
+Schreiben können Sie getrennt einstellen.
+
+Klicken Sie auf ein Bild, um es zu prüfen. **Neu** zeigt das geprüfte Bild. Die Auswahl
+ändert keine Dateien. Haben Sie das Cover eines Titels beibehalten, bleibt dieser Titel
+ausgenommen, auch bei einem Bild für alle Alben. Um ihn einzubeziehen, setzen Sie in der
+Auswahl das Häkchen neben diesem Titel.
+
+Ein Klick auf **Jetzt** oder **Neu** auf der Albumkarte zeigt
 beide in voller Größe. Die Karte zählt dann die Titel: wie viele das Cover erhalten, wie viele es schon
 haben und wie viele ein größeres haben und behalten. **… Titel anzeigen** listet sie auf. Kreuzen Sie
 einen Titel mit größerem Cover an, um es trotzdem zu ersetzen. Bei Titeln, die Ihre Feldregel für das
@@ -2329,12 +2407,12 @@ Aktivieren Sie **Synced lyrics file (Datei mit synchronisiertem Liedtext)**, um 
 '''
 
 [sections."review.look-up-an-album-or-the-library"]
-source_sha256 = "c82f423de6d4ba1a7facaadd9f3abc765705c38bf3c30c39794917622830f1b9"
+source_sha256 = "7506174b20df0392d2034076426546ce19801c9be41a7ae022159413de2ce86b"
 approved = false
 text = '''
 ### Liedtexte für ein Album oder die Bibliothek suchen
 
-Öffnen Sie **Bibliothek > Mehr > Liedtexte…**. Wählen Sie **Album** und geben Sie Albumtitel und Albuminterpret genau wie in der Bibliothek ein oder wählen Sie **Entire Library (Gesamte Bibliothek)**. Fehlt das Tag für den Albuminterpreten, verwendet die Suche den Interpreten des Titels. **Look up lyrics (Liedtexte suchen)** verwendet dieselben Einstellungen und dieselbe Prüfung der Spieldauer wie die Einzelsuche. Titel mit vorhandenem Liedtext oder mit belegtem Zielpfad für die synchronisierte Liedtextdatei werden ausgelassen.
+Öffnen Sie **Bibliothek > Mehr > Dateien prüfen und reparieren > Liedtexte…**. Wählen Sie **Album** und geben Sie Albumtitel und Albuminterpret genau wie in der Bibliothek ein oder wählen Sie **Entire Library (Gesamte Bibliothek)**. Fehlt das Tag für den Albuminterpreten, verwendet die Suche den Interpreten des Titels. **Look up lyrics (Liedtexte suchen)** verwendet dieselben Einstellungen und dieselbe Prüfung der Spieldauer wie die Einzelsuche. Titel mit vorhandenem Liedtext oder mit belegtem Zielpfad für die synchronisierte Liedtextdatei werden ausgelassen.
 
 **Pause (Pausieren)** erhält den Suchfortschritt. **Continue (Fortsetzen)** setzt die Suche an der letzten Stelle fort.
 **Cancel… (Abbrechen…)** fragt zuerst nach und verwirft dann den Suchfortschritt. Schon gespeicherte Liedtexte bleiben erhalten. Greift eine Anfragenbegrenzung oder fällt der Anbieter vorübergehend aus, versuchen Sie es später mit **Continue (Fortsetzen)**. Sie können den Dialog nach dem Pausieren schließen und die letzte Suche über **Liedtexte…** wieder öffnen.
@@ -2381,14 +2459,14 @@ text = '''
 '''
 
 [sections."review.credits-and-comment-frames-that-earlier-writes-changed"]
-source_sha256 = "768cc6f04dc2cbf6e84d32fc792b30bb7ba0db7aca7cada06091acd4ca1e4048"
+source_sha256 = "fd3de801d513a2220b940ed78bea6d226c5f81e11e7d623af5aaceeae92f596e"
 approved = false
 text = '''
 ## Früher geänderte Angaben zu Mitwirkenden und Kommentarfelder
 
 Zwei Werkzeuge reparieren Dateien, die eine frühere Version von BeatNeat auf eine Weise geändert hat,
 die heute nicht mehr vorkommt: **Mitwirkende** und **Kopierte Kommentare** (bis 0.9.8
-„Kommentarfelder“). Öffnen Sie sie über **Werkzeuge > Tags und Namen** oder über **Bibliothek > Mehr**.
+„Kommentarfelder“). Öffnen Sie sie über **Aktivität > Frühere Änderungen reparieren** oder über **Bibliothek > Mehr**.
 
 Beide haben [die neue Werkzeugseite](tools.md#the-new-tool-page) und funktionieren gleich:
 
@@ -2486,7 +2564,7 @@ Im Terminal, über die HTTP-API und über MCP gibt es dieselben Vorgänge: `libr
 '''
 
 [sections."review.musicbrainz-release-ids-in-written-files"]
-source_sha256 = "2c29a9031abcbc96db8854b47213f2df8f6557a28f8dc87ee8b0884963d7e470"
+source_sha256 = "6f4bcec13a26d76a4560fc110a04ea11cdd57e003bad13b13b29ac3c29ce33ef"
 approved = false
 text = '''
 ## MusicBrainz-Veröffentlichungs-IDs in bereits geschriebenen Dateien
@@ -2502,7 +2580,7 @@ Wenn MusicBrainz Picard oder ein anderes Tag-Programm eine Datei mit Tags versie
 Die Aufnahme-ID ist davon unabhängig. Wenn das Bestätigungsfenster für „Anwenden“ erscheint,
 sehen Sie dort, welche Kennungen BeatNeat einträgt und welche es entfernt.
 
-**Bibliothek > Mehr > Veröffentlichungs-IDs…** (oder **Werkzeuge > Tags und Namen > Veröffentlichungs-IDs**) findet Dateien, deren Kennungen noch auf eine frühere Veröffentlichung verweisen, etwa eine Zusammenstellung verschiedener Interpreten. Das kann bei Dateien vorkommen, die BeatNeat früher geändert hat. Das Werkzeug öffnet sich auf der [neuen Werkzeugseite](tools.md#the-new-tool-page). Öffnen Sie es aus der Bibliothek, steht unter **Suchen in** bereits der Ordner des ausgewählten Titels.
+**Bibliothek > Mehr > Tags und Namen > Veröffentlichungs-IDs…** (oder **Aktivität > Frühere Änderungen reparieren > Veröffentlichungs-IDs**) findet Dateien, deren Kennungen noch auf eine frühere Veröffentlichung verweisen, etwa eine Zusammenstellung verschiedener Interpreten. Das kann bei Dateien vorkommen, die BeatNeat früher geändert hat. Das Werkzeug öffnet sich auf der [neuen Werkzeugseite](tools.md#the-new-tool-page). Öffnen Sie es aus der Bibliothek, steht unter **Suchen in** bereits der Ordner des ausgewählten Titels.
 
 1. **Suchen in**: ein Ordner, oder leer für alle Dateien, die BeatNeat geschrieben hat. **Prüfen** liest
    sie alle und schreibt nichts. Sie können die Prüfung pausieren und später fortsetzen.
@@ -2683,12 +2761,12 @@ Die Anmeldung im Browser erfolgt ausschließlich über BeatNeat. Der Browser erh
 '''
 
 [sections."review.format-conversion"]
-source_sha256 = "13a60e1d773ae64b52bf3536bd5bd16f3dde2ba4a5d090e103dca5a358a7375a"
+source_sha256 = "0a2a033653ae7943c9678f48968801f0ad458745b42e0406f962fc2f19ad6378"
 approved = false
 text = '''
 ## Formatkonvertierung
 
-**Formatkonvertierung** öffnet die [Klangwerkstatt](tools.md#sound-workshop) mit dem Schritt **Speichern als** für die Titel, die in der Bibliothek ausgewählt sind. Wählen Sie **Werkzeuge > Audiodateien > Formatkonvertierung** oder in der Bibliothek **Format konvertieren…**.
+**Formatkonvertierung** öffnet die [Klangwerkstatt](tools.md#sound-workshop) mit dem Schritt **Speichern als** für die Titel, die in der Bibliothek ausgewählt sind. Wählen Sie **Werkzeuge > Dateien und Klang > Klangwerkstatt > Konvertieren** oder in der Bibliothek **Format konvertieren…**.
 
 1. **Welche Titel.** Wählen Sie die in der Bibliothek ausgewählten Titel (bis zu 10.000), ein Album, einen Ordner oder die ganze Bibliothek. Die Seite zählt die Titel jedes Dateityps. Ein Klick auf einen Typ, zum Beispiel **WAV**, lässt ihn weg oder nimmt ihn wieder dazu.
 2. **Speichern als.** Wählen Sie FLAC, ALAC, WAV, AIFF, MP3, AAC, Opus oder Ogg Vorbis und die Qualität. Abtastrate und Bittiefe können Sie begrenzen.
@@ -2970,7 +3048,7 @@ Bei der Gemini-Recherche sendet **Gemini fragen** dieselben konfigurierten Titel
 '''
 
 [sections."privacy.update-checks"]
-source_sha256 = "2513c80715317201a2d39d60506937988aea7a44807493fc12392e7a4bcfcb92"
+source_sha256 = "ebe8ee84e5a4ed65ef8896f0bdb2b6c63fba991e6abfc66a5132dc2c31a753d7"
 approved = false
 text = '''
 ### Suche nach Updates
@@ -3001,7 +3079,7 @@ für die Online-Suche haben darauf keinen Einfluss. Beide Einstellungen finden S
   abgebrochen.
 - **SQLite updates (SQLite-Updates) > Check and notify only (Nur suchen und benachrichtigen)**
   erlaubt die Suche, ohne das Paket herunterzuladen. **Never check (Nie suchen)** schaltet die
-  geplante Suche nach SQLite-Updates aus. **Check SQLite Now (SQLite jetzt prüfen)** bleibt
+  geplante Suche nach SQLite-Updates aus. **Jetzt prüfen** in der Zeile **SQLite** bleibt
   verfügbar. Sind automatische Updates aktiviert, kann auch eine manuelle Suche ein Update
   herunterladen.
 '''
@@ -4052,13 +4130,12 @@ und sind in diesem Beispiel deaktiviert.
 '''
 
 [sections."app.tour.tools-list"]
-source_sha256 = "00eea35e23515242d2d13db01a5e8e0d09423572296162cadff291c409f0fa72"
+source_sha256 = "f6d36ecf960fee203b64af49c4b840e2fc2e1f8f1f5e8f6030ce09bae672cf3a"
 approved = false
 text = '''
 # Bibliotheksprüfung
 
-Sehen Sie, was die gespeicherten Prüfungen gefunden haben, und wählen Sie „Befunde prüfen“ mit der
-Anzahl, um alles durchzugehen. Alle Werkzeuge stehen in der Liste darunter. Mit Strg+K finden Sie eines.
+Mit „Ergebnisse zeigen“ sehen Sie gespeicherte Ergebnisse. Öffnen Sie eines zur Prüfung. Strg+K findet auch frühere Werkzeugnamen.
 '''
 
 [sections."app.tour.tools-steps"]
@@ -4093,13 +4170,12 @@ Filtern Sie „Aktivität“ nach Art oder suchen Sie nach Titel, Interpret, Alb
 '''
 
 [sections."app.tour.analytics"]
-source_sha256 = "ff8cbe4fad0f6c4e7586e9a9ab71b275b0d6a1b5424a6a39cda1f10e65335a93"
+source_sha256 = "a1e66e07b2651e7c6b4e1c94760cc482e9d4388b8b8e660ea3c5099cace03a87"
 approved = false
 text = '''
 # Analysen zeigen die ganze Bibliothek
 
-Zu jedem Diagramm über Formate, Spieldauern, Jahre, Genres, Zustand und Änderungen gibt es auch
-eine Tabelle. Klicken Sie auf einen Balken, um die Titel in der Bibliothek zu öffnen.
+Wählen Sie einen Reiter und darunter eine Seite. Neben den Filtern steht die Anzahl der passenden Titel.
 '''
 
 [sections."app.tour.settings"]
@@ -4156,7 +4232,7 @@ senden darf.
 '''
 
 [sections."start.intro"]
-source_sha256 = "51770b109a81e597cb076111559f4303ae57b51e8be8bc2bcbee655635b7b7ac"
+source_sha256 = "9f642febf65e572952287e86e4181ce55e69953edace29e80ce419e6cdc6b0cf"
 approved = false
 text = '''
 # Benutzerhandbuch
@@ -4165,7 +4241,7 @@ Sie wechseln zu einer neueren Version? Lesen Sie zuerst [BeatNeat aktualisieren]
 
 Beginnen Sie mit [einem Album](#quick-start). Scannen Sie den Ordner, vergleichen Sie unter „Prüfen“ die Vorschläge und entscheiden Sie, welche Änderungen Sie schreiben möchten. Jedes der folgenden Kapitel behandelt einen anderen Teil der Desktop-App.
 
-In **Werkzeuge** können Sie nach Namen suchen oder danach filtern, was ein Werkzeug ändern kann. Unter **Einstellungen für dieses Werkzeug** sehen Sie die gespeicherten Werte. **Dieser Durchlauf** zeigt die aktuelle Auswahl. Mit **Vorgabe ändern** legen Sie die Vorauswahl für künftige Prüfungen fest. Prüfen Sie nach einer Änderung die neue Vorschau. Wenn die Prüfung einen Dienst benötigt oder Sie sie angehalten haben, starten Sie sie wieder, sobald Sie bereit sind.
+Wählen Sie in Werkzeuge die Option **Ergebnisse zeigen**, um gespeicherte Ergebnisse zu sehen. In **Werkzeuge** können Sie nach Namen suchen oder danach filtern, was ein Werkzeug ändern kann. Unter **Einstellungen für dieses Werkzeug** sehen Sie die gespeicherten Werte. **Dieser Durchlauf** zeigt die aktuelle Auswahl. Mit **Vorgabe ändern** legen Sie die Vorauswahl für künftige Prüfungen fest. Prüfen Sie nach einer Änderung die neue Vorschau. Wenn die Prüfung einen Dienst benötigt oder Sie sie angehalten haben, starten Sie sie wieder, sobald Sie bereit sind.
 
 Um Bilder in **Mit Plex synchronisieren** zu aktualisieren, wählen Sie **Nur Cover**. Prüfen Sie vor dem Bestätigen, welche Alben dasselbe Bild verwenden. Falls Plex auch ein abgewähltes Feld geändert hat, meldet BeatNeat das, wenn es beide Werte prüfen kann.
 
@@ -4531,7 +4607,7 @@ Fügen Sie zuerst einen Musikordner hinzu.
 '''
 
 [sections."start.contents"]
-source_sha256 = "c34f792dd7748cd16912c84264c3414880b1743cee58b1ba64765243e9ed3f19"
+source_sha256 = "db1b5474051cf4f75ddf256cc6c1567a19e1bf7555d9afbb1ae7fed40ec79ffa"
 approved = false
 parts = 2
 continued_list = true

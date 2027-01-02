@@ -42,6 +42,7 @@ from tests.ui import test_audio_trim_page as trim
 from tests.ui import test_v0910p_integrity_check as integrity
 from tests.ui import test_v0910q_changed_files as changed
 from tests.ui import test_v0910r_measuring_page as measuring
+from tests.ui import test_v0913_split_album_page as splits
 from tests.ui import test_v099d_plex_sync as plex_sync
 from tests.ui import test_v099i_genres as genres
 from tests.ui import test_v099k_cover_facts as covers
@@ -525,6 +526,21 @@ def _trim(view: str) -> Callable[[Any, pytest.MonkeyPatch], ToolShell]:
     return opened
 
 
+def _split(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> ToolShell:
+    """The albums that were found, with the songs of the first one."""
+
+    opened = splits.one_album(qtbot._request.getfixturevalue("tmp_path"))
+    made = splits.Seat(qtbot, opened.__enter__())
+    monkeypatch.setattr(splits.split_album_find, "LONG_SECONDS", 1)
+    made.page.search()
+    made.rest(lambda: bool(made.page.albums.rows))
+    made.page.table.selectRow(0)
+    made.rest(made.page.bar.apply_button.isEnabled)
+    ends = (made.page.shutdown, lambda: opened.__exit__(None, None, None))
+    monkeypatch.setattr(made.page, "end_of_test", ends, raising=False)
+    return made.page
+
+
 def _measuring(qtbot: Any, _monkeypatch: pytest.MonkeyPatch) -> ToolShell:
     page, _asked = measuring._measured(qtbot, measuring._Songs())
     page.change_button.click()  # the settings stand beside the readings
@@ -559,6 +575,7 @@ _OWN_PAGES: dict[str, Callable[[Any, pytest.MonkeyPatch], ToolShell]] = {
     "plex_sidecars_page": _sidecars,
     "plex_sync_form": _sync,
     "research_page": _research,
+    "split_album_page": _split,
 }
 
 

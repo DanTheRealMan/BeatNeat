@@ -2,8 +2,8 @@
 
 **[User guide](../user-guide.md)** · Previous: [Quick start](../user-guide.md#quick-start) · Next: [Scanning and the library](scanning-and-the-library.md)
 
-The window has eight workspaces in its navigation rail, a Help panel with the full guide and a
-global activity strip. Completion messages report finished jobs in the bottom-right corner, and
+The window has eight workspaces in its main menu, a Help panel with the full guide and a
+global activity strip. Completion messages have their own space above the strip, and
 the **Needs you** button in each workspace's title row opens what needs your attention. This
 section explains how they fit together.
 
@@ -99,7 +99,7 @@ window also requires a current database.
 
 ## Workspaces
 
-The rail (the left-hand menu) lists the workspaces in a fixed order, and `Ctrl+1` to `Ctrl+9`
+The main menu at the left lists the workspaces in a fixed order, and `Ctrl+1` to `Ctrl+9`
 open them in that order. The window opens on **Home**.
 
 | Workspace | Shortcut | What it holds |
@@ -108,20 +108,43 @@ open them in that order. The window opens on **Home**.
 | **Library** | `Ctrl+2` | Scan roots, the inventory, fingerprint controls and the explicit pipeline state of every track. |
 | **Review** | `Ctrl+3` | Persisted proposals, before and after metadata, evidence, confidence, sources, explicit decisions, selectable artwork, and transactional Apply and Undo. |
 | **Duplicates** | `Ctrl+4` | Bounded groups of files that share the same current Chromaprint (algorithm 2) fingerprint evidence, per-file technical facts, optional background full-file SHA-256 verification, explicit playback, and confirmed recoverable removal. |
-| **Tools** | `Ctrl+5` | The maintenance tools in groups (Plex, Tags and names, Audio files), each with its state. Each opens on the Tools page and goes from what to check to the result, step by step. See [Tools](tools.md). |
+| **Tools** | `Ctrl+5` | Four groups of tools. Choose **Show findings** to see what needs attention or press **Ctrl+K** to search by an old name. See [Tools](tools.md). |
 | **Activity** | `Ctrl+6` | One row per thing you did, newest first, with Undo, Revoke, the interrupted-changes banner and the full journal (**All journal entries**). It replaced History and the Transaction History drawer. See [Activity](activity-undo-and-recovery.md#activity). |
 | **Analytics** | `Ctrl+7` | Your library in charts: formats and quality, lengths, years, genres, artists and albums, tag health, changes, Plex and providers; every chart opens its tracks. See [Analytics](#analytics). |
-| **Settings** | `Ctrl+8` | Persisted preferences in 14 categories (Library and scanning, Identification and research, Albums and releases, Tags and names, Covers and art, Duplicates, Audio and formats, Plex and media servers, AI providers, Automation, Plugins, Backups and recovery, Appearance, and Updates and diagnostics), essentials first, with starting profiles and a save bar of unsaved changes. |
+| **Settings** | `Ctrl+8` | Your preferences (Inbox, Library and scanning, Identification and research, Albums and releases, Tags and names, Covers and art, Duplicates, Audio and formats, Plex and media servers, AI providers, Automation, Plugins, Backups and recovery, Appearance, and Updates and diagnostics), essentials first, with starting profiles and a save bar of unsaved changes. |
 | **Documentation** | `Ctrl+9` | The full guide, directly below Settings. It opens on its overview the first time, then where you left it. See [Open the full guide](#open-the-full-guide). |
 
-A count beside **Review** (the proposals waiting for a decision) and **Duplicates** (the groups of
-copies Duplicates lists, once it has compared them) shows only while there is something to do
-(the rail widens at larger Text sizes so every name and its count show whole); the collapsed rail leaves it out and names it in
-the row's tooltip instead.
+### The main menu
 
-**Documentation**, the last item of the rail, opens the full guide. Like every item it works with
-the keyboard (the arrow keys, or `Ctrl+9`), names itself to screen readers, keeps its icon when
-the menu is collapsed (its name is then the tooltip), and Back and Forward include it.
+Each group of pages has its own box: first Home, then Library, Review, Duplicates and Tools, then
+Activity and Analytics. Settings and Documentation stand at the bottom. The open page is filled
+with the accent colour. An outline shows only where the keyboard is.
+
+**Numbers.** A number beside **Review** counts the proposals waiting for a decision. The one beside
+**Duplicates** counts the groups of copies it lists, once it has compared them. A number shows only
+while there is something to do, and it never moves the page beside the menu.
+
+**What needs you.** While something needs you, a box at the bottom of the menu says it in words, for
+example **Database backup failed**, with the age of the last copy. The same box says when this window
+is read-only, and who writes. Click it to open
+**Configuration and health** on [Home](#home), with a button for each item. The box
+shows what the **Needs you** button shows, so both always agree. A click never starts a job.
+
+**Two forms.**
+
+- The **wide** menu has the names beside the pictures, and exact numbers.
+- The **narrow** menu has the names below the pictures. A number above 999 shows as **999+**. Point at
+  the page for the exact number. A sign on Home says that something needs you, and a ring on Activity
+  says that a job runs.
+
+**Collapse menu** at the bottom changes the form, and BeatNeat remembers it. **Settings > Appearance >
+Appearance > Main menu** has the same choice: *Fit the window* (the default: narrow in a small
+window), *Always wide* or *Always narrow*. When the window is low, the boxes move together first, then
+the box about problems becomes one line, and only then does the menu scroll.
+
+**Documentation**, the last page in the menu, opens the full guide. Like every page it works with
+the keyboard (the arrow keys, or `Ctrl+9`), names itself to screen readers, and Back and Forward
+include it.
 [Help](#help-f1-or-) (`F1` or `?`) opens beside every workspace, and its
 [Open the full guide](#open-the-full-guide) (always at the bottom of Help, or `Ctrl+F1`) opens the
 full guide at its topic: an
@@ -178,7 +201,7 @@ again each time BeatNeat opens.
 
 - The six workflow cards form two groups: **Library · Prepare** (Scan, Fingerprint, Identify)
   and **Review · Decide & Apply** (Review proposals, Apply approved changes, Applied). Every
-  command uses the same icon family as the navigation rail; the icon supplements the visible
+  command uses the same icon family as the main menu; the icon supplements the visible
   label and never replaces it.
 - The **Applied** card opens Review with an explicit Applied-only filter. **Review Proposals**,
   **Apply Approved Changes** or **Clear filter** restore the complete proposal queue.
@@ -230,16 +253,16 @@ Home's header is one row:
 Home has no **Needs you** button: **Configuration and health** lists every need. The other
 workspaces show the button in their title row (see [Needs you and notices](#needs-you-and-notices)).
 
-- **Library figures** show the track count. Identified and Fingerprinted show Library's
-  current counts and percentages. Cover and lossless shares come from saved statistics and
-  can include a comparison with an earlier week. Select a figure to open the matching Library view
-  or Analytics.
+- **Library figures** shows the number of tracks, how many are identified, how many have
+  a cover and how many have fingerprints. Each count shows how many are left. Cover counts
+  come from the latest saved statistics. Select a figure to open its Library view or Analytics.
+  Find the lossless count beside **Formats** and the number written beside **Changes per week**.
 - **Last 7 days** and **Last 30 days** choose the comparison period for library figures and
   the changes-written total. The weekly chart continues to show the last eight weeks.
 - **Library quality** shows formats and the last eight weeks of writes. Click a format to see
   its tracks, or a week to open Activity. **Table** gives the figures in a table and **Open
   Analytics** opens every chart. Under the charts, the library's checks come in two groups:
-  - **Needs you** lists each check that found something, with its count and its action.
+  - **Library issues** lists each check that found something, with its count and its action.
     Unreadable files and files that failed the full decode check come first, in red. Then come
     check-up findings, albums without covers, paths too long to write, older fingerprint failures
     and albums Plex split after writes. **Show files** for the full decode check opens the
@@ -260,8 +283,9 @@ workspaces show the button in their title row (see [Needs you and notices](#need
     why, its age or deadline ("9 days old", "36 days left") and one button that opens where you
     fix it, such as **Create backup…** or **Connect account…**. Click the row or its button.
   - A check that fails, such as a server that does not answer, comes first with a solid red
-    tile and a cross. Needs that wait on you have a red outline. Then the most overdue or the
-    soonest deadline.
+    tile and a cross. Low disk space comes next, then the most urgent deadlines.
+  - **Ready to send** lists waiting JRiver and Kodi changes separately. **Send…** opens
+    the preview. You can leave them for later.
   - Needs copied from a notice, such as a nearly full cache volume, open what the notice's
     first button opens.
   - The other checks are grouped under **Library & storage**, **Identification**, **Media
@@ -285,7 +309,7 @@ workspaces show the button in their title row (see [Needs you and notices](#need
     check is due (**Coverage check** in Settings), **Check coverage** starts it; while it
     runs, the same button opens its progress in Settings. The Library page does not repeat
     these needs.
-  - When nothing needs you, one line says **Everything is working**.
+  - **Everything is working** appears only when every listed check passed.
   - Narrow windows show every need and the main checks. Use **Show all** for the rest.
   - A narrow card (as at 1920 pixels, with three columns) folds each group to its one line under
     the needs. Click a group's line, or press Enter or Space on it, to open that group; **Show
@@ -296,7 +320,8 @@ workspaces show the button in their title row (see [Needs you and notices](#need
   or a change that was refused. Their button opens what the notice's first button opens.
 - **Your decisions** shows the path a proposal takes, as three connected stages:
   - **To review**: the proposals waiting for a decision, the oldest one's age, and **Start
-    review**. At 0 it says "All reviewed".
+    review**. This number also appears beside **Review** in the menu. Approved changes
+    have their own count. At 0 it says "All reviewed".
   - **Approved**: the changes ready to write. Approving writes nothing. **Apply N…** opens
     Review's Apply confirmation, which lists every change first. It is disabled, with the reason
     in its tooltip, in Safe Mode or while a write runs.
@@ -310,7 +335,7 @@ workspaces show the button in their title row (see [Needs you and notices](#need
     still checks the queued work.
   - Under the path, the time the proposals take at your pace, one at a time and in bulk.
   - **Also waiting for you** lists duplicate groups (with past removals to review under them),
-    damaged files, intake and check-up findings. A queue at 0 drops out. With nothing waiting
+    damaged files, Inbox arrivals and check-up findings. A queue at 0 drops out. With nothing waiting
     at all, the card says "Nothing waiting for you."
   - It also says how many files were checked by an older version of the integrity check,
     counted apart from the damaged files. **Check again** starts the
@@ -370,7 +395,7 @@ workspaces show the button in their title row (see [Needs you and notices](#need
     For a run read from the run list, **Continue** goes on at once, through the same operation
     the automation interfaces use. A run that needs a new preview says so; open it in Activity.
   - With nothing running, Now says so for this computer and the automation server, and names
-    the next scheduled check with a countdown. **Done today** lists the runs that finished
+    the next scheduled check in local time. **Done today** lists the runs that finished
     today.
   - **Next** lists the runs waiting in the server's queue. In a new library it starts with your
     first step: add a folder, scan it, set up online lookup or identify your songs. The step
@@ -392,24 +417,29 @@ Automation clients can read the same changes with [history.recent_changes](autom
 
 ## Analytics
 
-**Analytics** (`Ctrl+7`) shows your library from many sides, one tab at a time. It never changes a
-file or a tag. The only thing it stores is an accuracy report you ask for on the **Accuracy** tab.
+**Analytics** (`Ctrl+7`) has thirteen views under five tabs. It never changes a file or a tag.
+It stores an accuracy report when you ask for one under **Quality > Accuracy**.
 
-| Tab | What it shows |
-|---|---|
-| **Overview** | Tracks, albums, artists, size, playing time and average length; tracks by decade, albums by genre, song lengths, files by format, artists by first decade and changes per month. |
-| **Collection** | The library's size over time, tracks by the month BeatNeat first scanned them, and the space each folder below a root uses. |
-| **Formats & quality** | Files and space by format, the share in always-lossless formats (FLAC, APE, WavPack, WAV, AIFF), bit rates, sample rates and channels. |
-| **Lengths** | The longest, shortest, average and median track; song lengths; the ten longest tracks. |
-| **Time** | Tracks by decade and by release year; albums by decade. |
-| **Genres** | Albums by genre (each album once, under its most common genre), tracks by genre, and the tracks and albums with no genre. |
-| **Genre explorer** | How your genres changed over the years, how genre names become ten families, an artist's genres album by album, mood and tempo, and what you own against what you play; select marks and **Show N tracks** opens exactly those tracks. See [The Genre explorer](genre-explorer.md). |
-| **Artists & albums** | Artists by the decade of their earliest track and by every decade they have tracks in, the artists with the most tracks, complete albums (every track number up to the track count, on each disc present) and compilations. |
-| **Health** | Identification, covers, cover sizes (the embedded cover's shorter side, from the stored cover facts, with how many tracks have their size read), missing tags, recording confidence, fingerprints, the audio check, duplicate copies and the space they use, and how the identified share and the Review backlog changed over time. |
-| **Changes** | Changes in the last 30 days, the share undone, files moved to the Recycle Bin and the space freed; changes per month (tag writes, renames, covers, and removals, restores and Undos) and per week; moves and renames. |
-| **Plex** | Plex syncs per month, and the repairs BeatNeat made in Plex (album merges, artist repairs, regrouped albums, posters, agent matches, Various Artists splits, playlist entries, and ratings and plays carried from removed copies). |
-| **Providers** | Lookups by provider and their outcomes, requests per month and failed requests by answer (this month and the two before), and the cached answers by provider and how many are still fresh. |
-| **Accuracy** | How often the proposals called confident were right in your latest decisions, by field and by kind of evidence, with error bars, and the confident share across past reports. See [The accuracy report](#the-accuracy-report). |
+Choose a tab, then a page in the row below it. **Overview** opens directly. **Genre explorer**
+has its own views, starting with **Over time**. Use the Left and Right arrows within a row.
+Press Tab to move to the next row. Each tab remembers the last page you chose until you close
+the window. Back and Forward take you to the exact page again.
+
+| Tab | Page | What it shows |
+|---|---|---|
+| **Overview** | Main charts | Tracks, albums, artists, size, playing time and average length; tracks by decade, albums by genre, song lengths, files by format, artists by first decade and changes per month. |
+| **Collection** | **Growth and storage** | The library's size over time, tracks by the month BeatNeat first scanned them, and the space each folder below a root uses. |
+| **Collection** | **Formats & quality** | Files and space by format, the share in always-lossless formats (FLAC, APE, WavPack, WAV, AIFF), bit rates, sample rates and channels. |
+| **Collection** | **Lengths** | The longest, shortest, average and median track; song lengths; the ten longest tracks. |
+| **Collection** | **Time** | Tracks by decade and by release year; albums by decade. |
+| **Collection** | **Genres** | Albums by genre (each album once, under its most common genre), tracks by genre, and the tracks and albums with no genre. |
+| **Collection** | **Artists & albums** | Artists by the decade of their earliest track and by every decade they have tracks in, the artists with the most tracks, complete albums (every track number up to the track count, on each disc present) and compilations. |
+| **Quality** | **Health** | Identification, covers, cover sizes (the embedded cover's shorter side, from the stored cover facts, with how many tracks have their size read), missing tags, recording confidence, fingerprints, the audio check, duplicate copies and the space they use, and how the identified share and the Review backlog changed over time. |
+| **Quality** | **Accuracy** | How often the proposals called confident were right in your latest decisions, by field and by kind of evidence, with error bars, and the confident share across past reports. See [The accuracy report](#the-accuracy-report). |
+| **Genre explorer** | Over time and six other views | How your genres changed over the years, how genre names become ten families, an artist's genres album by album, mood and tempo, and what you own against what you play; select marks and **Show N tracks** opens exactly those tracks. See [The Genre explorer](genre-explorer.md). |
+| **Changes and services** | **Changes** | Changes in the last 30 days, the share undone, files moved to the Recycle Bin and the space freed; changes per month (tag writes, renames, covers, and removals, restores and Undos) and per week; moves and renames. |
+| **Changes and services** | **Plex** | Plex syncs per month, and the repairs BeatNeat made in Plex (album merges, artist repairs, regrouped albums, posters, agent matches, Various Artists splits, playlist entries, and ratings and plays carried from removed copies). |
+| **Changes and services** | **Providers** | Lookups by provider and their outcomes, requests per month and failed requests by answer (this month and the two before), and the cached answers by provider and how many are still fresh. |
 
 - **Providers.** An answer with no expiry date counts as fresh. To count lookups and cached
   answers, BeatNeat builds two indexes once when it upgrades the database. They use about
@@ -417,8 +447,11 @@ file or a tag. The only thing it stores is an accuracy report you ask for on the
 - **Filters.** The row above the tabs scopes every figure computed from your tracks: **Folders**
   (the tracks below the folders you choose), **Genres** (Rock and rock are one genre; **No genre**
   picks the tracks without one) and **Years** (a range leaves out the tracks without a year).
-  **Clear filters** shows everything again. The changes, Plex, provider and over-time figures cover
-  the whole library; a line under the tabs says so while a filter is set.
+  The number beside the filters tells you how many tracks match. A song with two chosen genres
+  counts once. Look for **Whole library** under the title of any chart or number that ignores
+  the filters, including the full decode check and daily history. **Accuracy** measures your
+  decisions in Review, so the filters turn grey there. Leave Accuracy to use the same choices
+  again. **Clear filters** shows everything again.
 - **One spelling per name.** Genres, artists and folders whose names differ only in capitals are
   one group, shown with the spelling most of their tracks use: 18,822 "Rock", 45 "rock" and 23
   "ROCK" are one bar named **Rock**. The filter menu lists each genre once in the same spelling.
@@ -482,7 +515,8 @@ file or a tag. The only thing it stores is an accuracy report you ask for on the
   is not enough history yet. The changes per month and week read the transaction journals, which go
   back to your first change.
 - **Speed.** Each tab reads its figures when you open it, in the background, and keeps them until a
-  change is applied or the filters change; while they reload the charts stay in place, dimmed. A
+  change is applied or the filters change. Charts dim while they reload. When you change
+  filters, the old figures disappear until the new ones are ready. A
   tab of a 190,000-track library reads in about 1 to 2 seconds (the first time after a restart can
   take longer while Windows reads the database from disk), a filtered one faster. The filter
   menus' choices are read after the first tab, which also counted the genres they list: the
@@ -588,7 +622,7 @@ Automation clients use `library.accuracy_report.run`, `.latest` and `.history`, 
 
 ## Completion messages
 
-When a job finishes, a message in the bottom-right corner, above the Activity strip, says what it
+The activity strip shows the current job or the latest result. A message above it says what a job
 did in the past tense with its count ("Wrote 3 tracks.", "Fingerprinted 3,000 files.") and a detail
 line (what was left out, where to look). **View** opens the place that shows the result (Activity
 at the write's row, Library for a scan or fingerprinting, Duplicates for a removal). After a write, an
@@ -597,15 +631,16 @@ amber **Undo…** reverses it through the usual Undo and its confirmation.
 - Messages follow Applies and Bulk Applies, Full Auto, cover embeds, renames, scans, fingerprinting,
   duplicate removals and restores, and every Undo. A duplicate removal shows its message, not a
   dialog.
-- A message stays eight seconds. The time stops while the pointer is over it or the keyboard focus
-  is inside it.
-- At most three messages stack; a fourth retires the oldest.
+- A routine message stays eight seconds. Its clock stops while the pointer or keyboard focus
+  is inside it. A Full Auto failure stays until you dismiss it.
+- On the Full Auto results page the counts already appear above the songs. A failure still
+  gets a message there. **Show in Activity** opens the recorded run.
 - Screen readers announce each message. `Tab` reaches it, `Ctrl+Shift+M` moves the focus to the
-  newest one, and `Esc` dismisses the focused message. `Enter` or `Space` presses its **View** or
+  visible one, and `Esc` dismisses the focused message. `Enter` or `Space` presses its **View** or
   **Undo…**. The focus then returns to where you were, or to the page's list if that button is gone.
-- Errors are never completion messages: they wait as a notice until you deal with them (see
+- Other problems can also wait as a notice until you deal with them (see
   [Needs you and notices](#needs-you-and-notices)). A new failure also shows a short red message
-  in the same corner that points at it.
+  above the strip that points at it.
 
 ## Needs you and notices
 
@@ -828,7 +863,7 @@ to finish first.
 | Plex sync | after the active request | yes | yes; a paused write continues after a new comparison |
 | Tools page checks with Pause | after the files being read | yes | **Audit** asks Continue or Start over |
 | Artist names, Plex artist items and Plex playlist repeats on the Tools page | no | at the next safe point | start again |
-| Give back lost approvals and Media servers on the Tools page | no | no | start again |
+| Give back lost approvals in Review and Media servers in Tools | no | no | start again |
 | Clear all backups | before the next set of backups (its preview) or between two transactions' backups (its clear), kept on disk | yes; backups already cleared stay cleared | yes, after a restart too; Continue checks what is left and asks you to confirm it again |
 | Review eligible backups (the retention dry run) | before the next set of backups, once the journal is read (kept on disk) | yes; the dry run changes nothing | yes, after a restart too; Continue reads the journal again and checks only the folders left; the prune still asks |
 | Byte check, cover lookup, checks before a write (but their playlist search) | no: it can't hold part-way | at the next item | start again; done work is skipped where it is stored |
@@ -953,15 +988,17 @@ explains. Open Help with:
 | The round **i** button beside a setting, then **Open in Help** | That setting's explanation (see [How settings work](settings.md#how-settings-work)). |
 | **More about this tool** on a tool's page | The tool's topic. |
 
-Help answers first. Each page starts with the answer, and the detail follows below it.
+Help starts with directions. The explanation, shortcuts and related pages follow.
 
 ### A topic
 
-A topic starts with:
+Each topic shows **Where to find it**, **What it changes** and **How to undo it**.
+For example, open **Library > More > Find and identify > Full Auto Process**.
+If the page only shows information, there is nothing to take back. Check the preview
+before confirming a change. Some actions have no Undo.
 
-- its icon, where it lives in the app (for example **Review · this page**) and its title;
-- the answer in one sentence;
-- three things to know.
+The answer and three things to know follow the directions. The **Settings** card
+stays at the bottom when there are related settings.
 
 Then:
 
@@ -1060,7 +1097,7 @@ whole figure in the window. Press `Esc` to return to the guide.
 Setup and Home offer a short tour with up to six stops. It ends on Home. For all the stops,
 choose **Take the tour again** in Help.
 
-The full tour points at the navigation rail, Home, its queues,
+The full tour points at the main menu, Home, its queues,
 Library, Approve in Review, Review's filters rail and bulk bar, Review's apply bar and its
 confirmation, the completion messages, Undo in Activity, Analytics, the Settings search, the
 Settings groups, the profile card's changes from the profile, the Settings save bar, Help and the
@@ -1152,8 +1189,7 @@ restores your expanded chapters. Point at any entry to read its full title.
 
 - **Where to go from here** at the end of a section groups related pages and opens glossary
   entries for terms used there. Previous and Next follow the chapter order in Contents.
-- **Hide contents** gives the full guide more room. **Documentation width** under **Settings > Appearance > Appearance** controls the prose. Automatic aims for 90 characters per line below
-  1,600 px and 140 at wider sizes. Comfortable, Wide, and Full window let you choose the measure
+- **Hide contents** gives the full guide more room. **Documentation width** under **Settings > Appearance > Appearance** controls the prose. Automatic keeps lines to about 90 characters even in a wide window. Comfortable, Wide, and Full window let you choose the measure
   yourself. Tables, code examples and diagrams use the available reading pane.
   The guide keeps your reading position and selected text as it fits the new width.
 - **How it works** is the technical section. Its contents entries jump to each topic: pipeline,

@@ -524,7 +524,7 @@ def test_the_marked_card_stays_in_view_after_remove_this_copy_is_cleared(
     controller = window.duplicates_controller
     comparison = window.duplicates_workspace.comparison
     viewport = comparison.cards_scroll.viewport()
-    assert len(comparison.cards) == 5 and all(card.isVisible() for card in comparison.cards)
+    assert len(comparison.cards) == 5 and comparison.grid.isVisible()
 
     comparison.copy_table.selectRow(4)
     last = comparison.cards[4]
@@ -540,7 +540,9 @@ def test_the_marked_card_stays_in_view_after_remove_this_copy_is_cleared(
     for _ in range(5):
         QCoreApplication.processEvents()
         qtbot.wait(20)
-    marked = [card for card in comparison.cards if "Selected" in card.tag_label.text()]
+    marked = [
+        card for card in comparison.grid.shown if card.accessibleDescription() == "Selected copy"
+    ]
     assert [card.copy.path for card in marked] == [path]
     top = marked[0].mapTo(viewport, QPoint(0, 0)).y()
     assert 0 <= top < viewport.height(), (
@@ -605,7 +607,9 @@ def test_the_rows_per_page_picker_is_whole_under_the_groups_list(
     )
     qtbot.addWidget(window)
     try:
-        _open_duplicates(window, qtbot, _songs())
+        # A single page no longer has a picker. Exercise the real multi-page layout.
+        groups = [_two_copies(index, f"Song {index}") for index in range(251)]
+        _open_duplicates(window, qtbot, groups)
         apply_appearance(application, "midnight", "medium")
         window.settings_form.apply_display_scale("medium", "compact")
         window.resize(1366, 768)

@@ -67,7 +67,7 @@ EXPECTED_STOPS = (
     ("settings", "settingsSearchEdit"),
     # 0.8.11: the group index, the changes from the profile, the save bar.
     ("settings-groups", "settingsGroupIndex"),
-    ("settings-profile", "settingsProfileChangeCount"),
+    ("settings-profile", "settingsStartingProfileComboBox"),
     ("settings-save-bar", "settingsSaveBar"),
     ("help", "helpButton"),
     # The Assistant side panel's button.
@@ -512,6 +512,7 @@ def test_the_completion_messages_stop_shows_an_inert_example_message(
     # The next stop removes it.
     tour.next()
     assert tour.current_step is not None and tour.current_step.key == "tools-list"
+    assert tour.current_step.target == "toolsCheckupHeader"
     assert host.sample is None
     qtbot.waitUntil(host.isHidden)
     # Back shows a fresh one; closing the tour removes it.

@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.messages import viewing_draft
+from beatneat.ui import messages_home as home_words
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON
 from beatneat.ui.deferred_layout import (
@@ -138,7 +139,7 @@ _GROUP_NAMES = {
 }
 
 
-def _check_name(fact: StatusRow) -> str:
+def check_name(fact: StatusRow) -> str:
     item = _CHECK_NAMES.get(fact.label)
     return item() if item is not None and not fact.banner else fact.label
 
@@ -215,6 +216,7 @@ class ConfigurationPanel(QFrame):
         layout.addWidget(self._empty)
         # Built with the first facts (never at start-up).
         self._strip: _NeedsStrip | None = None
+        self._ready: _NeedsStrip | None = None
         self._all_working: _AllWorking | None = None
         self._groups: dict[str, _Group] = {}
         self._facts: tuple[StatusRow, ...] = ()
@@ -353,6 +355,7 @@ class ConfigurationPanel(QFrame):
         self.renders += 1
         facts = self._facts
         needs = ordered_needs(facts)
+        ready = tuple(fact for fact in facts if fact.ready_to_send)
         checks = tuple(fact for fact in facts if fact.tone != "attention")
         main = tuple(
             fact
@@ -362,28 +365,40 @@ class ConfigurationPanel(QFrame):
         # Narrow: every group folds to its line; compact and wide
         # enough: the main checks, with Show all.
         fold_groups = self._narrow and not self._expanded
-        folded = self._compact and not self._expanded and bool(needs or main) and not self._narrow
+        folded = (
+            self._compact
+            and not self._expanded
+            and bool(needs or ready or main)
+            and not self._narrow
+        )
         shown = main if folded else checks
         self._show_all.setVisible(
             (self._narrow and bool(checks))
-            or (self._compact and bool(needs or main) and len(needs) + len(main) < len(facts))
+            or (
+                self._compact
+                and bool(needs or ready or main)
+                and len(needs) + len(ready) + len(main) < len(facts)
+            )
         )
         self._show_all.setText(
             msg.HOME_FEWER() if self._expanded else msg.HOME_SHOW_ALL(count=len(facts))
         )
         if not facts:
             self._empty.show()
-            for part in (self._strip, self._all_working, *self._groups.values()):
+            for part in (self._strip, self._ready, self._all_working, *self._groups.values()):
                 if part is not None:
                     part.hide()
             return
         now = datetime.now(UTC)
         self._ages = _shown_ages(facts, now)
-        calm = not needs and any(fact.tone == "ok" for fact in facts)
+        calm = any(fact.tone == "ok" for fact in facts) and all(
+            fact.tone == "ok" or (fact.tone == "neutral" and fact.informational) for fact in facts
+        )
         # A drawing that shows other rows, or the same rows in another form, shows new widgets:
         # the card is laid out with them once, not once per widget (0.8.61).
         structure = (
             tuple(_key(need) for need in needs),
+            tuple(_key(row) for row in ready),
             tuple(_key(fact) for fact in shown),
             calm,
             fold_groups,
@@ -395,6 +410,13 @@ class ConfigurationPanel(QFrame):
         with showing_together(strip, enabled=changed):
             strip.set_needs(needs, narrow=self._narrow, now=now)
         strip.setVisible(bool(needs))
+        if self._ready is None:
+            self._ready = _NeedsStrip(self, ready=True)
+            self._ready.activated.connect(self.activated)
+            self._layout.addWidget(self._ready)
+        with showing_together(self._ready, enabled=changed):
+            self._ready.set_needs(ready, narrow=self._narrow, now=now)
+        self._ready.setVisible(bool(ready))
         working = self._ensure_all_working()
         working.setVisible(calm)
         if calm:
@@ -460,6 +482,8 @@ class ConfigurationPanel(QFrame):
         chain: list[QWidget] = [self._show_all, self._settings_button]
         if self._strip is not None:
             chain += [row.focus_target() for row in self._strip.rows()]
+        if self._ready is not None:
+            chain += [row.focus_target() for row in self._ready.rows()]
         for group in self._groups.values():
             if group.line_focusable():
                 chain.append(group.line())
@@ -480,20 +504,23 @@ class _NeedsStrip(QFrame):
 
     activated = Signal(str)
 
-    def __init__(self, parent: QWidget) -> None:
+    def __init__(self, parent: QWidget, *, ready: bool = False) -> None:
         super().__init__(parent)
-        self.setObjectName("homeConfigurationNeeds")
+        self._ready = ready
+        self.setObjectName("homeConfigurationReady" if ready else "homeConfigurationNeeds")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 10)
         layout.setSpacing(6)
         header = QHBoxLayout()
         header.setContentsMargins(2, 0, 2, 0)
         header.setSpacing(8)
-        icon = HealthIcon("alert", 16, self)
-        icon.set_tone("need")
+        icon = HealthIcon("servers" if ready else "alert", 16, self)
+        icon.set_tone("off" if ready else "need")
         header.addWidget(icon)
         self._title = QLabel(self)
-        self._title.setObjectName("homeConfigurationNeedsTitle")
+        self._title.setObjectName(
+            "homeConfigurationReadyTitle" if ready else "homeConfigurationNeedsTitle"
+        )
         header.addWidget(self._title)
         self._caption = _ElidedLabel(self)
         self._caption.setObjectName("homeConfigurationNeedsCaption")
@@ -512,15 +539,15 @@ class _NeedsStrip(QFrame):
         return self._rows.get(key)
 
     def set_needs(self, needs: tuple[StatusRow, ...], *, narrow: bool, now: datetime) -> None:
-        self._title.setText(_needs_you(len(needs)))
-        failing = any(need.failing for need in needs)
+        title = home_words.READY_SEND(count=len(needs)) if self._ready else _needs_you(len(needs))
+        self._title.setText(title)
         self._caption.set_full_text(
-            (msg.HOME_FAILURES_FIRST() if failing else msg.HOME_OLD_FIRST())
-            + " · "
-            + msg.HOME_CLICK_ROW()
+            home_words.SEND_WHEN()
+            if self._ready
+            else home_words.SERIOUS_FIRST() + " · " + msg.HOME_CLICK_ROW()
         )
-        self._caption.setVisible(len(needs) > 1 and not narrow)
-        self.setAccessibleName(_needs_you(len(needs)))
+        self._caption.setVisible((self._ready or len(needs) > 1) and not narrow)
+        self.setAccessibleName(title)
         wanted = {_key(need) for need in needs}
         for key in self._rows.keys() - wanted:
             widget = self._rows.pop(key)
@@ -610,9 +637,9 @@ class NeedRow(QFrame):
         self._fact = need
         self._tile.set_icon(
             "cross" if need.failing else need.icon or "alert",
-            "failing" if need.failing else "need",
+            "failing" if need.failing else "ready" if need.ready_to_send else "need",
         )
-        self._title.setText(need.need or _check_name(need))
+        self._title.setText(need.need or check_name(need))
         why = need.why or need.detail
         self._why.setText(why)
         self._why.setVisible(bool(why))
@@ -879,7 +906,7 @@ class _Group(QWidget):
         self, listed: tuple[StatusRow, ...], members: tuple[StatusRow, ...], *, now: datetime
     ) -> None:
         working = sum(fact.tone == "ok" for fact in members)
-        needs = sum(fact.tone == "attention" for fact in members)
+        needs = sum(fact.tone == "attention" and not fact.ready_to_send for fact in members)
         quiet = [fact for fact in members if fact.tone == "neutral"]
         off = sum(fact.off for fact in quiet)
         self._working.setText(msg.HOME_WORKING_COUNT(count=working))
@@ -997,7 +1024,7 @@ class _ConfigurationRow(QPushButton):
         self._line = line
         self._icon = HealthIcon(fact.icon or "alert", 16, self)
         line.addWidget(self._icon)
-        self._label = QLabel(_check_name(fact), self)
+        self._label = QLabel(check_name(fact), self)
         self._label.setObjectName("homeConfigurationLabel")
         self._label.setTextFormat(Qt.TextFormat.PlainText)
         line.addWidget(self._label)
@@ -1103,7 +1130,7 @@ class _ConfigurationRow(QPushButton):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus if opens else Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor if opens else Qt.CursorShape.ArrowCursor)
         self._icon.set_key(fact.icon or "alert")
-        self._label.setText(_check_name(fact))
+        self._label.setText(check_name(fact))
         self._detail.set_full_text(fact.detail)
         self._detail.setVisible(bool(fact.detail))
         self._show_tag(fact.tag)
@@ -1131,7 +1158,7 @@ class _ConfigurationRow(QPushButton):
             else ""
         )
         self._status.setToolTip(fact.state)
-        words = f"{_check_name(fact)}. {fact.state}. {fact.detail}"
+        words = f"{check_name(fact)}. {fact.state}. {fact.detail}"
         if fact.tag:
             words += f" {fact.tag}."
         if age:
@@ -1155,7 +1182,7 @@ class _ConfigurationRow(QPushButton):
             self._meter.setRange(0, 1000)
             self._meter.setTextVisible(False)
             self._meter.setFixedSize(64, 6)
-            self._meter.setAccessibleName(msg.HOME_METER_LIMIT(name=_check_name(self._fact)))
+            self._meter.setAccessibleName(msg.HOME_METER_LIMIT(name=check_name(self._fact)))
             position = self._details_layout.count() - 1  # before the stretch
             self._details_layout.insertWidget(
                 position, self._meter, 0, Qt.AlignmentFlag.AlignVCenter

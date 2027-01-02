@@ -53,6 +53,39 @@ def test_explicit_check_groups_shared_drives_without_releasing_identifiers(pair,
     assert checked.recovery_total == checked.library_total == checked.data_total
 
 
+@pytest.mark.parametrize(
+    ("folder", "chosen", "measured"),
+    [(None, 0, False), ("Recovery/Undo", 1, True), ("off", 1, False)],
+)
+def test_a_recovery_folder_is_measured_before_the_first_change_makes_it(
+    pair, monkeypatch, tmp_path, folder, chosen, measured
+):
+    from beatneat.automation import tray_health
+    from beatneat.db.settings_repository import UserSettingsRepository
+
+    client, _, _, _, _ = pair
+    if folder == "off":
+        # A drive that isn't connected: neither the folder nor anything above it is there.
+        away = tmp_path / "away"
+        monkeypatch.setattr(
+            tray_health, "_first_there", lambda path: None if path.parent == away else path
+        )
+        wanted = str(away / "Undo")
+    else:
+        wanted = folder and str(tmp_path / folder)
+    read = UserSettingsRepository.read
+    monkeypatch.setattr(
+        UserSettingsRepository,
+        "read",
+        lambda self: read(self).model_copy(update={"backup_directory": wanted}),
+    )
+    _, facts = client.read_health(client.read(), folders=True)
+    assert facts.recovery_chosen == chosen
+    assert (facts.recovery_free is not None) is measured
+    if folder and folder != "off":
+        assert not (tmp_path / folder).exists()
+
+
 @pytest.mark.parametrize("free,level", [(90, 0), (14, 1), (4, 2)])
 def test_panel_and_health_share_the_thresholds(pair, monkeypatch, free, level):
     from beatneat.automation import tray_health

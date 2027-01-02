@@ -26,6 +26,7 @@ from beatneat.config import (
 )
 from beatneat.db import sqlite_library
 from beatneat.db.compressed_text import set_compression_enabled
+from beatneat.db.inbox_repository import end_removed_folders
 from beatneat.db.models import AppSettingModel
 from beatneat.db.saved_settings import USER_SETTINGS_KEY as USER_SETTINGS_KEY
 from beatneat.db.sqlite_uri import sqlite_file_uri
@@ -63,7 +64,9 @@ def junk_genres_in(session: Session) -> tuple[str, ...]:
     """The junk genres the saved settings name (``junk_genres``), else the default list."""
 
     try:
-        settings: object = UserSettingsRepository(session).load()
+        # A quality check can run during writer takeover. Only the settings refresh
+        # should apply process-wide changes.
+        settings: object = UserSettingsRepository(session).read()
     except ValueError:  # a settings document this version cannot read: the default list
         settings = None
     return junk_genres_of(settings)
@@ -346,6 +349,9 @@ class UserSettingsRepository:
         else:
             model.value = managed.model_dump_json()
         model.updated_at = datetime.now(UTC)
+        # 0.9.13: the permission of an Inbox folder ends with the folder. Added again later, the
+        # folder prepares only, whoever changed the list.
+        end_removed_folders(self._session, stored.get("intake_folders"), settings.intake_folders)
         saved = settings.model_dump(include=_BROWSER_AUTHORITY_FIELDS)
         after = _browser_review_authority(saved)
         existing_apply = _browser_apply_policy(stored)

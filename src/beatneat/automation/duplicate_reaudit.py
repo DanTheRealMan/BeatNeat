@@ -169,6 +169,7 @@ from beatneat.application.metadata_mutation import (
     capture_source_identity,
     checked_source_status,
 )
+from beatneat.application.moved_restores import removal_as_moved
 from beatneat.application.removal_playlists import (
     PlaylistRemovalChoice,
     PlaylistRemovalPlan,
@@ -199,6 +200,7 @@ from beatneat.db.models import (
     FileTransactionEventModel,
     InventoryRecordModel,
 )
+from beatneat.db.moved_places import MovedPlaces
 from beatneat.db.repositories import normalize_path
 from beatneat.domain import duplicate_albums as albums
 from beatneat.domain import duplicate_copies as rules
@@ -370,6 +372,7 @@ class Removal:
     backup: BackupCopy | None = None
     # 0.8.60: the removal changed local playlists (their Undo restores them).
     restores_playlists: bool = False
+    recorded_path: str | None = None
 
     @property
     def recovery_location(self) -> str | None:
@@ -538,6 +541,7 @@ class _Departure:
     record_id: int
     discovered_at: datetime
     operation_id: str | None
+    folder: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -547,8 +551,10 @@ class _PathMove:
     target: str
     size: int
     modified: int
-    digest: str
-    before_digest: str
+    digest: str | None
+    before_digest: str | None
+    folder_record: int | None = None
+    folder_source: tuple[int, int] | None = None
 
 
 def _move(
@@ -618,6 +624,56 @@ def _filename_moves(session: Session) -> dict[str, list[_PathMove]]:
                 key, move = found
                 moves[key].append(move)
     return dict(moves)
+
+
+def _append_folder_moves(
+    session: Session, moves: dict[str, list[_PathMove]], records: Sequence[int]
+) -> None:
+    """Pair each departure with the takeover of that exact record, including the return leg.
+
+    A sound comparison proves a single move but supplies no digest to join to another write.
+    """
+
+    rows = session.execute(
+        text("""
+            SELECT h.inventory_record_id, h.normalized_path, h.operation_id, h.recorded_at,
+                   s.old_key, s.old_path, s.old_size, s.old_time,
+                   s.new_key, s.new_path, s.new_size, s.new_time, s.proof, s.sha256, m.state
+            FROM inventory_path_history h
+            JOIN music_folder_moves m ON m.move_id=h.operation_id
+            JOIN music_folder_move_songs s ON s.move=m.id
+                AND s.inventory_record_id=h.inventory_record_id
+            WHERE h.inventory_record_id IN (SELECT value FROM json_each(:records))
+                AND h.reason='folder_moved' AND s.taken=1 AND s.outcome='same'
+                AND m.state IN ('taken','undone')
+        """),
+        {"records": json.dumps(records)},
+    )
+    for row in rows:
+        if row.normalized_path == row.old_key:
+            target, size, modified = row.new_path, row.new_size, row.new_time
+            source = (row.old_size, row.old_time)
+        elif row.normalized_path == row.new_key and row.state == "undone":
+            target, size, modified = row.old_path, row.old_size, row.old_time
+            source = (row.new_size, row.new_time)
+        else:
+            continue
+        digest = row.sha256 if row.proof == "bytes" else None
+        if (row.proof == "bytes" and not digest) or size is None or modified is None:
+            continue
+        moves.setdefault(row.normalized_path, []).append(
+            _PathMove(
+                row.operation_id,
+                datetime.fromisoformat(row.recorded_at),
+                target,
+                size,
+                modified,
+                digest,
+                digest,
+                row.inventory_record_id,
+                source,
+            )
+        )
 
 
 _COMMITTED: Final = ("COMMITTED", "RECOVERED_COMMITTED")
@@ -1130,6 +1186,7 @@ class DuplicateReaudit:
         found: list[Removal] = []
         restored: set[str] = set()
         with self._service.session_factory() as session:
+            places = MovedPlaces(session)
             for operation_id, sequence, moment, payload in session.execute(
                 select(
                     model.operation_id, model.sequence, model.occurred_at, model.payload_document
@@ -1145,6 +1202,8 @@ class DuplicateReaudit:
                     continue
                 batch = details.get("duplicate_batch_run_id")
                 size = details.get("size_bytes")
+                recorded = str(details.get("path") or "")
+                details, _left = removal_as_moved(places, details, moment)
                 found.append(
                     Removal(
                         operation_id=str(operation_id),
@@ -1152,6 +1211,7 @@ class DuplicateReaudit:
                         batch_run_id=batch if isinstance(batch, str) else None,
                         group_id=group,
                         path=str(details.get("path") or ""),
+                        recorded_path=recorded,
                         recovery_path=details.get("recovery_path")
                         if isinstance(details.get("recovery_path"), str)
                         else None,
@@ -1250,7 +1310,7 @@ class DuplicateReaudit:
             {
                 normalize_path(Path(path))
                 for removal in removals
-                for path in (removal.path, removal.kept_path)
+                for path in (removal.recorded_path or removal.path, removal.kept_path)
                 if path
             }
         )
@@ -1280,7 +1340,14 @@ class DuplicateReaudit:
                         retirements[key, record_id].append(moment)
                     else:
                         aliases[key].append(
-                            _Departure(moment, path, record_id, discovered, operation)
+                            _Departure(
+                                moment,
+                                path,
+                                record_id,
+                                discovered,
+                                operation,
+                                reason == "folder_moved",
+                            )
                         )
             moves = _filename_moves(session) if aliases else {}
             if aliases:
@@ -1325,6 +1392,7 @@ class DuplicateReaudit:
                     {entry.record_id for entries in aliases.values() for entry in entries}
                 )
                 for start in range(0, len(record_ids), 500):
+                    _append_folder_moves(session, moves, record_ids[start : start + 500])
                     apply_paths.update(
                         session.scalars(
                             select(history.c.normalized_path).where(
@@ -1350,7 +1418,9 @@ class DuplicateReaudit:
         successors: dict[str, list[Removal]] = defaultdict(list)
         for removal in ordered:
             if removal.path and removal.kept_path and removal.operation_id not in restored:
-                successors[normalize_path(Path(removal.path))].append(removal)
+                successors[normalize_path(Path(removal.recorded_path or removal.path))].append(
+                    removal
+                )
 
         def later_removal(
             key: str, sequence: int, *, after: datetime | None = None
@@ -1373,6 +1443,17 @@ class DuplicateReaudit:
             return choices[index] if index < len(choices) else None
 
         def initial_move(key: str, departure: _Departure) -> _PathMove | None:
+            if departure.folder:
+                return next(
+                    (
+                        move
+                        for move in moves.get(key, ())
+                        if move.folder_record == departure.record_id
+                        and move.when == departure.when
+                        and move.operation_id == departure.operation_id
+                    ),
+                    None,
+                )
             if departure.operation_id is not None:
                 return next(
                     (
@@ -1407,14 +1488,22 @@ class DuplicateReaudit:
                 if another is not None and (
                     candidate is None or another.when < candidate.occurred_at
                 ):
-                    if another.before_digest != move.digest or (
-                        end is not None and end < another.when
+                    same_record = (
+                        move.folder_record == another.folder_record == departure.record_id
+                        and another.folder_source == (move.size, move.modified)
+                    )
+                    if (
+                        (move.digest is None and not same_record)
+                        or another.before_digest != move.digest
+                        or another.folder_record not in (None, departure.record_id)
+                        or (end is not None and end < another.when)
                     ):
                         return replace(copy, blocked=True), None
                     move = another
                     continue
                 if candidate is not None and (
-                    (candidate.size_bytes, candidate.recovery_sha256) != (move.size, move.digest)
+                    move.digest is None
+                    or (candidate.size_bytes, candidate.recovery_sha256) != (move.size, move.digest)
                     or (end is not None and end < candidate.occurred_at)
                 ):
                     return replace(copy, blocked=True), None

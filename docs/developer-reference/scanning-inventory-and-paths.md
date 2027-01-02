@@ -300,6 +300,11 @@ repairs](audio-formats-conversions-and-repairs.md)); the scan re-reads those row
   as a passing storage outage.
 - `application/volume_reachability.py`: `volume_root`, `volume_answers` (asked on a helper
   thread), `volume_answers_cached`, `unreachable_failure`, `wait_for_volumes`.
+- On Linux, `volume_root_finder()` reads the mount table on the first lookup in a pass.
+  Activity, retry lists, inspection errors and Full Auto refusals share that table only
+  within the pass. Each sound write group checks space again. Rename shares mount names
+  only while preparing its preview and checks the filesystem again on the open file.
+  Missing-file checks, outage waits and removals use their own current evidence.
 - `scan_service._unreachable_inspection` and `audio_integrity` (`UNREACHABLE_CODE`,
   `unreachable_results`) record an unreachable read as such, not as damage;
   `stale_inventory.recheck_unreachable_reads` re-reads them in Full Auto's preflight.
@@ -308,6 +313,46 @@ repairs](audio-formats-conversions-and-repairs.md)); the scan re-reads those row
   flight (`_WALKS_IN_FLIGHT`) and falls back to stale figures (`_stale_fallback`).
 - Tranches and operation runs pause and resume around outages (see "Storage outages" under [Full
   Auto, tranches, batches and operation runs](full-auto-and-runs.md)).
+
+</details>
+
+<details>
+<summary><strong>A music folder that moved</strong></summary>
+
+A takeover gives the inventory rows of a moved folder their new paths and keeps their IDs. It
+never opens a media file for writing.
+
+- **Compare:** `application/moved_folder_compare.py` lists the new place, matches each song by its
+  relative name (exact, else letter case and Unicode form when only one file fits) and proves it
+  by the remembered SHA-256, else by fingerprint and tags. `moved_folder_listing.look_at_old_place`
+  decides whether the old place is really gone. Only `gone` and `empty` say so by themselves.
+- **Take over and undo:** `application/moved_folder_takeover.py` copies and verifies the database,
+  then changes every table in one transaction (`db/moved_folder_rows.py`) with the saved folders
+  and settings (`application/moved_folder_values.py`). With 300,000 made-up songs that transaction
+  holds the database for about 45 s, or up to 90 s when the new folder was scanned before. So the
+  window blocks the main window for this step.
+- **A sign of life in one long transaction:** SQLite's progress handler reports the progress and
+  asks for Cancel inside each large statement, from the first look at the Library on. The bar is
+  the time itself, reckoned from what the steps take (`application/moved_folder_steps.py`). Meanwhile
+  `WriterLease.long_write` (`db/writer_lease.py`) refuses the writes of other threads at once with
+  the reason and the seconds left. A run saves its own state after it (`patient_writes`).
+- **The copy before it** has the folder, the name and the check of the other database copies
+  (`application/database_copies.py`). Undo makes none while that one exists: a process that ends
+  in the middle leaves the library as it was
+  (`test_moved_folder_takeover.py::test_an_undo_whose_program_really_ends`).
+- **Every column and setting with a path** has its decision in `db/path_decisions.py`: it follows,
+  is rebuilt, stays as history or belongs to another program.
+  `tests/unit/db/test_path_decisions.py` fails for a new one without a decision. So when you add a
+  path to the database or the settings, decide there what a moved folder does to it.
+- **Journals stay as written.** `db/moved_places.py` tells their readers where a song is today.
+  A restore of a removed song goes there (`application/moved_restores.py`). An Undo of a change
+  from before the move is refused with the reason, because its manifest is bound to the old path.
+  `db/moved_undos.py` counts these changes for the preview and finds them for Activity. A new
+  journal with an Undo needs its files there.
+- **Looking for the folder:** `application/moved_folder_finder.py` checks a few songs by name and
+  size on the connected drives. Home and the window use it.
+- **Entry points:** `automation/moved_folder_operations.py`, `ui/moved_folder_dialog.py`.
+  `tests/moved_folder_world.py` builds a library for tests that need one.
 
 </details>
 

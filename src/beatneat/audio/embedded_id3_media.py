@@ -153,6 +153,7 @@ class EmbeddedID3Backend:
             audit_structure=self.audit_structure,
             require_writable=self.require_writable,
             read_embedded_id3_tag=self.read_raw_tag,
+            embedded_id3=self,
         )
 
     def read_raw_tag(self, path: Path) -> bytes:

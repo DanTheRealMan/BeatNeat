@@ -11,6 +11,7 @@ from beatneat.application.folder_image_owners import RecoveredCover
 from beatneat.application.folder_rest_plan import StayingFiles
 from beatneat.messages import viewing_draft
 from beatneat.ui import review_messages as words
+from beatneat.ui.messages_inbox_run import INBOX_RUN_AWAY
 from beatneat.ui.system_error_words import plain_words
 
 _RELEASE_NOTES = {
@@ -145,6 +146,8 @@ def rename_failure(detail: str) -> str:
 
     if not viewing_draft():
         return detail
+    if detail == INBOX_RUN_AWAY.text:
+        return INBOX_RUN_AWAY()
     for message in (
         words.RENAME_UNDO_OCCUPIED,
         words.RENAME_UNDO_CHANGED,

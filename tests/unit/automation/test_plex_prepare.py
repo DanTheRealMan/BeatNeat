@@ -17,7 +17,7 @@ def test_prepare_is_a_portable_choice_and_does_not_change_the_default() -> None:
     profiles = SettingsProfileService()
     for mode in ("manual", "automatic", "prepare"):
         document = profiles.portable_document(UserSettings.model_validate({"plex_sync_mode": mode}))
-        assert document["schema"] == "mp3-cleaner-settings-profile-v118"
+        assert document["schema"] == "mp3-cleaner-settings-profile-v119"
         assert profiles.comparison_settings(document).plex_sync_mode == mode
 
 

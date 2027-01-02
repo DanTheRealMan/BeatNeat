@@ -18,8 +18,8 @@ from functools import partial
 from html import escape
 from typing import Final
 
-from PySide6.QtCore import QPointF, QSize, Qt, Signal
-from PySide6.QtGui import QFocusEvent, QKeyEvent, QPainter, QPaintEvent, QPolygonF
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QFocusEvent, QKeyEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -38,6 +38,7 @@ from beatneat.messages import display_date, display_time, text_locale
 from beatneat.ui import review_messages as m
 from beatneat.ui.design_system import STATE_BY_KEY, StateBadge
 from beatneat.ui.focus_order import show_in_view
+from beatneat.ui.home_glyphs import HomeGlyph
 from beatneat.ui.toast import announce
 from beatneat.ui.tool_catalog import ADAPTERS, TOOLS_BY_KEY, ToolEntry
 from beatneat.ui.tool_header import Touch, touch_words
@@ -58,14 +59,13 @@ READS: Final = "reads"
 RECENT: Final = "recent"
 ALL: Final = "all"
 
-# The Duplicates workspace as a row of Audio files. It is no tool of the catalog: nothing opens it
-# by a tool's key.
+# The separate Duplicates workspace opens through a callback, without a catalog key.
 DUPLICATES: Final = "duplicates"
 DUPLICATES_ENTRY: Final = ToolEntry(
     DUPLICATES,
     m.TOOLS_LIST_DUPLICATES.text,
     m.TOOLS_LIST_DUPLICATES_WHAT.text,
-    "audio",
+    "review",
     "page",
     "duplicates",
     search_aliases=("Remove copies", "Duplicate songs"),
@@ -102,6 +102,7 @@ _RECORDED: Final = frozenset(
         "audio_leveling",
         "audio_trim",
         "sound_workshop",
+        "split_album",
         "tempo_key",
         "changed_files",
         "musicbrainz_recheck",
@@ -500,29 +501,14 @@ class ToolListRow(RowButton):
         self.setAccessibleName(", ".join(parts))
 
 
-class _FoldArrow(QLabel):
-    """The triangle of a group's heading: down while it is open, else to the right. It is drawn,
-    so it needs no glyph of the font."""
+class _FoldArrow(HomeGlyph):
+    """A line chevron that follows the folded state."""
 
     def __init__(self) -> None:
-        super().__init__()
-        self.setObjectName("toolsGroupArrow")
-        self.setFixedSize(16, 16)
-        self._open = False
+        super().__init__("chevron_right", name="toolsGroupArrow", side=16, share=0.82)
 
     def set_open(self, opened: bool) -> None:
-        self._open = opened
-        self.update()
-
-    def paintEvent(self, _event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(self.palette().color(self.foregroundRole()))
-        corners = [QPointF(3.5, 5.5), QPointF(12.5, 5.5), QPointF(8.0, 11.0)]
-        if not self._open:
-            corners = [corner.transposed() for corner in corners]
-        painter.drawPolygon(QPolygonF(corners))
+        self.set_shape("chevron_down" if opened else "chevron_right")
 
 
 class ToolGroupPanel(QFrame):
@@ -552,6 +538,13 @@ class ToolGroupPanel(QFrame):
         title_row.setSpacing(8)
         self._arrow = _FoldArrow()
         title_row.addWidget(self._arrow)
+        symbol = {
+            "covers": "picture",
+            "audio": "pulse",
+            "review": "song_search",
+            "plex": "sync_arrows",
+        }[key]
+        title_row.addWidget(HomeGlyph(symbol, name="toolsGroupIcon", side=24, share=0.69))
         heading = QLabel(name)
         heading.setObjectName("toolsGroupHeading")
         title_row.addWidget(heading)
@@ -559,7 +552,9 @@ class ToolGroupPanel(QFrame):
         self.note.setObjectName("toolsGroupNote")
         self.note.setProperty("typeStyle", "caption")
         self.note.setWordWrap(True)
-        title_row.addWidget(self.note, 1)
+        self.note.hide()
+        title_row.addWidget(self.note)
+        title_row.addStretch()
         line.addWidget(title)
         self._badge_row = line
         self.badge: QLabel | None = None
@@ -619,6 +614,7 @@ class ToolGroupPanel(QFrame):
             return
         self.open = opened
         self._arrow.set_open(opened)
+        self.note.setVisible(not opened)
         self.header.setProperty("folded", not opened)
         self.header.style().polish(self.header)
         if self._body is not None or opened:
@@ -696,82 +692,29 @@ def action_button(name: str, text: str, kind: str = "") -> QPushButton:
     return button
 
 
-class CheckupPanel(QFrame):
-    """The Library check-up above the list: when it ran, what it found, and the way in. While the
-    Library is empty it says what comes first."""
-
-    def __init__(
-        self,
-        *,
-        check: Callable[[], None],
-        review: Callable[[], None],
-        add_folder: Callable[[], None] | None,
-    ) -> None:
-        super().__init__()
-        # The guided tour points at this name.
-        self.setObjectName("toolsCheckupHeader")
-        row = WordsFirstLayout(self)
-        row.setContentsMargins(16, 12, 16, 12)
-        words = QWidget()
-        words.setObjectName("toolsCheckupWords")
-        column = QVBoxLayout(words)
-        column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(3)
-        self.title = QLabel(m.TOOLS_CHECK_TITLE())
-        self.title.setObjectName("toolsCheckupTitle")
-        self.title.setWordWrap(True)
-        column.addWidget(self.title)
-        self.line = QLabel(m.TOOLS_CHECK_READING())
-        self.line.setObjectName("toolsCheckupLine")
-        self.line.setWordWrap(True)
-        column.addWidget(self.line)
-        row.addWidget(words)
-        buttons, button_row = button_box()
-        row.addWidget(buttons)
-        self.check_button = action_button("toolsCheckupAgain", m.TOOLS_CHECK_AGAIN())
-        self.check_button.setToolTip(m.TOOLS_CHECK_AGAIN_TIP())
-        self.check_button.clicked.connect(lambda: check())
-        button_row.addWidget(self.check_button)
-        self.review_button = action_button(
-            "toolsCheckupReview", m.TOOLS_LIST_SHOW_CHECKUP(), "primary"
-        )
-        self.review_button.clicked.connect(lambda: review())
-        button_row.addWidget(self.review_button)
-        self.folder_button = action_button("toolsAddFolder", m.TOOLS_LIST_ADD_FOLDER(), "primary")
-        if add_folder is not None:
-            self.folder_button.clicked.connect(lambda: add_folder())
-        self._can_add = add_folder is not None
-        self.folder_button.hide()
-        button_row.addWidget(self.folder_button)
-
-    def show_empty(self) -> None:
-        """No track in the Library: nothing can be checked yet."""
-
-        self._set(m.TOOLS_LIST_SCAN_FIRST(), m.TOOLS_LIST_SCAN_NOTE())
-        self.check_button.hide()
-        self.review_button.hide()
-        self.folder_button.setVisible(self._can_add)
-
-    def show_result(self, title: str, line: str, findings: int) -> None:
-        self._set(title, line)
-        self.review_button.setText(
-            m.TOOLS_LIST_REVIEW(n=findings) if findings else m.TOOLS_LIST_SHOW_CHECKUP()
-        )
-        self.check_button.show()
-        self.review_button.show()
-        self.folder_button.hide()
-
-    def _set(self, title: str, line: str) -> None:
-        self.title.setText(title)
-        self.line.setText(line)
-        self.setAccessibleName(f"{title}. {line}")
-
-
 class ToolFinder(QLineEdit):
     """The search box. Up and Down go through the results, Enter opens one, Escape clears."""
 
     moved = Signal(int)
     chosen = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._keys = QLabel(m.TOOLS_LIST_KEYS(), self)
+        self._keys.setObjectName("toolsFinderKeys")
+        self._keys.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.textChanged.connect(self._place_hint)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._place_hint()
+
+    def _place_hint(self) -> None:
+        self._keys.adjustSize()
+        room = self.width() - self._keys.width()
+        fits = self.fontMetrics().horizontalAdvance(self.placeholderText()) + 48 <= room
+        self._keys.setVisible(fits and not self.text())
+        self._keys.move(room - 8, (self.height() - self._keys.height()) // 2)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
@@ -959,7 +902,6 @@ __all__ = [
     "NO_RECORD",
     "READS",
     "RECENT",
-    "CheckupPanel",
     "ListBanner",
     "RowBadge",
     "RowButton",

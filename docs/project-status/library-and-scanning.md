@@ -76,6 +76,10 @@
   invented artist.
 - **Path history.** Paths are backfilled from committed file transactions, so former paths of
   filename-only renames made before the history existed do not resolve.
+- **Moved music folder.** The songs of a library folder on another drive or under another name are
+  compared by content (or sound and tags) and keep their row, reviews, measurements and history.
+  A disconnected drive is never taken for a move. File changes from before the move can't be undone
+  afterwards, because their journals are bound to the old paths; removed songs can be restored.
 - **Coverage audit.** A read-only walk lists missing files by folder and extension, gone rows and
   the scan to run. Every completed scan records the scan rules it walked; a rule change marks roots
   for a rescan (Library notice, `system.status` `library_coverage`).

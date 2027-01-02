@@ -428,10 +428,10 @@ def test_home_shows_the_recovery_folders_last_measurement_with_its_age(
         measure_recovery_usage(recovery)
         window.shell.show_recovery_line()
         assert panel.recovery_line.text() == (
-            "Recovery folder: 3 files · 1.5 KiB · measured just now"
+            "Recovery folder: 3 files · 1.54 KB · measured just now"
         )
         assert panel.recovery_chip.property("state") == "ok"
-        assert "3 files · 1.5 KiB" in panel.recovery_chip.toolTip()
+        assert "3 files · 1.54 KB" in panel.recovery_chip.toolTip()
 
         # The Settings walk's measurement adds its disk's free share; an hour later it says so.
         finished = time.monotonic()
@@ -445,7 +445,7 @@ def test_home_shows_the_recovery_folders_last_measurement_with_its_age(
             finished_monotonic=finished,
         )
         assert controls.home_recovery_line(now=finished + 3_700) == (
-            "Recovery folder: 4 files · 2.0 KiB · 41% of its disk free · measured 1 h ago"
+            "Recovery folder: 4 files · 2.05 KB · 41% of its disk free · measured 1 h ago"
         )
         window.shell.show_recovery_line()
         assert panel.recovery_line.text().endswith("· measured just now")

@@ -51,11 +51,13 @@ from beatneat.db.ui_state_repository import (
 from beatneat.ui import review_messages as m
 from beatneat.ui.media_servers_page import OVERVIEW, TASK
 from beatneat.ui.navigation_history import Place
+from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool
-from beatneat.ui.tool_catalog import ADAPTERS, TOOL_GROUPS, TOOLS_BY_KEY, resolve_tool
+from beatneat.ui.tool_catalog import ADAPTERS, TOOLS_BY_KEY, resolve_tool
 from beatneat.ui.tool_directory import ToolDirectory
 from beatneat.ui.tool_form_page import ToolFormPage
+from beatneat.ui.tool_places import TOOL_PLACES
 from beatneat.ui.tool_run import ToolAdapter, ToolRunPage, audit_key
 from beatneat.ui.tool_shell import ToolShell
 from beatneat.ui.tool_words import tool_name
@@ -67,11 +69,13 @@ from beatneat.ui.write_confirmation import WriteConfirmationSpec, confirm_write
 if TYPE_CHECKING:
     from beatneat.ui.checkup_job import CheckupJob
     from beatneat.ui.genres_page import GenresPage
+    from beatneat.ui.main_window import MainWindow
     from beatneat.ui.mood_page import MoodPage
     from beatneat.ui.research_page import ResearchPage
     from beatneat.ui.sound_steps import SoundSteps
     from beatneat.ui.sound_trim import SoundTrim
     from beatneat.ui.sound_workshop import SoundLeveling, SoundWorkshop
+    from beatneat.ui.split_album_page import SplitAlbumPage
     from beatneat.ui.tempo_key_workbench import TempoKeyWorkbench
     from beatneat.ui.window_jobs import WindowJob
     from beatneat.ui.write_access_question import WriteBlocked
@@ -225,6 +229,7 @@ class ToolsWorkspace(QWidget):
         self._confirm = confirm
         self._constructed = False
         self._run_page: ToolRunPage | None = None
+        self.moved_pages: dict[str, ToolRunPage] = {}
         self._tool_forms: list[ToolFormPage | ToolShell] = []
         self._sound_workshop: SoundWorkshop | None = None
         self._sound_steps_page: SoundSteps | None = None
@@ -232,6 +237,7 @@ class ToolsWorkspace(QWidget):
         self._audio_trim_page: SoundTrim | None = None
         self._tempo_key_page: TempoKeyWorkbench | None = None
         self._mood_page: MoodPage | None = None
+        self._split_album_page: SplitAlbumPage | None = None
         self._genres_page: GenresPage | None = None
         self._folder_art: ToolAdapter | None = None
         # The tool whose saved result held when its last write began ("": none).
@@ -273,11 +279,12 @@ class ToolsWorkspace(QWidget):
             self._checkup,
             ListActions(
                 open_tool=lambda key: self._open_from_list(key),
-                open_action=callbacks.open_dialog,
+                open_action=self._open_shortcut,
                 open_plex_setup=callbacks.open_plex_setup,
                 show_running=self._show_running,
                 dont_wait=lambda: self._set_pending(None),
                 show_checkup=self.show_checkup,
+                save_view_allowed=audit_writes_allowed,
                 open_duplicates=(
                     None if callbacks.open_duplicates is None else self._open_duplicate_checkup
                 ),
@@ -291,6 +298,7 @@ class ToolsWorkspace(QWidget):
             progressive=bool(defer_reads()),
         )
         self.list_page.built.connect(self._list_part_built)
+        self.list_page.checkup_panel.bind_view(session_factory)
         self._finder = self.list_page.finder
         self.pages.addWidget(self.list_page)
         self.pages.addWidget(self._checkup)
@@ -300,14 +308,17 @@ class ToolsWorkspace(QWidget):
     def _list_part_built(self, part: QObject) -> None:
         if self._constructed:
             self.widgets_built.emit(part)
-            # Give the shared page and Artist names' filters and picture panel
-            # separate turns on the first visit to the Tags group.
-            group = part.parent()
-            if isinstance(group, ToolGroupPanel) and group.key == "tags" and self._defer_reads():
-                QTimer.singleShot(20, self, self._prepare_tags_page)
+            # The first group now starts open. Preparing a tool just because its rows
+            # appeared would interrupt the progressive build of the other three groups.
+            if isinstance(part, ToolGroupPanel) and part.key == TOOL_PLACES["artist_names"].group:
+                part.fold_asked.connect(lambda _key: self._artist_group_toggled(part))
 
-    def _prepare_tags_page(self) -> None:
-        if not self._closed and self.list_page.isVisible() and self.groups["tags"].open:
+    def _artist_group_toggled(self, group: ToolGroupPanel) -> None:
+        if group.open and self._defer_reads():
+            QTimer.singleShot(20, self, lambda: self._prepare_tags_page(group))
+
+    def _prepare_tags_page(self, group: ToolGroupPanel) -> None:
+        if not self._closed and self.list_page.isVisible() and group.open:
             _ = self.run_page
 
     def _request_checkup(self) -> None:
@@ -319,7 +330,12 @@ class ToolsWorkspace(QWidget):
         # Back from the tool returns to the check-up it was opened from.
         origin = None
         if self.pages.currentWidget() is self._checkup:
-            origin = (m.TOOLS_CHECK_TITLE(), self.show_checkup)
+
+            def back_to_checkup() -> None:
+                self._return_to_tools()
+                self.show_checkup()
+
+            origin = (m.TOOLS_CHECK_TITLE(), back_to_checkup)
         self.open_tool(key, audit_on_open=self.checks_on_opening(key), origin=origin)
 
     def checks_on_opening(self, key: str) -> bool:
@@ -379,11 +395,49 @@ class ToolsWorkspace(QWidget):
                 page.undone_elsewhere((operation,))
 
     def undone_elsewhere(self, operations: Collection[str]) -> None:
-        if self._run_page is not None:
-            self._run_page.undone_elsewhere(operations)
-        for page in self._tool_forms:
-            if isinstance(page, ToolShell):
-                page.undone_elsewhere(operations)
+        for run in self._run_pages():
+            run.undone_elsewhere(operations)
+        for form in self._tool_forms:
+            if isinstance(form, ToolShell):
+                form.undone_elsewhere(operations)
+
+    def _run_pages(self) -> tuple[ToolRunPage, ...]:
+        shared = (self._run_page,) if self._run_page is not None else ()
+        return (*shared, *self.moved_pages.values())
+
+    def _busy_page(self) -> ToolRunPage | None:
+        return next((p for p in self._run_pages() if p.busy or p.confirming), None)
+
+    def _make_run_page(self) -> ToolRunPage:
+        page = ToolRunPage(
+            self._read_tool_service_factory,
+            write_service_factory=self._tool_service_factory,
+            confirm=self._confirm,
+            session_factory=self._session_factory,
+            write_blocker=self._tool_write_blocker,
+        )
+        page.help_requested.connect(self._callbacks.show_help)
+        page.full_tool_requested.connect(self._callbacks.open_dialog)
+        page.audited.connect(
+            lambda key, found, text: self._remember_audit(key, found, text, source=page)
+        )
+        page.recounted.connect(
+            lambda key, found, text: self._remember_audit(
+                key, found, text, checked=False, source=page
+            )
+        )
+        page.wrote.connect(self._wrote)
+        page.busy_changed.connect(lambda busy: self._on_run_busy_changed(busy, page))
+        page.confirmation_closed.connect(lambda: self._on_run_busy_changed(False, page))
+        page.open_requested.connect(lambda key: self.open_tool(key))
+        page.open_filtered_requested.connect(
+            lambda key, filters: self.open_tool(key, filters=filters)
+        )
+        if self._callbacks.open_place is not None:
+            page.place_requested.connect(self._callbacks.open_place)
+        if self._callbacks.open_for_files is not None:
+            page.files_requested.connect(self._callbacks.open_for_files)
+        return page
 
     @property
     def run_page(self) -> ToolRunPage:
@@ -391,29 +445,8 @@ class ToolsWorkspace(QWidget):
 
         page = self._run_page
         if page is None:
-            page = self._run_page = ToolRunPage(
-                self._read_tool_service_factory,
-                write_service_factory=self._tool_service_factory,
-                confirm=self._confirm,
-                session_factory=self._session_factory,
-                write_blocker=self._tool_write_blocker,
-            )
+            page = self._run_page = self._make_run_page()
             page.back_requested.connect(self._back)
-            page.help_requested.connect(self._callbacks.show_help)
-            page.full_tool_requested.connect(self._callbacks.open_dialog)
-            page.audited.connect(self._remember_audit)
-            page.recounted.connect(self._recount_audit)
-            page.wrote.connect(self._wrote)
-            page.busy_changed.connect(self._on_run_busy_changed)
-            page.confirmation_closed.connect(lambda: self._on_run_busy_changed(False))
-            page.open_requested.connect(lambda key: self.open_tool(key))
-            page.open_filtered_requested.connect(
-                lambda key, filters: self.open_tool(key, filters=filters)
-            )
-            if self._callbacks.open_place is not None:
-                page.place_requested.connect(self._callbacks.open_place)
-            if self._callbacks.open_for_files is not None:
-                page.files_requested.connect(self._callbacks.open_for_files)
             self.pages.addWidget(page)
             if self._closed:
                 page.shutdown()  # asked for after the window closed: closed as well
@@ -426,8 +459,8 @@ class ToolsWorkspace(QWidget):
 
         if self._closed:
             return
-        if self._run_page is not None:
-            self._run_page.refresh_write_access()
+        for run in self._run_pages():
+            run.refresh_write_access()
         self.list_page.refresh_write_access()
         self._checkup.refresh_write_access()
         for page in self._tool_forms:
@@ -450,6 +483,15 @@ class ToolsWorkspace(QWidget):
         ):
             page.write_blocker = self._tool_write_blocker
             page.refresh_write_access()
+        if isinstance(page, ToolShell):
+            from beatneat.ui.guide_tasks import TASK_TOPICS
+            from beatneat.ui.tool_preferences import page_key
+
+            key = page_key(page)
+            if key == "sound_leveling":
+                key = "audio_leveling"
+            if key in TASK_TOPICS:
+                page.help_topic = TASK_TOPICS[key]
         if self.pages.indexOf(page) < 0:
             page.back_requested.connect(self._back)
             page.help_requested.connect(self._callbacks.show_help)
@@ -553,6 +595,8 @@ class ToolsWorkspace(QWidget):
     # The list --------------------------------------------------------------------------------
 
     def show_list(self) -> None:
+        if self.current_moved_page() is not None:
+            self._return_to_tools()
         # A tool that was asked for on the list still waits there.
         if self._pending is None or not self._pending.from_list:
             self._set_pending(None)
@@ -574,6 +618,10 @@ class ToolsWorkspace(QWidget):
             self.show_checkup()
             return True
         bar = job.bar
+        for run in self.moved_pages.values():
+            if run.job is job or (isinstance(bar, QWidget) and run.isAncestorOf(bar)):
+                self._show_moved(run, self._job_origins.get(run))
+                return True
         for index in range(self.pages.count()):
             page = self.pages.widget(index)
             if page is not None and (
@@ -616,6 +664,9 @@ class ToolsWorkspace(QWidget):
         the five-step page, "page:<index>" for a page with its own form) and its title ("" for
         the list). 0.9.9: a tool with tasks names the one that shows ("tool:<tool>/<task>")."""
 
+        moved = self.current_moved_page()
+        if moved is not None and moved.adapter is not None:
+            return f"tool:{_tool_place(moved.adapter)}", _tool_title(moved.adapter)
         page = self.pages.currentWidget()
         if page is None or self.pages.currentIndex() <= 0:
             return "list", ""
@@ -639,6 +690,10 @@ class ToolsWorkspace(QWidget):
             asked, _, task = key.removeprefix("tool:").partition("/")
             tool, start = resolve_tool(asked)
             task = task or str(start.get(TASK) or "")
+            if tool in self.moved_pages:
+                saved = self.moved_pages[tool]
+                self._show_moved(saved, self._job_origins.get(saved))
+                return
             page = self._run_page
             now = "" if page is None or page.adapter is None else _tool_place(page.adapter)
             if page is not None and now.partition("/")[0] == tool:
@@ -658,6 +713,8 @@ class ToolsWorkspace(QWidget):
             shown = self.pages.widget(index) if index > 0 else None
             if shown is not None and shown is not self._run_page:
                 self._set_pending(None)
+                if self._sound_workshop is not None:
+                    self._sound_workshop.restore(shown)
                 self._activate_job_page(shown, self._job_origins.get(shown))
                 return
         self.show_list()
@@ -670,6 +727,13 @@ class ToolsWorkspace(QWidget):
                 plex_enabled=bool(self._plex_enabled()),
                 overview=self._checkup_overview,
             )
+
+    def _open_shortcut(self, action: str) -> None:
+        for entry in TOOLS_BY_KEY.values():
+            if entry.shortcut and entry.shortcut.action == action:
+                self._note_recent(entry.key)
+                break
+        self._callbacks.open_dialog(action)
 
     def _open_from_list(self, key: str) -> None:
         """A row or a search result: while another tool runs, the list stays open and says what
@@ -738,8 +802,9 @@ class ToolsWorkspace(QWidget):
         if adapter is None:
             self._open_own_page(lambda: self._callbacks.open_dialog(asked), origin)
             return
-        if (self.run_page.busy or self.run_page.confirming) and (
-            self.run_page.adapter is not adapter or filters is not None or audit_on_open
+        busy = self._busy_page()
+        if busy is not None and (
+            busy.adapter is not adapter or filters is not None or audit_on_open
         ):
             # 0.8.34 (part SB): one tool runs at a time. The busy tool stays on the page with a
             # line saying the requested tool opens when it ends (and Stop ends an audit
@@ -757,9 +822,16 @@ class ToolsWorkspace(QWidget):
             if self._opening_from_list:
                 self.list_page.refresh_running()
                 return
-            self._activate_job_page(self.run_page, self._job_origins.get(self.run_page))
+            self._show_running()
             return
         self._set_pending(None)
+        if key in TOOL_PLACES and TOOL_PLACES[key].page in ("activity", "review"):
+            from beatneat.ui.main_window import MainWindow
+
+            window = self.window()
+            if isinstance(window, MainWindow):
+                self._open_moved(window, adapter, filters, origin, audit_on_open, scoped)
+                return
         last = None if audit_on_open or scoped else self._last_audit(audit_key(adapter))
         if self.run_page.adapter is not adapter:
             self.run_page.open_tool(adapter, last_audit=last)
@@ -768,6 +840,128 @@ class ToolsWorkspace(QWidget):
         self._activate_job_page(self.run_page, origin)
         if audit_on_open:
             self.run_page.audit()
+
+    def current_moved_page(self) -> ToolRunPage | None:
+        return next((p for p in self.moved_pages.values() if p.isVisibleTo(self.window())), None)
+
+    def _open_moved(
+        self,
+        window: MainWindow,
+        adapter: ToolAdapter,
+        filters: Mapping[str, Any] | None,
+        origin: tuple[str, Callable[[], None]] | None,
+        audit: bool,
+        scoped: bool,
+    ) -> None:
+        key = adapter.key
+        page = self.moved_pages.get(key)
+        if page is None:
+            page = self.moved_pages[key] = self._make_run_page()
+            page.back_requested.connect(self._back_from_moved)
+            window.track_menu_controller.attach_tool_run(page, "toolRun_" + key)
+        if page.adapter is not adapter:
+            last = None if audit or scoped else self._last_audit(audit_key(adapter))
+            page.open_tool(adapter, last_audit=last)
+        if filters and not page.busy:
+            page.set_filter_values(filters)
+        # A failed first build leaves the page unattached. Register its widgets and job
+        # exactly once, on the first successful opening, including a retry.
+        first = page.parentWidget() is None
+        self._show_moved(page, origin)
+        if first:
+            self.widgets_built.emit(page)
+        if audit and self.current_moved_page() is page:
+            page.audit()
+
+    def _switch_repair(self, key: str) -> None:
+        current = self.current_moved_page()
+        if current is None:
+            return
+        origin = self._job_origins.get(current)
+        kept = self.moved_pages.get(key)
+        # A tab revisits the page as it was left, including an exact selection.
+        self.open_tool(key, origin=origin, adapter=kept.adapter if kept else None)
+
+    def _show_moved(
+        self,
+        page: ToolRunPage,
+        origin: tuple[str, Callable[[], None]] | None,
+    ) -> None:
+        from beatneat.ui.earlier_changes_page import EarlierChangesPage
+        from beatneat.ui.main_window import MainWindow
+        from beatneat.ui.tool_preferences import adapter_fields
+
+        window = self.window()
+        if not isinstance(window, MainWindow) or page.adapter is None:
+            return
+        key = page.adapter.key
+        self._job_origins[page] = origin
+        page.set_origin(None if origin is None else origin[0])
+        if page._view is not None:
+            page._view.shell.header.set_settings(
+                adapter_fields(page.adapter),
+                window._user_settings,
+                window.navigation_controller.setup_open_settings,
+            )
+        window.tools_wiring.suggest_for(page)
+        if TOOL_PLACES[key].page == "activity":
+            activity = window.activity_workspace
+            if activity.earlier_changes is None:
+                activity.earlier_changes = EarlierChangesPage(window, self._switch_repair)
+                activity.pages.addWidget(activity.earlier_changes)
+            activity.earlier_changes.show_part(key, page)
+            activity.pages.setCurrentWidget(activity.earlier_changes)
+            target = Workspace.ACTIVITY
+        else:
+            stack = window.review_workspace.pages
+            if stack.indexOf(page) < 0:
+                page.setContentsMargins(16, 16, 16, 0)
+                stack.addWidget(page)
+            stack.setCurrentWidget(page)
+            target = Workspace.REVIEW
+        window.navigation_controller.show_moved_tool(target, has_origin=origin is not None)
+
+    def _return_to_tools(self) -> None:
+        from beatneat.ui.main_window import MainWindow
+
+        window = self.window()
+        if isinstance(window, MainWindow):
+            window.navigation.setCurrentRow(Workspace.TOOLS)
+
+    def _back_from_moved(self) -> None:
+        from beatneat.ui.main_window import MainWindow
+
+        window = self.window()
+        current = self.current_moved_page()
+        if not isinstance(window, MainWindow) or current is None:
+            return
+        origin = self._job_origins.get(current)
+        self._set_pending(None)
+        if origin is None:
+            self._return_to_tools()
+        else:
+            origin[1]()
+            if self.current_moved_page() is current:
+                if window.navigation.currentRow() == Workspace.ACTIVITY:
+                    window.activity_workspace.show_feed()
+                else:
+                    window.review_workspace.pages.setCurrentIndex(0)
+
+    def repair_defaults_changed(self, settings: UserSettings, changed: list[str]) -> None:
+        """Invalidate even a hidden plan when its restoration rules change."""
+        from beatneat.ui.tool_preferences import FIELDS
+
+        for key, page in self.moved_pages.items():
+            if not set(changed).intersection(FIELDS.get(key, ())):
+                continue
+            page._leave_plan()
+            page._preview = None
+            page._preview_service = None
+            if page.busy and page._runner.phase == "audit":
+                page._rules_changed_during_check = True
+            if page._audit_summary is not None:
+                page._list_outdated = True
+            page._update()
 
     def _open_own_page(
         self, show: Callable[[], object], origin: tuple[str, Callable[[], None]] | None
@@ -797,14 +991,15 @@ class ToolsWorkspace(QWidget):
 
     def _set_pending(self, pending: _PendingTool | None) -> None:
         self._pending = pending
-        if pending is None and self._run_page is None:
-            return
-        self.run_page.show_waiting(None if pending is None else pending.adapter.name)
+        busy = self._busy_page()
+        for page in self._run_pages():
+            if page.waiting or page is busy:
+                page.show_waiting(pending.adapter.name if pending and page is busy else None)
 
     def _running_tool(self) -> RunningTool | None:
         """0.9.9: what the list says while a tool runs on the shared page."""
 
-        page = self._run_page
+        page = self._busy_page()
         if page is None or not page.busy or page.adapter is None:
             return None
         kind: Literal["check", "write", "other"] = "other"
@@ -821,8 +1016,13 @@ class ToolsWorkspace(QWidget):
         )
 
     def _show_running(self) -> None:
-        if self._run_page is not None:
-            self._activate_job_page(self._run_page, self._job_origins.get(self._run_page))
+        page = self._busy_page()
+        if page is not None:
+            if page is self._run_page:
+                self._return_to_tools()
+                self._activate_job_page(page, self._job_origins.get(page))
+            else:
+                self._show_moved(page, self._job_origins.get(page))
 
     def _note_before_write(self, page: ToolRunPage) -> None:
         """0.9.9: whether the saved result still held when a write or an Undo began. Then the
@@ -841,9 +1041,8 @@ class ToolsWorkspace(QWidget):
         if last is not None and last.whole and not last.older_than(changed_at):
             self._held_before_write = key
 
-    def _on_run_busy_changed(self, busy: bool) -> None:
-        page = self._run_page
-        if busy and page is not None and page._runner.phase in {"apply", "undo"}:
+    def _on_run_busy_changed(self, busy: bool, page: ToolRunPage) -> None:
+        if busy and page._runner.phase in {"apply", "undo"}:
             self._note_before_write(page)
         if self.pages.currentIndex() == 0:
             self.list_page.refresh_running()
@@ -854,12 +1053,16 @@ class ToolsWorkspace(QWidget):
 
     def _open_pending(self) -> None:
         pending = self._pending
-        if pending is None or self._closed or self._run_page is None:
+        if pending is None or self._closed:
             return
-        if self._run_page.busy or self._run_page.confirming:
+        if self._busy_page() is not None:
             return
         shown = self.pages.currentWidget()
-        if shown is not self._run_page and not (pending.from_list and shown is self.list_page):
+        if (
+            self.current_moved_page() is None
+            and shown is not self._run_page
+            and not (pending.from_list and shown is self.list_page)
+        ):
             self._set_pending(None)
             return
         self._open(
@@ -875,7 +1078,7 @@ class ToolsWorkspace(QWidget):
         return any(
             page is not None and page.writing
             for page in (
-                self._run_page,
+                *self._run_pages(),
                 self._genres_page,
                 self._audio_trim_page,
                 self._tempo_key_page,
@@ -962,9 +1165,8 @@ class ToolsWorkspace(QWidget):
             else None
         )
         # 0.8.36 (V-04): a tool the read has no state for says so in words.
-        known = {entry.key for group in TOOL_GROUPS for entry in group.tools}
         self._states = (
-            {key: NO_HISTORY_STATE for key in known}
+            {key: NO_HISTORY_STATE for key in TOOLS_BY_KEY}
             | {
                 "audio_leveling": _LEVELING_RUN_STATE,
                 "audio_trim": _TRIM_STATE,
@@ -1044,20 +1246,23 @@ class ToolsWorkspace(QWidget):
             return None
         return None if record is None else (record.at, record.summary)
 
-    def _recount_audit(self, key: str, found: int, summary: str) -> None:
-        """0.9.9: a write changed what the last check found. Its time stays: only the rows of
-        that write were read again."""
-
-        self._remember_audit(key, found, summary, checked=False)
-
-    def _remember_audit(self, key: str, found: int, summary: str, *, checked: bool = True) -> None:
+    def _remember_audit(
+        self,
+        key: str,
+        found: int,
+        summary: str,
+        *,
+        checked: bool = True,
+        source: ToolRunPage | None = None,
+    ) -> None:
         # The server check-up saves its own results. Standalone reads in a read-only
         # window keep their findings on the page without a local database write.
         if not self._audit_writes_allowed():
             return
         # 0.9.9: a folder, one artist, chosen tracks or a run that ended at its limit never stand
         # for the tool. The last check of everything stays.
-        if not self.run_page.checked_whole:
+        page = source or self.run_page
+        if not page.checked_whole:
             return
         try:
             with self._session_factory.begin() as session:
@@ -1068,7 +1273,7 @@ class ToolsWorkspace(QWidget):
                 if last is None and not checked:
                     return  # no check of this tool was saved
                 now = datetime.now(UTC)
-                left = self.run_page.left_open
+                left = page.left_open
                 record = ToolAuditRecord(
                     now if last is None else last.at,
                     max(0, found),
@@ -1099,8 +1304,8 @@ class ToolsWorkspace(QWidget):
         self._recent_runner.discard()
         self._approvals_runner.discard()
         self._checkup.shutdown()
-        if self._run_page is not None:
-            self._run_page.shutdown()
+        for run in self._run_pages():
+            run.shutdown()
         for sound in (self._sound_workshop, self._sound_steps_page, self._sound_leveling_page):
             if sound is not None:
                 sound.shutdown()
@@ -1110,6 +1315,8 @@ class ToolsWorkspace(QWidget):
             self._tempo_key_page.shutdown()
         if self._mood_page is not None:
             self._mood_page.shutdown()
+        if self._split_album_page is not None:
+            self._split_album_page.shutdown()
         if self._genres_page is not None:
             self._genres_page.shutdown()
 

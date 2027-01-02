@@ -165,6 +165,13 @@ def _read_only_sandbox(
             lambda: not window.review_selection_controller.selection_pending,
             timeout=_WAIT_MS,
         )
+        # While the album's covers are read, the window's status line says that. Then it shows
+        # what it said before.
+        albums = window.review_page.albums
+        qtbot.waitUntil(
+            lambda: not albums._delay.isActive() and albums._activity_revision is None,
+            timeout=_WAIT_MS,
+        )
         yield _ReadOnlySandbox(window, desktop_engine, seeded.source_path)
         window.close()
     finally:

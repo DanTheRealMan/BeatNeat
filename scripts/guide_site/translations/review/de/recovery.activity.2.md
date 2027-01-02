@@ -57,6 +57,12 @@ erscheint in einer Zeile, etwa *250 Titel gekürzt*.
   eines beliebigen Titels daraus.
 - Wenn Sie das Kürzen pausiert und fortgesetzt haben, hat jeder Teil eine eigene Zeile.
 
+**Das Aufteilen eines Albums** ([Alben in Lieder aufteilen](tools.md#split-albums-into-songs)) erscheint in
+einer Zeile, etwa *Ein Album in 12 Lieder aufgeteilt*. Sie können nur das ganze Aufteilen rückgängig machen,
+nie ein einzelnes Lied. Dabei kommen zuerst die große Datei und ihr Cue-Sheet zurück, falls sie beim
+Aufteilen verschoben wurden. Danach kommen die Lieder in den Wiederherstellungsordner. Ein seitdem
+geändertes Lied bleibt und wird genannt.
+
 Was beim Schreiben ersetzt wurde, sehen Sie in der Form alt → neu, zum Beispiel
 *Titel: "afterglow" → "Afterglow", Album: "Old Album" → "Copper Fields"*. BeatNeat
 vergleicht die geschriebenen Werte für Titel, Künstler, Album, Albuminterpret, Datum,

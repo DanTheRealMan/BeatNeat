@@ -547,7 +547,7 @@ def test_no_other_page_offers_what_activity_took_back(qtbot: Any) -> None:
     qtbot.addWidget(leveling)
     leveling.show()
     leveling.changes = {"Low Lamp.mp3": "one", "Paper Boats.mp3": "two"}
-    tools: Any = SimpleNamespace(_run_page=None, _tool_forms=[leveling])
+    tools: Any = SimpleNamespace(_run_pages=lambda: (), _tool_forms=[leveling])
 
     def offered() -> str:
         bar = leveling.bar

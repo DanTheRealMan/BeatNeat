@@ -84,6 +84,7 @@ class ApeTaggedBackend:
             audio_payload_digest=self.audio_payload_digest,
             audit_structure=self.audit_structure,
             require_writable=self.require_writable,
+            ape_tagged=self,
         )
 
     def _layout(

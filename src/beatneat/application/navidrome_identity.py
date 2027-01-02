@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from beatneat.audio.release_identity import read_musicbrainz_identifiers
 from beatneat.audio.tag_editor import read_editable_tags
-from beatneat.domain.tag_editor import custom_tag_name
+from beatneat.domain.tag_editor import TagPatch, custom_tag_name
 
 if TYPE_CHECKING:
     from beatneat.audio.id3_writer import ManagedID3Values
@@ -20,15 +20,21 @@ def _version(field: str) -> bool:
     return "".join(c for c in name.casefold() if c.isalnum()) == "albumversion"
 
 
+def _patch(values: ManagedID3Values) -> TagPatch | None:
+    return values.tag_patch if values.inbox is None else values.inbox.tags
+
+
 def may_change_song_identity(values: ManagedID3Values) -> bool:
     """Rule out isolated edits without opening a song or a backup during confirmation."""
+    if values.inbox is not None and values.inbox.tags is None:
+        return False
     if (
         values.lyrics is not None
         or values.loudness_tags is not None
         or values.musical_tags is not None
     ):
         return False
-    patch = values.tag_patch
+    patch = _patch(values)
     return patch is None or any(name in _CORE or _version(name) for name, _ in patch.fields)
 
 
@@ -40,7 +46,7 @@ def changes_song_identity(path: Path, values: ManagedID3Values) -> bool:
     """
     if not may_change_song_identity(values):
         return False
-    patch = values.tag_patch
+    patch = _patch(values)
     updates = {} if patch is None else dict(patch.fields)
     versions = tuple(name for name in updates if _version(name))
     if values.exact_credits is not None:

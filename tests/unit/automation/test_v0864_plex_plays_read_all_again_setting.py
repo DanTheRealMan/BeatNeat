@@ -35,6 +35,7 @@ from beatneat.application.settings_profile import (
     V0910_PROFILE_FIELDS,
     V09100_PROFILE_FIELDS,
     V0911_PROFILE_FIELDS,
+    V0913_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
@@ -125,7 +126,7 @@ def test_every_interface_reads_and_saves_it(service: AutomationService) -> None:
 
 
 def test_profiles_carry_it_and_an_older_profile_keeps_this_computers(tmp_path: Path) -> None:
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v118"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v119"
     assert {FIELD} == V0864_PLEX_PLAYS_PROFILE_FIELDS and FIELD in V0864_PROFILE_FIELDS
     assert FIELD not in settings_profile._MACHINE_LOCAL_FIELDS
     target = tmp_path / "profile.json"
@@ -150,6 +151,7 @@ def test_profiles_carry_it_and_an_older_profile_keeps_this_computers(tmp_path: P
         | V0990_PROFILE_FIELDS
         | V09100_PROFILE_FIELDS
         | V0911_PROFILE_FIELDS
+        | V0913_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     older = tmp_path / "v106.json"

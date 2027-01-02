@@ -11,10 +11,10 @@ from __future__ import annotations
 from collections import OrderedDict
 from typing import Final, cast
 
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap
 
-from beatneat.ui.image_decode import decode_image
+from beatneat.ui.cover_views import scaled_cover
 from beatneat.ui.pixmap_cache import PixmapCache
 from beatneat.ui.service_task import Progress, TaskRunner
 
@@ -30,16 +30,16 @@ _WAITING: Final = 96
 def _decode(batch: tuple[tuple[PictureKey, bytes], ...]) -> tuple[tuple[PictureKey, QImage], ...]:
     pictures = []
     for key, data in batch:
-        image = decode_image(data)
-        side = key[1]
-        if not image.isNull() and max(image.width(), image.height()) > side:
-            image = image.scaled(
-                QSize(side, side),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
+        image = scaled_cover(data, key[1]) or QImage()
         pictures.append((key, image))
     return tuple(pictures)
+
+
+class ThumbnailCache[K](PixmapCache[K]):
+    """The byte and item bounded GUI cache. Return evictions for attached album metadata."""
+
+    def remember(self, key: K, image: QImage) -> list[K]:
+        return self.keep(key, QPixmap.fromImage(image))
 
 
 class CoverPictures(QObject):
@@ -50,7 +50,7 @@ class CoverPictures(QObject):
 
     def __init__(self, owner: QObject) -> None:
         super().__init__(owner)
-        self._kept = PixmapCache[PictureKey](KEPT_PICTURES, PICTURE_BYTES)
+        self._kept = ThumbnailCache[PictureKey](KEPT_PICTURES, PICTURE_BYTES)
         self._wanted: OrderedDict[PictureKey, bytes] = OrderedDict()
         self._runner = TaskRunner(owner, asked=False)
         self._runner.succeeded.connect(self._decoded)
@@ -105,7 +105,7 @@ class CoverPictures(QObject):
     def _decoded(self, _phase: str, result: object) -> None:
         for key, image in cast("tuple[tuple[PictureKey, QImage], ...]", result):
             self._wanted.pop(key, None)
-            self._kept.keep(key, QPixmap.fromImage(image))
+            self._kept.remember(key, image)
         self.ready.emit()
         self._start()
 

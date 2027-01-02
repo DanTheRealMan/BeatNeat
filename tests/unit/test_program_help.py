@@ -73,6 +73,12 @@ def test_tour_has_every_key_and_the_example(pages: dict[str, dict[str, str]]) ->
     assert "Skip tour" in "\n".join(tour.values())
 
 
+def test_tour_includes_the_analytics_page_message(pages: dict[str, dict[str, str]]) -> None:
+    from beatneat.ui.messages_pages import ANALYTICS_TOUR
+
+    assert ANALYTICS_TOUR.text in pages["app/tour"]["app.tour.analytics"]
+
+
 def test_your_data_keeps_warning_order_and_targets(pages: dict[str, dict[str, str]]) -> None:
     text = pages["app/your-data"]["app.your-data"]
     assert text.startswith(f"# {YOUR_DATA_SECTION.title}\n")

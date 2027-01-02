@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from beatneat.db.models import InventoryRecordModel
 
 type PathHistoryReason = Literal[
-    "apply", "filename_rename", "artwork", "superseded_row", "backfill"
+    "apply", "filename_rename", "artwork", "superseded_row", "backfill", "folder_moved"
 ]
 
 _METADATA: Final = sa.MetaData()

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryFile
 from typing import IO, Any, cast
@@ -12,10 +14,11 @@ from PySide6.QtCore import (
     QItemSelectionModel,
     QModelIndex,
     QPersistentModelIndex,
+    QSize,
     Qt,
     Signal,
 )
-from PySide6.QtGui import QStandardItem
+from PySide6.QtGui import QResizeEvent, QStandardItem
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -27,9 +30,12 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSplitter,
     QTableView,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -37,13 +43,16 @@ from PySide6.QtWidgets import (
 from beatneat.application.full_auto_results import song_result
 from beatneat.application.home_overview import plural
 from beatneat.automation.full_auto_selection import PAGE
+from beatneat.messages import display_time
 from beatneat.ui import messages_full_auto as auto
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import set_action_icon
 from beatneat.ui.album_notes import full_auto_album_notes
 from beatneat.ui.join_status import display_status, recording_progress
+from beatneat.ui.page_parts import show_part
 from beatneat.ui.song_artists import recorded_artist_plan, song_artist_note
 from beatneat.ui.table_fit import explain_cut_titles
+from beatneat.ui.theme import SPACE
 from beatneat.ui.window_text import folder_art_attention_notice
 
 _FIELDS = (
@@ -159,10 +168,56 @@ class _Queue(QAbstractTableModel):
         self.layoutChanged.emit()
 
 
+class _ReasonTitle(QLabel):
+    """Prefer one line up to the count, but still wrap in a narrow queue."""
+
+    def sizeHint(self) -> QSize:
+        return self.fontMetrics().size(Qt.TextFlag.TextSingleLine, self.text())
+
+
+class _ReasonHeader(QFrame):
+    """A spanned tree row needs an explicit height when its labels wrap."""
+
+    def __init__(self, tree: QTreeWidget, group: QTreeWidgetItem) -> None:
+        super().__init__(tree)
+        self.setObjectName("fullAutoReason")
+        self._group = group
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        # The tree's item padding sits outside the embedded frame.
+        height = self.heightForWidth(event.size().width()) + 2 * SPACE[1]
+        if height != self._group.sizeHint(0).height():
+            self._group.setSizeHint(0, QSize(0, height))
+
+
+class _ResultNote(QVBoxLayout):
+    """Keep the heading and the wrapping explanation together as selection changes."""
+
+    def __init__(self, heading: str, parent: QWidget) -> None:
+        super().__init__()
+        self.setSpacing(0)
+        self.heading = QLabel(heading, parent)
+        self.heading.setObjectName("fullAutoStudioSectionTitle")
+        self.body = QLabel(parent)
+        self.body.setObjectName("fullAutoStudioEvidence")
+        for label in (self.heading, self.body):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            label.hide()
+            self.addWidget(label)
+
+    def set_explanation(self, text: str) -> None:
+        self.body.setText(text)
+        show_part(self.heading, bool(text))
+        show_part(self.body, bool(text))
+
+
 class FullAutoDecisionPanel(QFrame):
     """Proposal-like queue, decision detail, and recovery controls for Full Auto."""
 
     opened = Signal()
+    review_requested = Signal(object)
     pause_requested = Signal()
     continue_requested = Signal()
     undo_requested = Signal(str)
@@ -183,6 +238,11 @@ class FullAutoDecisionPanel(QFrame):
         self._results: IO[bytes] | None = None
         self._positions: list[int] = []
         self._part = 0
+        self.totals = ""
+        self.no_changes_applied = False
+        self.failures = 0
+        self._page_counts: Counter[str] = Counter()
+        self._selection_size = 0
         self._controls_mode = "idle"
         self._setup_available = False
         self._build()
@@ -195,6 +255,7 @@ class FullAutoDecisionPanel(QFrame):
 
         header = QHBoxLayout()
         icon = QLabel()
+        icon.setObjectName("fullAutoStudioIcon")
         set_action_icon(icon, "full auto", size=20)
         icon.setAccessibleName("Full Auto Process")
         self.back_button = QPushButton(auto.BACK_LIST())
@@ -222,8 +283,18 @@ class FullAutoDecisionPanel(QFrame):
         self.progress.setFixedWidth(190)
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
+        self.finished_at = QLabel()
+        self.finished_at.setObjectName("fullAutoStudioFinished")
+        self._show_time = False
+        self.finished_at.hide()
+        header.addWidget(self.finished_at)
         header.addWidget(self.progress)
         layout.addLayout(header)
+        self.headline = QLabel()
+        self.headline.setObjectName("fullAutoHeadline")
+        self.headline.setWordWrap(True)
+        self.headline.hide()
+        layout.addWidget(self.headline)
         layout.addWidget(self.summary_label)
 
         controls = QHBoxLayout()
@@ -251,7 +322,7 @@ class FullAutoDecisionPanel(QFrame):
         self.run_undo_button = self._button(auto.UNDO_RUN(), "undo", auto.AUTO_UNDO_INFO())
         self.run_undo_button.setProperty("writeAction", True)
         self.run_undo_button.hide()
-        controls.addWidget(self.run_undo_button)
+        header.insertWidget(header.count() - 2, self.run_undo_button)
         self.album_undo_button = self._button(
             "Undo album move", "undo", "Preview restoring all tracks in this completed album move."
         )
@@ -294,7 +365,7 @@ class FullAutoDecisionPanel(QFrame):
         queue_layout = QVBoxLayout(queue_frame)
         queue_layout.setContentsMargins(0, 0, 6, 0)
         queue_layout.setSpacing(4)
-        queue_heading = QLabel(auto.RESULTS())
+        queue_heading = self.queue_heading = QLabel(auto.RESULTS())
         queue_heading.setObjectName("fullAutoStudioSectionTitle")
         parts = QHBoxLayout()
         parts.addWidget(queue_heading, 1)
@@ -332,17 +403,37 @@ class FullAutoDecisionPanel(QFrame):
             self.queue_table.setColumnWidth(column, width)
         self.queue_table.selectionModel().currentRowChanged.connect(self._show_current_row)
         queue_layout.addWidget(self.queue_table, 1)
+        self.groups = QTreeWidget(queue_frame)
+        self.groups.setObjectName("fullAutoGroups")
+        self.groups.setAccessibleName(auto.RESULTS())
+        self.groups.setColumnCount(2)
+        self.groups.setHeaderLabels([auto.SONG(), auto.ALBUM_FOUND()])
+        self.groups.header().setStretchLastSection(False)
+        self.groups.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.groups.setColumnWidth(1, 150)
+        self.groups.setRootIsDecorated(False)
+        self.groups.setIndentation(0)
+        self.groups.setItemsExpandable(False)
+        self.groups.setAlternatingRowColors(True)
+        self.groups.currentItemChanged.connect(self._group_selection)
+        self.groups.hide()
+        queue_layout.addWidget(self.groups, 1)
         splitter.addWidget(queue_frame)
 
+        detail_scroll = QScrollArea(splitter)
+        detail_scroll.setObjectName("fullAutoDetailScroll")
+        detail_scroll.setWidgetResizable(True)
+        detail_scroll.setFrameShape(QFrame.Shape.NoFrame)
         detail_frame = QFrame()
         detail_frame.setObjectName("fullAutoStudioDetail")
         detail_layout = QVBoxLayout(detail_frame)
-        detail_layout.setContentsMargins(8, 0, 0, 0)
+        detail_layout.setContentsMargins(10, 6, 8, 6)
         detail_layout.setSpacing(4)
         detail_header = QHBoxLayout()
         self.detail_title = QLabel("Decision details")
         self.detail_title.setObjectName("fullAutoStudioSectionTitle")
         self.detail_title.setMinimumWidth(0)
+        self.detail_title.setWordWrap(True)
         detail_header.addWidget(self.detail_title)
         detail_header.addStretch(1)
         self.details = QPushButton(auto.DETAILS())
@@ -364,7 +455,22 @@ class FullAutoDecisionPanel(QFrame):
         self.song_artists.setMaximumHeight(90)
         self.song_artists.hide()
         detail_layout.addWidget(self.song_artists)
-        detail_grid = QGridLayout()
+        notes = QVBoxLayout()
+        notes.setSpacing(SPACE[3])
+        self.decision = _ResultNote(auto.HELD_SONG(), detail_frame)
+        self.match_note = _ResultNote(auto.RUN_MATCHING_TAGS(), detail_frame)
+        notes.addLayout(self.decision)
+        notes.addLayout(self.match_note)
+        detail_layout.addLayout(notes)
+        self.show_fields = QPushButton(auto.ALL_FIELDS(), detail_frame)
+        self.show_fields.setMinimumHeight(28)
+        self.show_fields.setCheckable(True)
+        self.show_fields.setProperty("kind", "quiet")
+        self.show_fields.toggled.connect(self._toggle_fields)
+        self.show_fields.hide()
+        detail_layout.addWidget(self.show_fields, 0, Qt.AlignmentFlag.AlignLeft)
+        self.fields = QWidget(detail_frame)
+        detail_grid = QGridLayout(self.fields)
         detail_grid.setContentsMargins(0, 0, 0, 0)
         detail_grid.setHorizontalSpacing(8)
         detail_grid.setVerticalSpacing(3)
@@ -392,7 +498,8 @@ class FullAutoDecisionPanel(QFrame):
             self._chosen_labels[key] = chosen
         detail_grid.setColumnStretch(1, 1)
         detail_grid.setColumnStretch(3, 1)
-        detail_layout.addLayout(detail_grid)
+        detail_layout.addWidget(self.fields)
+        detail_layout.addStretch(1)
         self.activity_feed = QListWidget()
         self.activity_feed.setObjectName("fullAutoStudioActivity")
         self.activity_feed.setAccessibleName("Full Auto activity feed")
@@ -405,7 +512,8 @@ class FullAutoDecisionPanel(QFrame):
         self.companion_paths.setMaximumHeight(90)
         self.companion_paths.hide()
         detail_layout.addWidget(self.companion_paths)
-        splitter.addWidget(detail_frame)
+        detail_scroll.setWidget(detail_frame)
+        splitter.addWidget(detail_scroll)
         splitter.setSizes((700, 420))
         layout.addWidget(splitter, 1)
         self._set_controls("idle")
@@ -423,6 +531,12 @@ class FullAutoDecisionPanel(QFrame):
         """Open immediately and snapshot the exact requested queue."""
 
         self.needs_attention = False
+        self.no_changes_applied = False
+        self.totals = ""
+        self.failures = 0
+        self._selection_size = len(paths)
+        self._page_counts.clear()
+        self._reset_result()
         self._setup_available = False
         self.run_undo_button.hide()
         self._split = ""
@@ -455,6 +569,7 @@ class FullAutoDecisionPanel(QFrame):
             self._select_row(0)
 
     def show_blocked(self, reason: str, *, setup_available: bool = False) -> None:
+        self._reset_result()
         self._setup_available = setup_available
         self._set_state("Setup Needed" if setup_available else "Unavailable", "blocked")
         self.summary_label.setText(reason)
@@ -484,6 +599,7 @@ class FullAutoDecisionPanel(QFrame):
         self._set_controls("pausing")
 
     def set_paused(self, *, waiting_on_server: bool = False) -> None:
+        self._reset_result()
         self._set_state("Paused", "attention")
         self.summary_label.setText(
             "Paused safely. Continue processes the remaining tracks. Cancel ends this run."
@@ -506,6 +622,7 @@ class FullAutoDecisionPanel(QFrame):
         self.progress.setRange(0, max(1, total))
         self.progress.setValue(min(done, total))
         self.progress.setFormat(f"{done:,} / {total:,}")
+        self._reset_result()
         self._set_state("Paused", "attention")
         where = " on the background server" if on_server else ""
         self.summary_label.setText(
@@ -551,6 +668,8 @@ class FullAutoDecisionPanel(QFrame):
         self.previous_part.setEnabled(index > 0)
         self.next_part.setEnabled(index + 1 < len(self._positions))
         self._select_row(0)
+        if self._controls_mode == "finished":
+            self._group_results()
 
     def set_finished(self, result: dict[str, Any]) -> None:
         if len(self._positions) > 1:
@@ -640,7 +759,17 @@ class FullAutoDecisionPanel(QFrame):
             if isinstance(item, dict) and item.get("path")
         }
         missing = 0
-        if not result.get("paged") and (answered or result.get("cancelled")):
+        partial = 0
+        reported_failed = failed
+        if result.get("paged") and self._page_counts:
+            applied = self._page_counts["written"]
+            no_changes = self._page_counts["unchanged"]
+            failed = self._page_counts["failed"]
+            partial = self._page_counts["partial"]
+            checked = self._page_counts.total() - partial
+            missing = max(0, self._selection_size - checked)
+            count = checked + missing
+        elif not result.get("paged") and (answered or result.get("cancelled") or "items" in result):
             applied = no_changes = failed = 0
             for path, row in self._rows_by_path.items():
                 if path not in answered:
@@ -652,21 +781,32 @@ class FullAutoDecisionPanel(QFrame):
                 category = song_result(answered[path])
                 applied += category == "written"
                 failed += category == "failed"
+                partial += category == "written" and bool(answered[path].get("error"))
                 no_changes += category == "unchanged"
             count = len(self._rows_by_path)
-        held = max(0, count - applied - no_changes - failed)
-        self.totals = auto.SUMMARY(
-            written=str(applied), same=str(no_changes), held=str(held), failed=str(failed)
+        elif self._selection_size > count:
+            missing = self._selection_size - count
+            count += missing
+        held = max(0, count - missing - applied - no_changes - failed)
+        self.failures = failed = max(reported_failed, failed + partial)
+        self.totals = " · ".join(
+            value
+            for value in (
+                auto.RUN_CHECKED(count=count - missing),
+                auto.RUN_WRITTEN(count=applied),
+                auto.RUN_SAME(count=no_changes) if no_changes else "",
+                auto.RUN_HELD(count=held) if held else "",
+                auto.RUN_FAILED(count=failed) if failed else "",
+                auto.UNFINISHED(count=str(missing)) if missing else "",
+            )
+            if value
         )
-        if missing:
-            self.totals += " / " + auto.UNFINISHED(count=str(missing))
         self._split = ", ".join(result.get("split_albums", ()))
-        if self._split:
-            self.totals = auto.SPLIT(albums=self._split) + " " + self.totals
         # A batch can finish while some tracks still need a decision. The
         # counters overlap, so never add these up as a number of songs.
         self.needs_attention = bool(
             self._split
+            or missing
             or failed
             or unresolved
             or manual_review
@@ -696,9 +836,25 @@ class FullAutoDecisionPanel(QFrame):
             "Cancelled" if cancelled else "Attention" if self.needs_attention else "Completed",
             "attention" if cancelled or self.needs_attention else "ok",
         )
+        self.finished_at.setText(auto.RUN_TIME(time=display_time(datetime.now().astimezone())))
+        self._show_time = not cancelled
+        self._fit_header()
+        self.progress.hide()
+        self.headline.setText(self.totals)
+        self.headline.show()
+        self.no_changes_applied = (
+            count > 0
+            and not applied
+            and not result.get("applied_count")
+            and not failed
+            and not missing
+            and not cancelled
+            and not covers_on_hold
+        )
         self.summary_label.setText(
-            self.totals
-            + (" · " + auto.RETRY(n=str(retry_queued)) if retry_queued else "")
+            (auto.NO_FILE() if self.no_changes_applied else "")
+            + (" " + auto.RETRY_SONGS(n=retry_queued) if retry_queued else "")
+            + (" " + auto.SPLIT(albums=self._split) if self._split else "")
             + (f" · {history}" if history else "")
             + (f" · {companions:,} need companion confirmation" if companions else "")
             + (f" · {cues:,} paths held for cue sheets" if cues else "")
@@ -745,10 +901,15 @@ class FullAutoDecisionPanel(QFrame):
             + (f" · {folder_art_notice}" if folder_art_notice else "")
             + (" · remaining tracks unchanged" if cancelled else "")
         )
+        self.summary_label.setText(self.summary_label.text().lstrip(" ·"))
+        self.summary_label.setVisible(bool(self.summary_label.text()))
+        self._append_activity(self.totals)
         self._append_activity(self.summary_label.text())
         for note in full_auto_album_notes(result):
             self._append_activity(note)
         self._set_controls("finished")
+        if not cancelled and not missing:
+            self._group_results()
 
     def set_failed(self, message: str) -> None:
         self._set_state("Attention", "error")
@@ -767,6 +928,10 @@ class FullAutoDecisionPanel(QFrame):
             self._select_row(0)
             return
         if kind == "part_finished":
+            for item in event["items"]:
+                self._page_counts[song_result(item)] += 1
+                if item.get("error") and _written(item):
+                    self._page_counts["partial"] += 1
             # Display data only, never authority for an Undo. Keep one page in memory.
             if not self._results:
                 self._results = TemporaryFile()  # noqa: SIM115 - shared by page changes
@@ -866,6 +1031,7 @@ class FullAutoDecisionPanel(QFrame):
                     filename_operation_id=None,
                     artwork_operation_ids=[],
                 )
+        self._reset_result()
         self._set_state(auto.RESTORED(), "ok")
         self.summary_label.setText(auto.RUN_RESTORED())
         self._set_controls("finished")
@@ -943,6 +1109,148 @@ class FullAutoDecisionPanel(QFrame):
             self._render_detail(state)
         self._set_controls(self._controls_mode)
 
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._fit_header()
+
+    def _fit_header(self) -> None:
+        controls = (self.back_button, self.title_label, self.state_badge)
+        # Leave room for the icon, layout gaps and edge padding. Keep the full
+        # accessible name even when a translation needs the shorter button.
+        width = sum(widget.sizeHint().width() for widget in controls) + 108
+        undo = self.run_undo_button
+        if not undo.isHidden():
+            metrics = undo.fontMetrics()
+            chrome = undo.sizeHint().width() - metrics.horizontalAdvance(undo.text())
+            full = undo.accessibleName()
+            width += chrome + metrics.horizontalAdvance(full)
+            undo.setText(full if self.width() >= width else auto.AUTO_UNDO())
+        self.finished_at.setVisible(
+            self._show_time and self.width() >= width + self.finished_at.sizeHint().width()
+        )
+        self.state_badge.setToolTip(self.finished_at.text() if self._show_time else "")
+
+    def _reset_result(self) -> None:
+        self._show_time = False
+        self.state_badge.setToolTip("")
+        self.progress.show()
+        self.finished_at.hide()
+        self.headline.hide()
+        self.summary_label.show()
+        self.queue_heading.show()
+        self.queue_table.show()
+        self.groups.hide()
+        self.groups.clear()
+        self.fields.show()
+        self.show_fields.hide()
+        self.decision.set_explanation("")
+        self.match_note.set_explanation("")
+
+    def _toggle_fields(self, shown: bool) -> None:
+        self.fields.setVisible(shown)
+        self.show_fields.setText(auto.FEWER_FIELDS() if shown else auto.ALL_FIELDS())
+
+    def _group_selection(self, item: QTreeWidgetItem | None) -> None:
+        if item is None:
+            return
+        path = item.data(0, Qt.ItemDataRole.UserRole)
+        if path in self._rows_by_path:
+            self._select_row(self._rows_by_path[path])
+            self._render_detail(self._events_by_path[path])
+
+    def _group_results(self) -> None:
+        # One bounded page. The table still owns selection and the existing Undo checks.
+        self.groups.clear()
+        events = self._events_by_path
+        if not events or not all(song_result(event) == "left_out" for event in events.values()):
+            self.groups.hide()
+            self.queue_table.show()
+            self.queue_heading.show()
+            self._toggle_details(False)
+            return
+        rows: dict[str, list[str]] = {}
+        for path, event in events.items():
+            reason = str(event.get("outcome") or "left_out")
+            rows.setdefault(reason, []).append(path)
+        following = self.queue_table.hasFocus()
+        self.queue_heading.hide()
+        self.groups.show()
+        if following:
+            self.groups.setFocus()
+        self.queue_table.hide()
+        for reason, paths in rows.items():
+            event = events[paths[0]]
+            stage, detail, _ = self._queue_words(
+                "track_failed" if event.get("error") else "track_completed", event
+            )
+            caption, note = {
+                "manual_release_review": (auto.UNCERTAIN_ALBUM(), auto.CHECK_ALBUM()),
+                "moderate_evidence_skipped": (auto.SOME_FIELDS(), auto.FIELDS_WAIT()),
+                "provider_retry_queued": (auto.NO_ANSWER(), auto.RETRY_HELP()),
+            }.get(reason, (stage, detail if len(paths) == 1 else ""))
+            count = f" · {auto.SONGS(n=len(paths))}"
+            group = QTreeWidgetItem(self.groups)
+            group.setData(0, Qt.ItemDataRole.AccessibleTextRole, caption + count)
+            group.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            group.setFirstColumnSpanned(True)
+            header = _ReasonHeader(self.groups, group)
+            layout = QHBoxLayout(header)
+            layout.setContentsMargins(10, 4, 8, 4)
+            labels = QVBoxLayout()
+            labels.setSpacing(1)
+            heading = QHBoxLayout()
+            heading.setSpacing(0)
+            title = _ReasonTitle(caption)
+            title.setTextFormat(Qt.TextFormat.PlainText)
+            title.setObjectName("fullAutoStudioSectionTitle")
+            title.setWordWrap(True)
+            title.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
+            heading.addWidget(title)
+            total = QLabel(count)
+            total.setTextFormat(Qt.TextFormat.PlainText)
+            total.setObjectName("fullAutoStudioEvidence")
+            heading.addWidget(total, 0, Qt.AlignmentFlag.AlignBottom)
+            heading.addStretch()
+            labels.addLayout(heading)
+            if note:
+                explanation = QLabel(note)
+                explanation.setObjectName("fullAutoStudioEvidence")
+                explanation.setTextFormat(Qt.TextFormat.PlainText)
+                explanation.setWordWrap(True)
+                labels.addWidget(explanation)
+            layout.addLayout(labels, 1)
+            if reason in {"manual_release_review", "moderate_evidence_skipped"}:
+                review = QPushButton(auto.OPEN_GROUP())
+                review.setMinimumHeight(28)
+                review.setAccessibleName(f"{review.text()} · {caption}")
+                targets = tuple(map(Path, paths))
+                review.clicked.connect(
+                    lambda _checked=False, songs=targets: self.review_requested.emit(songs)
+                )
+                layout.addWidget(review)
+            self.groups.setItemWidget(group, 0, header)
+            for path in paths:
+                proposed = events[path].get("proposed") or {}
+                found = ", ".join(str(proposed[k]) for k in ("album", "date") if proposed.get(k))
+                item = QTreeWidgetItem(
+                    group,
+                    [
+                        Path(path).name,
+                        found or (auto.NO_REPLY() if reason == "provider_retry_queued" else "—"),
+                    ],
+                )
+                item.setData(0, Qt.ItemDataRole.UserRole, path)
+                item.setToolTip(0, path)
+                item.setToolTip(1, item.text(1))
+                item.setTextAlignment(
+                    1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                )
+            group.setExpanded(True)
+        first = self.groups.topLevelItem(0)
+        if first is not None and (song := first.child(0)) is not None:
+            self.groups.setCurrentItem(song)
+            self.groups.scrollToTop()
+
     def _toggle_details(self, _checked: bool) -> None:
         if event := self.selected_event():
             self._render_detail(event)
@@ -968,7 +1276,7 @@ class FullAutoDecisionPanel(QFrame):
             current = {field: pair["current"] for field, pair in changes.items()}
             proposed = {field: pair["proposed"] for field, pair in changes.items()}
             decision_state = "proposed"
-        if decision_state in {"approved", "applied", "completed"}:
+        if _written(state) and not state.get("error"):
             visual_state = "approved"
         elif decision_state == "undone":
             visual_state = "undone"
@@ -979,10 +1287,26 @@ class FullAutoDecisionPanel(QFrame):
             proposed_value = proposed.get(key)
             self._current_labels[key].setText(self._display_value(current_value))
             self._chosen_labels[key].setText(self._display_value(proposed_value))
-            self._chosen_labels[key].setProperty("decisionState", visual_state)
+            self._chosen_labels[key].setProperty(
+                "decisionState", "proposed" if current_value == proposed_value else visual_state
+            )
             style = self._chosen_labels[key].style()
             style.unpolish(self._chosen_labels[key])
             style.polish(self._chosen_labels[key])
+        matched = (
+            self._controls_mode == "finished"
+            and not _written(state)
+            and not state.get("error")
+            and all(
+                key in current and key in proposed and current[key] == proposed[key]
+                for key in ("title", "artist", "album", "date", "genre")
+            )
+            and all(current.get(key) == proposed.get(key) for _, key in _FIELDS)
+        )
+        self.show_fields.setChecked(False)
+        self.show_fields.setVisible(matched)
+        self.fields.setVisible(not matched)
+        self.match_note.set_explanation(auto.MATCHING_FIELDS() if matched else "")
         provider = str(state.get("provider", ""))
         reason = display_status(str(state.get("reason", "")))
         review = state.get("release_position_review")
@@ -1047,6 +1371,10 @@ class FullAutoDecisionPanel(QFrame):
                 evidence = ""
             if notice := _path_reason(state) or state.get("outcome_reason") or state.get("error"):
                 visible_warnings.insert(0, _plain(str(notice)))
+        left_out = not self.groups.isHidden() and song_result(state) == "left_out"
+        self.decision.set_explanation(
+            self._queue_words("track_completed", state)[1] if left_out else ""
+        )
         self.detail_evidence.setText(
             ("\n".join(visible_warnings) or evidence) if not self.details.isChecked() else evidence
         )

@@ -243,6 +243,9 @@ class CoverFactsRead(QObject):
             server_factory=server_factory,
             poll_milliseconds=500,
         )
+        from beatneat.ui.cover_facts_idle import IdleCoverFacts
+
+        self.idle = IdleCoverFacts(self, lambda: False)
         self._write_timer = QTimer(self)
         self._write_timer.setInterval(WRITE_POLL_MS)
         self._write_timer.timeout.connect(self._poll_writes)
@@ -316,6 +319,7 @@ class CoverFactsRead(QObject):
             return
         self._closed = True
         self._write_timer.stop()
+        self.idle.shutdown()
         self._probe.discard()
         self.run_job.pause_for_close(CLOSE_WAIT_SECONDS)
         self.run_job.shutdown()

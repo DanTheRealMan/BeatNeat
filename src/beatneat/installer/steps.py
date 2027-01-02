@@ -26,7 +26,11 @@ from tempfile import TemporaryDirectory
 from typing import Any, Final
 from uuid import uuid4
 
-from beatneat.data_folders import ensure_folder_location, verify_file_location
+from beatneat.data_folders import (
+    ensure_folder_location,
+    permission_note,
+    verify_file_location,
+)
 from beatneat.domain.byte_sizes import size_text
 from beatneat.installation_stamp import write_installation_stamp
 from beatneat.installer import launcher as launcher_module
@@ -1039,6 +1043,7 @@ def restore_database(ctx: Context, backup: dict[str, Any]) -> None:
     newer than its own, exactly the case after a migration. Check the staged copy's SHA-256
     and revision before setting aside the current database and its SQLite companions.
     Keep those files together if another program takes the database name during restore.
+    The note about permissions goes with them: BeatNeat asks again after a restore.
     """
 
     source = ctx.env.guard(Path(str(backup["path"])))
@@ -1055,7 +1060,7 @@ def restore_database(ctx: Context, backup: dict[str, Any]) -> None:
         raise StepFailed("the database backup has no recorded SHA-256")
     originals = {
         path: _database_file_identity(ctx.env.guard(path))
-        for path in (database, *_database_companions(database))
+        for path in (database, *_database_companions(database), permission_note(database))
     }
     aside = ctx.env.guard(
         ctx.env.locations.token_directory

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtGui import QCloseEvent, QGuiApplication, QKeyEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.service_control import View
 from beatneat.application.tray_health import HealthFacts
+from beatneat.messages import display_number, text_locale
+from beatneat.ui import messages_tray_health as msg
 from beatneat.ui.fonts import register_bundled_fonts
 from beatneat.ui.theme import THEME_TOKENS, resolve_theme
 from beatneat.ui.tray_icon import badge, icon_state
@@ -42,191 +44,220 @@ class _Row:
     detail: str
     help: str = ""
     destination: Destination | None = None
-    checked: bool = True
+    state: Literal["checked", "unchecked", "info", "warning"] = "checked"
 
 
-_UNAVAILABLE = {
-    "occupied": _Row(
-        "Another program has the server address",
-        "BeatNeat could not verify the program using this address.",
-        "Check which program is running before trying again.",
-    ),
-    "unreachable": _Row(
-        "The server did not answer",
-        "BeatNeat could not verify the local server.",
-        "Choose Check now to retry. After an update, reopen this icon "
-        "and check that both versions match.",
-    ),
-    "down": _Row(
-        "The server stopped unexpectedly",
-        "The last server process has exited.",
-        "Choose Start in BeatNeat status, then check again.",
-    ),
-    "stopped": _Row(
-        "Background server",
-        "Stopped. Choose Start in BeatNeat status to check it again.",
-        checked=False,
-    ),
-    "starting": _Row(
-        "Background server",
-        "Starting. Check again when the server is ready.",
-        checked=False,
-    ),
-    "stopping": _Row(
-        "Background server",
-        "Stopping safely. Check again after the next start.",
-        checked=False,
-    ),
-}
+def _unavailable() -> dict[str, _Row]:
+    return {
+        "occupied": _Row(
+            msg.TRAY_HEALTH_OCCUPIED(),
+            msg.TRAY_HEALTH_VERIFY(),
+            msg.TRAY_HEALTH_RETRY(),
+        ),
+        "unreachable": _Row(
+            msg.TRAY_HEALTH_SILENT(),
+            msg.TRAY_HEALTH_LOCAL(),
+            msg.TRAY_HEALTH_VERSIONS(),
+        ),
+        "down": _Row(
+            msg.TRAY_HEALTH_DOWN(),
+            msg.TRAY_HEALTH_EXIT(),
+            msg.TRAY_HEALTH_START(),
+        ),
+        "stopped": _Row(
+            msg.TRAY_HEALTH_SERVER(),
+            msg.TRAY_HEALTH_STOPPED(),
+            state="unchecked",
+        ),
+        "starting": _Row(
+            msg.TRAY_HEALTH_SERVER(),
+            msg.TRAY_HEALTH_STARTING(),
+            state="unchecked",
+        ),
+        "stopping": _Row(
+            msg.TRAY_HEALTH_SERVER(),
+            msg.TRAY_HEALTH_STOPPING(),
+            state="unchecked",
+        ),
+    }
+
+
 _WRITER = {
-    "server": "The background server",
-    "window": "The BeatNeat window",
-    "another": "Another program",
-    "unknown": "Waiting for permission to change files",
+    "server": msg.TRAY_HEALTH_WRITER,
+    "window": msg.TRAY_HEALTH_WINDOW,
+    "another": msg.TRAY_HEALTH_ANOTHER,
+    "unknown": msg.TRAY_HEALTH_PERMISSION,
 }
 
 
 def _stamp(value: int) -> str:
-    return datetime.fromtimestamp(value, UTC).astimezone().strftime("%d %b %Y, %H:%M")
+    return text_locale().toString(QDateTime.fromSecsSinceEpoch(value), "dd MMM yyyy, HH:mm")
 
 
 def _age(now: int, when: int) -> str:
     seconds = now - when
     if seconds < 0:
-        return f"at {_stamp(when)}"
+        return msg.TRAY_HEALTH_AT(time=_stamp(when))
     if seconds < 60:
-        return "just now"
-    for step, word in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        return msg.TRAY_HEALTH_NOW()
+    for step, word in (
+        (86400, msg.TRAY_HEALTH_DAYS),
+        (3600, msg.TRAY_HEALTH_HOURS),
+        (60, msg.TRAY_HEALTH_MINUTES),
+    ):
         if seconds >= step:
             number = seconds // step
-            return f"{number:,} {word}{'s' if number != 1 else ''} ago"
-    return "just now"
+            return word(n=number, count=number)
+    return msg.TRAY_HEALTH_NOW()
 
 
 def _size(value: int) -> str:
     for scale, suffix in ((2**40, "TB"), (2**30, "GB"), (2**20, "MB")):
         if value >= scale:
-            return f"{value / scale:,.1f} {suffix}"
-    return f"{value:,} bytes"
+            return f"{display_number(value / scale, decimals=1)} {suffix}"
+    return msg.TRAY_HEALTH_BYTES(n=value, count=value)
 
 
 def _backup(facts: HealthFacts, now: int) -> _Row:
     when, size = facts.backup_time, facts.backup_bytes
     if when is None or size is None:
         return _Row(
-            "No database backup on record",
-            "BeatNeat has no record of a verified database backup.",
-            "Open backups and choose when to make a copy.",
+            msg.TRAY_HEALTH_MISSING(),
+            msg.TRAY_HEALTH_RECORD(),
+            msg.TRAY_HEALTH_SCHEDULE(),
             "backups",
         )
     detail = f"{_stamp(when)} · {_size(size)}"
     if now - when > facts.backup_days * 86400:
         return _Row(
-            "The database backup is overdue",
-            f"Last recorded backup · {detail}",
-            f"Home asks for a backup every {facts.backup_days} days.",
+            msg.TRAY_HEALTH_OVERDUE(),
+            msg.TRAY_HEALTH_LAST(detail=detail),
+            msg.TRAY_HEALTH_FREQUENCY(n=facts.backup_days, days=facts.backup_days),
             "backups",
         )
-    return _Row("Last backup recorded", detail)
+    return _Row(msg.TRAY_HEALTH_RECORDED(), detail)
 
 
 def _space(facts: HealthFacts) -> _Row:
-    disks = facts.disks()
-    sizes = [f"{name} · {_size(free)} of {_size(total)} free" for name, free, total in disks]
+    names = {
+        "Music": msg.TRAY_HEALTH_MUSIC(),
+        "Data": msg.TRAY_HEALTH_DATA(),
+        "Recovery": msg.TRAY_HEALTH_RECOVERY(),
+    }
+    disks = [
+        (", ".join(names.get(part, part) for part in name.split(", ")), free, total)
+        for name, free, total in facts.disks()
+    ]
+    sizes = [
+        msg.TRAY_HEALTH_FREE(name=name, free=_size(free), total=_size(total))
+        for name, free, total in disks
+    ]
     if facts.database_bytes is not None:
-        sizes.append(f"Database · {_size(facts.database_bytes)}")
+        sizes.append(msg.TRAY_HEALTH_DATABASE(size=_size(facts.database_bytes)))
     detail = " · ".join(sizes)
     low = [name for name, free, total in disks if free * 100 < total * facts.minimum_percent]
     if low:
         return _Row(
-            "Disk space is low",
+            msg.TRAY_HEALTH_LOW(),
             detail,
-            f"{' and '.join(low)} · Less than {facts.minimum_percent} % free. "
-            "Make room before changing files.",
+            msg.TRAY_HEALTH_ROOM(
+                names=msg.TRAY_HEALTH_AND().join(low), percent=facts.minimum_percent
+            ),
         )
-    if any(free * 100 < total * facts.warn_percent for _, free, total in disks):
-        return _Row("Disk space · Getting low", detail, checked=False)
     if facts.data_free is None:
-        return _Row(
-            "Disk space is unknown", detail, "Check that the data drive is available and retry."
-        )
-    return _Row("Disk space", detail)
+        return _Row(msg.TRAY_HEALTH_UNKNOWN(), detail, msg.TRAY_HEALTH_DRIVE())
+    if any(free * 100 < total * facts.warn_percent for _, free, total in disks):
+        return _Row(msg.TRAY_HEALTH_WARNING(), detail, state="warning")
+    return _Row(msg.TRAY_HEALTH_SPACE(), detail)
 
 
 def _folders(facts: HealthFacts, requested: bool) -> _Row:
     if facts.folders is None or facts.reached is None or facts.checked is None:
         if requested:
             return _Row(
-                "Music folders could not be checked",
-                "The check could not finish.",
-                "Choose Check now to retry.",
+                msg.TRAY_HEALTH_UNAVAILABLE(),
+                msg.TRAY_HEALTH_INCOMPLETE(),
+                msg.TRAY_HEALTH_TRY(),
             )
-        return _Row("Music folders", "Choose Check now to try the saved folders.", checked=False)
+        return _Row(msg.TRAY_HEALTH_FOLDERS(), msg.TRAY_HEALTH_SAVED(), state="unchecked")
     if not facts.folders:
-        return _Row("Music folders", "No folders saved", checked=False)
-    detail = f"{facts.reached:,} of {facts.folders:,} reached"
+        return _Row(msg.TRAY_HEALTH_FOLDERS(), msg.TRAY_HEALTH_NONE(), state="info")
+    detail = msg.TRAY_HEALTH_REACHED(reached=facts.reached, total=facts.folders)
     if facts.checked < facts.folders:
-        detail += f" · {facts.folders - facts.checked:,} still unchecked"
+        detail += msg.TRAY_HEALTH_UNCHECKED(count=facts.folders - facts.checked)
         if facts.reached == facts.checked:
             return _Row(
-                "The folder check ran out of time",
+                msg.TRAY_HEALTH_TIMEOUT(),
                 detail,
-                "Choose Check now to try again.",
+                msg.TRAY_HEALTH_AGAIN(),
             )
     if facts.reached < facts.folders:
         return _Row(
-            "Some music folders did not answer",
+            msg.TRAY_HEALTH_SILENT_FOLDERS(),
             detail,
-            "Check the drive or connection, then choose Check now to retry.",
+            msg.TRAY_HEALTH_CONNECTION(),
         )
-    return _Row("Music folders", detail)
+    return _Row(msg.TRAY_HEALTH_FOLDERS(), detail)
 
 
 def _recovery(facts: HealthFacts, attention: bool) -> _Row:
     count = facts.interrupted
-    when = f"Checked {_stamp(facts.recovery_time)}" if facts.recovery_time else "At startup"
+    when = (
+        msg.TRAY_HEALTH_CHECKED_AT(time=_stamp(facts.recovery_time))
+        if facts.recovery_time
+        else msg.TRAY_HEALTH_STARTUP()
+    )
     if attention or count or facts.step_failures or facts.earlier:
-        title = "A startup check could not finish"
+        title = msg.TRAY_HEALTH_FAILED()
         if count:
-            title = f"{count:,} interrupted change{'s' if count != 1 else ''} at startup"
+            title = msg.TRAY_HEALTH_INTERRUPTED(n=count, count=count)
         elif not attention and not facts.step_failures:
-            title = "Check earlier failures"
+            title = msg.TRAY_HEALTH_EARLIER()
         if facts.step_failures:
-            when += f" · {facts.step_failures:,} unsuccessful checks"
+            when += msg.TRAY_HEALTH_UNSUCCESSFUL(n=facts.step_failures, count=facts.step_failures)
         if facts.earlier:
-            when += f" · {facts.earlier:,} earlier failure{'s' if facts.earlier != 1 else ''}"
-        return _Row(title, when, "Open Activity to see which changes still need you.", "desktop")
+            when += msg.TRAY_HEALTH_FAILURES(n=facts.earlier, count=facts.earlier)
+        return _Row(title, when, msg.TRAY_HEALTH_ACTIVITY(), "desktop")
     if count is None:
-        return _Row("Startup checks", "No result available", checked=False)
-    return _Row("Startup checks", when)
+        return _Row(msg.TRAY_HEALTH_CHECKS(), msg.TRAY_HEALTH_NO_RESULT(), state="unchecked")
+    return _Row(msg.TRAY_HEALTH_CHECKS(), when)
 
 
 def _rows(view: View, now: int, requested: bool, mirror: Mirror | None) -> list[_Row]:
     rows = []
     observed, facts = view.observation, view.health
-    if view.state in _UNAVAILABLE or observed is None:
-        rows.append(_UNAVAILABLE.get(view.state, _UNAVAILABLE["unreachable"]))
+    unavailable = _unavailable()
+    if view.state in unavailable or observed is None:
+        rows.append(unavailable.get(view.state, unavailable["unreachable"]))
     else:
         status = observed.status
-        running = "Running" if not observed.since else f"Running since {_stamp(observed.since)}"
-        rows.append(_Row("Background server", running))
+        running = (
+            msg.TRAY_HEALTH_RUNNING()
+            if not observed.since
+            else msg.TRAY_HEALTH_SINCE(time=_stamp(observed.since))
+        )
+        rows.append(_Row(msg.TRAY_HEALTH_SERVER(), running))
         rows.append(
-            _Row("Who may change files", _WRITER[status.writer], checked=status.writer != "unknown")
+            _Row(
+                msg.TRAY_HEALTH_WHO(),
+                _WRITER[status.writer](),
+                state="unchecked" if status.writer == "unknown" else "checked",
+            )
         )
         if status.update:
             rows.append(
                 _Row(
-                    "An update is waiting",
-                    "The server needs a restart.",
-                    "Open BeatNeat and follow the update instructions.",
+                    msg.TRAY_HEALTH_UPDATE(),
+                    msg.TRAY_HEALTH_RESTART(),
+                    msg.TRAY_HEALTH_INSTRUCTIONS(),
                 )
             )
         if facts is None:
             rows.append(
                 _Row(
-                    "Health details are unavailable",
-                    "The server answered without these checks.",
-                    "Choose Check now to retry. If this continues, check that both versions match.",
+                    msg.TRAY_HEALTH_DETAILS(),
+                    msg.TRAY_HEALTH_ANSWERED(),
+                    msg.TRAY_HEALTH_MATCH(),
                 )
             )
         else:
@@ -238,39 +269,47 @@ def _rows(view: View, now: int, requested: bool, mirror: Mirror | None) -> list[
                     _backup(facts, now),
                 )
             )
+            if requested and facts.recovery_chosen and facts.recovery_free is None:
+                rows.append(
+                    _Row(
+                        msg.TRAY_HEALTH_RECOVERY(),
+                        msg.TRAY_HEALTH_RECOVERY_DRIVE(),
+                        msg.TRAY_HEALTH_TRY(),
+                    )
+                )
             if facts.invalid_acoustid_application:
                 rows.append(
                     _Row(
-                        "AcoustID application key",
-                        "The built-in application key is invalid. BeatNeat ignores it.",
-                        "Use your own application key in Settings > Identification and research "
-                        "> Online sources.",
+                        msg.TRAY_HEALTH_KEY(),
+                        msg.TRAY_HEALTH_INVALID(),
+                        msg.TRAY_HEALTH_OWN(),
                     )
                 )
             if facts.backup_shortfall and facts.backup_required is not None:
                 rows.append(
                     _Row(
-                        "Data drive",
-                        "Not enough room for the next backup of the database "
-                        f"({_size(facts.backup_required)}).",
-                        "Make room or choose a different drive for the next backup.",
+                        msg.TRAY_HEALTH_DATA_DRIVE(),
+                        msg.TRAY_HEALTH_SHORT(size=_size(facts.backup_required)),
+                        msg.TRAY_HEALTH_OTHER(),
                         "backups",
                     )
                 )
             if facts.plex_answered is not None:
-                rows.append(_Row("Plex", f"Last answered {_age(now, facts.plex_answered)}"))
+                rows.append(
+                    _Row("Plex", msg.TRAY_HEALTH_LAST_ANSWER(age=_age(now, facts.plex_answered)))
+                )
             elif facts.plex_failed is not None:
                 rows.append(
                     _Row(
                         "Plex",
-                        f"Did not answer · {_age(now, facts.plex_failed)}",
-                        "Check Plex in BeatNeat. This icon only watches it.",
+                        msg.TRAY_HEALTH_MISSING_ANSWER(age=_age(now, facts.plex_failed)),
+                        msg.TRAY_HEALTH_PLEX(),
                     )
                 )
     if mirror is not None and mirror.saved.target is not None:
         summary = mirror.summary().removeprefix("MusicBrainz · ")
         if not mirror.allowed:
-            summary = "Only watching · " + summary
+            summary = msg.TRAY_HEALTH_WATCH() + summary
         if (
             mirror.issue
             or not mirror.health
@@ -279,13 +318,13 @@ def _rows(view: View, now: int, requested: bool, mirror: Mirror | None) -> list[
         ):
             rows.append(
                 _Row(
-                    "MusicBrainz copy",
+                    msg.TRAY_HEALTH_COPY(),
                     summary,
-                    "Allow time for search to start, then choose Check now.",
+                    msg.TRAY_HEALTH_ALLOW(),
                 )
             )
         else:
-            rows.append(_Row("MusicBrainz copy", summary))
+            rows.append(_Row(msg.TRAY_HEALTH_COPY(), summary))
     return rows
 
 
@@ -312,7 +351,7 @@ class HealthWindow(QWidget):
     def __init__(self, check: Callable[[], None], launch: Callable[[Destination], None]) -> None:
         super().__init__()
         register_bundled_fonts()
-        self.setWindowTitle("BeatNeat health and logs")
+        self.setWindowTitle(msg.TRAY_HEALTH_TITLE())
         self.setAccessibleName(self.windowTitle())
         self.setObjectName("healthWindow")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -328,24 +367,22 @@ class HealthWindow(QWidget):
         header.setSpacing(14)
         self.logs: LogPage | None = None
         self.tabs = QTabBar()
-        self.tabs.setAccessibleName("Health and logs")
-        self.tabs.addTab("Health")
-        self.tabs.addTab("Logs")
+        self.tabs.setAccessibleName(msg.TRAY_HEALTH_TABS())
+        self.tabs.addTab(msg.TRAY_HEALTH_HEALTH())
+        self.tabs.addTab(msg.TRAY_HEALTH_LOGS())
         self.tabs.setExpanding(False)
         self.tabs.setDrawBase(False)
         self.tabs.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         header.addWidget(self.tabs)
         self.summary = _label("", "note")
         header.addWidget(self.summary, 1)
-        self.check = _button("Check now")
-        self.check.setToolTip(
-            "Refresh the details and check whether the saved music folders can be reached."
-        )
+        self.check = _button(msg.TRAY_HEALTH_CHECK())
+        self.check.setToolTip(msg.TRAY_HEALTH_REFRESH())
         self.check.clicked.connect(check)
         header.addWidget(self.check)
         layout.addLayout(header)
         self.checks_area = QScrollArea()
-        self.checks_area.setAccessibleName("Health checks")
+        self.checks_area.setAccessibleName(msg.TRAY_HEALTH_HEALTH_CHECKS())
         self.checks_area.setWidgetResizable(True)
         self.checks_area.setFrameShape(QFrame.Shape.NoFrame)
         self.checks_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -431,10 +468,17 @@ class HealthWindow(QWidget):
         pad = 12 if item.help else 9
         line.setContentsMargins(14, pad, 14, pad)
         line.setSpacing(12)
-        mark = QLabel("!" if item.help else "✓" if item.checked else "·")
-        mark.setObjectName("attention" if item.help else "mark" if item.checked else "idle")
+        checked = item.state == "checked"
+        mark = QLabel("!" if item.help else "✓" if checked else "·")
+        mark.setObjectName("attention" if item.help else "mark" if checked else "idle")
         mark.setAccessibleName(
-            "Needs attention" if item.help else "Checked" if item.checked else "Not checked"
+            msg.TRAY_HEALTH_ATTENTION()
+            if item.help
+            else msg.TRAY_HEALTH_CHECKED()
+            if checked
+            else msg.TRAY_HEALTH_NOT_CHECKED()
+            if item.state == "unchecked"
+            else item.title
         )
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
         size = max(22, mark.fontMetrics().height() + 2)
@@ -455,7 +499,11 @@ class HealthWindow(QWidget):
             text.addWidget(_label(item.help, "help"))
             body.addLayout(text, 1)
             if destination := item.destination:
-                button = _button("Open BeatNeat" if destination == "desktop" else "Open backups")
+                button = _button(
+                    msg.TRAY_HEALTH_OPEN()
+                    if destination == "desktop"
+                    else msg.TRAY_HEALTH_BACKUPS()
+                )
                 if destination == "desktop":
                     button.setObjectName("primary")
                 button.clicked.connect(lambda: self._launch(destination))
@@ -496,7 +544,7 @@ class HealthWindow(QWidget):
         self._layouts.clear()
         self.checks_area.setWidget(QWidget())
         self.check.setEnabled(False)
-        self.summary.setText("Checking…")
+        self.summary.setText(msg.TRAY_HEALTH_CHECKING())
 
     def display(
         self, view: View, *, folders: bool, mirror: Mirror | None, now: int | None = None
@@ -508,15 +556,20 @@ class HealthWindow(QWidget):
         issues = [r for r in rows if r.help]
         others = [r for r in rows if not r.help]
         total = len(rows)
-        summary = (
-            f"{len(issues)} of {total} checks need you." if issues else "No problems reported."
-        )
-        if not issues and not any(row.checked for row in rows):
-            summary = "Waiting for the server."
-        elif len(issues) == 1:
-            summary = "1 check needs you."
+        if len(issues) == 1:
+            summary = msg.TRAY_HEALTH_ONE()
+        elif issues:
+            summary = msg.TRAY_HEALTH_ISSUES(count=len(issues), total=total)
+        elif not any(row.state == "checked" for row in rows):
+            summary = msg.TRAY_HEALTH_WAITING()
+        elif any(row.state == "unchecked" for row in rows):
+            summary = msg.TRAY_HEALTH_NO_ANSWER() if folders else msg.TRAY_HEALTH_PARTIAL()
+        elif any(row.state == "warning" for row in rows):
+            summary = msg.TRAY_HEALTH_GETTING_LOW()
+        else:
+            summary = msg.TRAY_HEALTH_CLEAR()
         clock = datetime.fromtimestamp(now, UTC).astimezone()
-        self.summary.setText(f"{summary} Last look · {clock:%H:%M}")
+        self.summary.setText(msg.TRAY_HEALTH_LOOK(summary=summary, time=clock.strftime("%H:%M")))
         state, step = icon_state(view)
         self.setWindowIcon(badge("attention" if issues else state, dark=self._dark, step=step))
         self._labels.clear()
@@ -541,9 +594,7 @@ class HealthWindow(QWidget):
                 self._row(lines, item, first=i == 0)
             layout.addLayout(lines)
         note = _label(
-            "Opening this window checks the server once. "
-            "Choose Check now to check the music folders and the recovery drive. "
-            "This can wake a sleeping drive.",
+            msg.TRAY_HEALTH_FOOT(),
             "foot",
         )
         note.setContentsMargins(14, 4, 14, 4)

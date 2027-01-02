@@ -48,6 +48,11 @@ from beatneat.domain.rename_batch_requests import (
 )
 from beatneat.domain.representative_cover import RepresentativeKind
 from beatneat.domain.sound_requests import SoundRecipeInput
+from beatneat.domain.split_album_requests import (
+    SplitAlbumPreviewRequest,
+    SplitAlbumSong,
+    SplitAlbumValues,
+)
 from beatneat.domain.tag_editor import TagAction
 from beatneat.domain.tag_names import DEFAULT_FILE_PATTERN
 from beatneat.domain.tempo_key_choice import ExistingValue, MeasuredTag
@@ -75,6 +80,7 @@ from .musicbrainz_recheck_runs import RECHECK_START, RECHECK_STATUS, RecheckScop
 from .playback_server import add_playback_tools
 from .plugin_runs import PLUGIN_RESULTS, PLUGIN_RUN, PluginRunScope
 from .release_fill import PREVIEW as RELEASE_FILL_PREVIEW
+from .selection_request import SelectionFilter, SongId
 from .service import AutomationService, _provider_recovery_arguments
 from .sound_operations import SoundRequest
 from .standing_decision_contract import (
@@ -615,6 +621,22 @@ def create_mcp_server(
         return service.remove_root(Path(path))
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def library_selection_summary(
+        ids: list[SongId] | None = None,
+        filter: SelectionFilter | None = None,
+        excluded_ids: list[SongId] | None = None,
+    ) -> dict[str, Any]:
+        """Read totals and common tags by inventory ids or Library filter minus unticked ids."""
+        return service.invoke(
+            "library.selection.summary",
+            _present(
+                ids=ids,
+                filter=filter.model_dump(exclude_unset=True) if filter is not None else None,
+                excluded_ids=excluded_ids,
+            ),
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def library_list_inventory(
         limit: int = 100,
         offset: int = 0,
@@ -706,6 +728,11 @@ def create_mcp_server(
             "library.saved_views.read",
             _present(view_id=view_id, layout=layout, limit=limit, offset=offset),
         )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def library_albums_why_split(title: str) -> dict[str, Any]:
+        """Read an album's songs and name the players that split it, and why. Changes nothing."""
+        return service.invoke("library.albums.why_split", {"title": title})
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def library_albums_list(
@@ -3021,12 +3048,23 @@ def create_mcp_server(
     from .playlist_arrange_http import add_playlist_arrange_tools
 
     add_playlist_arrange_tools(server, service, _present)
+    from .playlist_add_operations import add_tools as add_playlist_songs_tools
     from .playlist_export_operations import add_playlist_export_tools
+
+    add_playlist_songs_tools(server, service, _present)
 
     add_playlist_export_tools(server, service, _present)
     from .playlist_nightly_operations import add_playlist_nightly_tools
 
     add_playlist_nightly_tools(server, service, _present)
+    from .inbox_operations import add_inbox_tools
+
+    add_inbox_tools(server, service)
+
+    # 0.9.13: a music folder that moved.
+    from .moved_folder_operations import add_moved_folder_tools
+
+    add_moved_folder_tools(server, service, _present)
 
     # 0.8.6: the Analytics figures.
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
@@ -3046,7 +3084,7 @@ def create_mcp_server(
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def analytics_catalog(filter_options: bool = False) -> dict[str, Any]:
-        """Read-only: the Analytics tabs, every metric, the figures left out and why, and with
+        """Read-only: Analytics tabs with group IDs, metrics, figures left out and why, and with
         `filter_options` the roots, folders, genres and years the filters can choose."""
 
         return service.invoke("analytics.catalog", {"filter_options": filter_options})
@@ -3132,10 +3170,10 @@ def create_mcp_server(
             _present(trigger=trigger, scheduled_for=scheduled_for, status_only=status_only or None),
         )
 
-    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False))
-    def library_intake_run() -> dict[str, Any]:
-        """Prepare inbox proposals without changing files. For progress, submit an operation run."""
-        return service.invoke("library.intake.run")
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True))
+    def library_intake_run(folder: str | None = None) -> dict[str, Any]:
+        """Check the Inbox under each folder's current permission. Return the operation run."""
+        return service.invoke("library.intake.run", _present(folder=folder))
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def library_intake_list(limit: int = 100, offset: int = 0) -> dict[str, Any]:
@@ -3591,10 +3629,15 @@ def create_mcp_server(
         return service.duplicate_exclusions(limit=limit, offset=offset)
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=True))
-    def library_duplicates_exclusions_remember(paths: list[str]) -> dict[str, Any]:
-        """Keep two verified Library copies apart in later comparisons. Changes no files."""
+    def library_duplicates_exclusions_remember(
+        paths: list[str], kept_paths: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Keep selected copies (default all) apart in one group of 2 to 30 Library files."""
 
-        return service.remember_duplicate_exclusion(paths=[Path(path) for path in paths])
+        return service.remember_duplicate_exclusion(
+            paths=[Path(path) for path in paths],
+            kept_paths=None if kept_paths is None else [Path(path) for path in kept_paths],
+        )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=True))
     def library_duplicates_exclusions_forget(exclusion_id: str) -> dict[str, Any]:
@@ -3610,6 +3653,7 @@ def create_mcp_server(
         keep: dict[str, str] | None = None,
         allow_other_albums: bool = False,
         remove_own_copies: list[str] | None = None,
+        kept_paths: list[str] | None = None,
         playlist_removal_choice: PlaylistRemovalChoice | None = None,
     ) -> dict[str, Any]:
         """Plan removing the other copies of 1-256 groups of the named files; returns the
@@ -3630,6 +3674,7 @@ def create_mcp_server(
             keep=None if not keep else {key: Path(value) for key, value in keep.items()},
             allow_other_albums=allow_other_albums,
             remove_own_copies=[Path(path) for path in remove_own_copies or ()],
+            kept_paths=[Path(path) for path in kept_paths or ()],
             playlist_removal_choice=playlist_removal_choice,
         )
 
@@ -3642,6 +3687,7 @@ def create_mcp_server(
         keep: dict[str, str] | None = None,
         allow_other_albums: bool = False,
         remove_own_copies: list[str] | None = None,
+        kept_paths: list[str] | None = None,
         playlist_removal_choice: PlaylistRemovalChoice | None = None,
         playlist_exception_confirmation_id: str | None = None,
     ) -> dict[str, Any]:
@@ -3659,6 +3705,7 @@ def create_mcp_server(
             keep=None if not keep else {key: Path(value) for key, value in keep.items()},
             allow_other_albums=allow_other_albums,
             remove_own_copies=[Path(path) for path in remove_own_copies or ()],
+            kept_paths=[Path(path) for path in kept_paths or ()],
             playlist_removal_choice=playlist_removal_choice,
         )
 
@@ -4468,6 +4515,7 @@ def create_mcp_server(
     def library_duplicates_remove_batches_preview(
         paths: list[str] | None = None,
         synchronize_plex: bool = True,
+        kept_paths: list[str] | None = None,
         retry_refused: bool = False,
         oversized_components: Literal["split_by_album", "refuse"] | None = None,
         split_groups: Literal["refuse", "plan_parts"] | None = None,
@@ -4485,6 +4533,7 @@ def create_mcp_server(
         return service.invoke(
             "library.duplicates.remove.batches.preview",
             _present(
+                kept_paths=kept_paths,
                 paths=paths,
                 pattern=pattern,
                 pilot=pilot,
@@ -4505,6 +4554,7 @@ def create_mcp_server(
         batches: list[dict[str, Any]],
         confirmation_id: str,
         synchronize_plex: bool = True,
+        kept_paths: list[str] | None = None,
     ) -> dict[str, Any]:
         """Run a confirmed duplicates plan (its batches as returned) batch by batch; a batch
         that changed since the preview is skipped; batch_run_id restores the whole run."""
@@ -4512,7 +4562,10 @@ def create_mcp_server(
         return service.invoke(
             "library.duplicates.remove.batches.execute",
             _present(
-                batches=batches, confirmation_id=confirmation_id, synchronize_plex=synchronize_plex
+                kept_paths=kept_paths,
+                batches=batches,
+                confirmation_id=confirmation_id,
+                synchronize_plex=synchronize_plex,
             ),
         )
 
@@ -7940,6 +7993,64 @@ def create_mcp_server(
         return service.invoke("library.sound.recipes.delete", {"recipe_id": recipe_id})
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True))
+    def library_split_album_find(folder: str | None = None) -> dict[str, Any]:
+        """Start a run that looks for albums in one long FLAC or WAV with a cue sheet."""
+        return service.invoke("library.split_album.find", {"folder": folder})
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=False
+        )
+    )
+    def library_split_album_preview(
+        path: str,
+        sheet: str | None = None,
+        encoding: str | None = None,
+        folder: str | None = None,
+        album: SplitAlbumValues | None = None,
+        songs: list[SplitAlbumSong] | None = None,
+        move_original: bool = False,
+        separate_intro: bool = False,
+    ) -> dict[str, Any]:
+        """Show the songs of an album in one file, and keep exactly them for one confirmed write.
+
+        Set separate_intro to make sound before the first song a separate song numbered 0.
+        Show the last song's ``note`` if present. It does not block the split.
+        When ``encoding`` says ``sure`` false, show the person the titles before going on.
+        ``move_original`` moves the big file to recovery afterwards: only when the person asks."""
+        request = SplitAlbumPreviewRequest(
+            path=Path(path),
+            sheet=sheet,
+            encoding=encoding,
+            folder=None if folder is None else Path(folder),
+            album=album or SplitAlbumValues(),
+            songs=tuple(songs or ()),
+            move_original=move_original,
+            separate_intro=separate_intro,
+        )
+        return service.invoke(
+            "library.split_album.preview", request.model_dump(mode="json", exclude_defaults=True)
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def library_split_album_execute(confirmation_id: str) -> dict[str, Any]:
+        """Start an operation run that writes the confirmed songs, all or none."""
+        return service.invoke("library.split_album.execute", {"confirmation_id": confirmation_id})
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def library_split_album_undo(run_id: str) -> dict[str, Any]:
+        """Start an operation run that undoes the split of an album by its ``split_run_id``."""
+        return service.invoke("library.split_album.undo", {"run_id": run_id})
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True))
     def library_convert_formats_plan(request: FormatConversionRequest) -> dict[str, Any]:
         """Count the selected scope before previewing a conversion."""
         return service.invoke(
@@ -8453,6 +8564,11 @@ def create_mcp_server(
             navidrome_unread=navidrome_unread,
             navidrome_write_now=navidrome_write_now,
         )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def artwork_album_covers(key: str) -> dict[str, Any]:
+        """Read pictures, songs and kept covers by Library album key."""
+        return service.invoke("artwork.album_covers", {"key": key})
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=False))
     def artwork_discover(

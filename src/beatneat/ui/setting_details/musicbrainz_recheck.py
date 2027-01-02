@@ -13,7 +13,8 @@ DETAILS: dict[str, SettingDetails] = {
     "musicbrainz_recheck_age": SettingDetails(
         decides=(
             "Which matched tracks Check matched tracks against MusicBrainz looks at "
-            "(Tools > Tags and names, or its automation run): only tracks "
+            "(Tools > Songs and albums > Research > Check your matches again, or its automation "
+            "run): only tracks "
             "whose MusicBrainz match is at least this old. A match counts from its approval in "
             "Review, or from its last check when that is newer, so a track checked recently "
             "waits before it is checked again. The check reads each recording from MusicBrainz "

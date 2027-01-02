@@ -35,7 +35,10 @@ from beatneat.automation.acoustid_link_contract import (
     AcoustIdLinkStartRequest,
 )
 from beatneat.automation.genre_history_http import add_genre_history_routes
+from beatneat.automation.inbox_operations import add_inbox_routes
 from beatneat.automation.media_server_operations import MAX_REFRESH_RECEIPTS
+from beatneat.automation.moved_folder_operations import add_moved_folder_routes
+from beatneat.automation.playlist_add_operations import add_routes as add_playlist_songs_routes
 from beatneat.automation.playlist_arrange_http import add_playlist_arrange_routes
 from beatneat.automation.playlist_check_http import add_playlist_check_routes
 from beatneat.automation.playlist_export_operations import add_playlist_export_routes
@@ -81,6 +84,12 @@ from beatneat.domain.sound_requests import (
     SoundRowsRequest,
     SoundUndoRequest,
 )
+from beatneat.domain.split_album_requests import (
+    SplitAlbumExecuteRequest,
+    SplitAlbumFindRequest,
+    SplitAlbumPreviewRequest,
+    SplitAlbumUndoRequest,
+)
 from beatneat.domain.tempo_key_choice import ExistingValue, MeasuredTag
 from beatneat.domain.track_list import TrackListPreviewRequest
 from beatneat.installation_guard import (
@@ -92,7 +101,7 @@ from .access import ApiTokens, scope_allows_operation, scope_allows_route
 from .activity import ActivityRegistry
 from .approval_batch import ApprovalBatchPreview, ApprovalBatchRecord
 from .argument_requests import GENERIC_ROUTE, request_checker
-from .argument_rules import ARGUMENT_STATUS, ArgumentRefused
+from .argument_rules import ARGUMENT_STATUS, ArgumentRefused, call_value, required_value_message
 from .artist_alphabet_operations import AlphabetLookupRequest
 from .audio_leveling_operations import LevelingRequest
 from .browser_review.broker import native_request_refusal
@@ -119,6 +128,7 @@ from .saved_views_operations import (
     ReadSavedViewRequest,
     SaveSavedViewRequest,
 )
+from .selection_request import SelectionRequest
 from .service import AutomationService, _provider_recovery_arguments
 from .sound_operations import SoundRequest
 from .standing_decision_contract import StandingBatchPreview, StandingBatchRecord
@@ -1232,6 +1242,11 @@ class ArtworkReviewerValues(BaseModel):
     date: str | None = Field(default=None, pattern=r"^\d{4}(-\d{2}(-\d{2})?)?$")
 
 
+class AlbumCoversRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(min_length=1)
+
+
 class ArtworkDiscoverRequest(BaseModel):
     """``artwork.discover`` (its own model; the embed fields are not accepted)."""
 
@@ -2321,6 +2336,11 @@ class MissingAlbumsReportRequest(BaseModel):
     csv_output: bool = False
 
 
+class AlbumSplitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(strict=True, min_length=1, max_length=512)
+
+
 class LibraryAlbumsListRequest(BaseModel):
     """``library.albums.list``: the Library's albums grouped from its tracks."""
 
@@ -2949,7 +2969,8 @@ class DuplicatePlexFactsRefreshRequest(BaseModel):
 
 class DuplicateExclusionsRememberRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] = Field(min_length=2, max_length=2)
+    paths: list[str] = Field(min_length=2, max_length=30)
+    kept_paths: list[str] | None = Field(default=None, min_length=1, max_length=30)
 
 
 class DuplicateWaveformsRequest(BaseModel):
@@ -2969,6 +2990,7 @@ class DuplicateCopiesRemovePreviewRequest(BaseModel):
     paths: list[str] = Field(min_length=2, max_length=1_024)
     group_ids: list[str] | None = Field(default=None, min_length=1, max_length=256)
     synchronize_plex: bool = True
+    kept_paths: list[str] | None = None
     # 0.8.10: group id -> the path of the copy kept instead of the ranked copy
     # of its own format class (the other class's kept copy stays kept).
     keep: dict[str, str] | None = Field(default=None, max_length=256)
@@ -3569,6 +3591,7 @@ class DuplicateCopiesBatchesPreviewRequest(BaseModel):
     pilot: bool = True
     comparison_id: str | None = None
     synchronize_plex: bool = True
+    kept_paths: list[str] | None = None
     retry_refused: bool = False
     # 0.7.87: this plan's duplicates_batch_oversized and duplicates_batch_split_groups.
     oversized_components: Literal["split_by_album", "refuse"] | None = None
@@ -3580,6 +3603,7 @@ class DuplicateCopiesBatchesRequest(BaseModel):
     batches: list[PlannedBatch] = Field(min_length=1)
     confirmation_id: str = Field(min_length=1, max_length=128)
     synchronize_plex: bool = True
+    kept_paths: list[str] | None = None
 
 
 class FullAutoBatchesPreviewRequest(BaseModel):
@@ -3996,6 +4020,15 @@ def create_api_app(
                 status_code=422,
                 content={"detail": [{"loc": ["body"], "msg": message, "type": "value_error"}]},
             )
+        if route_path and route_path != _GENERIC_ROUTE:
+            for problem in error.errors():
+                location = problem["loc"]
+                if problem["type"] == "missing" and len(location) == 2 and location[0] == "body":
+                    name = route_operation(request.method, route_path, activity.operations())
+                    if name and call_value(name, location[1]):
+                        return JSONResponse(
+                            status_code=400, content={"detail": required_value_message(location[1])}
+                        )
         return await request_validation_exception_handler(request, error)
 
     # 0.7.48: a media write the transaction refused or rolled back is a structured 409 on every
@@ -4545,6 +4578,15 @@ def create_api_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/v1/library/selection/summary", tags=["library"], dependencies=[secured])
+    def library_selection_summary(request: SelectionRequest) -> dict[str, Any]:
+        """Compare indexed tags and totals for selected songs."""
+        return _refusals_as_400(
+            lambda: service.invoke(
+                "library.selection.summary", request.model_dump(exclude_none=True)
+            )
+        )
+
     @app.get("/v1/library/inventory/item", tags=["library"], dependencies=[secured])
     def inventory_item(path: Path) -> dict[str, Any]:
         """Read one inventory record, including ``recording_check_pending``."""
@@ -5069,6 +5111,37 @@ def create_api_app(
         """Delete a saved recipe. Files that were made with it stay as they are."""
         return _refusals_as_400(
             lambda: service.invoke("library.sound.recipes.delete", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/split-album/find", tags=["library"], dependencies=[secured])
+    def library_split_album_find(request: SplitAlbumFindRequest) -> dict[str, Any]:
+        """Start an operation run that looks for albums in one file with a cue sheet."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.split_album.find", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/split-album/preview", tags=["library"], dependencies=[secured])
+    def library_split_album_preview(request: SplitAlbumPreviewRequest) -> dict[str, Any]:
+        """Show the songs of an album in one file, and keep them for one confirmed write.
+
+        Show the last song's ``note`` if present. It does not block the split.
+        """
+        return _refusals_as_400(
+            lambda: service.invoke("library.split_album.preview", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/split-album/execute", tags=["library"], dependencies=[secured])
+    def library_split_album_execute(request: SplitAlbumExecuteRequest) -> dict[str, Any]:
+        """Start an operation run that writes the confirmed songs, all or none."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.split_album.execute", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/split-album/undo", tags=["library"], dependencies=[secured])
+    def library_split_album_undo(request: SplitAlbumUndoRequest) -> dict[str, Any]:
+        """Start an operation run that undoes the split of an album."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.split_album.undo", _operation_arguments(request))
         )
 
     @app.post("/v1/library/convert-formats/plan", tags=["library"], dependencies=[secured])
@@ -7007,6 +7080,13 @@ def create_api_app(
             navidrome_write_now=navidrome_write_now == "true",
         )
 
+    @app.post("/v1/artwork/album-covers", tags=["artwork"], dependencies=[secured])
+    def artwork_album_covers(request: AlbumCoversRequest) -> dict[str, Any]:
+        """Read the pictures, songs and kept covers of a Library album."""
+        return _refusals_as_400(
+            lambda: service.invoke("artwork.album_covers", _operation_arguments(request))
+        )
+
     @app.post("/v1/artwork/discover", tags=["artwork"], dependencies=[secured])
     def artwork_discover(request: ArtworkDiscoverRequest) -> dict[str, Any]:
         """Search all exact editions bound to one immutable Review candidate.
@@ -8516,6 +8596,13 @@ def create_api_app(
             lambda: service.invoke("library.missing_albums.report", _operation_arguments(request))
         )
 
+    @app.post("/v1/library/albums/why-split", tags=["library"], dependencies=[secured])
+    def library_albums_why_split(request: AlbumSplitRequest) -> dict[str, Any]:
+        """Read an album's songs and name the players that split it, and why. No player is asked."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.albums.why_split", _operation_arguments(request))
+        )
+
     @app.post("/v1/library/albums/list", tags=["library"], dependencies=[secured])
     def library_albums_list(request: LibraryAlbumsListRequest) -> dict[str, Any]:
         """Read-only: the Library's albums with their track and cover counts, years, genre,
@@ -8766,7 +8853,7 @@ def create_api_app(
 
     @app.post("/v1/analytics/catalog", tags=["library"], dependencies=[secured])
     def analytics_catalog(request: AnalyticsCatalogRequest) -> dict[str, Any]:
-        """Read-only: the Analytics tabs and metrics, and optionally the filter choices."""
+        """Read-only: Analytics tabs with group IDs, metrics and optional filter choices."""
 
         return _refusals_as_400(
             lambda: service.invoke("analytics.catalog", _operation_arguments(request))
@@ -8791,12 +8878,18 @@ def create_api_app(
     add_playlist_arrange_routes(
         app, service, dependencies=[secured], refusals_as_400=_refusals_as_400
     )
+    add_playlist_songs_routes(
+        app, service, dependencies=[secured], refusals_as_400=_refusals_as_400
+    )
     add_playlist_export_routes(
         app, service, dependencies=[secured], refusals_as_400=_refusals_as_400
     )
     add_playlist_nightly_routes(
         app, service, dependencies=[secured], refusals_as_400=_refusals_as_400
     )
+    # 0.9.13: a music folder that moved.
+    add_moved_folder_routes(app, service, dependencies=[secured], refusals_as_400=_refusals_as_400)
+    add_inbox_routes(app, service, dependencies=[secured], refusals_as_400=_refusals_as_400)
 
     @app.post("/v1/library/manifest/export", tags=["library"], dependencies=[secured])
     def library_manifest_export(request: LibraryManifestExportRequest) -> dict[str, Any]:
@@ -8825,9 +8918,13 @@ def create_api_app(
         )
 
     @app.post("/v1/library/intake/run", tags=["library"], dependencies=[secured])
-    def library_intake_run() -> dict[str, Any]:
-        """Prepare new intake files for Review and compare them with the Library."""
-        return _refusals_as_400(lambda: service.invoke("library.intake.run"))
+    def library_intake_run(folder: str | None = None) -> dict[str, Any]:
+        """Check the Inbox under each folder's current permission."""
+        return _refusals_as_400(
+            lambda: service.invoke(
+                "library.intake.run", {} if folder is None else {"folder": folder}
+            )
+        )
 
     @app.get("/v1/library/intake/list", tags=["library"], dependencies=[secured])
     def library_intake_list(limit: int = 100, offset: int = 0) -> dict[str, Any]:
@@ -9334,11 +9431,14 @@ def create_api_app(
     def duplicate_exclusions_remember(
         request: DuplicateExclusionsRememberRequest,
     ) -> dict[str, Any]:
-        """Save the decision to keep two current Library copies apart."""
+        """Keep selected copies apart in one group of 2 to 30 files."""
 
         return _refusals_as_400(
             lambda: service.remember_duplicate_exclusion(
-                paths=[Path(path) for path in request.paths]
+                paths=[Path(path) for path in request.paths],
+                kept_paths=None
+                if request.kept_paths is None
+                else [Path(path) for path in request.kept_paths],
             )
         )
 
@@ -9369,6 +9469,7 @@ def create_api_app(
                 keep=_keep_paths(request.keep),
                 allow_other_albums=request.allow_other_albums,
                 remove_own_copies=[Path(path) for path in request.remove_own_copies],
+                kept_paths=[Path(path) for path in request.kept_paths or ()],
                 playlist_removal_choice=request.playlist_removal_choice,
             )
         )
@@ -9394,6 +9495,7 @@ def create_api_app(
                 keep=_keep_paths(request.keep),
                 allow_other_albums=request.allow_other_albums,
                 remove_own_copies=[Path(path) for path in request.remove_own_copies],
+                kept_paths=[Path(path) for path in request.kept_paths or ()],
                 playlist_removal_choice=request.playlist_removal_choice,
             )
         )

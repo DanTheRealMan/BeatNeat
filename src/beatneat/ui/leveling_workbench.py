@@ -334,6 +334,7 @@ class LevelingWorkbench(MeasuringPage):
         confirm: Callable[[QWidget, WriteConfirmationSpec], bool] = confirm_write,
         session_factory: SessionFactory | None = None,
         staged: bool = False,
+        parent: QWidget | None = None,
     ) -> None:
         self._readings: _Readings | None = None
         # The changes of every Apply on this page, for this measurement (path: its reading).
@@ -348,6 +349,7 @@ class LevelingWorkbench(MeasuringPage):
             confirm=confirm,
             session_factory=session_factory,
             staged=staged,
+            parent=parent,
         )
 
     def build_steps(self) -> Iterator[None]:

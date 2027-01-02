@@ -73,6 +73,8 @@ ALLOWED: dict[tuple[str, str], str] = {
     ),
     ("db/cover_facts_repository.py", "fingerprint"): "cover_facts.fingerprint, not compressed",
     ("db/compressed_text.py", ""): "the read helpers themselves",
+    ("db/moved_folder_rows.py", "SET fingerprint=NULL,"): "clears the value, reads nothing",
+    ("db/moved_folder_rows.py", "error_message=?,fingerprint=NULL,"): "clears it, as above",
     ("db/models.py", "length("): "a CHECK on the stored length (a BLOB's bytes)",
     ("db/plex_playlist_repeats.py", "'$.details.fingerprint')"): (
         "0.8.60: the Plex repeat journal's own verification fingerprint (a bind parameter), not "

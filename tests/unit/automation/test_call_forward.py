@@ -450,11 +450,28 @@ def _models(base):
         yield from _models(model)
 
 
+def test_split_paths_are_bound_by_the_writer_only(tmp_path):
+    from pydantic import ValidationError
+
+    from beatneat.domain.split_album_requests import (
+        SplitAlbumExecuteRequest,
+        SplitAlbumPreviewRequest,
+    )
+
+    for extra in ({"source": "song.wav"}, {"songs": [{"number": 1, "target": "song.wav"}]}):
+        with pytest.raises(ValidationError, match="extra_forbidden"):
+            SplitAlbumPreviewRequest.model_validate({"path": tmp_path / "album.wav", **extra})
+        with pytest.raises(ValidationError, match="extra_forbidden"):
+            SplitAlbumExecuteRequest.model_validate({"confirmation_id": "a" * 64, **extra})
+
+
 def test_every_path_a_request_can_hold_is_checked():
     """A new path field must not reach the server as a name relative to the wrong folder."""
     # The export's target is listed by operation. The others are results, never arguments.
     known = {("ExportRequest", "target"), ("MeasuredLevel", "source")}
     known |= {("LevelingItem", "source"), ("LevelingItem", "target")}
+    # The writer creates and verifies the split binding. Neither request accepts it.
+    known |= {("BoundSong", "target"), ("BoundSplit", "source")}
     unchecked = set()
     assert api.create_api_app  # its request models are loaded
     for model in _models(BaseModel):

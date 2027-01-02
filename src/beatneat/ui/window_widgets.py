@@ -254,6 +254,18 @@ class InteractiveArtworkLabel(QLabel):
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
+    def paintEvent(self, event: QPaintEvent) -> None:
+        # QLabel requests a greyscale icon when an ancestor disables the controls.
+        # The picture is evidence even when it cannot be opened.
+        if not self.isEnabled() and not (picture := self.pixmap()).isNull():
+            with widget_painter(self) as painter:
+                self.drawFrame(painter)
+                self.style().drawItemPixmap(
+                    painter, self.contentsRect(), int(self.alignment()), picture
+                )
+            return
+        super().paintEvent(event)
+
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self.isEnabled():
             self.activated.emit()

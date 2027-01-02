@@ -35,6 +35,7 @@ from beatneat.ui.setting_details import (
     fingerprint_failures,
     genres,
     hard_tracks,
+    inbox,
     integrations_artists,
     integrations_plex,
     integrity,
@@ -149,6 +150,7 @@ SETTING_DETAILS: dict[str, SettingDetails] = _merge(
     v0798a.DETAILS,
     v0798b.DETAILS,
     # 0.8.37 part QX: the scheduled manifest check and the comparison with backup copies.
+    inbox.DETAILS,
     integrity.DETAILS,
     v0799.DETAILS,
     v0800.DETAILS,

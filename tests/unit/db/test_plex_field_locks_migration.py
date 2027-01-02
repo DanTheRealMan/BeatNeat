@@ -9,7 +9,6 @@ from tests.unit.db.test_v0797b_mp2_agent_match_migration import _config, _errors
 
 from beatneat.application.diagnostics import newer_library
 from beatneat.db import sqlite_library
-from beatneat.installer.native_backup import packaged_revision
 
 pytestmark = pytest.mark.migration_round_trip
 OLD = "0205_long_playlist_files"
@@ -21,7 +20,7 @@ def test_field_lock_history(tmp_path: Path) -> None:
     config = _config(path)
     command.upgrade(config, OLD)
     command.upgrade(config, NEW)
-    assert packaged_revision() == NEW
+
     assert newer_library([(NEW,)]) is None
     command.downgrade(config, OLD)
     command.upgrade(config, NEW)

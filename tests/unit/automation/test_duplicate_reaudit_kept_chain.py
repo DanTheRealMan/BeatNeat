@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from weakref import ref
 
 import pytest
+from tests.moved_folder_world import World, remember, take_over_folder
 from tests.unit.automation.test_v0761_duplicate_copies import _fingerprint, _mp3, _recording, _scan
 from tests.unit.automation.test_v0766_duplicate_whole_albums import _album, _prove, _track
 from tests.unit.automation.test_v0788b_duplicate_reaudit import (
@@ -48,6 +49,46 @@ def _compared(service: AutomationService, run_ids: list[str] | None) -> list[Ite
     return DuplicateReaudit(service)._plan(
         run_ids=run_ids, group_keys=None, limit=10, offset=0, require_analysis=False
     )["items"]
+
+
+def test_unproved_folder_history_cannot_identify_the_kept_copy(library):
+    from beatneat.db.inventory_path_history import record_path_left
+
+    service, music = library
+    first, kept, _last = _singles(service, music)
+    run = _remove(service, [first, kept])["run_id"]
+    with service.session_factory.begin() as session:
+        record_path_left(
+            session,
+            inventory_record_id=_record_id(service, kept),
+            path=str(kept),
+            reason="folder_moved",
+            operation_id="b" * 32,
+        )
+    assert service.preview_duplicates_reaudit(run_ids=[run], require_analysis=False)[
+        "by_verdict"
+    ] != {"kept": 1}
+
+
+def test_the_kept_copy_follows_a_proved_takeover_and_its_undo(library, tmp_path):
+    service, music = library
+    first, kept, _last = _singles(service, music)
+    run = _remove(service, [first, kept])["run_id"]
+    remember(service, kept)
+    new = music.rename(tmp_path / "Moved")
+    move = take_over_folder(service, music, new)
+    (item,) = _compared(service, [run])
+    assert item.kept_paths == [str(new / kept.relative_to(music))]
+    assert service.preview_duplicates_reaudit(run_ids=[run], require_analysis=False)[
+        "by_verdict"
+    ] == {"kept": 1}
+    World(service, tmp_path).undo(move["move_id"])
+    new.rename(music)
+    (item,) = _compared(service, [run])
+    assert item.kept_paths == [str(kept)]
+    assert service.preview_duplicates_reaudit(run_ids=[run], require_analysis=False)[
+        "by_verdict"
+    ] == {"kept": 1}
 
 
 @pytest.mark.parametrize("scoped", [False, True], ids=["all-removals", "first-run-only"])

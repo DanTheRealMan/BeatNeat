@@ -60,7 +60,7 @@ def test_approved_without_changes_and_completed_cover(qtbot):
         )
     )
     assert "pending" not in panel._chosen_labels["artwork"].text()
-    assert "1 unchanged" in panel.summary_label.text()
+    assert "1 unchanged" in panel.headline.text()
     assert "Playlist" in panel.queue_model.item(1, 3).text()
 
 
@@ -100,7 +100,7 @@ def test_one_answer_per_song(qtbot):
         )
     )
     assert panel.findChild(QLabel, "fullAutoStudioTitle").text() == "Full Auto: 4 songs"
-    assert "1 written" in panel.summary_label.text() and "2 left out" in panel.summary_label.text()
+    assert "1 written" in panel.headline.text() and "2 left out" in panel.headline.text()
     assert "Road" in panel.queue_model.item(1, 3).text()
     deferred = panel._queue_words("track_deferred", dict(outcome_reason="Road names it."))
     assert "Road" in deferred[1] and deferred[2] == "Waits for you"

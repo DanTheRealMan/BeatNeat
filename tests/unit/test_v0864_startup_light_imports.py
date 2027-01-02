@@ -149,6 +149,23 @@ def test_the_start_up_window_loads_no_heavy_module(module: str) -> None:
     assert not heavy, heavy
 
 
+def test_status_icon_stays_light_until_a_window_opens() -> None:
+    loaded = _loaded("beatneat.tray_runtime, beatneat.application.local_mirror, beatneat.ui.tray")
+    forbidden = (
+        *HEAVY_LIBRARIES,
+        "beatneat.application.activity_feed",
+        "beatneat.db",
+        "beatneat.ui.tray_panel",
+        "beatneat.ui.tray_health",
+        "beatneat.ui.main_window",
+    )
+    assert not sorted(
+        name
+        for name in loaded
+        if any(name == mod or name.startswith(mod + ".") for mod in forbidden)
+    )
+
+
 def test_the_start_up_window_finds_the_folders_the_program_uses() -> None:
     paths = AppPaths.from_platform()
     assert platform_data_dir() == paths.data_dir

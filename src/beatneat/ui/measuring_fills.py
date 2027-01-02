@@ -329,6 +329,7 @@ class FillsPage(MeasuringPage):
         description: str = "",
         confirm: Callable[[QWidget, WriteConfirmationSpec], bool] = confirm_write,
         session_factory: SessionFactory | None = None,
+        parent: QWidget | None = None,
     ) -> None:
         # The fills that can still be undone, the newest first, and whether to read them again.
         self.fills: tuple[Fill, ...] = ()
@@ -340,6 +341,7 @@ class FillsPage(MeasuringPage):
             description=description,
             confirm=confirm,
             session_factory=session_factory,
+            parent=parent,
         )
         self._fills_reader = TaskRunner(self, asked=False)
         self._fills_reader.succeeded.connect(self._fills_arrived)

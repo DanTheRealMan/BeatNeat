@@ -68,6 +68,7 @@ from beatneat.ui.playlist_switches import SwitchPanel
 from beatneat.ui.segmented_choice import SegmentedChoice
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.tool_action_bar import set_kind
+from beatneat.ui.tool_header import PAGE_TOUCHES
 from beatneat.ui.tool_shell import ToolShell
 from beatneat.ui.tool_status_line import OutcomeCard, ago
 from beatneat.ui.tool_steps import PAGE_APPLY, PAGE_CHECK, PAGE_DONE, PAGE_REVIEW, PAGE_SCOPE
@@ -189,12 +190,14 @@ class PlaylistsPage(ToolShell):
         run_copy: Callable[[PlaylistCopyDialog], object] = PlaylistCopyDialog.exec,
         seed: Callable[[], int] = lambda: randbits(32),
         draw_delay: int = DRAW_DELAY_MS,
+        parent: QWidget | None = None,
     ) -> None:
         super().__init__(
             words.LISTS_TITLE(),
             "plex",
+            parent=parent,
             description=words.LISTS_WHAT(),
-            touches=("plex", "files", "can_undo"),
+            touches=PAGE_TOUCHES["playlists"],
             writing=lambda: (
                 self._runner.phase in _WRITES
                 or self._builder_writes

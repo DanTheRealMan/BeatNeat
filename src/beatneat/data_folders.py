@@ -63,6 +63,16 @@ class FolderChoiceRequired(DataFolderStartupError):
             )
 
 
+def permission_note(database: Path) -> Path:
+    """The file beside a database that names the permissions that count in it now.
+
+    It is not part of a backup. Whoever puts another database in this place takes it away first:
+    that database can name permissions that the person took back since. Then BeatNeat asks again.
+    """
+
+    return database.with_name(f"{database.name}-permissions.json")
+
+
 def ensure_data_folder(path: Path) -> None:
     """Check existing database files as well as an exclusive new neighbor."""
     for suffix in ("", *_SIDECARS):

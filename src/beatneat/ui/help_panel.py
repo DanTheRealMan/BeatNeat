@@ -37,6 +37,7 @@ where it was. Nothing in Help is recorded or sent. Every colour comes from the t
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Literal
@@ -1214,9 +1215,27 @@ class HelpPanel(QFrame):
         return " · ".join(parts)
 
     def _topic_page(self, topic: HelpTopic) -> list[Callable[[], None]]:
+        from html import escape
+
+        from beatneat.ui import messages_help_routes as routes
+        from beatneat.ui.documentation_workspace import section_title
+
         card = topic_card(topic.topic_id, topic.intro, display=True)
-        title = words.HELP_TITLE() if topic.topic_id == "review" else topic.title
+        title = section_title(topic.topic_id) or topic.title
         self._title_block(topic.icon_name, title, self._topic_caption(topic))
+
+        facts = topic.directions()
+        for heading, detail in (
+            (routes.WHERE, facts.where),
+            (routes.HELP_ROUTE_CHANGES, facts.changes),
+            (routes.HELP_ROUTE_UNDO, facts.undo),
+        ):
+            name = heading()
+            markup = f"<b>{escape(name)}</b><br>{escape(detail)}"
+            line = label(markup, "helpDirection", selectable=True)
+            line.setTextFormat(Qt.TextFormat.RichText)
+            line.setAccessibleName(name + "\n" + detail)
+            self._add(line)
         self._answer(card.answer)
         self._points(card.points)
         rest: list[Callable[[], None]] = []
@@ -1225,7 +1244,6 @@ class HelpPanel(QFrame):
             rest.append(lambda: self._add_widget(LegendView()))
         rest.append(lambda: self._keys_section(topic))
         rest.append(lambda: self._related_sections(topic))
-        rest.append(lambda: self._words_section(topic))
         self._set_tail(self._still_unsure_row(topic.title, topic.topic_id))
         return rest
 
@@ -1304,6 +1322,7 @@ class HelpPanel(QFrame):
                 column.addWidget(
                     self._topic_card_link(related_id, accent=relation == "Do next" and not index)
                 )
+        self._words_section(topic)
         self._settings_section(topic, settings_cards)
 
     def _topic_card_link(self, topic_id: str, *, accent: bool = False) -> HelpCard:
@@ -1764,9 +1783,10 @@ class HelpPanel(QFrame):
             return
         scope = self._scope()
         key = self._search_key_now()
+        context = copy_context()
 
         def work(_progress: object) -> tuple[str, HelpSearchGroups]:
-            return key, search_help_groups(query, scope=scope)
+            return key, context.run(search_help_groups, query, scope=scope)
 
         runner = self._search_runner
 

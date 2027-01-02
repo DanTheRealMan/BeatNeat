@@ -75,6 +75,7 @@ from PySide6.QtGui import (
     QPainterPath,
     QPaintEvent,
     QPen,
+    QResizeEvent,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -180,6 +181,7 @@ from beatneat.ui.genres_time_style import (
 )
 from beatneat.ui.genres_years import YearRangeBar
 from beatneat.ui.gui_thread_priority import long_lived_build
+from beatneat.ui.page_parts import show_part
 from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.style_bars import StyleBars
@@ -227,7 +229,7 @@ VIEW_ORDER: Final = (
     "played",
 )
 EXTRA_VIEWS: Final = frozenset({"fingerprints", "moodtempo", "keywheel", "played"})
-SELECTION_PANEL_WIDTH: Final = 316
+SELECTION_PANEL_WIDTH: Final = 258
 TOP_STYLES: Final = 5
 # The figures kept for views and choices seen (a year range makes many; the oldest go first).
 FIGURE_CACHE: Final = 32
@@ -932,6 +934,7 @@ class ViewCard(QWidget):
         self.legend.hide()
         layout.addWidget(self.legend)
         self._veil: LoadingVeil | None = None
+        self._reading: QLabel | None = None
         self._focus: QWidget | None = None
 
     def set_figure_note(self, note: str) -> None:
@@ -985,6 +988,20 @@ class ViewCard(QWidget):
 
         if loading and self._veil is None:
             self._veil = LoadingVeil(self.body, "surface")
+            if self.spec.view == "stream":
+                # The initial blank chart has no result yet. Its empty-state text
+                # would incorrectly suggest that the library has no genres.
+                label = self._reading = QLabel(msg.GTIME_READING(), self._veil)
+                label.setObjectName("genresTimeReading")
+                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                layout = QVBoxLayout(self._veil)
+                layout.setContentsMargins(0, 0, 0, 0)
+                layout.addWidget(label)
+        if self._reading is not None:
+            show_part(
+                self._reading,
+                loading and isinstance(self.content, StreamChart) and not self.content.has_figure(),
+            )
         if self._veil is not None:
             self._veil.cover(loading)
         if self._own_table() is not None:
@@ -1229,9 +1246,10 @@ class SelectionPanel(QFrame):
         self.setObjectName("genresTimeSelectionPanel")
         self.setAccessibleName(msg.GTIME_SELECTION())
         self.setFixedWidth(SELECTION_PANEL_WIDTH)
+        self._styles: list[tuple[str, int, QColor]] = []
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(8)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(5)
         title = QLabel(msg.GTIME_SELECTION())
         title.setObjectName("genresTimeCardTitle")
         layout.addWidget(title)
@@ -1272,8 +1290,20 @@ class SelectionPanel(QFrame):
         layout.addLayout(buttons)
 
     def show_styles(self, rows: Sequence[tuple[str, int, QColor]]) -> None:
-        self.styles.set_rows(rows)
+        self._styles = list(rows)
+        self._fit_styles()
         self.styles_caption.setVisible(bool(rows))
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._fit_styles()
+
+    def _fit_styles(self) -> None:
+        # Leave room for the actions below the list, including stacked translated buttons.
+        limit = 3 if self.height() < 360 else TOP_STYLES
+        rows = self._styles[:limit]
+        if self.styles.rows() != rows:
+            self.styles.set_rows(rows)
 
 
 # ---- the section --------------------------------------------------------------------------------
@@ -1808,6 +1838,7 @@ class GenresTimeSection(QWidget):
     """The Genre explorer (see the module)."""
 
     drill_requested = Signal(object)
+    status_changed = Signal(str)
 
     def __init__(
         self,
@@ -1964,9 +1995,9 @@ class GenresTimeSection(QWidget):
         self._status_poll.timeout.connect(self._poll_plays)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 4, 0, 0)
+        outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(10)
-        bar = FlowLayout(spacing=8, fit_width=True, center_rows=True)
+        bar = FlowLayout(spacing=6, fit_width=True, center_rows=True)
         self.group_bar = QTabBar()
         self.group_bar.setObjectName("genresTimeViewBar")
         self.group_bar.setAccessibleName(msg.GTIME_VIEWS())
@@ -2018,11 +2049,11 @@ class GenresTimeSection(QWidget):
         outer.addWidget(self.error_banner)
 
         body = QHBoxLayout()
-        body.setSpacing(12)
+        body.setSpacing(10)
         self.pane = QFrame()
         self.pane.setObjectName("genresTimeCard")
         pane = QVBoxLayout(self.pane)
-        pane.setContentsMargins(16, 12, 16, 12)
+        pane.setContentsMargins(14, 10, 14, 10)
         pane.setSpacing(8)
         header = FlowLayout(spacing=8, fit_width=True, center_rows=True)
         self.title_label = QLabel("")
@@ -2098,6 +2129,19 @@ class GenresTimeSection(QWidget):
         self._show_selection()
 
     # -- views ------------------------------------------------------------------------------------
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        width = 232 if self.width() < 1000 else SELECTION_PANEL_WIDTH
+        self.panel.setFixedWidth(max(width, self.panel.minimumSizeHint().width()))
+
+    def show_status_in_header(self, display: Callable[[str], None]) -> None:
+        self.status_label.hide()
+        self.status_changed.connect(display)
+
+    def _set_status(self, text: str) -> None:
+        self.status_label.setText(text)
+        self.status_changed.emit(text)
+
     def register_view(self, spec: GenreViewSpec) -> None:
         """Add a view (its group's tab now; its widget the first time it is shown)."""
 
@@ -3757,7 +3801,7 @@ class GenresTimeSection(QWidget):
             return
         card.set_loading(True)
         if view == self.current_view():
-            self.status_label.setText(msg.GTIME_READING())
+            self._set_status(msg.GTIME_READING())
         flight = self._in_flight
         if (
             flight is not None
@@ -4011,7 +4055,7 @@ class GenresTimeSection(QWidget):
         times.steps.append(times.applied)
         times.worst_step = max(times.worst_step, times.applied)
         if shown:
-            self.status_label.setText(
+            self._set_status(
                 msg.GTIME_ELAPSED(
                     seconds=display_number(times.read, decimals=1)
                     if viewing_draft()
@@ -4112,7 +4156,7 @@ class GenresTimeSection(QWidget):
             if failure.read in {"search", "music"}:
                 self._kept[failure.view] = failure
             return
-        self.status_label.setText("")
+        self._set_status("")
         if failure.plays:
             reason = (
                 msg.GTIME_PLEX_UNREAD()
@@ -4288,7 +4332,7 @@ class GenresTimeSection(QWidget):
                 # artists are: meanwhile (and if that read fails) the figure drawn for other
                 # choices can't open its marks against the controls shown now.
                 card.set_loading(True)
-                self.status_label.setText(msg.GTIME_READING())
+                self._set_status(msg.GTIME_READING())
             if not self._background():
                 try:
                     found = read_artists()
@@ -4347,7 +4391,7 @@ class GenresTimeSection(QWidget):
             # (0.8.64, review T1016f).
             card.set_loading(False)
             if self.current_view() == "band":
-                self.status_label.setText("")
+                self._set_status("")
 
     def _band_search(self, text: str) -> None:
         """Suggest the Library's artists whose name contains ``text`` (read on the worker)."""

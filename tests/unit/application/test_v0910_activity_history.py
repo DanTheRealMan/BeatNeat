@@ -8,7 +8,7 @@ from tests.unit.automation.test_v0865_saved_cover_server_writes import _approve_
 from tests.unit.automation.test_v0865_saved_cover_server_writes import seeded as seeded
 from tests.unit.automation.test_v0865_saved_cover_server_writes import service as service
 
-from beatneat.application.activity_feed import read_activity, read_activity_detail
+from beatneat.application.activity_feed import find_entry, read_activity, read_activity_detail
 from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
@@ -37,6 +37,10 @@ def test_old_song_even_when_a_newer_removal_fills_the_window(tmp_path: Path) -> 
         assert entry.undo_operation is None
         assert "Morning" in read_activity_detail(factory, entry).tracks[0].title
         assert entry.matches("Morning Lake")
+        assert entry.match and "Morning" in entry.match.title
+        reopened = find_entry(factory, entry.key)
+        assert reopened and reopened.match is None
+        assert reopened.undo_operation is None and reopened.key == entry.key
         assert not read_activity(factory, query="unrelated", head_limit=1, offset=0).entries
     finally:
         engine.dispose()

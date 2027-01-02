@@ -62,7 +62,9 @@ from beatneat.application.sound_activity import (
     SOUND_REPLACED,
     SOUND_SOURCES,
 )
+from beatneat.application.split_activity import BY_SPLIT, SPLIT_ALBUM
 from beatneat.messages import display_time, viewing_draft
+from beatneat.ui import messages_moved_folder as moved
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON
 from beatneat.ui.deferred_layout import deferred_layout_timer
@@ -70,6 +72,7 @@ from beatneat.ui.design_system import GlyphLabel
 from beatneat.ui.documentation_rendering import FlowLayout, theme_tokens
 from beatneat.ui.home_glyphs import HomeGlyph, paint_home_glyph
 from beatneat.ui.messages_tools_audio import SOUND_BY
+from beatneat.ui.messages_tools_split import SPLIT_BY
 from beatneat.ui.program_words import program_words
 from beatneat.ui.widget_paint import widget_painter
 
@@ -114,6 +117,7 @@ _BY: Final[dict[str, str]] = {
     "audio_leveling": "by Audio leveling",
     "format_conversion": "by Format conversion",
     **dict.fromkeys(SOUND_SOURCES, BY_WORKSHOP),
+    SPLIT_ALBUM: BY_SPLIT,
 }
 
 
@@ -293,6 +297,7 @@ _SOURCES = {
     "audio_leveling": msg.HOME_BY_LEVEL,
     "format_conversion": msg.HOME_BY_CONVERSION,
     **dict.fromkeys(SOUND_SOURCES, SOUND_BY),
+    SPLIT_ALBUM: SPLIT_BY,
 }
 
 
@@ -336,9 +341,22 @@ def series_words(entry: ActivityEntry) -> str:
     return msg.ACTIVITY_SERIES_UNDO(n=entry.undo_asked if covers else entry.count)
 
 
+def undo_lost(entry: ActivityEntry) -> list[str]:
+    """0.9.13: why this change, or a part of it, can't be undone any more."""
+
+    if entry.undo_moved_to is None:
+        return []
+    lost = moved.MOVED_UNDO_PARTLY_LOST if entry.undo_moved_in_part else moved.MOVED_UNDO_LOST
+    return [lost(folder=entry.undo_moved_to)]
+
+
 def row_detail(entry: ActivityEntry) -> str:
     """The row's second line: what it touched, when (local time), who did it, and what else."""
 
+    return " · ".join([_row_detail(entry), *undo_lost(entry)])
+
+
+def _row_detail(entry: ActivityEntry) -> str:
     when = time_span(entry.first_at, entry.at)
     change = entry.change
     if change is None:

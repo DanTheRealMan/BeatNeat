@@ -358,7 +358,11 @@ def _add_action(
 ) -> QAction:
     enabled, tooltip = item_state(item, count, refuse, asks=ask is not None)
     label = item.text
-    if item.key == "plex_playlists" and item.enabled and not enabled and tooltip:
+    if (
+        not enabled
+        and tooltip
+        and (item.key == "plex_music_sidecars" or (item.key == "plex_playlists" and item.enabled))
+    ):
         label = words.LIBRARY_PLAYLISTS_BLOCKED(action=label, reason=tooltip)
     label = label.replace("&", "&&")
     if item.shortcut:

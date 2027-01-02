@@ -11,6 +11,7 @@ kind. Synthetic data.
 
 from __future__ import annotations
 
+import ast
 import re
 import sys
 from collections.abc import Callable, Iterator
@@ -53,6 +54,7 @@ from tests.unit.automation.test_v08xc_content_mismatch_rename import (
     _service,
     needs_ffmpeg,
 )
+from tests.unit.automation.test_v0913_split_album_operations import one_album
 
 import beatneat.ui
 from beatneat.application.activity_feed import clear_fact_cache, read_activity
@@ -64,7 +66,7 @@ from beatneat.domain.scope import OperationScope, ScanRoot
 from beatneat.ui import activity_wiring
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
-from beatneat.ui.tool_header import UNDO_KINDS
+from beatneat.ui.tool_header import MEASUREMENT_TOUCHES, PAGE_TOUCHES, UNDO_KINDS
 from beatneat.ui.tool_page_view import on_new_page
 
 pytestmark = pytest.mark.allow_loopback
@@ -290,6 +292,15 @@ def sounded(case: Case) -> Change:
         shop.write(shop.check(louder, {"step": "limiter"}, place="replace")["run_id"])
 
     return Change(shop.service, _files(shop.folder), write)
+
+
+def split(case: Case) -> Change:
+    """An album in one file, and the big file goes to recovery, too."""
+
+    opened = one_album(case.folder)
+    album = opened.__enter__()
+    case.at_end(lambda: opened.__exit__(None, None, None))
+    return Change(album.service, _files(album.folder), lambda: album.split(move_original=True))
 
 
 def trimmed(case: Case) -> Change:
@@ -578,6 +589,8 @@ CHANGES: dict[str, tuple[Callable[[Case], Change], ...]] = {
     "sound_workshop": (sounded,),
     "lossless": (converted,),
     "audio_trim": (trimmed,),
+    # 0.9.13
+    "split_album": (split,),
 }
 # Pages and windows without the badge. The first two are undone by the window's own Undo.
 NO_BADGE: tuple[Callable[[Case], Change], ...] = (tempo_tags, loudness_tags, edited_tags)
@@ -589,6 +602,7 @@ OWN_PAGES = {
     "playlists_page": {"playlists"},
     "measuring_page": {"audio_leveling", "tempo_key", "mood", "sound_workshop", "lossless"},
     "audio_trim_page": {"audio_trim"},
+    "split_album_page": {"split_album"},
     "look_alikes_page": {"look_alikes"},
     "decode_verify_dialog": {"decode_verify"},
 }
@@ -611,6 +625,22 @@ def _badges(cls: Any) -> set[str]:
     return {*tool.touches, *((read(Service()),) if read else ())} & UNDO_KINDS
 
 
+def _page_badges(source: str) -> set[str]:
+    """Read the badges the page actually passes to its header, including shared lists."""
+    badges: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.keyword) or node.arg != "touches":
+            continue
+        match node.value:
+            case ast.Tuple(elts=items):
+                badges.update(item.value for item in items if isinstance(item, ast.Constant))
+            case ast.Subscript(value=ast.Name(id="PAGE_TOUCHES"), slice=ast.Constant(value=key)):
+                badges.update(PAGE_TOUCHES[key])
+            case ast.Name(id="MEASUREMENT_TOUCHES"):
+                badges.update(MEASUREMENT_TOUCHES)
+    return badges
+
+
 def test_every_tool_that_can_be_undone_is_in_the_table() -> None:
     says_so = {
         key
@@ -627,10 +657,7 @@ def test_every_tool_that_can_be_undone_is_in_the_table() -> None:
     for path in Path(beatneat.ui.__file__).parent.glob("*_dialog.py"):
         pages[path.stem] = path.read_text(encoding="utf-8")
     own = {
-        name
-        for name, source in pages.items()
-        for badges in re.findall(r"\btouches=\(([^)]*)\)", source)
-        if re.search(r'"(?:undo|can_undo|undo_here|some_undo)"', badges)
+        name for name, source in pages.items() if _page_badges(source) & (UNDO_KINDS - {"no_undo"})
     }
     tools = set().union(*OWN_PAGES.values())
     assert own == OWN_PAGES.keys() and tools <= _SEPARATE
@@ -649,6 +676,7 @@ OTHER_WAYS = {
     "audio.repair_files.undo": "Activity takes back each repair of the song by its own operation",
     "library.lyrics.local.undo": "the lyrics window lists the exports of the song",
     "library.evidence_confidence.refit.undo": "Analytics offers it; it changes no file",
+    "library.moved_folder.undo": "Music folder moved finds its latest move; it changes no file",
 }
 
 
@@ -664,7 +692,13 @@ def test_every_undo_that_a_page_calls_is_activitys_too() -> None:
                     path.read_text(encoding="utf-8"),
                 )
             )
-    offered = {*activity_wiring._TOOL_UNDOS, *activity_wiring._FILE_UNDO_SOURCES}
+    from beatneat.ui.inbox_page import InboxActivity
+
+    offered = {
+        *activity_wiring._TOOL_UNDOS,
+        *activity_wiring._FILE_UNDO_SOURCES,
+        *InboxActivity.UNDO_ROUTES.values(),
+    }
     offered = {re.sub(r"\.(?:preview|execute)$", "", operation) for operation in offered}
     assert called - offered == OTHER_WAYS.keys()
 

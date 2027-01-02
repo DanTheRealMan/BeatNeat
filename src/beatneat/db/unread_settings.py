@@ -32,6 +32,8 @@ from beatneat.config import RETIRED_SETTINGS, UserSettings
 
 # Where an unreadable document goes when settings are saved over it, followed by its digest.
 UNREADABLE_DOCUMENT_KEY: Final = "user-settings-unreadable-v1:"
+# Both forms of remote access must stay off when their settings cannot be read.
+_ENABLE_REMOTE_ACCESS_ON_READ_ERROR: Final = False
 
 # What a protection falls back to when its saved value can't be read and its default is not the
 # most careful choice: it may never end up weaker than what the person had chosen. Everything the
@@ -140,8 +142,8 @@ SAFE_VALUES: Final[Mapping[str, Any]] = MappingProxyType(
         "update_check_schedule": "on_request",
         "sqlite_auto_update": "notify",
         "plugin_automation_installs": False,
-        "automation_token_file_enabled": False,  # nosec B105: a switch, not a token
-        "automation_playback_token_enabled": False,  # nosec B105: a switch, not a token
+        "automation_token_file_enabled": _ENABLE_REMOTE_ACCESS_ON_READ_ERROR,
+        "automation_playback_token_enabled": _ENABLE_REMOTE_ACCESS_ON_READ_ERROR,
     }
 )
 

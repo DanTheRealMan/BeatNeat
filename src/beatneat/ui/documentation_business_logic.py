@@ -8,7 +8,7 @@ references and the complete tuning table.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from beatneat.messages import viewing_draft
 from beatneat.providers.acoustid_keys import (
@@ -17,7 +17,9 @@ from beatneat.providers.acoustid_keys import (
 )
 from beatneat.ui import messages_folder_trust as trust
 from beatneat.ui import messages_full_auto as auto
+from beatneat.ui import messages_inbox as inbox
 from beatneat.ui import messages_pages as pages
+from beatneat.ui import messages_settings as settings_words
 from beatneat.ui import messages_write_safety as safety
 from beatneat.ui.documentation_model import (
     DocCallout,
@@ -88,9 +90,14 @@ class SettingReference:
         one-line summary."""
 
         if self.field.startswith("tool_"):
-            from beatneat.ui.setting_details.tool_defaults import ROWS, details
+            from beatneat.ui.setting_details.tool_defaults import ROWS
+            from beatneat.ui.setting_details.tool_defaults import details as tool_details
 
-            return details(next(row for row in ROWS if row.field == self.field))
+            return tool_details(next(row for row in ROWS if row.field == self.field))
+        if self.field == "main_menu_form" and viewing_draft():
+            from beatneat.ui.setting_details.appearance import menu_details
+
+            return menu_details(display=True)
         if self.field == "notification_sounds":
             from beatneat.ui.setting_details.notifications import sounds_details
 
@@ -103,7 +110,33 @@ class SettingReference:
             from beatneat.ui.setting_details.safety import question_details
 
             return question_details(display=True)
-        return SETTING_DETAILS.get(self.field)
+        details = SETTING_DETAILS.get(self.field)
+        if (
+            details is None
+            or not viewing_draft()
+            or self.field not in settings_words.DETAIL_MESSAGES
+        ):
+            return details
+        messages = settings_words.DETAIL_MESSAGES[self.field]
+        if self.field == "accuracy_report_schedule":
+            messages = (*messages, pages.ANALYTICS_ACCURACY_PATH)
+        translated = {message.text: message() for message in messages}
+
+        def read(text: str) -> str:
+            return translated.get(text, text)
+
+        return replace(
+            details,
+            decides=read(details.decides),
+            interactions=read(details.interactions),
+            example=read(details.example),
+            default=read(details.default),
+            when_to_change=read(details.when_to_change),
+            safety=read(details.safety),
+            options=tuple(
+                replace(option, effect=read(option.effect)) for option in details.options
+            ),
+        )
 
     @property
     def topic(self) -> str:
@@ -1071,6 +1104,86 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         trust.FOLDER_TRUST_SUMMARY.text,
     ),
     _ref(
+        "intake_pause_full_screen",
+        "library",
+        "intakePauseFullScreenComboBox",
+        inbox.INBOX_PAUSE_FULL_SCREEN.text,
+        "On",
+        inbox.INBOX_SCREEN_DEFAULT.text,
+    ),
+    _ref(
+        "intake_remove_empty",
+        "library",
+        "intakeRemoveEmptyComboBox",
+        inbox.INBOX_REMOVE_EMPTY.text,
+        "On",
+        inbox.INBOX_EMPTY_DEFAULT.text,
+    ),
+    _ref(
+        "intake_playlist",
+        "library",
+        "intakePlaylistEdit",
+        inbox.INBOX_PLAYLIST.text,
+        "Empty",
+        inbox.INBOX_PLAYLIST_EFFECT.text,
+    ),
+    _ref(
+        "intake_playlist_programs",
+        "library",
+        "intakePlaylistProgramsEdit",
+        inbox.INBOX_PLAYLIST_PROGRAMS.text,
+        "Empty",
+        inbox.INBOX_PROGRAM_EFFECT.text,
+    ),
+    _ref(
+        "intake_playlist_folder",
+        "library",
+        "intakePlaylistFolderEdit",
+        inbox.INBOX_PLAYLIST_FOLDER.text,
+        "Empty",
+        inbox.INBOX_PLACE_EFFECT.text,
+    ),
+    _ref(
+        "intake_playlist_wait_hours",
+        "library",
+        "intakePlaylistWaitHoursComboBox",
+        inbox.INBOX_PLAYLIST_WAIT_HOURS.text,
+        "24",
+        inbox.INBOX_WAIT_DEFAULT.text,
+    ),
+    _ref(
+        "intake_source_retry_days",
+        "library",
+        "intakeSourceRetryDaysComboBox",
+        inbox.INBOX_SOURCE_RETRY_DAYS.text,
+        "3",
+        inbox.INBOX_RETRY_DEFAULT.text,
+    ),
+    _ref(
+        "intake_settle_minutes",
+        "library",
+        "intakeSettleMinutesComboBox",
+        inbox.INBOX_SETTLE_MINUTES.text,
+        "5",
+        inbox.INBOX_SETTLE_DEFAULT.text,
+    ),
+    _ref(
+        "intake_daily_limit",
+        "library",
+        "intakeDailyLimitComboBox",
+        inbox.INBOX_DAILY_LIMIT.text,
+        "1000",
+        inbox.INBOX_DAY_DEFAULT.text,
+    ),
+    _ref(
+        "intake_run_songs",
+        "library",
+        "intakeRunSongsComboBox",
+        inbox.INBOX_RUN_SONGS.text,
+        "250",
+        inbox.INBOX_RUN_DEFAULT.text,
+    ),
+    _ref(
         "intake_folders",
         "library",
         "intakeFoldersEdit",
@@ -1083,8 +1196,8 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "library",
         "intakeCheckScheduleComboBox",
         "Intake check schedule",
-        "Daily",
-        "Choose how often the running server checks intake folders.",
+        inbox.INBOX_MINUTES.text.format(n="15"),
+        inbox.INBOX_SCHEDULE_DEFAULT.text,
     ),
     _ref(
         "intake_check_time",
@@ -1092,7 +1205,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "intakeCheckTimeEdit",
         "Intake check time",
         "03:00",
-        "Set the local time for daily intake or the minute of each hour for hourly intake.",
+        inbox.INBOX_TIME_DAILY.text,
     ),
     _ref(
         "intake_full_auto",
@@ -1312,7 +1425,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "duplicateCopiesCompactThresholdSpinBox",
         "Show compact comparison from",
         "6",
-        "Show the selected card at or above this number of copies. Smaller groups stack all cards.",
+        "Show one copy at a time from this many copies. Smaller groups can show two side by side.",
     ),
     _ref(
         "duplicate_copies_location_priority",
@@ -6866,6 +6979,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "When the background server runs deeper read-only audits every week.",
     ),
     _ref(
+        "main_menu_form",
+        "appearance_diagnostics",
+        "mainMenuFormComboBox",
+        "Main menu",
+        "Fit the window",
+        "Whether the menu at the left is wide, narrow, or fits the window.",
+    ),
+    _ref(
         "duplicates_menu_visibility",
         "appearance_diagnostics",
         "duplicatesMenuVisibilityComboBox",
@@ -7282,6 +7403,47 @@ def _escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _setting_paragraph(item: SettingReference) -> DocText:
+    details = item.details
+    title = _escape(item.topic)
+    default = _escape(item.display_default)
+    if item.field == "main_menu_form" and viewing_draft():
+        title = _escape(settings_words.MENU_LABEL())
+        default = _escape(settings_words.MENU_FIT())
+    if item.control:
+        title = setting(item.tab, item.control, title, show_tab=False)
+    heading = f"<p><b>{title}</b> · default <i>{default}</i></p>"
+    body = (
+        details_html(item, details, footer=False)
+        if details is not None
+        else f"<p>{_escape(item.governs)}</p>"
+    )
+    return DocText(heading + body, setting_anchor(item.group, item.field))
+
+
+def reader_settings(section: DocumentationSection) -> DocumentationSection:
+    """Refresh only the draft paragraphs. The anchors still point to the same controls."""
+    changes = {
+        setting_anchor(item.group, key): _setting_paragraph(item)
+        for key in (*settings_words.DETAIL_MESSAGES, "main_menu_form")
+        for item in (SETTINGS_BY_FIELD[key],)
+    }
+    blocks = []
+    for block in section.blocks:
+        if isinstance(block, DocCollapsible):
+            block = replace(
+                block,
+                blocks=tuple(
+                    changes.get(piece.anchor, piece)
+                    if isinstance(piece, DocText) and piece.anchor
+                    else piece
+                    for piece in block.blocks
+                ),
+            )
+        blocks.append(block)
+    return replace(section, blocks=tuple(blocks))
+
+
 def _settings_details_blocks() -> tuple[DocHeading | DocCollapsible, ...]:
     """Every setting's full explanation: one heading and one Show/Hide group per Settings group.
 
@@ -7296,19 +7458,7 @@ def _settings_details_blocks() -> tuple[DocHeading | DocCollapsible, ...]:
         blocks.append(DocHeading(label, _GROUP_ICONS[group.key], f"settings-details/{group.key}"))
         paragraphs: list[DocText] = []
         for item in group_references(group.key):
-            details = item.details
-            title = _escape(item.topic)
-            if item.control:
-                title = setting(item.tab, item.control, title, show_tab=False)
-            heading = f"<p><b>{title}</b> · default <i>{_escape(item.display_default)}</i></p>"
-            body = (
-                details_html(item, details, footer=False)
-                if details is not None
-                else f"<p>{_escape(item.governs)}</p>"
-            )
-            # 0.8.37 (part LE): each setting's paragraph has its own anchor, so a setting's
-            # Help opens the guide at it (inside its group's Show/Hide block).
-            paragraphs.append(DocText(heading + body, setting_anchor(group.key, item.field)))
+            paragraphs.append(_setting_paragraph(item))
         count = len(paragraphs)
         blocks.append(
             DocCollapsible(

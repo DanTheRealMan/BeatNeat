@@ -37,12 +37,13 @@ from beatneat.application.show_poster_evidence import (
     commons_poster_page_permitted,
     poster_license_link_permitted,
 )
+from beatneat.domain.cover_facts import pixel_size
 from beatneat.domain.representative_cover import (
     KIND_LABELS,
     SHOW_POSTER_KIND,
     representative_kind_of,
 )
-from beatneat.messages import Message, display_number, viewing_draft
+from beatneat.messages import viewing_draft
 from beatneat.providers.reviewer_artwork import (
     ReviewerArtworkError,
     read_reviewer_image_file,
@@ -50,7 +51,9 @@ from beatneat.providers.reviewer_artwork import (
     reviewer_url_provider,
 )
 from beatneat.ui import review_messages as words
-from beatneat.ui.image_decode import decode_image
+from beatneat.ui.cover_views import PICKER as _SOURCES
+from beatneat.ui.cover_views import dimensions
+from beatneat.ui.cover_views import scaled_cover as scaled_cover
 from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit, credit_links, preview_source
 from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 from beatneat.ui.storage_sizes import storage_size
@@ -63,14 +66,6 @@ _THUMBNAIL_SIZE = 120
 COMPACT_COVER = 72
 
 
-# (key, label shown in the source list, accessible description)
-_SOURCES: tuple[tuple[str, Message, Message], ...] = (
-    ("keep_current", words.COVERS_PICKER_KEEP, words.COVERS_PICKER_KEEP_TIP),
-    ("file", words.COVERS_PICKER_FILE, words.COVERS_PICKER_FILE_TIP),
-    ("url", words.COVERS_PICKER_URL, words.COVERS_PICKER_URL_TIP),
-    ("store", words.COVERS_PICKER_SAVED, words.COVERS_PICKER_SAVED_TIP),
-    ("discovered", words.COVERS_PICKER_FOUND, words.COVERS_PICKER_FOUND_TIP),
-)
 COVER_SOURCES = tuple((key, label.text, tip.text) for key, label, tip in _SOURCES)
 _SOURCE_LABELS = {key: (label, tip) for key, label, tip in _SOURCES}
 _REPRESENTATIVE = {
@@ -93,8 +88,8 @@ def representative_label(kind: str) -> str:
 
 def _size(width: object, height: object) -> str:
     if viewing_draft() and type(width) is int and type(height) is int:
-        return f"{display_number(width)} \u00d7 {display_number(height)}"
-    return f"{width} \u00d7 {height}"
+        return dimensions(width, height, unit=False)
+    return pixel_size(width, height, unit=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,12 +321,12 @@ def cover_undo_spec(operations: int) -> WriteConfirmationSpec:
 def scaled_pixmap(data: bytes, size: int, device_pixel_ratio: float) -> QPixmap | None:
     """Decode ``data`` and scale it to ``size`` logical pixels (high-DPI safe), or None."""
 
-    # 0.8.65: decoded without the interpreter lock in Qt's image locks (ui/image_decode).
-    pixmap = QPixmap.fromImage(decode_image(data))
-    if pixmap.isNull():
-        return None
     ratio = max(1.0, float(device_pixel_ratio))
     target = max(1, round(size * ratio))
+    image = scaled_cover(data, target)
+    if image is None:
+        return None
+    pixmap = QPixmap.fromImage(image)
     scaled = pixmap.scaled(
         QSize(target, target),
         Qt.AspectRatioMode.KeepAspectRatio,
@@ -339,21 +334,6 @@ def scaled_pixmap(data: bytes, size: int, device_pixel_ratio: float) -> QPixmap 
     )
     scaled.setDevicePixelRatio(ratio)
     return scaled
-
-
-def scaled_cover(data: bytes, side: int) -> QImage | None:
-    """``data`` decoded and no larger than ``side`` pixels, for a worker; None: not readable."""
-
-    image = decode_image(data)
-    if image.isNull():
-        return None
-    if max(image.width(), image.height()) <= side:
-        return image
-    return image.scaled(
-        QSize(side, side),
-        Qt.AspectRatioMode.KeepAspectRatio,
-        Qt.TransformationMode.SmoothTransformation,
-    )
 
 
 def see_through(*widgets: QWidget) -> None:
@@ -448,12 +428,14 @@ class CoverSourcePicker(QWidget):
         defer_file_reads: bool = False,
         name: str = "coverSource",
         compact: bool = False,
+        grid: QListWidget | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName(f"{name}Picker")
         self._name = name
         self._compact = compact
+        self._grid = grid
         self._sources = tuple(key for key, _label, _text in COVER_SOURCES if key in sources)
         self._select_recommended = select_recommended
         self._require_url_sha256 = require_url_sha256
@@ -563,6 +545,9 @@ class CoverSourcePicker(QWidget):
             if self._compact and not self._require_url_sha256:
                 form.setRowVisible(self.url_sha_edit, False)
         elif key == "store":
+            if self._grid is not None:
+                self.saved_list = self._grid
+                return page
             self.saved_list = QListWidget()
             self.saved_list.setAccessibleName(words.COVERS_PICKER_PICTURES())
             self.saved_list.setIconSize(QSize(80, 80))
@@ -639,17 +624,20 @@ class CoverSourcePicker(QWidget):
     def _build_found(self, form: QFormLayout) -> None:
         """The covers a search found, their credit and what the search came to."""
 
-        self.discovered_list = QListWidget()
-        self.discovered_list.setObjectName(f"{self._name}DiscoveredList")
-        self.discovered_list.setAccessibleName(words.COVERS_PICKER_DISCOVERIES())
-        self.discovered_list.setViewMode(QListWidget.ViewMode.IconMode)
-        self.discovered_list.setIconSize(QSize(_THUMBNAIL_SIZE, _THUMBNAIL_SIZE))
-        self.discovered_list.setResizeMode(QListWidget.ResizeMode.Adjust)
-        self.discovered_list.setWordWrap(True)
-        self.discovered_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.discovered_list.setMinimumHeight(170)
+        if self._grid is not None:
+            self.discovered_list = self._grid
+        else:
+            self.discovered_list = QListWidget()
+            self.discovered_list.setObjectName(f"{self._name}DiscoveredList")
+            self.discovered_list.setAccessibleName(words.COVERS_PICKER_DISCOVERIES())
+            self.discovered_list.setViewMode(QListWidget.ViewMode.IconMode)
+            self.discovered_list.setIconSize(QSize(_THUMBNAIL_SIZE, _THUMBNAIL_SIZE))
+            self.discovered_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+            self.discovered_list.setWordWrap(True)
+            self.discovered_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+            self.discovered_list.setMinimumHeight(170)
+            form.addRow(self.discovered_list)
         self.discovered_list.currentRowChanged.connect(self._discovered_row_changed)
-        form.addRow(self.discovered_list)
         self.lastfm_credit = LastFmCoverCredit()
         form.addRow(self.lastfm_credit)
         self.discovered_status = QLabel(words.COVERS_PICKER_PROMPT())
@@ -668,7 +656,7 @@ class CoverSourcePicker(QWidget):
         self.poster_source_link.setMinimumHeight(24)
         form.addRow(self.poster_source_link)
         self.poster_source_link.hide()
-        if self._compact:
+        if self._compact and self._grid is None:
             _lay_out_covers(self.discovered_list)
             self.discovered_list.hide()
             self.discovered_status.hide()
@@ -706,7 +694,13 @@ class CoverSourcePicker(QWidget):
             self._search_form.setRowVisible(field, shown)
         # With covers to pick from, a new search is one click further away.
         self._search_form.setRowVisible(
-            self._search_row, not folded or not self.discovered_list.count()
+            self._search_row,
+            not folded
+            or not (
+                self.discovered_list.count()
+                if self._grid is None
+                else self._discovery and self._discovery.candidates
+            ),
         )
         self._show_search_words()
 
@@ -892,6 +886,10 @@ class CoverSourcePicker(QWidget):
         self._discovery_values = (
             None if values is None else {str(key): str(value) for key, value in values.items()}
         )
+        if self._grid is not None:
+            self._fold_search(folded=bool(self._grid.count()) or not self.change_search.isChecked())
+            self._discovered_row_changed(self._grid.currentRow())
+            return
         self.discovered_list.clear()
         candidates = () if discovery is None else discovery.candidates
         self.lastfm_credit.set_candidates(candidates)

@@ -1,5 +1,6 @@
 """Desktop verification with the same deferred reads as a normal start."""
 
+import json
 import threading
 from datetime import UTC, datetime
 
@@ -18,6 +19,27 @@ from beatneat.ui import inventory_table_model, main_window
 from beatneat.ui.named_profiles_controller import SavedProfilesDialog
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.shell_banners import Banner, BannerSpec
+
+
+def test_newer_profile_keeps_settings_and_explains_what_to_do(qtbot, tmp_path, monkeypatch):
+    factory = _insert_tracks(tmp_path / "inventory.sqlite3", 1)
+    window = main_window.MainWindow(factory)
+    qtbot.addWidget(window)
+    window.navigation.setCurrentRow(Workspace.SETTINGS)
+    before = window._user_settings
+    profile = tmp_path / "Settings.json"
+    SettingsProfileService().export(UserSettings(theme="light"), profile)
+    document = json.loads(profile.read_text(encoding="utf-8"))
+    document["schema"] = "mp3-cleaner-settings-profile-v999"
+    profile.write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(profile), ""))
+    window.settings_form._import_settings_profile()
+    message = window.settings_controls.settings_profile_status.text()
+    assert "newer BeatNeat" in message and "Nothing was changed" in message
+    assert "update BeatNeat" in message
+    assert window._user_settings == before
+    with factory() as session:
+        assert UserSettingsRepository(session).read() == before
 
 
 def test_paths_in_both_parts_can_be_copied_by_keyboard(qtbot):

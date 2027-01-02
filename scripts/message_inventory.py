@@ -28,6 +28,7 @@ TOOL_FILES = (
     "messages_tools_tags",
     "messages_tools_audio",
     "messages_tools_listening",
+    "messages_tools_split",
 )
 _ROOT = Path(__file__).resolve().parents[1]
 # The other ``messages_*.py`` belong to one page, which reads their names from the file itself.

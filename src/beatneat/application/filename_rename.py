@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
@@ -87,6 +88,8 @@ from beatneat.application.metadata_mutation import (
     capture_source_identity,
     checked_source_status,
 )
+from beatneat.application.move_folders import AWAY, FolderAwayError, MoveFolders
+from beatneat.application.moved_restores import moved_note
 from beatneat.application.mutation_plan import (
     CompanionFolderDeparture,
     CompanionMove,
@@ -135,9 +138,12 @@ if TYPE_CHECKING:
 
     from beatneat.application.playlist_file_updates import PlaylistEdit, PlaylistProblem
     from beatneat.application.playlists_left import PlaylistLeft
+    from beatneat.config import UserSettings
 
 
 _NEW_PREVIEW: Final = FILENAME_PREVIEW_CHANGED
+# 0.9.13: the library copy in the record of an Inbox song's move.
+INBOX_COPY: Final = "inbox_copy"
 
 
 # 0.9.10: with "The renamed file changed before BeatNeat recorded it." after it, the window shows
@@ -307,6 +313,88 @@ type CompletedMove = RenameMove | PublishedAlbumCopy
 
 
 @dataclass(frozen=True, slots=True)
+class InboxCopy:
+    """0.9.13: the library copy of a song from an Inbox folder, as it was compared."""
+
+    path: Path
+    size_bytes: int
+    modified_time_ns: int
+    # The removal that freed its name for the song. None: the copy goes after the move.
+    removal: str | None = None
+    # The choices and settings it was decided under (``inbox_rules.rules_now``). A start that
+    # finds other ones doesn't finish what a stop cut in two.
+    rules: str = ""
+    # A replacement preview binds the bytes as well as the name and scan stamp.
+    digest: str = ""
+
+    def document(self) -> dict[str, object]:
+        return {
+            "path": str(self.path),
+            "size_bytes": self.size_bytes,
+            "modified_time_ns": self.modified_time_ns,
+            **({} if self.removal is None else {"removal": self.removal}),
+            **({"rules": self.rules} if self.rules else {}),
+            **({"digest": self.digest} if self.digest else {}),
+        }
+
+    @classmethod
+    def from_document(cls, value: object) -> InboxCopy:
+        if (
+            not isinstance(value, dict)
+            or any(type(value[name]) is not int for name in ("size_bytes", "modified_time_ns"))
+            or any(type(value.get(name, "")) is not str for name in ("removal", "rules", "digest"))
+        ):
+            raise ValueError("The record of the library copy is invalid.")
+        return cls(
+            Path(value["path"]),
+            value["size_bytes"],
+            value["modified_time_ns"],
+            value.get("removal"),
+            value.get("rules", ""),
+            value.get("digest", ""),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class InboxOrigin:
+    """0.9.13: the Inbox folder the songs of a plan leave, and the permission they leave under.
+
+    Then ``library_root`` of each song is where it goes, and it comes from below ``folder``. Only
+    ``application/inbox_move`` makes such a plan. No other plan has this, so theirs stay the same.
+    """
+
+    folder: Path
+    permission: int
+    # An album folder stays when it is empty.
+    keep_empty: bool = False
+    # The copy that goes once the song is there (``application/inbox_copies``).
+    replaces: InboxCopy | None = None
+
+    def document(self) -> dict[str, object]:
+        return {
+            "folder": str(self.folder),
+            "permission": self.permission,
+            **({"keep_empty": True} if self.keep_empty else {}),
+            **({} if self.replaces is None else {INBOX_COPY: self.replaces.document()}),
+        }
+
+    @classmethod
+    def from_document(cls, value: object) -> InboxOrigin:
+        if (
+            not isinstance(value, dict)
+            or type(value["permission"]) is not int
+            or type(value.get("keep_empty", False)) is not bool
+        ):
+            raise ValueError("The record of the Inbox folder is invalid.")
+        return cls(
+            Path(value["folder"]),
+            value["permission"],
+            value.get("keep_empty", False),
+            InboxCopy.from_document(value[INBOX_COPY]) if INBOX_COPY in value else None,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class FilenameRenamePlan:
     plan_id: str
     naming_template: str
@@ -318,6 +406,17 @@ class FilenameRenamePlan:
     playlist_edits: tuple[PlaylistEdit, ...] = ()
     # 0.9.2: the files that move along once the songs have moved.
     folder_rest: FolderRestRef | None = None
+    inbox: InboxOrigin | None = None
+
+    @property
+    def waits_for_copy(self) -> bool:
+        """A conditional preview. Only a new plan naming the removal may take this place."""
+        copy = self.inbox.replaces if self.inbox else None
+        return bool(
+            copy
+            and copy.removal is None
+            and any(_path_key(m.target_path) == _path_key(copy.path) for m in self.members)
+        )
 
     @property
     def lyrics_notes(self) -> tuple[str, ...]:
@@ -418,9 +517,26 @@ class FilenameRenameReceipt:
 class FilenameRenameService:
     """Build and execute exact filename-only plans against current inventory state."""
 
-    def __init__(self, session_factory: SessionFactory, *, full_auto_intake: bool = False) -> None:
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        *,
+        full_auto_intake: bool = False,
+        inbox: InboxOrigin | None = None,
+        destination: Path | None = None,
+        beside: Path | None = None,
+        inbox_fields: Mapping[str, Sequence[str]] | None = None,
+    ) -> None:
+        """``inbox`` and ``destination`` (0.9.13, only ``application/inbox_move``): the songs leave
+        this Inbox folder for this library folder. ``beside``: a library copy that stays, so a
+        song that would get its name gets a number."""
+
         self._session_factory = session_factory
         self._full_auto_intake = full_auto_intake
+        self._inbox = inbox
+        self._destination = destination
+        self._beside = beside
+        self._inbox_fields = inbox_fields
         self._events = FilenameRenameEventStore(session_factory)
         self._folder_rest = FolderRestService(session_factory)
 
@@ -483,7 +599,14 @@ class FilenameRenameService:
         return _with_own_id(replace(plan, members=members)), refused
 
     def _capture_song(self, source: Path) -> SourceIdentity:
-        return capture_source_identity(source)
+        try:
+            return capture_source_identity(source)
+        except (MetadataMutationError, OSError):
+            try:
+                MoveFolders.now(self._session_factory, [source.parent])
+            except FolderAwayError as error:
+                raise FilenameRenameError(AWAY) from error
+            raise
 
     def _picture_paths(
         self, folder: Path, paths: tuple[Path, ...], cover_history: dict[Path, bool]
@@ -562,15 +685,17 @@ class FilenameRenameService:
 
         plan = preview.plan
         companions = [item for item in plan.companion_moves if not item.copy]
+        songs, judged = self._songs_with_a_folder(plan)
         rests = (
             plan_folder_rests(
-                plan.members,
+                songs,
                 companions,
                 self._session_factory,
+                reviewed=judged,
                 doubtful=doubtful,
                 kept_pictures=plan.kept_pictures,
             )
-            if move and plan.members
+            if move and songs
             else FolderRests()
         )
         if rests.plan is not None:
@@ -583,6 +708,30 @@ class FilenameRenameService:
             staying_files=(*_staying_files(plan.members, rests), *rests.staying),
             cue_sheet_notes=cue_sheet_notes(plan.members),
         )
+
+    def _beside_its_copy(self, settings: UserSettings, targets: Iterable[Path]) -> UserSettings:
+        """0.9.13: what happens to a taken name when the library copy of an Inbox song has it. A
+        copy that stays keeps it, and the song gets a number. The name of a copy that goes is not
+        numbered: it waits for the song."""
+
+        going = None if self._inbox is None else self._inbox.replaces
+        copy = self._beside or (None if going is None else going.path)
+        if copy is None or _path_key(copy) not in map(_path_key, targets):
+            return settings
+        way = "number" if self._beside is not None else "report_duplicates"
+        return settings.model_copy(update={"tranche_filename_collisions": way})
+
+    def _songs_with_a_folder(
+        self, plan: FilenameRenamePlan
+    ) -> tuple[Sequence[FilenameRenameMember], bool]:
+        """The songs whose old folder may send its other files along, and whether that is decided.
+        In an Inbox a folder can have any name, so what its songs are decides there."""
+
+        if plan.inbox is None:
+            return plan.members, False
+        from beatneat.application.inbox_move import songs_of_own_folders
+
+        return songs_of_own_folders(plan.members, plan.inbox.folder, self._session_factory), True
 
     def _preview(
         self,
@@ -630,13 +779,36 @@ class FilenameRenameService:
             if optional_record is None:  # narrowed by the all() check above
                 raise FilenameRenameError("A selected Library record became unavailable.")
             record = optional_record
+            # Only the read-only comparison projects the upcoming tag write. The actual
+            # move is planned again from the verified inventory after that write.
+            if self._inbox is not None and self._inbox_fields:
+                values: dict[str, Any] = {}
+                for key in (
+                    "album_artist",
+                    "album",
+                    "title",
+                    "artist",
+                    "date",
+                    "genre",
+                    "track_number",
+                    "track_total",
+                    "disc_number",
+                    "disc_total",
+                ):
+                    if planned := self._inbox_fields.get(key):
+                        value = planned[0]
+                        values[key] = int(value) if key.startswith(("track_", "disc_")) else value
+                record = replace(record, **values)
             source = record.path.absolute()
             containing = [root for root in mutation_roots if source.is_relative_to(root)]
+            if self._inbox is not None and self._destination is not None:
+                containing = [self._destination]
             if not containing:
                 raise FilenameRenameError(
                     f"{source.name} is not inside an available saved Library root."
                 )
             library_root = max(containing, key=lambda value: len(value.parts))
+            old_root = library_root if self._inbox is None else self._inbox.folder
             if backup.is_relative_to(library_root) or library_root.is_relative_to(backup):
                 raise FilenameRenameError("The backup directory must be outside the Library root.")
             limits = filename_limits(settings, library_root)
@@ -648,7 +820,7 @@ class FilenameRenameService:
                 library_root=library_root,
                 limits=limits,
             )
-            current_relative = PureWindowsPath(*source.relative_to(library_root).parts)
+            current_relative = PureWindowsPath(*source.relative_to(old_root).parts)
             if settings.hidden_folders == "make_visible":
                 # 0.8.37 (part LA): the rename moves the file out of a hidden folder
                 # into the folder's visible spelling.
@@ -659,11 +831,38 @@ class FilenameRenameService:
                 continue
             target_relative = place_rendered_mp3_path(
                 current_relative_path=current_relative,
-                rendered_path=full_auto_rendered(source, current_relative, rendered),
+                rendered_path=(
+                    with_visible_filename(current_relative)
+                    if self._inbox is not None and settings.path_update_mode == "keep_current"
+                    else full_auto_rendered(source, current_relative, rendered)
+                ),
                 limits=limits,
                 shorten_folders=kept.too_long,
             )
             target = library_root / Path(*target_relative.parts)
+            # A song that takes the name of its library copy takes it letter for letter. To
+            # playlist files and to a server on a NAS, other letters are another song.
+            # A lookalike on a volume that tells two Unicode spellings apart is no evidence.
+            if (
+                self._inbox
+                and (copy := self._inbox.replaces)
+                and copy.digest
+                and (
+                    _path_key(target) == _path_key(copy.path)
+                    or (
+                        unicodedata.normalize("NFC", str(target)).casefold()
+                        == unicodedata.normalize("NFC", str(copy.path)).casefold()
+                        and (
+                            copy.removal
+                            or (
+                                _same_existing_file(target, copy.path)
+                                and copy.path.stat().st_nlink == 1
+                            )
+                        )
+                    )
+                )
+            ):
+                target = copy.path
             if _path_key(source) == _path_key(target):
                 unchanged += 1
                 continue
@@ -685,7 +884,9 @@ class FilenameRenameService:
                 fitted.append(source)
             prepared.append((record, library_root, target))
         numbered: dict[Path, Path] = {}
-        names_policy = TakenNames(self._session_factory, settings)
+        names_policy = TakenNames(
+            self._session_factory, self._beside_its_copy(settings, (row[2] for row in prepared))
+        )
         if names_policy.explicit:
             # Reserve the ordinary names first. A suffix must never take another
             # song's place, including a place that is still free on disk.
@@ -756,8 +957,21 @@ class FilenameRenameService:
             target_key = _path_key(target)
             source_key = _path_key(record.path.absolute())
             occupant = occupants.get(target_key)
+            going = self._inbox.replaces if self._inbox else None
+            reserved_for_song = bool(
+                going
+                and going.digest
+                and going.removal is None
+                and len(prepared) == 1
+                and _path_key(going.path) == target_key
+                and occupant is not None
+                and _path_key(occupant.path) == target_key
+                and _same_existing_file(target, going.path)
+                and not _same_existing_file(record.path, going.path)
+            )
             if (
                 occupant is not None
+                and not reserved_for_song
                 and occupant.id != record.id
                 and occupant.status != "unavailable"
                 and target_key not in source_keys
@@ -793,7 +1007,11 @@ class FilenameRenameService:
                     )
                 )
                 continue
-            if path_present(target) and not _same_existing_file(record.path, target):
+            if (
+                not reserved_for_song
+                and path_present(target)
+                and not _same_existing_file(record.path, target)
+            ):
                 skipped.append(
                     FilenameRenameSkip(
                         source_path=record.path.absolute(),
@@ -822,10 +1040,11 @@ class FilenameRenameService:
                 skipped.append(FilenameRenameSkip(source, target, str(exc)))
                 continue
             identity = self._capture_song(source)
-            if source in numbered and (identity.size_bytes, identity.modified_time_ns) != (
-                record.size_bytes,
-                record.modified_time_ns,
-            ):
+            # 0.9.13: in an Inbox folder another program can still be writing it.
+            if (source in numbered or self._inbox is not None) and (
+                identity.size_bytes,
+                identity.modified_time_ns,
+            ) != (record.size_bytes, record.modified_time_ns):
                 skipped.append(
                     FilenameRenameSkip(
                         source,
@@ -854,6 +1073,8 @@ class FilenameRenameService:
             copy_images=settings.copy_shared_album_images and not defer_album_copies,
             intake_folders=settings.intake_folders,
             full_auto_intake=self._full_auto_intake and settings.intake_full_auto,
+            granted=self._inbox is not None,
+            mixed={folder for folder, others in cover_history.items() if others},
         )
         skipped.extend(folder_skips)
         holds, image_notes = plan_folder_images(
@@ -895,6 +1116,7 @@ class FilenameRenameService:
         playlist_notes: tuple[PlaylistProblem, ...] = ()
         if include_playlist_files and settings.playlist_files_follow_changes and members:
             from beatneat.application.playlist_file_updates import (
+                PlaylistReview,
                 library_search,
                 plan_playlist_review,
             )
@@ -906,9 +1128,37 @@ class FilenameRenameService:
                     {member.source.path: member.target_path for member in members},
                     search=library_search(self._session_factory, settings),
                 )
+                # An Inbox folder is no library folder. Playlists that came with the songs lie
+                # beside them, and only these folders are read. One that can't be read stays
+                # there as it is, and holds no song up.
+                beside = (
+                    plan_playlist_review(
+                        (
+                            ScanRoot(folder, False)
+                            for folder in dict.fromkeys(m.source.path.parent for m in members)
+                        ),
+                        {member.source.path: member.target_path for member in members},
+                    )
+                    if self._inbox is not None
+                    else PlaylistReview()
+                )
             except CompanionFileError as exc:
                 raise FilenameRenameError(str(exc)) from exc
-            playlist_edits = playlist_review.edits
+            known = {_path_key(edit.path) for edit in playlist_review.edits}
+            playlist_edits = tuple(
+                sorted(
+                    (
+                        *playlist_review.edits,
+                        # The album folder may go with its last song, the Inbox folder stays.
+                        *(
+                            replace(edit, library_root=self._inbox.folder)
+                            for edit in beside.edits
+                            if self._inbox is not None and _path_key(edit.path) not in known
+                        ),
+                    ),
+                    key=lambda edit: _path_key(edit.path),
+                )
+            )
             playlist_problems = playlist_review.problems
             playlist_notes = playlist_review.notes
         plan_id = _calculate_plan_id(
@@ -917,6 +1167,7 @@ class FilenameRenameService:
             backup_root=backup,
             members=members,
             playlist_edits=playlist_edits,
+            inbox=self._inbox,
         )
         plan = FilenameRenamePlan(
             plan_id=plan_id,
@@ -925,6 +1176,7 @@ class FilenameRenameService:
             backup_root=backup,
             members=members,
             playlist_edits=playlist_edits,
+            inbox=self._inbox,
         )
         if members:
             _require_journal_room(plan)
@@ -977,19 +1229,22 @@ class FilenameRenameService:
         operation_id = uuid4().hex
         with running(operation_id), playlist_turn(plan.playlist_edits, error=FilenameRenameError):
             _require_full_sources(plan)
-            if confirmation_id != plan.plan_id:
+            if plan.waits_for_copy or confirmation_id != plan.plan_id or plan.inbox != self._inbox:
                 raise FilenameRenameError(_NEW_PREVIEW)
+            folders = self._folders(plan)
+            songs, judged = self._songs_with_a_folder(plan)
             with self._folder_rest.along_with(
                 operation_id,
                 plan.folder_rest,
-                plan.members,
+                songs,
                 [item for item in plan.companion_moves if not item.copy],
-                last_song=len(plan.members) == 1,
+                last_song=judged or len(plan.members) == 1,
                 kept_pictures=plan.kept_pictures,
             ):
                 return self._execute(
                     plan,
                     operation_id,
+                    folders,
                     confirmation_id=confirmation_id,
                     completed_folder_operations=completed_folder_operations,
                     backing_up=backing_up,
@@ -998,10 +1253,21 @@ class FilenameRenameService:
                     on_intent=on_intent,
                 )
 
+    def _folders(self, plan: FilenameRenamePlan) -> MoveFolders:
+        """The library and Inbox folders of a plan, as its run begins. Refuses when one is away."""
+
+        try:
+            return plan_folders(self._session_factory, plan)
+        except FolderAwayError as error:
+            # A folder that moved is not away. Undo of a change from before that says so.
+            moved = moved_note(self._session_factory, str(error.filename))
+            raise FilenameRenameError(AWAY if moved is None else f"{AWAY} {moved}") from error
+
     def _execute(
         self,
         plan: FilenameRenamePlan,
         operation_id: str,
+        folders: MoveFolders,
         *,
         confirmation_id: str,
         completed_folder_operations: Mapping[Path, str] | None,
@@ -1052,7 +1318,10 @@ class FilenameRenameService:
 
             try:
                 require_playlist_roots(
-                    plan.playlist_edits, self._session_factory, require_resolved_removals=True
+                    plan.playlist_edits,
+                    self._session_factory,
+                    require_resolved_removals=True,
+                    inbox=None if plan.inbox is None else plan.inbox.folder,
                 )
             except (MetadataMutationError, OSError) as exc:
                 raise FilenameRenameError(str(exc)) from exc
@@ -1115,13 +1384,13 @@ class FilenameRenameService:
             for _, _, _, pictures in album_folders:
                 require_matching_pictures(pictures)
             for index, member in enumerate(plan.members):
-                self._move_member(member, operation_id=operation_id)
+                self._move_member(member, operation_id=operation_id, folders=folders)
                 completed.append(member)
                 track_moves = tuple(move for move in member.companions if not move.shared_folder)
                 if track_moves:
                     _check_track_companion_owner(member)
                 for item in track_moves:
-                    self._move_member(item, operation_id=operation_id)
+                    self._move_member(item, operation_id=operation_id, folders=folders)
                     completed.append(item)
                 if track_moves:
                     _check_track_companion_owner(member)
@@ -1168,7 +1437,7 @@ class FilenameRenameService:
                 if moves != expected or tuple(same) != pictures:
                     raise FilenameRenameError("The folder or its images changed after preview.")
                 for item in expected:
-                    self._move_member(item, operation_id=operation_id)
+                    self._move_member(item, operation_id=operation_id, folders=folders)
                     completed.append(item)
                     arrived.add(_path_key(item.target_path))
                 require_album_destination_roles(expected, destination)
@@ -1207,17 +1476,20 @@ class FilenameRenameService:
                 commit=False,
             )
             problems: list[Exception] = [exc]
+            away = folders.away()
             recovered = playlist_restored and self._restore_moves(
-                reversed(completed), operation_id=operation_id, problems=problems
+                reversed(completed), operation_id=operation_id, folders=folders, problems=problems
             )
             recovered = recovered and not _requires_recovery(exc)
-            waits = not recovered and self._keep_waiting(plan, operation_id, problems)
+            waits = not recovered and self._keep_waiting(plan, operation_id, problems, folders)
             if not waits:
                 self._close(
                     plan, checkpoint, "ROLLED_BACK" if recovered else "RECOVERY_REQUIRED", payload
                 )
             if recovered:
                 discard_prepared_playlist_swaps(playlist_swaps, operation_id)
+            if not completed and recovered and away:
+                raise FilenameRenameError(AWAY) from exc
             if not completed and recovered and isinstance(exc, FilenameRenameError):
                 raise
             message = RENAME_ROLLED_BACK if recovered else RENAME_RECOVERY
@@ -1284,7 +1556,11 @@ class FilenameRenameService:
             raise
 
     def _keep_waiting(
-        self, plan: FilenameRenamePlan, operation_id: str, problems: Sequence[Exception]
+        self,
+        plan: FilenameRenamePlan,
+        operation_id: str,
+        problems: Sequence[Exception],
+        here: MoveFolders,
     ) -> bool:
         """A file in use or a drive that went away is not a reason to give a Rename up.
 
@@ -1294,9 +1570,11 @@ class FilenameRenameService:
 
         paths, folders = recovery_places(plan)
         with availability.recovery_run():
-            if not any(
-                availability.unavailable(error) for error in problems
-            ) and availability.accessible(paths, folders=folders):
+            if (
+                not here.away()
+                and not any(availability.unavailable(error) for error in problems)
+                and availability.accessible(paths, folders=folders)
+            ):
                 return False
             self._wait(plan, operation_id)
             return True
@@ -1313,14 +1591,15 @@ class FilenameRenameService:
 
         undo_id = uuid4().hex
         plan = self.committed_receipt(operation_id).plan
+        folders = self._folders(plan)
         with (
             running(undo_id),
             playlist_turn(plan.playlist_edits, error=FilenameRenameError),
             self._folder_rest.back_with(operation_id, plan.folder_rest),
         ):
-            return self._undo(operation_id, undo_id)
+            return self._undo(operation_id, undo_id, folders)
 
-    def _undo(self, operation_id: str, undo_id: str) -> FilenameRenameReceipt:
+    def _undo(self, operation_id: str, undo_id: str, folders: MoveFolders) -> FilenameRenameReceipt:
         from beatneat.application.filename_playlist_recovery import (
             commit_filename_playlists,
             guard_rename_plan,
@@ -1354,7 +1633,10 @@ class FilenameRenameService:
         if plan.playlist_edits:
             try:
                 require_playlist_roots(
-                    plan.playlist_edits, self._session_factory, require_resolved_removals=True
+                    plan.playlist_edits,
+                    self._session_factory,
+                    require_resolved_removals=True,
+                    inbox=None if plan.inbox is None else plan.inbox.folder,
                 )
             except (MetadataMutationError, OSError) as exc:
                 raise FilenameRenameError(str(exc)) from exc
@@ -1400,13 +1682,13 @@ class FilenameRenameService:
                     moving = item
                     reverse = (
                         _retire_album_copy(
-                            item, platform_paths.managed_path(plan.backup_root), undo_id
+                            item, platform_paths.managed_path(plan.backup_root), undo_id, folders
                         )
                         if isinstance(item, CompanionMove) and item.copy
                         else _reverse_move(item)
                     )
                     if not isinstance(item, CompanionMove) or not item.copy:
-                        self._move_member(reverse, operation_id=undo_id)
+                        self._move_member(reverse, operation_id=undo_id, folders=folders)
                     restored.append(reverse)
                 checkpoint = self._events.append(
                     operation_id=undo_id,
@@ -1451,17 +1733,20 @@ class FilenameRenameService:
                 backups=committed.backup_paths[0].parent,
             )
             problems: list[Exception] = [exc]
+            away = folders.away()
             recovered = playlist_restored and self._restore_moves(
-                reversed(restored), operation_id=undo_id, problems=problems
+                reversed(restored), operation_id=undo_id, folders=folders, problems=problems
             )
             recovered = recovered and not _requires_recovery(exc)
-            waits = not recovered and self._keep_waiting(plan, undo_id, problems)
+            waits = not recovered and self._keep_waiting(plan, undo_id, problems, folders)
             if not waits:
                 self._close(
                     plan, checkpoint, "ROLLED_BACK" if recovered else "RECOVERY_REQUIRED", payload
                 )
             if recovered:
                 discard_prepared_playlist_swaps(playlist_swaps, undo_id)
+            if recovered and away:
+                raise FilenameRenameError(AWAY, code="filename_rename_rolled_back") from exc
             if recovered and moving is None and isinstance(exc, FilenameRenameError):
                 raise
             raise FilenameRenameError(
@@ -1485,6 +1770,7 @@ class FilenameRenameService:
         """Check the current files, destinations and backups without recording intent. Returns the
         exported lyrics and (0.9.10) the playlists that stay as they are."""
         plan = committed.plan
+        self._folders(plan)
         try:
             with self._session_factory() as session:
                 gone = retired_exports(session, plan.companion_moves, committed.operation_id)
@@ -1697,7 +1983,12 @@ class FilenameRenameService:
                     picture for member in group for picture in member.matching_pictures
                 )
                 bound = bool(expected or pictures)
-                if self._full_auto_intake and bound:
+                if plan.inbox is not None:
+                    if any(move.copy for move in expected):
+                        raise FilenameRenameError("The confirmed Inbox album changed.")
+                    if not bound:
+                        continue
+                elif self._full_auto_intake and bound:
                     if (
                         not settings.intake_full_auto
                         or not is_manual_lane(source_folder, intake_folders)
@@ -1763,12 +2054,19 @@ class FilenameRenameService:
 
     @staticmethod
     def _move_member(
-        member: RenameMove, *, operation_id: str, file_object: os.stat_result | None = None
+        member: RenameMove,
+        *,
+        operation_id: str,
+        folders: MoveFolders,
+        file_object: os.stat_result | None = None,
     ) -> None:
         source = member.source.path
         target = member.target_path
         _assert_no_reparse_components(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            folders.make(target.parent)
+        except FolderAwayError as error:
+            raise FilenameRenameError(AWAY) from error
         if isinstance(member, ExportMove):
             try:
                 move_exported_lyrics(member)
@@ -1821,6 +2119,8 @@ class FilenameRenameService:
             staged = True
             if _path_identity_from_open_handle(source, descriptor, PathIdentity) != before:
                 raise FilenameRenameError("The source changed while its target was prepared.")
+            if folders.away(target.parent):
+                raise FolderAwayError(target.parent)
             _publish_without_replace(staging, target, expected=before)
             promoted = True
             exact_files.keep_visibility(target, own_visibility(source, descriptor.info))
@@ -1853,6 +2153,11 @@ class FilenameRenameService:
             if staged:
                 with suppress(OSError):
                     exact_files.retire(staging, member.source)
+            if folders.away(target.parent):
+                # A part of the copy can be there. The recovery takes it away, once it can look.
+                raise FilenameRenameError(
+                    AWAY, code="filename_rename_recovery_required"
+                ) from FolderAwayError(target.parent)
             raise
         finally:
             if source_open:
@@ -1864,6 +2169,7 @@ class FilenameRenameService:
         members: Iterable[CompletedMove],
         *,
         operation_id: str,
+        folders: MoveFolders,
         problems: list[Exception] | None = None,
     ) -> bool:
         recovered = True
@@ -1873,10 +2179,13 @@ class FilenameRenameService:
                     cls._move_member(
                         _reverse_move(member.move_to_target),
                         operation_id=operation_id,
+                        folders=folders,
                         file_object=member.file_object,
                     )
                 else:
-                    cls._move_member(_reverse_move(member), operation_id=operation_id)
+                    cls._move_member(
+                        _reverse_move(member), operation_id=operation_id, folders=folders
+                    )
             except (FilenameRenameError, MetadataMutationError, OSError) as error:
                 recovered = False
                 if problems is not None:
@@ -2004,7 +2313,13 @@ def _with_folder_companions(
     copy_images: bool,
     intake_folders: Sequence[str],
     full_auto_intake: bool = False,
+    granted: bool = False,
+    mixed: Collection[Path] = (),
 ) -> tuple[tuple[FilenameRenameMember, ...], tuple[FilenameRenameSkip, ...]]:
+    """``granted`` (0.9.13): the songs leave an Inbox folder under its permission. Nobody looks at
+    the pictures then, so those of a folder that had another album before (``mixed``) stay, and
+    so do those whose place in the new folder is taken. They hold no song back."""
+
     moves_by_owner: dict[Path, tuple[CompanionMove, ...]] = {}
     pictures_by_owner: dict[Path, tuple[MatchingPicture, ...]] = {}
     reasons: dict[Path, str] = {}
@@ -2013,12 +2328,12 @@ def _with_folder_companions(
     groups = _members_by_folder(members)
     for folder, group in groups.items():
         albums = {album_keys[member.source.path] for member in group}
-        intake = is_manual_lane(folder, intake_folders)
-        if intake and not full_auto_intake:
+        intake = granted or is_manual_lane(folder, intake_folders)
+        if (intake and not (full_auto_intake or granted)) or (granted and folder in mixed):
             continue
         try:
             paths = list_folder(folder)
-            if intake and not intake_cover_only(paths):
+            if intake and not intake_cover_only(paths, granted=granted):
                 continue
             destination = _album_move_destination(group, folder, paths)
             if destination is not None and _single_album(albums):
@@ -2041,10 +2356,14 @@ def _with_folder_companions(
                         {member.source.path: None for member in moving},
                     )
         except CompanionFileError as exc:
+            if granted and exc.conflict:
+                continue
             reasons[folder] = str(exc)
             if exc.conflict:
                 image_conflicts[folder] = exc.conflict
 
+    if granted:
+        moves_by_owner = _first_of_each_picture(moves_by_owner)
     # First the very same names. Only what is left then can meet as one cover in two formats, and
     # only with a picture of the folder: a song may have two pictures of its own.
     going = [
@@ -2090,6 +2409,21 @@ def _with_folder_companions(
                 )
             )
     return tuple(retained), tuple(skipped)
+
+
+def _first_of_each_picture(
+    moves: Mapping[Path, tuple[CompanionMove, ...]],
+) -> dict[Path, tuple[CompanionMove, ...]]:
+    """0.9.13: two Inbox folders become one, and each has a cover. The first one's pictures go."""
+
+    taken: set[str] = set()
+    found = {}
+    for owner, pictures in moves.items():
+        names = {key(move) for move in pictures for key in (_companion_name, _companion_role)}
+        if taken.isdisjoint(names):
+            taken |= names
+            found[owner] = pictures
+    return found
 
 
 def _companion_name(move: CompanionMove) -> str:
@@ -2274,20 +2608,35 @@ def _retire_album_copy(
     move: CompanionMove,
     backup_root: Path,
     operation_id: str,
+    folders: MoveFolders,
 ) -> CompanionMove:
     """Recover the verified created file without touching the original shared image."""
     reverse = CompanionMove(
         replace(move.source, path=move.target_path),
         _album_copy_recovery(move, backup_root, operation_id),
     )
-    FilenameRenameService._move_member(reverse, operation_id=operation_id)
+    FilenameRenameService._move_member(reverse, operation_id=operation_id, folders=folders)
     return reverse
+
+
+def plan_folders(factory: SessionFactory, plan: FilenameRenamePlan) -> MoveFolders:
+    """The library and Inbox folders of this plan as they are now."""
+
+    return MoveFolders.now(
+        factory,
+        (path.parent for move in plan.moves for path in (move.source.path, move.target_path)),
+        known=(
+            *(member.library_root for member in plan.members),
+            *(() if plan.inbox is None else (plan.inbox.folder,)),
+        ),
+    )
 
 
 def recovery_places(plan: FilenameRenamePlan) -> tuple[list[Path], list[Path]]:
     """The places whose drives a Rename needs, and the library folders among them."""
     folders = [
         *(member.library_root for member in plan.members),
+        *(() if plan.inbox is None else (plan.inbox.folder,)),
         *(edit.library_root for edit in plan.playlist_edits),
     ]
     paths = [plan.backup_root, *folders, *(edit.path for edit in plan.playlist_edits)]
@@ -2471,6 +2820,7 @@ def _calculate_plan_id(
     retains_album_companions: bool = False,
     playlist_edits: tuple[PlaylistEdit, ...] = (),
     folder_rest: FolderRestRef | None = None,
+    inbox: InboxOrigin | None = None,
 ) -> str:
     payload: dict[str, object] = {
         "naming_template": naming_template,
@@ -2486,6 +2836,8 @@ def _calculate_plan_id(
         payload["playlist_edits"] = [edit.document() for edit in playlist_edits]
     if folder_rest is not None:
         payload["folder_rest"] = folder_rest.document()
+    if inbox is not None:
+        payload["inbox"] = inbox.document()
     document = json.dumps(
         payload,
         ensure_ascii=False,
@@ -2513,6 +2865,8 @@ def _serialize_plan(plan: FilenameRenamePlan) -> str:
         payload["playlist_edits"] = [edit.document() for edit in plan.playlist_edits]
     if plan.folder_rest is not None:
         payload["folder_rest"] = plan.folder_rest.document()
+    if plan.inbox is not None:
+        payload["inbox"] = plan.inbox.document()
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
@@ -2553,6 +2907,7 @@ def _with_own_id(plan: FilenameRenamePlan) -> FilenameRenamePlan:
             retains_album_companions=plan.retains_album_companions,
             playlist_edits=plan.playlist_edits,
             folder_rest=plan.folder_rest,
+            inbox=plan.inbox,
         ),
     )
 
@@ -2611,6 +2966,7 @@ def _deserialize_plan(document: str) -> FilenameRenamePlan:
                 if "folder_rest" in payload
                 else None
             ),
+            inbox=InboxOrigin.from_document(payload["inbox"]) if "inbox" in payload else None,
         )
         _validate_plan(plan)
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
@@ -2639,9 +2995,12 @@ def _validate_plan(plan: FilenameRenamePlan, *, preview_only: bool = False) -> N
         retains_album_companions=plan.retains_album_companions,
         playlist_edits=plan.playlist_edits,
         folder_rest=plan.folder_rest,
+        inbox=plan.inbox,
     )
     if plan.plan_id != expected:
         raise FilenameRenameError("The filename plan identity is invalid.")
+    if plan.inbox is not None:
+        _validate_inbox_places(plan, plan.inbox.folder)
     has_pictures = any(member.matching_pictures for member in plan.members)
     for member in plan.members:
         if len(member.matching_pictures) > 32 or any(
@@ -2679,6 +3038,7 @@ def _validate_plan(plan: FilenameRenamePlan, *, preview_only: bool = False) -> N
         for path in (member.source.path, member.target_path)
     }
     for member in plan.members:
+        old_root = member.library_root if plan.inbox is None else plan.inbox.folder
         for companion in member.companions:
             source = companion.source.path
             target = companion.target_path
@@ -2709,9 +3069,9 @@ def _validate_plan(plan: FilenameRenamePlan, *, preview_only: bool = False) -> N
                 or any(
                     not path.is_absolute()
                     or ".." in path.parts
-                    or not path.is_relative_to(member.library_root)
+                    or not path.is_relative_to(root)
                     or _path_key(path) in paths_seen
-                    for path in (source, target)
+                    for path, root in ((source, old_root), (target, member.library_root))
                 )
                 or _path_key(source) == _path_key(target)
             ):
@@ -2730,6 +3090,25 @@ def _validate_plan(plan: FilenameRenamePlan, *, preview_only: bool = False) -> N
         ):
             raise FilenameRenameError("A preceding audio owner is outside the shared album.")
         paths_seen.update((_path_key(source), _path_key(target)))
+
+
+def _validate_inbox_places(plan: FilenameRenamePlan, folder: Path) -> None:
+    """Every song comes from below the Inbox folder and goes below its library folder, and none of
+    these holds the backups."""
+
+    for member in plan.members:
+        root, source, target = member.library_root, member.source.path, member.target_path
+        if (
+            any(not path.is_absolute() or ".." in path.parts for path in (folder, root, target))
+            or not source.is_relative_to(folder)
+            or not target.is_relative_to(root)
+            or root.is_relative_to(folder)
+            or any(
+                plan.backup_root.is_relative_to(place) or place.is_relative_to(plan.backup_root)
+                for place in (folder, root)
+            )
+        ):
+            raise FilenameRenameError("The plan leaves the Inbox folder or its library folder.")
 
 
 def _validate_rename_playlist_scope(plan: FilenameRenamePlan) -> None:
@@ -2885,7 +3264,8 @@ def _verified_copy(
 ) -> None:
     _assert_no_reparse_components(source)
     _assert_no_reparse_components(target)
-    target.parent.mkdir(parents=True, exist_ok=True)
+    if not for_move:  # A move makes its folders itself. This one is in the recovery folder.
+        target.parent.mkdir(parents=True, exist_ok=True)
     _copy_from_stable_handle(source, target)
     # For a staged move, verify through the renaming handle at publication.
     # A durable backup needs its own check here.

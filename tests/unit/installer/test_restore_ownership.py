@@ -118,3 +118,27 @@ def test_a_truncated_path_never_reaches_the_native_move(tmp_path, monkeypatch, p
     monkeypatch.setattr(ctypes, "CDLL", lambda *args, **kwargs: Native())
     with pytest.raises(ValueError, match="null"):
         layout._move_posix(tmp_path / "stage", tmp_path / "occupied\0-extra", platform)
+
+
+def test_a_restore_sets_the_note_about_permissions_aside(restore, monkeypatch):
+    """An older database can name permissions that were taken back since."""
+    ctx, database, backup = restore
+    note = database.with_name(database.name + "-permissions.json")
+    note.write_text("{}", encoding="utf-8")
+    inode = note.stat().st_ino
+    move = steps.move_without_replace
+
+    def refused(source, target):
+        if source.name.endswith(".restoring"):
+            raise PermissionError("held stage")
+        move(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(steps, "move_without_replace", refused)
+        with pytest.raises(PermissionError):
+            steps.restore_database(ctx, backup)
+    # The database stayed, so its note is back, and it is the very same file.
+    assert note.stat().st_ino == inode
+    steps.restore_database(ctx, backup)
+    assert steps._revision(database) == "old"
+    assert not note.exists()

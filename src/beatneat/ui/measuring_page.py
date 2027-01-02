@@ -82,8 +82,10 @@ from beatneat.ui.measuring_parts import (
     scope_words,
 )
 from beatneat.ui.named_files import folder_is_gone
+from beatneat.ui.page_parts import show_with_page
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.tool_chips import CountChip, CountChips
+from beatneat.ui.tool_header import MEASUREMENT_TOUCHES
 from beatneat.ui.tool_inspector import InspectorAction, WhyInspector
 from beatneat.ui.tool_left_open import CHANGED, UNREACHABLE, UNREADABLE, LeftOpen
 from beatneat.ui.tool_model import Why
@@ -510,12 +512,14 @@ class MeasuringPage(ToolShell):
         confirm: Callable[[Widget, WriteConfirmationSpec], bool] = confirm_write,
         session_factory: SessionFactory | None = None,
         staged: bool = False,
+        parent: Widget | None = None,
     ) -> None:
         super().__init__(
             title,
             help_topic,
+            parent=parent,
             description=description,
-            touches=("files", "undo"),
+            touches=MEASUREMENT_TOUCHES,
             writing=lambda: self._closed is False and self._is_writing(),
             running=self.running_now,
         )
@@ -964,13 +968,15 @@ class MeasuringPage(ToolShell):
     # Its parts --------------------------------------------------------------------------------
 
     def _build_body(self, session_factory: SessionFactory | None) -> Iterator[None]:
-        body = Widget()
+        # Each part stands in its place before it is filled: Qt styles a full one that moves anew.
+        body = Widget(self.splitter)
+        body.hide()
         body.setObjectName("measureWorkbench")
         self._bench = QBoxLayout(QBoxLayout.Direction.LeftToRight, body)
         self._bench.setContentsMargins(0, 0, 0, 0)
         self._bench.setSpacing(12)
         # The settings stand on the card style of the status line.
-        self.settings_card = QFrame()
+        self.settings_card = QFrame(body)
         self.settings_card.setObjectName("toolPageSummary")
         self.settings_card.setAccessibleName(labels.TOOL_MEASURE_SETTINGS())
         self.settings_column = QVBoxLayout(self.settings_card)
@@ -989,7 +995,7 @@ class MeasuringPage(ToolShell):
         self._bench.addWidget(self.settings_card)
 
         yield
-        right = Widget()
+        right = Widget(body)
         right.setObjectName("measureReadings")
         self.readings_column = QVBoxLayout(right)
         self.readings_column.setContentsMargins(0, 0, 0, 0)
@@ -1002,9 +1008,11 @@ class MeasuringPage(ToolShell):
         summary_row.insertWidget(summary_row.count() - 1, self.change_button)
         for part in (self.summary, self.run_line):
             self.readings_column.addWidget(part)
-        self.group_chips = CountChips(tuple(self.chips()))
-        self.group_chips.chosen.connect(self._show_group)
+        # Setting the choices makes the chips visible. Give them a parent first.
+        self.group_chips = CountChips()
         self.readings_column.addWidget(self.group_chips)
+        self.group_chips.set_chips(tuple(self.chips()))
+        self.group_chips.chosen.connect(self._show_group)
         yield
         self.table = MeasureTable(
             self.columns(),
@@ -1021,9 +1029,10 @@ class MeasuringPage(ToolShell):
         self.readings_column.addWidget(self.table, 1)
         self._bench.addWidget(right, 1)
         yield
-        self.set_body(body)
         self.why_pane = WhyInspector()
-        self.set_inspector(self.why_pane)
+        # Before the readings: the splitter measures all that it holds for each part it takes in.
+        self.set_inspector(self.build_pane())
+        self.set_body(body)
         self.pilot_box = QCheckBox()
         self.pilot_box.setObjectName("measurePilot")
         self.pilot_box.setText(labels.TOOL_MEASURE_PILOT(n=self.pilot_size))
@@ -1033,6 +1042,11 @@ class MeasuringPage(ToolShell):
         self.add_below(self.pilot_box)
         self.tracks.changed.connect(self.settings_changed)
         self._settle_bench = deferred_layout_timer(self, self._arrange_workbench)
+
+    def build_pane(self) -> Widget:
+        """What stands beside the readings: why the selected track is listed."""
+
+        return self.why_pane
 
     def add_above_readings(self, widget: Widget) -> None:
         """Put a chart or a line between the chips and the list."""
@@ -1071,7 +1085,8 @@ class MeasuringPage(ToolShell):
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
-        self._look_again()
+        if not self.resuming_part:
+            self._look_again()
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
@@ -1090,7 +1105,12 @@ class MeasuringPage(ToolShell):
     # Opening ----------------------------------------------------------------------------------
 
     def open_selection(
-        self, paths: Sequence[Path], settings: UserSettings, *, selection_count: int | None = None
+        self,
+        paths: Sequence[Path],
+        settings: UserSettings,
+        *,
+        selection_count: int | None = None,
+        defer_count: bool = False,
     ) -> None:
         """Open the tool on Library's selection. Readings of the same selection stay, and so
         does everything while a step runs."""
@@ -1111,7 +1131,12 @@ class MeasuringPage(ToolShell):
         if not self.pilot_default:
             self.pilot_box.setChecked(False)
         self.show_settings(settings)
-        self._count_now()
+        if defer_count:
+            # The workshop still has to choose the step and the final scope. Coalesce those
+            # changes into the same timer as an edit, after the page has been shown.
+            self.settings_changed()
+        else:
+            self._count_now()
 
     def _measured_for(self, paths: Sequence[Path], count: int) -> bool:
         """Last readings and Home can load a run unrelated to the selection on the cards."""
@@ -2201,14 +2226,14 @@ class MeasuringPage(ToolShell):
             or self._changing
             or (self._beside and stage in {"measuring", "paused"})
         )
-        self.settings_card.setVisible(settings)
+        show_with_page(self.settings_card, settings)
         self.settings_card.setEnabled(stage in {"setup", "paused", "review"})
         self.latest_button.setVisible(stage == "setup")
         self.latest_button.setEnabled(self._runner.phase != "open")
         self.group_chips.setVisible(self.has_readings)
         self.model.set_ticking(self.has_readings)
         if self.inspector is not None:
-            self.inspector.setVisible(self.has_readings and not self._changing)
+            show_with_page(self.inspector, self.has_readings and not self._changing)
         self._update_steps(stage)
         self._update_summary(stage)
         self._update_run_line(stage)
@@ -2305,7 +2330,7 @@ class MeasuringPage(ToolShell):
     def _update_summary(self, stage: Stage) -> None:
         line = self.summary
         # The running step stands in its place.
-        line.setVisible(stage in {"setup", "review", "paused"})
+        show_with_page(line, stage in {"setup", "review", "paused"})
         blocked = self.missing_addon()
         found = self._groups.get(self.group)
         more = bool(
@@ -2360,7 +2385,7 @@ class MeasuringPage(ToolShell):
         line = self.run_line
         run = self._followed()
         shown = stage not in {"setup", "review"}
-        line.setVisible(shown)
+        show_with_page(line, shown)
         if not shown:
             return
         titles = {

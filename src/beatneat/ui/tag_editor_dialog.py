@@ -203,6 +203,7 @@ class TagEditorDialog(QDialog):
         sample_source: TrackSource | None = None,
         session_factory: SessionFactory | None = None,
         read_form: Reader | None = None,
+        suggestion: tuple[str, tuple[str, ...] | None, str] | None = None,
         rescan: Callable[[], None] | None = None,
         setup: tuple[str, str, Callable[[], None]] | None = None,
         open_recovery: Callable[[str], None] | None = None,
@@ -210,9 +211,11 @@ class TagEditorDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("tagEditorDialog")
-        self.setWindowTitle("Edit tags")
+        self.setWindowTitle(msg.LIBRARY_EDIT_WINDOW())
         self.resize(650, min(690, self.screen().availableGeometry().height() - 60))
         self._completed = completed
+        # A field, the value the songs share now (None: they differ) and a value to draft for it.
+        self._suggestion = suggestion
         self._cancel_read = Event()
         self._rescan = rescan
         self._open_recovery = open_recovery
@@ -261,23 +264,33 @@ class TagEditorDialog(QDialog):
         self._name_timer.timeout.connect(self._read_name_matches)
 
         outer = QVBoxLayout(self)
+        outer.setContentsMargins(18, 10, 18, 12)
+        heading = QLabel(self.windowTitle(), self)
+        heading.setObjectName("tagEditorHeading")
+        outer.addWidget(heading)
         self.form_scroll = QScrollArea(self)
+        self.form_scroll.setObjectName("tagEditorScroll")
         self.form_scroll.setWidgetResizable(True)
         self.form_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         outer.addWidget(self.form_scroll, 1)
         body = QWidget()
         self.form_scroll.setWidget(body)
         layout = QVBoxLayout(body)
-        layout.setContentsMargins(0, 0, 6, 0)
-        selection_label = QLabel(f"Selected tracks: {self._count:,}", self)
-        layout.addWidget(selection_label)
+        layout.setContentsMargins(0, 0, 0, 0)
         self.form = TagForm(self._count, self)
         layout.addWidget(self.form)
         self.more = QPushButton(msg.LIBRARY_EDIT_MORE(), self)
         self.more.setCheckable(True)
         self.more.setMinimumHeight(26)
         self.more.setAutoDefault(False)
-        layout.addWidget(self.more, 0, Qt.AlignmentFlag.AlignLeft)
+        options = QHBoxLayout()
+        options.setSpacing(12)
+        options.addWidget(self.more)
+        hint = QLabel(msg.LIBRARY_EDIT_MULTI(), body)
+        hint.setObjectName("libraryScopeSummary")
+        hint.setWordWrap(True)
+        options.addWidget(hint, 1)
+        layout.addLayout(options)
         selection = QHBoxLayout()
         self.names_button = QPushButton("Tags from names", self)
         self.names_button.setObjectName("tagEditorNamesButton")
@@ -370,6 +383,8 @@ class TagEditorDialog(QDialog):
         self._hide_recovery_links()
         footer = QHBoxLayout()
         outer.addLayout(footer)
+        self.change_count = QLabel(self)
+        footer.addWidget(self.change_count)
         self.cure = self._button(footer, msg.LIBRARY_EDIT_SCAN(), self._fix)
         self.cure.hide()
         footer.addStretch()
@@ -598,6 +613,10 @@ class TagEditorDialog(QDialog):
         paused = self._run_paused()
         ready = not self._blocked and not self._runner.busy and not running and not paused
         name_mode = self.names_button.isChecked()
+        changes = self.form.changed_fields()
+        changes.update(item.field for item in self._actions)
+        self.change_count.setText(msg.LIBRARY_EDIT_CHANGED_TAGS(n=len(changes)))
+        self.change_count.setVisible(bool(changes) and not name_mode)
         self.form.setEnabled(ready and not name_mode)
         self.more.setEnabled(ready)
         self.manual.setEnabled(ready)
@@ -1425,9 +1444,18 @@ class TagEditorDialog(QDialog):
             self._refresh_controls()
             return
         if phase == "read":
-            self.form.load(cast(Common, outcome))
+            common = cast(Common, outcome)
+            self.form.load(common)
             self.status.clear()
-            self.form.inputs["title"].setFocus()
+            if self._suggestion is not None:
+                field, before, value = self._suggestion
+                if common.get(field, ()) == before:
+                    self.form.inputs[field].setText(value)
+                else:
+                    self.status.setText(words.LIBRARY_TRACK_SELECTION_CHANGED())
+                self.form.inputs[field].setFocus()
+            else:
+                self.form.inputs["title"].setFocus()
             self._refresh_controls()
             return
         self._saved_service, result = cast("tuple[ToolService, dict[str, Any]]", outcome)

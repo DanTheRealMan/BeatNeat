@@ -36,6 +36,7 @@ from beatneat.application.service_control import View
 from beatneat.application.tray_logs import LogLine, LogTail, check_folder, read_logs
 from beatneat.messages import display_date, viewing_draft
 from beatneat.platform_paths import AppPaths
+from beatneat.ui import messages_tray_logs as msg
 from beatneat.ui import review_messages as words
 from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.table_fit import explain_cut_titles
@@ -109,8 +110,10 @@ class LogTable(QTableWidget):
         super().__init__(0, 3)
         self._entries: tuple[LogLine, ...] = ()
         self._compact: bool | None = None
-        self.setAccessibleName("Log summaries, newest first")
-        self.setHorizontalHeaderLabels(["Local time", "Kind", "Summary"])
+        self.setAccessibleName(msg.TRAY_LOGS_SUMMARIES())
+        self.setHorizontalHeaderLabels(
+            [msg.TRAY_LOGS_TIME(), msg.TRAY_LOGS_KIND(), msg.TRAY_LOGS_SUMMARY()]
+        )
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -147,7 +150,7 @@ class LogTable(QTableWidget):
                     if (cell := self.item(row, col)) is not None:
                         cell.setTextAlignment(Qt.AlignmentFlag.AlignLeft | vertical)
                         if col == 1 and entry.kind == "Information":
-                            cell.setText("Info" if compact else entry.kind)
+                            cell.setText(msg.TRAY_LOGS_SHORT() if compact else entry.kind)
                             cell.setData(Qt.ItemDataRole.AccessibleTextRole, entry.kind)
         self.verticalHeader().setMinimumSectionSize(max(28, metrics.height() + 8))
         self.resizeRowsToContents()
@@ -185,8 +188,8 @@ class LogPage(QWidget):
     def __init__(self, health: Callable[[], View | None]) -> None:
         super().__init__()
         self._health = health
-        self.report = QPushButton("Make a report…")
-        self.report.setToolTip("Read the report for help before saving a local text file")
+        self.report = QPushButton(msg.TRAY_LOGS_CREATE())
+        self.report.setToolTip(msg.TRAY_LOGS_READ())
         self.report.clicked.connect(self._preview)
         self._tail = LogTail(())
         self._pending: Event | None = None
@@ -201,18 +204,16 @@ class LogPage(QWidget):
         layout.setSpacing(10)
         actions = QHBoxLayout()
         self.search = QLineEdit()
-        self.search.setAccessibleName("Search log summaries")
-        self.search.setPlaceholderText("Search logs")
+        self.search.setAccessibleName(msg.TRAY_LOGS_SEARCH_SUMMARIES())
+        self.search.setPlaceholderText(msg.TRAY_LOGS_SEARCH())
         enable_search_clear(self.search)
         self.search.setMaxLength(100)
         self.search.setMinimumHeight(30)
         self.search.textChanged.connect(self._render)
         actions.addWidget(self.search, 1)
-        self.refresh = QPushButton("Refresh")
-        self.folder = QPushButton("Open folder")
-        self.folder.setToolTip(
-            "Open the local diagnostics folder. Original files can contain private details."
-        )
+        self.refresh = QPushButton(msg.TRAY_LOGS_REFRESH())
+        self.folder = QPushButton(msg.TRAY_LOGS_FOLDER())
+        self.folder.setToolTip(msg.TRAY_LOGS_PRIVACY())
         self.refresh.clicked.connect(self._load)
         self.folder.clicked.connect(lambda: self._request(open_folder=True))
         actions.addWidget(self.refresh)
@@ -237,12 +238,12 @@ class LogPage(QWidget):
         self.note.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.note.setWordWrap(True)
         foot.addWidget(self.note, 1)
-        self.follow = QPushButton("Follow new lines · Off")
+        self.follow = QPushButton(msg.TRAY_LOGS_OFF())
         self.follow.setCheckable(True)
         self.follow.toggled.connect(self._follow)
         foot.addWidget(self.follow)
-        self.copy = QPushButton("Copy")
-        self.copy.setToolTip("Copy the summaries shown here")
+        self.copy = QPushButton(msg.TRAY_LOGS_COPY())
+        self.copy.setToolTip(msg.TRAY_LOGS_VISIBLE())
         self.copy.clicked.connect(self._copy_visible)
         for button in (self.refresh, self.folder, self.copy, self.report, self.follow):
             button.setMinimumSize(28, 28)
@@ -273,7 +274,7 @@ class LogPage(QWidget):
             self._next.start(5000)
 
     def _follow(self, on: bool) -> None:
-        self.follow.setText("Follow new lines · On" if on else "Follow new lines · Off")
+        self.follow.setText(msg.TRAY_LOGS_ON() if on else msg.TRAY_LOGS_OFF())
         self.follow.setAccessibleName(self.follow.text())
         self._schedule()
 
@@ -282,7 +283,7 @@ class LogPage(QWidget):
         from beatneat.ui.tray_report import ReportDialog
 
         dialog = ReportDialog(self, make_report(self._health(), self._tail))
-        dialog.accepted.connect(lambda: self.note.setText("Report saved. Nothing was sent."))
+        dialog.accepted.connect(lambda: self.note.setText(msg.TRAY_LOGS_SAVED()))
         dialog.open()
 
     def _load(self) -> None:
@@ -295,7 +296,7 @@ class LogPage(QWidget):
         self.refresh.setEnabled(False)
         self.report.setEnabled(False)
         self.folder.setEnabled(False)
-        self.note.setText("Checking the folder…" if open_folder else "Reading recent entries…")
+        self.note.setText(msg.TRAY_LOGS_CHECKING() if open_folder else msg.TRAY_LOGS_READING())
         # On a quick reopen, collect and discard the old reply before requesting another.
         if self._pending is None:
             self._pending = Event()
@@ -323,7 +324,7 @@ class LogPage(QWidget):
         self.report.setEnabled(True)
         self.folder.setEnabled(True)
         if isinstance(reply, Path):
-            self.note.setText("Folder opened." if _open(reply) else "Could not open the folder.")
+            self.note.setText(msg.TRAY_LOGS_OPENED() if _open(reply) else msg.TRAY_LOGS_FAILED())
         elif isinstance(reply, LogTail):
             self._tail = reply
             days = sorted({line.time.date() for line in reply.lines}, reverse=True)
@@ -345,7 +346,7 @@ class LogPage(QWidget):
             self.lines.show_entries(())
             self.copy.setEnabled(False)
             self.follow.setChecked(False)
-            self.note.setText("The diagnostics folder is unavailable. Choose Refresh to retry.")
+            self.note.setText(msg.TRAY_LOGS_UNAVAILABLE())
         self._schedule()
 
     def _render(self) -> None:
@@ -362,14 +363,14 @@ class LogPage(QWidget):
         self.lines.show_entries(visible)
         self.copy.setEnabled(bool(visible))
         total = len(self._tail.lines)
-        message = f"{len(visible)} of {total} recent entries shown."
+        message = msg.TRAY_LOGS_COUNT(n=total, shown=len(visible), total=total)
         if not total:
-            message = "No recent entries. Check Diagnostics in Settings."
+            message = msg.TRAY_LOGS_EMPTY()
         if self._tail.incomplete:
-            message += " Some entries could not be read."
+            message += msg.TRAY_LOGS_INCOMPLETE()
         self.note.setText(message)
 
     def _copy_visible(self) -> None:
         if self.isVisible() and (text := self.lines.toPlainText()):
             _copy(text)
-            self.note.setText("Copied the visible summaries.")
+            self.note.setText(msg.TRAY_LOGS_COPIED())

@@ -5120,6 +5120,241 @@ COVER_CARDS_KEEPS = Message(
     "Write a cover, below a track with a larger cover.",
     fields={"size": "text"},
 )
+CHOOSER_ALBUM = Message(
+    "tools.chooser.album",
+    "In this album",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_CHOOSER = Message(
+    "tools.chooser.chooser",
+    "Choose a cover",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_ON = Message(
+    "tools.chooser.on",
+    "On {n} song",
+    "Shared album cover chooser in Review, Covers and Albums.",
+    plural="On {n} songs",
+    fields={"n": "number"},
+)
+CHOOSER_COMMON = Message(
+    "tools.chooser.common",
+    "Most common",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_SMALL = Message(
+    "tools.chooser.small",
+    "Small",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_KEPT = Message(
+    "tools.chooser.kept",
+    "Kept by you",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_SAME = Message(
+    "tools.chooser.same",
+    "Same picture",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_EDITION = Message(
+    "tools.chooser.edition",
+    "Another edition",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_ENLARGED = Message(
+    "tools.chooser.enlarged",
+    "Looks enlarged",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_FROM = Message(
+    "tools.chooser.from",
+    "from this album",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_COMPARE = Message(
+    "tools.chooser.compare",
+    "Compare large",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_COMPARISON = Message(
+    "tools.chooser.comparison",
+    "Compare the covers",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_SPACE = Message(
+    "tools.chooser.space",
+    "Press Space to switch pictures",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_CHOOSE = Message(
+    "tools.chooser.choose",
+    "Choose this one",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_GETS = Message(
+    "tools.chooser.gets",
+    "{n} song gets this cover",
+    "Shared album cover chooser in Review, Covers and Albums.",
+    plural="{n} songs get this cover",
+    fields={"n": "number"},
+)
+CHOOSER_HAVE = Message(
+    "tools.chooser.have",
+    "{n} has it already",
+    "Shared album cover chooser in Review, Covers and Albums.",
+    plural="{n} have it already",
+    fields={"n": "number"},
+)
+CHOOSER_STAYS = Message(
+    "tools.chooser.stays",
+    "{n} stays as you kept it",
+    "Shared album cover chooser in Review, Covers and Albums.",
+    plural="{n} stay as you kept them",
+    fields={"n": "number"},
+)
+CHOOSER_CHANGE = Message(
+    "tools.chooser.change",
+    "Change {title} too. You kept its cover.",
+    "Shared album cover chooser in Review, Covers and Albums.",
+    fields={"title": "text"},
+)
+CHOOSER_SETTINGS = Message(
+    "tools.chooser.settings",
+    "Cover settings",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_SHARED = Message(
+    "tools.chooser.shared",
+    "One set of choices for Review, Covers and Albums.",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_WHERE = Message(
+    "tools.chooser.where",
+    "Where to look",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_HOW = Message(
+    "tools.chooser.how",
+    "How to choose",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_BEST = Message(
+    "tools.chooser.best",
+    "Choose the best one for me",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_RANK = Message(
+    "tools.chooser.rank",
+    "The highest ranked cover is marked. You still confirm.",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_MINIMUM = Message(
+    "tools.chooser.minimum",
+    "Smallest cover worth writing",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_SIDE = Message(
+    "tools.chooser.side",
+    "Measured on the shorter side",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_BELOW = Message(
+    "tools.chooser.below",
+    "Call a cover small below",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_LABEL = Message(
+    "tools.chooser.label",
+    "The Small label in Albums, Review and Covers",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_TIES = Message(
+    "tools.chooser.ties",
+    "When two covers are equally common",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_COMPILATIONS = Message(
+    "tools.chooser.compilations",
+    "Compilations",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_ASK = Message(
+    "tools.chooser.ask",
+    "Ask me",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_LEAVE = Message(
+    "tools.chooser.leave",
+    "Leave them",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_INCLUDE = Message(
+    "tools.chooser.include",
+    "Include them",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_ALL = Message(
+    "tools.chooser.all",
+    "All cover settings",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_ENABLED = Message(
+    "tools.chooser.enabled",
+    "On",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_DISABLED = Message(
+    "tools.chooser.disabled",
+    "Off",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_CONFIDENT = Message(
+    "tools.chooser.confident",
+    "Only strong matches",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_CHECKING = Message(
+    "tools.chooser.checking",
+    "Reading the covers…",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_FAILED = Message(
+    "tools.chooser.failed",
+    "Could not load the pictures. Try again.",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_PARTIAL = Message(
+    "tools.chooser.partial",
+    "Some covers could not be checked.",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_NONE = Message(
+    "tools.chooser.none",
+    "No covers in this album",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_EMPTY = Message(
+    "tools.chooser.empty",
+    "No pictures found",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_PREVIEW = Message(
+    "tools.chooser.preview",
+    "Show picture",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_MORE = Message(
+    "tools.chooser.more",
+    "More",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+CHOOSER_STOP = Message(
+    "tools.chooser.stop",
+    "Stop",
+    "Shared album cover chooser in Review, Covers and Albums.",
+)
+
 COVER_CARDS_ONLINE = Message(
     "tools.write_cover.online",
     "Found online",

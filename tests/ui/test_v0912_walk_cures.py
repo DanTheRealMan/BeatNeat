@@ -16,19 +16,23 @@ from beatneat.ui.focus_order import place_in_tab_order
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.program_undo import jriver_copy_question
 from beatneat.ui.sound_steps import SoundSteps
-from beatneat.ui.tools_open_audio import prepare_sound_steps
 
 
-def test_a_workshop_built_ahead_does_not_lie_over_the_tools(qtbot: Any, tmp_path: Any) -> None:
+def test_a_workshop_never_lies_over_the_tools(qtbot: Any, tmp_path: Any) -> None:
     window = _window(qtbot, tmp_path)
     window.lazy_pages.ensure(Workspace.TOOLS)
-    prepare_sound_steps(window.tools_wiring)  # while Home is still in front, as after a start
-    page = window.tools_workspace._sound_steps_page
+    assert window.tools_workspace._sound_workshop is None
     window.show()
     window.navigation.setCurrentRow(Workspace.TOOLS)
     QApplication.processEvents()
 
     pages = window.tools_workspace.pages
+    assert window.tools_workspace._sound_steps_page is None
+    window.tools_wiring.open_tool("sound_workshop")
+    page = window.tools_workspace._sound_steps_page
+    assert page.isVisible() and pages.currentWidget() is page
+    window.tools_workspace.show_list()
+    QApplication.processEvents()
     assert pages.isVisible() and not page.isVisible()
     for x, y in ((20, 20), (pages.width() // 4, pages.height() // 3)):
         found = pages.childAt(x, y)
@@ -36,6 +40,23 @@ def test_a_workshop_built_ahead_does_not_lie_over_the_tools(qtbot: Any, tmp_path
 
     window.tools_wiring.open_tool("sound_workshop")
     assert page.isVisible() and pages.currentWidget() is page
+
+
+def test_tab_order_preserves_every_policy_in_a_focus_proxy_chain(qtbot: Any) -> None:
+    shell = QWidget()
+    qtbot.addWidget(shell)
+    page, middle, field, after = QWidget(shell), QWidget(shell), QLineEdit(shell), QLineEdit(shell)
+    page.setFocusProxy(middle)
+    middle.setFocusProxy(field)
+    middle.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+    field.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    place_in_tab_order(after, page)
+
+    assert page.focusProxy() is middle and middle.focusProxy() is field
+    assert page.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert middle.focusPolicy() == Qt.FocusPolicy.ClickFocus
+    assert field.focusPolicy() == Qt.FocusPolicy.StrongFocus
 
 
 def test_a_click_still_gives_the_first_field_of_a_page_the_keyboard(qtbot: Any) -> None:

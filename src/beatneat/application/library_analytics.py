@@ -259,6 +259,8 @@ class AnalyticsResult:
     filters: AnalyticsFilters
     read_at: datetime
     elapsed_milliseconds: int
+    # Header for a filtered desktop page. The public metric documents are unchanged.
+    filtered_tracks: int | None = None
 
     def by_id(self) -> dict[str, MetricResult]:
         return {item.metric: item for item in self.metrics}
@@ -541,6 +543,7 @@ class AnalyticsTab:
     title: str
     metrics: tuple[str, ...]
     description: str
+    group: str
 
 
 # Figures users ask about that the stored data cannot answer (said in Analytics' Help, the
@@ -637,6 +640,7 @@ _ARTIST_PARTS: Final = frozenset({"artist_count", "artist_debut", "top_artists",
 _PART_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
     **{key: (key, "size", "seconds") for key in _CUBE_KEYS},
     "totals": ("size", "seconds"),
+    "track_count": ("id",),
     "album_count": ("album_key", "genre"),
     "album_genre": ("album_key", "genre"),
     "artist_count": ("artist_key",),
@@ -991,6 +995,8 @@ def _part_select(part: str, rows: CTE, junk: Sequence[str] = ()) -> Select[Any]:
     """The UNION ALL branch of one of the other parts over the filtered tracks ``rows``."""
 
     r = rows.c
+    if part == "track_count":
+        return select(*_arm(part, values=(func.count(),))).select_from(rows)
     if part == "origin_verdict":
         verdict = r.origin_verdict
         return (
@@ -3709,12 +3715,14 @@ TABS: Final[tuple[AnalyticsTab, ...]] = (
             "changes_by_month",
         ),
         "The Library at a glance and the charts people ask for most.",
+        group="overview",
     ),
     AnalyticsTab(
         "collection",
-        "Collection",
+        "Growth and storage",
         ("library_kpis", "library_size_over_time", "first_scanned_by_month", "storage_by_folder"),
         "How big the Library is, how it grew and where the space goes.",
+        group="collection",
     ),
     AnalyticsTab(
         "formats",
@@ -3728,24 +3736,28 @@ TABS: Final[tuple[AnalyticsTab, ...]] = (
             "tracks_by_channels",
         ),
         "File formats, bit rates, sample rates and the lossless share.",
+        group="collection",
     ),
     AnalyticsTab(
         "lengths",
         "Lengths",
         ("length_kpis", "tracks_by_length", "longest_tracks"),
         "How long the tracks are.",
+        group="collection",
     ),
     AnalyticsTab(
         "time",
         "Time",
         ("tracks_by_decade", "tracks_by_year", "albums_by_decade"),
         "Release years and decades.",
+        group="collection",
     ),
     AnalyticsTab(
         "genres",
         "Genres",
         ("genre_kpis", "albums_by_genre", "tracks_by_genre"),
         "The genres of tracks and albums.",
+        group="collection",
     ),
     AnalyticsTab(
         "artists",
@@ -3758,6 +3770,7 @@ TABS: Final[tuple[AnalyticsTab, ...]] = (
             "compilations",
         ),
         "Artists by decade, the largest artists, complete albums and compilations.",
+        group="collection",
     ),
     AnalyticsTab(
         "health",
@@ -3777,6 +3790,7 @@ TABS: Final[tuple[AnalyticsTab, ...]] = (
             "backlog_over_time",
         ),
         "How complete and correct the tags are, and how that changes.",
+        group="quality",
     ),
     AnalyticsTab(
         "changes",
@@ -3789,12 +3803,14 @@ TABS: Final[tuple[AnalyticsTab, ...]] = (
             "removals_by_month",
         ),
         "The changes applied to the Library over time.",
+        group="changes_and_services",
     ),
     AnalyticsTab(
         "plex",
         "Plex",
         ("plex_syncs_by_month", "plex_repairs"),
         "Plex syncs and the repairs BeatNeat made in Plex.",
+        group="changes_and_services",
     ),
     AnalyticsTab(
         "providers",
@@ -3808,6 +3824,7 @@ TABS: Final[tuple[AnalyticsTab, ...]] = (
             "provider_cache_freshness",
         ),
         "Online lookups, their outcomes and the provider cache.",
+        group="changes_and_services",
     ),
 )
 TAB_IDS: Final[tuple[str, ...]] = tuple(tab.tab for tab in TABS)
@@ -3909,6 +3926,7 @@ def compute_metrics(
     *,
     now: datetime | None = None,
     shared: SharedReads | None = None,
+    count_tracks: bool = False,
 ) -> AnalyticsResult:
     """Compute ``metric_ids`` in one read transaction (read-only; never writes). ``shared``:
     what reads of the same library share until the next write (``SharedReads``)."""
@@ -3924,6 +3942,14 @@ def compute_metrics(
     results: list[MetricResult] = []
     wanted = tuple(dict.fromkeys(metric_ids))
     parts = {part for metric in wanted for part in METRICS[metric].parts}
+    # Count tracks once, in the same filtered read as the figures. A cube already
+    # supplies this total. Adding up bars would double-count multi-genre tracks.
+    count_part = None
+    if count_tracks and chosen.active:
+        count_part = (
+            "totals" if "totals" in parts or parts.intersection(_CUBE_KEYS) else "track_count"
+        )
+        parts.add(count_part)
     # Mapping a large file costs about 0.1 s: only the reads that scan a table are mapped.
     scans = bool(parts) or any(METRICS[metric].source == "providers" for metric in wanted)
     with session_factory() as session, _mapped(session) if scans else nullcontext():
@@ -3943,11 +3969,13 @@ def compute_metrics(
             if result.empty and not result.note:
                 result = replace(result, note=_empty_note(spec, chosen))
             results.append(result)
+        tracks = int(_number(ctx.first(count_part), 0)) if count_part else None
     return AnalyticsResult(
         metrics=tuple(results),
         filters=chosen,
         read_at=moment,
         elapsed_milliseconds=max(0, round((time.perf_counter() - started) * 1000)),
+        filtered_tracks=tracks,
     )
 
 
@@ -3959,7 +3987,9 @@ def compute_tab(
     now: datetime | None = None,
     shared: SharedReads | None = None,
 ) -> AnalyticsResult:
-    return compute_metrics(session_factory, tab(tab_id).metrics, filters, now=now, shared=shared)
+    return compute_metrics(
+        session_factory, tab(tab_id).metrics, filters, now=now, shared=shared, count_tracks=True
+    )
 
 
 # ---- the filter row's choices -----------------------------------------------------------------
@@ -4171,6 +4201,7 @@ def catalog_document() -> dict[str, Any]:
         "tabs": [
             {
                 "tab": item.tab,
+                "group": item.group,
                 "title": item.title,
                 "description": item.description,
                 "metrics": list(item.metrics),

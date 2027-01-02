@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QFileDialog, QTabBar
 from tests.unit.application.test_v099l_research_outcomes import _proposal, _propose, _track
 
 from beatneat.application.research_outcomes import (
@@ -402,7 +402,8 @@ def test_the_page_works_with_the_keyboard_alone(qtbot: Any) -> None:
     for _step in range(4):
         qtbot.keyClick(page.focusWidget(), Qt.Key.Key_Tab)
         order.append(page.focusWidget())
-    assert order[:3] == [page.tracks_box, page.deep_box, page.research_button]
+    parts = page.findChild(QTabBar, "joinedToolParts")  # 0.9.13: the other parts of the tool
+    assert order == [parts, page.tracks_box, page.deep_box, page.research_button]
     started: list[Any] = []
     page.research_requested.connect(lambda: started.append("research"))
     page.review_requested.connect(lambda _paths: started.append("review"))

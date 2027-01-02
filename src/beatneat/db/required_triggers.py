@@ -397,6 +397,12 @@ _GUARD_TRIGGERS: Final[Mapping[str, frozenset[str]]] = {
             "mutation_journal_update_guard",
         }
     ),
+    "music_folder_moves": frozenset(
+        {"music_folder_moves_delete_guard", "music_folder_moves_update_guard"}
+    ),
+    "music_folder_move_songs": frozenset(
+        f"music_folder_move_songs_{action}_guard" for action in ("insert", "update", "delete")
+    ),
     "operation_run_items": frozenset(
         {
             "operation_run_items_delete_guard",
@@ -413,7 +419,14 @@ _GUARD_TRIGGERS: Final[Mapping[str, frozenset[str]]] = {
     ),
     **{
         table: frozenset(f"{table}_{action}_guard" for action in ("insert", "update", "delete"))
-        for table in ("plex_field_locks", "plex_field_lock_checks")
+        for table in (
+            "plex_field_locks",
+            "plex_field_lock_checks",
+            "playlist_additions",
+            "playlist_addition_targets",
+            "playlist_addition_songs",
+            "playlist_addition_results",
+        )
     },
     "plex_agent_match_events": frozenset(
         {
@@ -562,6 +575,13 @@ _GUARD_TRIGGERS: Final[Mapping[str, frozenset[str]]] = {
     ),
     "reviewer_decisions": frozenset(
         {"reviewer_decisions_delete_guard", "reviewer_decisions_update_guard"}
+    ),
+    "standing_permissions": frozenset(
+        {
+            "standing_permissions_delete_guard",
+            "standing_permissions_insert_guard",
+            "standing_permissions_update_guard",
+        }
     ),
     "riff_mp3_repair_events": frozenset(
         {

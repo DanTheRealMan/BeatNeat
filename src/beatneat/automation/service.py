@@ -410,6 +410,11 @@ from beatneat.application.metadata_mutation import (
 from beatneat.application.move_warnings import (
     split_lossless_conversion_sources as _split_lossless_conversion_sources,
 )
+from beatneat.application.moved_restores import (
+    explained_move,
+    explains_moved_folder,
+    removal_as_moved,
+)
 from beatneat.application.mutation_plan import (
     CompanionFolderDeparture,
     CompanionMove,
@@ -1034,6 +1039,13 @@ from beatneat.automation.sound_operations import (
     SoundRequest,
     SoundWorkshop,
 )
+from beatneat.automation.split_album_operations import (
+    SPLIT_EXECUTE,
+    SPLIT_FIND,
+    SPLIT_PREVIEW,
+    SPLIT_UNDO,
+    SplitAlbumOperations,
+)
 from beatneat.automation.standing_decision_contract import (
     StandingBatchPreview,
     StandingBatchRecord,
@@ -1124,6 +1136,7 @@ from beatneat.db.models import (
     ProviderResultModel,
     ReviewDecisionModel,
 )
+from beatneat.db.moved_places import MovedPlaces
 from beatneat.db.navidrome_moves import SongKey
 from beatneat.db.plex_album_merge_repository import PlexAlbumMergeEventStore
 from beatneat.db.plex_nfo_repository import PlexNfoEventStore
@@ -1301,6 +1314,10 @@ from beatneat.domain.source_damage import (
     damage_codes,
 )
 from beatneat.domain.spelling_splits import is_billing_form
+from beatneat.domain.split_album_requests import (
+    SplitAlbumFindRequest,
+    SplitAlbumPreviewRequest,
+)
 from beatneat.domain.tag_names import DEFAULT_FILE_PATTERN
 from beatneat.domain.tempo_key_choice import TempoKeyBatchPreview
 from beatneat.domain.track_list import TrackListPreviewRequest
@@ -1347,11 +1364,34 @@ from beatneat.providers.reviewer_artwork import (
     reviewer_url_image_id,
 )
 
+from . import playlist_add_operations as playlist_add
 from .album_cover_group_operations import AlbumCoverGroupOperations
 from .album_cover_operations import AlbumCoverOperations
 from .album_move_recovery import keep as keep_album_move
 from .album_move_recovery import preview as preview_keep_album_move
 from .artist_image_operations import ArtistImageOperations
+from .inbox_operations import (
+    INBOX_CATALOG,
+    INBOX_RUN_CATALOG,
+    inbox_action,
+    list_folders,
+    preview_permission,
+    run_check,
+    update_folder,
+    withdraw_permission,
+)
+from .moved_folder_operations import (
+    MOVED_FOLDER_CATALOG,
+    moved_compare,
+    moved_find,
+    moved_forget,
+    moved_songs,
+    moved_status,
+    moved_takeover_execute,
+    moved_takeover_preview,
+    moved_undo_execute,
+    moved_undo_preview,
+)
 from .platform_capabilities import platform_capabilities
 from .playback_operations import link_arguments, play_arguments
 from .playlist_arrange_operations import (
@@ -1466,6 +1506,7 @@ if TYPE_CHECKING:
     from beatneat.automation.reviewer_decision_operations import ReviewerDecisionOperations
     from beatneat.automation.sound_writes import SoundWrites
     from beatneat.automation.whole_rename import WholeRename
+    from beatneat.db.duplicate_exclusion_repository import ExcludedCopy
     from beatneat.domain.genre_policy import GenrePolicy
 
 ConfirmationKind = Literal[
@@ -3579,6 +3620,16 @@ _CAPABILITIES = (
         mutates_database=True,
     ),
     AutomationCapability(
+        "library.selection.summary",
+        "library",
+        "Count selected songs and compare their tags. Arguments: either `ids` (inventory ids) "
+        "or `filter` (the Library search and facets, {} for all current songs), with optional "
+        "`excluded_ids` for unticked rows of a filter. Result: count, missing ids, known length "
+        "and number of unknown lengths, size, shared and different tags, states, Review count, "
+        "artist and album counts. Safety: reads only the current Library index. Limits: "
+        "counts distinct nonempty artist and album names. No song files are opened.",
+    ),
+    AutomationCapability(
         "library.inventory.list",
         "library",
         "Page and sort the inventory, optionally filtered by a Library pipeline value. By default "
@@ -3669,6 +3720,18 @@ _CAPABILITIES = (
         "rows and destination. Changes to selected data retain the finished rows. Safety: "
         "publishes only a finished report outside media and application folders, preserves "
         "existing files and escapes spreadsheet formulas.",
+    ),
+    AutomationCapability(
+        "library.albums.why_split",
+        "library",
+        "Explain why Plex, Jellyfin, Navidrome or Kodi shows an album more than once. "
+        "Arguments: `title` (album name, up to 512 characters). Result: `songs` with the tags read "
+        "from the files, `splits` (songs apart, players, `reasons`, `cures` and `leave`), "
+        "`differences`, songs with `saved` values, drives that are `away`, `changed` songs, "
+        "`ambiguous` songs with several titles, editions or release IDs, and `plex` groups. "
+        "Only a complete comparison can offer a `suggestion` with `tracks` for "
+        "`library.tags.preview`. Safety: read-only, up to 256 matching songs, no player contact. "
+        "A later tag edit needs confirmation, a verified backup and Undo.",
     ),
     AutomationCapability(
         "library.albums.list",
@@ -4171,6 +4234,77 @@ _CAPABILITIES = (
         "Delete a saved recipe. Arguments: `recipe_id`. Result: `deleted`, the recipe as it was. "
         "Files that were made with it stay as they are. Safety: deletes a setting only.",
         mutates_database=True,
+    ),
+    AutomationCapability(
+        SPLIT_FIND,
+        "library",
+        "Look for albums that are one long file with a cue sheet. Arguments: `folder` (without it "
+        "the whole Library). Only FLAC and WAV files of ten minutes or more are looked at, and "
+        "only their headers and sheets are read. Result: `items` with `path`, `artist`, `album`, "
+        "`seconds`, `sheet`, `song_count`, `reason` (why the sheet doesn't fit, else null) and "
+        "`split_run_id` (a split of this file that can still be undone), `ready_count`, "
+        "`refused_count`, `without_sheet_count`, `out_of_reach_count` (such files that the last "
+        "scan or this search could not reach), `gone_count` (no longer there), `total` and "
+        "`stopped`. As a run it has progress and Cancel. Safety: read-only.",
+    ),
+    AutomationCapability(
+        SPLIT_PREVIEW,
+        "library",
+        "Show the songs of an album in one file as they would be written, and keep exactly that "
+        "for one confirmed write. Arguments: `path` (a FLAC or WAV of the Library); optional "
+        "`sheet` (a `key` of `sheets`), `encoding` (one of `encodings`, when the letters are "
+        "wrong), `folder` for the songs, `album` (`album`, `album_artist`, `date`, `genre`; an "
+        "empty text leaves the value out), `songs` (`number` with `title`, `artist` or "
+        "`file_name`), `separate_intro` (make the sound before the first song a song numbered 0, "
+        "false keeps it with the first song) and `move_original` (moves the big file "
+        "and its sheet to managed recovery after all songs are written; both false unless "
+        "given). Result: `songs` (show the last song's `note` if present. An unusually long "
+        "last song may mean the list ends early. This does not block the split), `album`, "
+        "`intro_seconds`, `separate_intro`, `gaps` (the sheet marks silence outside the file, "
+        "so no silence is added), "
+        "`differences` (where the file's tags and the sheet disagree), `left_behind` (tags that "
+        "no song gets), `encoding` (`sure` false: BeatNeat guessed the letters, so show them to "
+        "the person), `named_in_sheet` (the sheet names the file differently), `new_bytes`, "
+        "`free_bytes`, `move_original` (`possible`, `chosen` and the `reason` why not), "
+        "`split_run_id` and `split_songs` (a split of this file that can still be undone, and "
+        "its files), `plex_playlist_songs` (how many of those songs BeatNeat last saw in Plex "
+        "playlists locally, null if unknown, warn that Undo loses their places), and a one-use "
+        "`confirmation_id`, or null with the `reason` why it can't be "
+        "split. Safety: reads one file and saves a plan.",
+        mutates_database=True,
+    ),
+    AutomationCapability(
+        SPLIT_EXECUTE,
+        "library",
+        "Write the songs of one `library.split_album.preview` as new FLAC files. Arguments: "
+        "`confirmation_id`. The big file is only read. Each song is cut at the exact sample, and "
+        "before the first one gets its place, all of them joined together must give exactly the "
+        "samples of the big file. All songs are written or none: Cancel, a failure or the end of "
+        "the program takes them all back. Result: `items` with `operation_id`, `number`, `path`, "
+        "`state` and `message`, `completed_count`, `total`, `stopped`, `original` (`state` is "
+        "`stays`, `moved` or `gone`, with a `message`) and `split_run_id` for the Undo. "
+        "Safety: confirmed media writes with Undo.",
+        mutates_media=True,
+        mutates_database=True,
+        uses_network=True,
+        confirmation="preview_id",
+    ),
+    AutomationCapability(
+        SPLIT_UNDO,
+        "library",
+        "Undo the split of an album. Arguments: `run_id` (`split_run_id` of the write, or the id "
+        "of its run). The big file and its cue sheet come back first if the split had moved them. "
+        "Then the new songs go to managed recovery. A song that was changed since, or that a "
+        "playlist plays, stays, with the reason. Result: `items` with `path`, `state` (`UNDONE` is "
+        "done) and `message`, `undone_count`, `failed_count`, `waiting_count` (songs still "
+        "to try), `total`, `stopped` and "
+        "`still_in_recovery` (the big file or its sheet when it can't go back now: `path` and "
+        "`message`). As a run it has progress, Pause and Cancel. Safety: checks each file and "
+        "moves it to managed recovery.",
+        mutates_media=True,
+        mutates_database=True,
+        uses_network=True,
+        confirmation="operation_id",
     ),
     AutomationCapability(
         "library.convert_formats.plan",
@@ -7469,7 +7603,8 @@ _CAPABILITIES = (
         "library",
         "List the Analytics tabs and every metric they show, and the figures left out with the "
         "reason. Arguments: `filter_options` (also list the filter row's choices: the Library "
-        "roots and the folders below them, the genres and the year range). Result: `tabs`, "
+        "roots and the folders below them, the genres and the year range). Result: `tabs` "
+        "(tab ID, group ID, title, description and metrics), "
         "`metrics` (name, title, form, unit, source, whether the filters apply, description), "
         "`left_out` and `filter_options`. Safety: read-only.",
     ),
@@ -7504,8 +7639,14 @@ _CAPABILITIES = (
         for name, summary, flags in (
             *PLAYLIST_ARRANGE_CATALOG,
             *PLAYLIST_EXPORT_CATALOG,
+            *playlist_add.CATALOG,
             *PLAYLIST_NIGHTLY_CATALOG,
         )
+    ),
+    # 0.9.13: a music folder that moved (automation/moved_folder_operations).
+    *(
+        AutomationCapability(name, "library", summary, **flags)
+        for name, summary, flags in MOVED_FOLDER_CATALOG
     ),
     AutomationCapability(
         "library.manifest.export",
@@ -7553,13 +7694,10 @@ _CAPABILITIES = (
     AutomationCapability(
         "library.intake.run",
         "library",
-        "Find settled audio files in the configured intake folders, scan and research them "
-        "through Process to approval, and compare them with current Library fingerprint groups. "
-        "The server schedules background runs with Pause, Continue and Cancel. Result: "
-        "`count`, `verdicts`, "
-        "`scope_count`, `cancelled` and `media_changed`. Safety: writes inventory and evidence "
-        "in the database and uses enabled research providers. It never applies changes. Settings: "
-        "`intake_folders`, `intake_check_schedule`, `intake_check_time`, `intake_full_auto`.",
+        "Check Inbox folders now. Arguments: optional `folder`. Result: an operation run with "
+        "`run_id`, `status` and, when done, `result` with `count`, `folders` and `cancelled`. "
+        "Safety: only a current permission from the window lets the folder change songs.",
+        mutates_media=True,
         mutates_database=True,
         uses_network=True,
     ),
@@ -7569,6 +7707,11 @@ _CAPABILITIES = (
         "List inventoried intake files and their comparison with matching Library fingerprints. "
         "Arguments: `limit` and `offset`. Result: `items`, `count`, `total`, `limit` and "
         "`offset`. Safety: reads stored evidence only.",
+    ),
+    # 0.9.13: the choices and the permission of each Inbox folder (automation/inbox_operations).
+    *(
+        AutomationCapability(name, "library", summary, **flags)
+        for name, summary, flags in (*INBOX_CATALOG, *INBOX_RUN_CATALOG)
     ),
     AutomationCapability(
         "library.backup_compare.audit",
@@ -8664,6 +8807,15 @@ _CAPABILITIES = (
         confirmation="preview_id",
     ),
     AutomationCapability(
+        "artwork.album_covers",
+        "artwork",
+        "Read the embedded pictures of one Library album by its exact album key (key from "
+        "library.albums.list). Groups include the largest size and SHA-256, the songs with "
+        "each rendition, their sizes and whether the reviewer kept each cover. "
+        "without_picture distinguishes missing, unreadable and unchecked songs. complete is "
+        "false if any song lacks usable facts. Safety: read-only. No files or provider lookups.",
+    ),
+    AutomationCapability(
         "artwork.discover",
         "artwork",
         "Discover ranked artwork for a Review candidate and recommend the best approved "
@@ -9152,7 +9304,10 @@ _CAPABILITIES = (
         "Mood or BPM and key; `undo_operation_id` is then the `run_id` that its Undo takes). "
         "Covers of several songs in one row have no `undo_operation`: `history.activity.detail` "
         "names each one's. A change that a tool made in "
-        "Kodi, JRiver or a Plex playlist, and approvals given back, are a row each too: "
+        "Kodi, JRiver or a Plex playlist, and approvals given back, are a row each too. "
+        "Songs that one click added to playlists are one row. Its Undo is "
+        "`playlists.songs.add.undo.preview` with the `addition_id` (for several playlists "
+        "`history.activity.detail` names each one's). For the others "
         "`undo_operation_id` is the `change_id` for `plex.playlists.recipes.undo`, `.m3u.undo` "
         "and `.repeats.undo`, the `run_id` for `review.rolled_back_approvals.undo` and the "
         "`operation_id` elsewhere. Arguments: `limit` "
@@ -9166,6 +9321,8 @@ _CAPABILITIES = (
         "`source`, `undo_operation` and `undo_operation_id` when an Undo "
         "operation reverses it, `batch_undo_operation_id` for a group of Review writes or "
         "a stopped Bulk Apply (pass to `review.stopped_batch_undo.preview`), "
+        "`undo_unavailable_reason` (why a change can't be undone any more, or not all of it: its "
+        "music folder moved afterwards), "
         "`revoke_paths` (approvals `review.unapprove` can withdraw), "
         "`scan_job_id` of a resumable scan and up to 50 `tracks`), `truncated`, `filters` and "
         "`media_changed: false`. Safety: read-only; never undoes or revokes anything. Limits: "
@@ -9183,8 +9340,8 @@ _CAPABILITIES = (
         "`recycled_files` (local duplicate removals with path, time and batch), "
         "`verified_steps`, `steps` (each event's journal, operation, index, type "
         "and UTC time) and `undo_items` (individual Review writes grouped in Activity, songs of "
-        "one Apply of Mood or BPM and key, covers of several songs, and files of Audio leveling, "
-        "Format conversion or trim runs). Each names an `operation_id`, "
+        "one Apply of Mood or BPM and key, covers of several songs, playlists of one addition, and "
+        "files of Audio leveling, Format conversion or trim runs). Each names an `operation_id`, "
         "`title`, `undo_operation` and `undone`. Use `review.undo` for one Review write. "
         "A separate `with_repairs` choice also undoes its earlier repairs. "
         "`undo_chunks` lists outstanding transactions in a run. `undo_albums` lists recorded "
@@ -12574,8 +12731,8 @@ _CAPABILITIES = (
     AutomationCapability(
         "library.duplicates.exclusions.list",
         "library",
-        "List pairs marked Not duplicates with their saved paths, how each copy is matched "
-        "and when the pair was saved. Arguments: `limit` (1 to 250, default 50) and `offset`. "
+        "List saved decisions with their paths, how each copy is matched "
+        "and when the decision was saved. Arguments: `limit` (1 to 250, default 50) and `offset`. "
         "Safety: read-only.",
     ),
     AutomationCapability(
@@ -12588,10 +12745,11 @@ _CAPABILITIES = (
     AutomationCapability(
         "library.duplicates.exclusions.remember",
         "library",
-        "Keep two current Library copies apart in later duplicate comparisons and removal "
-        "plans. Argument: `paths` (two distinct paths). Each copy matches its Library record "
+        "Keep copies apart in one group of 2 to 30 distinct Library files (`paths`). "
+        "Optional `kept_paths` names the copies to set apart from every other file, default all. "
+        "One entry covers all pairs. Each copy matches its Library record "
         "and verified audio, or its exact path and file bytes. Result: the exclusion identifier, "
-        "each copy's matching basis and whether the pair was newly saved. Safety: changes the "
+        "each copy's matching basis and whether the entry was newly saved. Safety: changes the "
         "database only.",
         mutates_database=True,
     ),
@@ -12621,7 +12779,9 @@ _CAPABILITIES = (
         "`user_data_carry_failed`. A carry of a compilation album (album artist Various Artists, a "
         "known compilation release type, a DJ, promo or compilation series such as Promo Only) is "
         "held back (`carry_held_compilation` with the reason) and the removal goes ahead without "
-        "it. Arguments: `paths` (2-1,024 files, 1-256 groups), `group_ids`, `synchronize_plex`, "
+        "it. Optional `kept_paths` protects up to 30 extra copies per group. See "
+        "`left_out_groups` and `changed_groups` for the reasons. "
+        "Arguments: `paths` (2-1,024 files, 1-256 groups), `group_ids`, `synchronize_plex`, "
         "`keep` (a group id the preview lists mapped to the copy kept instead of a "
         "ranked one; it replaces the kept copy of its own format class only, so with one copy "
         "per format class the other class's kept copy stays kept, and a choice in a class that "
@@ -12653,7 +12813,7 @@ _CAPABILITIES = (
         "library.duplicates.remove.execute",
         "library",
         "Repeat `allow_other_albums` for a preview that used the one-group album exception, and "
-        "`remove_own_copies` for one that named copies of yours. "
+        "`remove_own_copies` for one that named copies of yours. Repeat the same `kept_paths`. "
         "Remove the confirmed duplicate copies recoverably, after carrying their metadata and user"
         " data to the kept copies. The preview is planned again (any change refuses). The carried "
         "metadata is written to the kept copies first (metadata transaction, isolating a failing "
@@ -12718,6 +12878,8 @@ _CAPABILITIES = (
         "`stop_reason` `plex_unreachable`). Arguments: `paths` (two or more) or `pattern` from "
         "the saved comparison, with optional `comparison_id` and `pilot` (on by default). The "
         "pilot previews up to `duplicate_copies_pattern_pilot_groups` removable groups. "
+        "Optional `kept_paths` (up to 30 per group) leaves edited groups out. See "
+        "`left_out_groups`, `changed_groups` and `remove_paths`. "
         "`oversized_components`, `split_groups`, `retry_refused`, `synchronize_plex`. Result: the "
         "batches and the plan's `confirmation_id`; `headline` first (such as most named paths "
         "gone, or Plex unavailable), `report_stale` (the named report is out of date when more "
@@ -12738,6 +12900,7 @@ _CAPABILITIES = (
     AutomationCapability(
         "library.duplicates.remove.batches.execute",
         "library",
+        "Repeat the preview's `kept_paths` if supplied. "
         "Run a confirmed duplicates removal plan batch by batch through "
         "`library.duplicates.remove.execute`. Each batch is planned again and skipped as "
         "`batch_changed` when anything changed since the preview, while the others go on; a split "
@@ -13796,8 +13959,9 @@ _DESKTOP_ONLY_INTERACTIONS = (
     DesktopOnlyInteraction(
         "settings.database.restore_copies.recycle",
         "maintenance",
-        "Review and recycle unused restore copies in the desktop's data folder.",
-        "Recycling local restore copies requires the desktop user to confirm the exact files "
+        "Review and recycle unused restore copies and the copies that BeatNeat made of its "
+        "database before an update, a restore or a moved music folder.",
+        "Recycling local database copies requires the desktop user to confirm the exact files "
         "on the server host.",
     ),
     DesktopOnlyInteraction(
@@ -14352,6 +14516,7 @@ class AutomationService(ReviewAlbumArtistRules):
         # application/manifest_schedule.py, library_manifest_check_schedule).
         self.manifest_check_monitor: Any | None = None
         self.intake_monitor: Any | None = None
+        self._inbox_recovered = False
         self.deep_checkup_monitor: Any | None = None
         # 0.8.64: the overnight measurement of mood, tempo and key (overnight_measure;
         # automation/overnight_measure_operations.py), while this server writes.
@@ -14787,6 +14952,8 @@ class AutomationService(ReviewAlbumArtistRules):
         (``_run_hooks``); operations that require a run submit one when called without controls.
         """
 
+        if AI_APP_CALL.get() and (reason := ai_app_limits.folder_refusal(operation, arguments)):
+            raise ValueError(reason)
         if operation == RETIRED_PLAYED_BY_YEAR:
             raise ValueError(PLAYED_BY_YEAR_MOVED)
         if not isinstance(controls, _RunState):
@@ -15080,6 +15247,13 @@ class AutomationService(ReviewAlbumArtistRules):
                 path("path"), recursive=bool(values.get("recursive", True))
             ),
             "library.roots.remove": lambda: self.remove_root(path("path")),
+            "library.selection.summary": lambda: self.selection_summary(
+                {
+                    "ids": values.get("ids"),
+                    "filter": values.get("filter"),
+                    "excluded_ids": values.get("excluded_ids"),
+                }
+            ),
             "library.inventory.list": lambda: self.list_inventory(
                 limit=int(values.get("limit", 100)),
                 offset=int(values.get("offset", 0)),
@@ -15151,6 +15325,9 @@ class AutomationService(ReviewAlbumArtistRules):
                 offset=_optional_position(values.get("offset"), "offset") or 0,
                 csv_output=_optional_bool(values.get("csv_output"), "csv_output") or False,
                 **_run_hooks(controls, "items"),
+            ),
+            "library.albums.why_split": lambda: self.explain_album_split(
+                _required_string(values, "title")
             ),
             "library.albums.list": lambda: self.list_albums(
                 text=_search_text(values.get("text")),
@@ -15255,6 +15432,18 @@ class AutomationService(ReviewAlbumArtistRules):
             ),
             "library.sound.recipes.delete": lambda: self._sound().delete_recipe(
                 _required_string(values, "recipe_id")
+            ),
+            "library.split_album.find": lambda: self._find_albums_to_split(
+                SplitAlbumFindRequest.model_validate(values), controls
+            ),
+            "library.split_album.preview": lambda: SplitAlbumOperations(self).preview(
+                SplitAlbumPreviewRequest.model_validate(values)
+            ),
+            "library.split_album.execute": lambda: self._start_album_split(
+                _required_string(values, "confirmation_id"), controls
+            ),
+            "library.split_album.undo": lambda: self._undo_album_split(
+                _required_string(values, "run_id"), controls
             ),
             "library.convert_formats.plan": lambda: FormatConversionOperations(self).plan(
                 FormatConversionRequest.model_validate(_object(values, "request")),
@@ -16018,7 +16207,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 **_run_hooks(controls, "plex_sync"),
             ),
             "library.full_auto.batches.execute": lambda: self.execute_full_auto_batches(
-                values["batches"],
+                _object_list(values, "batches"),
                 confirmation_id=_required_string(values, "confirmation_id"),
                 naming_template=_optional_text(values.get("naming_template"), "naming_template"),
                 path_update_mode=_path_update_mode_override(values.get("path_update_mode")),
@@ -16454,6 +16643,44 @@ class AutomationService(ReviewAlbumArtistRules):
                 values,
                 _run_hooks(controls, "m3u"),
             ),
+            "playlists.songs.add.preview": lambda: playlist_add.call(
+                self,
+                "preview",
+                playlist_add.AddPreview.model_validate(
+                    {
+                        "program": _required_string(values, "program"),
+                        "paths": values.get("paths"),
+                        "playlist_id": values.get("playlist_id"),
+                        "name": values.get("name"),
+                        "device": values.get("device"),
+                        "folder": values.get("folder"),
+                        "run_id": values.get("run_id"),
+                    }
+                ),
+                _run_hooks(controls, "m3u"),
+            ),
+            "playlists.songs.add.execute": lambda: playlist_add.call(
+                self,
+                "execute",
+                playlist_add.AddExecute(
+                    confirmation_id=_required_string(values, "confirmation_id")
+                ),
+                _run_hooks(controls, "m3u"),
+            ),
+            "playlists.songs.add.undo.preview": lambda: playlist_add.call(
+                self,
+                "undo.preview",
+                playlist_add.UndoPreview(addition_id=_required_string(values, "addition_id")),
+                _run_hooks(controls, "m3u"),
+            ),
+            "playlists.songs.add.undo.execute": lambda: playlist_add.call(
+                self,
+                "undo.execute",
+                playlist_add.AddExecute(
+                    confirmation_id=_required_string(values, "confirmation_id")
+                ),
+                _run_hooks(controls, "m3u"),
+            ),
             "library.playlists.export.targets": lambda: export_targets(
                 playlist_copies(self, "library.playlists.export.targets"),
                 values,
@@ -16481,6 +16708,19 @@ class AutomationService(ReviewAlbumArtistRules):
                 values,
                 _run_hooks(controls, "m3u"),
             ),
+            "library.moved_folder.find": lambda: moved_find(self, values, controls),
+            "library.moved_folder.compare": lambda: moved_compare(self, values, controls),
+            "library.moved_folder.status": lambda: moved_status(self, values, controls),
+            "library.moved_folder.songs": lambda: moved_songs(self, values, controls),
+            "library.moved_folder.forget": lambda: moved_forget(self, values, controls),
+            "library.moved_folder.takeover.preview": lambda: moved_takeover_preview(
+                self, values, controls
+            ),
+            "library.moved_folder.takeover.execute": lambda: moved_takeover_execute(
+                self, values, controls
+            ),
+            "library.moved_folder.undo.preview": lambda: moved_undo_preview(self, values, controls),
+            "library.moved_folder.undo.execute": lambda: moved_undo_execute(self, values, controls),
             "library.manifest.export": lambda: self.export_library_manifest(
                 roots=paths("roots") if values.get("roots") else None,
                 output_path=(
@@ -16514,7 +16754,58 @@ class AutomationService(ReviewAlbumArtistRules):
                 status_only=bool(values.get("status_only", False)),
                 **_run_hooks(controls, "items"),
             ),
-            "library.intake.run": lambda: self.run_intake_inbox(**_run_hooks(controls, "items")),
+            "library.intake.run": lambda: run_check(self, values, controls),
+            "library.intake.status": lambda: inbox_action(self, operation, {}),
+            "library.intake.arrivals.list": lambda: inbox_action(
+                self,
+                operation,
+                {
+                    "folder": values.get("folder", None),
+                    "state": values.get("state", None),
+                    "limit": values.get("limit", 100),
+                    "offset": values.get("offset", 0),
+                    "by_run": values.get("by_run", False),
+                },
+            ),
+            "library.intake.pause": lambda: inbox_action(
+                self, operation, {"folder": _required_string(values, "folder")}
+            ),
+            "library.intake.resume": lambda: inbox_action(
+                self, operation, {"folder": _required_string(values, "folder")}
+            ),
+            "library.intake.answer.preview": lambda: inbox_action(
+                self,
+                operation,
+                {
+                    "song": _required_string(values, "song"),
+                    "keep": _required_string(values, "keep"),
+                    "tags": _required_string(values, "tags"),
+                },
+            ),
+            "library.intake.answer.execute": lambda: inbox_action(
+                self,
+                operation,
+                {"confirmation_id": _required_string(values, "confirmation_id")},
+                actor="ai_app" if AI_APP_CALL.get() else "automation",
+            ),
+            "library.intake.undo.preview": lambda: inbox_action(
+                self,
+                operation,
+                {"run_id": _required_string(values, "run_id"), "song": values.get("song")},
+            ),
+            "library.intake.undo.execute": lambda: inbox_action(
+                self, operation, {"confirmation_id": _required_string(values, "confirmation_id")}
+            ),
+            "library.intake.folders.list": lambda: list_folders(self),
+            "library.intake.folders.update": lambda: update_folder(
+                self, _required_string(values, "folder"), _object(values, "choices")
+            ),
+            "library.intake.permission.preview": lambda: preview_permission(
+                self, _required_string(values, "folder")
+            ),
+            "library.intake.permission.withdraw": lambda: withdraw_permission(
+                self, _required_string(values, "folder")
+            ),
             "library.intake.list": lambda: self.list_intake_inbox(
                 limit=int(values.get("limit", 100)), offset=int(values.get("offset", 0))
             ),
@@ -16934,6 +17225,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 group_members=_optional_string_list(values, "group_members"),
                 **_run_hooks(controls, "album_undo"),
             ),
+            "artwork.album_covers": lambda: self.album_covers(key=_required_string(values, "key")),
             "artwork.discover": lambda: self.discover_artwork(
                 path("path"),
                 # 0.7.70 (roadmap 12): or reviewer_values (a values row's album).
@@ -17285,7 +17577,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 limit=int(values.get("limit", 20_000)),
             ),
             "plex.post_scan_sweep.execute": lambda: self.execute_plex_post_scan_sweep(
-                confirmation_id=str(values["confirmation_id"]),
+                confirmation_id=_required_string(values, "confirmation_id"),
                 after_rating_key=_optional_text(values.get("after_rating_key"), "after_rating_key"),
                 limit=int(values.get("limit", 20_000)),
             ),
@@ -17889,7 +18181,8 @@ class AutomationService(ReviewAlbumArtistRules):
             ),
             "library.duplicates.waveforms": lambda: self.duplicate_waveforms(paths=paths("paths")),
             "library.duplicates.exclusions.remember": lambda: self.remember_duplicate_exclusion(
-                paths=paths("paths")
+                paths=paths("paths"),
+                kept_paths=paths("kept_paths") if values.get("kept_paths") is not None else None,
             ),
             "library.duplicates.exclusions.forget": lambda: self.forget_duplicate_exclusion(
                 exclusion_id=_required_string(values, "exclusion_id")
@@ -17899,6 +18192,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 group_ids=(_string_list(values, "group_ids") if values.get("group_ids") else None),
                 synchronize_plex=bool(values.get("synchronize_plex", True)),
                 keep=_keep_choices_value(values),
+                kept_paths=paths("kept_paths") if values.get("kept_paths") is not None else [],
                 allow_other_albums=bool(values.get("allow_other_albums", False)),
                 remove_own_copies=(
                     paths("remove_own_copies") if values.get("remove_own_copies") else []
@@ -17916,6 +18210,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 group_ids=(_string_list(values, "group_ids") if values.get("group_ids") else None),
                 synchronize_plex=bool(values.get("synchronize_plex", True)),
                 keep=_keep_choices_value(values),
+                kept_paths=paths("kept_paths") if values.get("kept_paths") is not None else [],
                 allow_other_albums=bool(values.get("allow_other_albums", False)),
                 remove_own_copies=(
                     paths("remove_own_copies") if values.get("remove_own_copies") else []
@@ -18045,6 +18340,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     pilot=bool(values.get("pilot", True)),
                     comparison_id=_optional_string(values.get("comparison_id")),
                     synchronize_plex=bool(values.get("synchronize_plex", True)),
+                    kept_paths=paths("kept_paths") if values.get("kept_paths") is not None else [],
                     retry_refused=bool(values.get("retry_refused", False)),
                     oversized_components=_optional_text(
                         values.get("oversized_components"), "oversized_components"
@@ -18055,9 +18351,10 @@ class AutomationService(ReviewAlbumArtistRules):
             ),
             "library.duplicates.remove.batches.execute": lambda: (
                 self.execute_duplicate_copies_batches(
-                    values["batches"],
+                    _object_list(values, "batches"),
                     confirmation_id=_required_string(values, "confirmation_id"),
                     synchronize_plex=bool(values.get("synchronize_plex", True)),
+                    kept_paths=paths("kept_paths") if values.get("kept_paths") is not None else [],
                     **_run_hooks(controls, "duplicate_batches"),
                 )
             ),
@@ -18393,6 +18690,9 @@ class AutomationService(ReviewAlbumArtistRules):
         handler = handlers.get(operation)
         if handler is None:
             raise ValueError(f"Operation is not available through this build: {operation}")
+        if "undo" in operation:
+            with explained_move(self.session_factory):
+                return handler()
         return handler()
 
     def system_status(
@@ -19365,6 +19665,78 @@ class AutomationService(ReviewAlbumArtistRules):
             repository.delete_root(absolute)
         return {"removed": absolute in existing, "path": str(absolute)}
 
+    def selection_summary(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Use the same current roots and Library facets as the track table."""
+        from beatneat.automation.plex_plays_operations import pin_plex_read
+        from beatneat.automation.selection_request import SelectionRequest
+        from beatneat.db.selection_facts import selection_parts
+
+        request = SelectionRequest.model_validate(arguments)
+        if (request.ids is None) == (request.filter is None):
+            raise ValueError("Choose either songs or a Library filter.")
+        if request.ids is not None and request.excluded_ids:
+            raise ValueError("Only a Library filter can have unticked songs.")
+        with self.session_factory() as session:
+            scope = library_filter(session)
+            if request.filter is not None:
+                scope = pin_plex_read(self._selection_filter(scope, **request.filter.model_dump()))
+            result: dict[str, Any] = {}
+            for part in selection_parts(
+                session,
+                inventory_filter=scope,
+                ids=request.ids,
+                excluded_ids=request.excluded_ids or (),
+            ):
+                result.update(part)
+            return result
+
+    def _selection_filter(
+        self,
+        scope: InventoryFilter,
+        *,
+        pipeline: str = "all",
+        text: str = "",
+        formats: Sequence[str] | None = None,
+        view: str = "all",
+        quality: str = "any",
+        genre: str | None = None,
+        year: int | None = None,
+        need: str | None = None,
+        plex: str = "any",
+        recent_changes_days: int | None = None,
+        recent_changes_include_outside: bool | None = None,
+    ) -> InventoryFilter:
+        pipeline_filter = _pipeline_filter(pipeline)
+        settings = self._settings()
+        plex_source = None
+        if plex != "any":
+            from beatneat.automation.duplicate_plex_refresh import library_plex_source
+
+            plex_source = library_plex_source(settings, self.paths.data_dir)
+        browse = LibraryBrowse(
+            view=cast(LibraryTrackView, view),
+            quality=cast(LibraryQuality, quality),
+            genre=genre,
+            year=year,
+            need=cast(LibraryNeed | None, need),
+            plex=cast(LibraryPlexFacet, plex),
+            plex_source=plex_source,
+            junk_genres=junk_genres_of(settings),
+            recent_days=(
+                settings.library_recent_changes_days
+                if recent_changes_days is None
+                else recent_changes_days
+            ),
+            recent_include_outside=(
+                settings.library_recent_changes_include_outside
+                if recent_changes_include_outside is None
+                else recent_changes_include_outside
+            ),
+        )
+        return replace(
+            scope, text=text, pipeline=pipeline_filter, formats=tuple(formats or ()), browse=browse
+        )
+
     def list_inventory(
         self,
         *,
@@ -19396,51 +19768,29 @@ class AutomationService(ReviewAlbumArtistRules):
 
         if not 1 <= limit <= 1000 or offset < 0:
             raise ValueError("Inventory pagination is outside the supported bounds.")
-        pipeline_filter = _pipeline_filter(pipeline)
-        settings = self._settings()
-        plex_source = None
-        if plex != "any":
-            from beatneat.automation.duplicate_plex_refresh import library_plex_source
-
-            plex_source = library_plex_source(settings, self.paths.data_dir)
-        browse = LibraryBrowse(
-            view=cast(LibraryTrackView, view),
-            quality=cast(LibraryQuality, quality),
-            genre=genre,
-            year=year,
-            need=cast(LibraryNeed | None, need),
-            plex=cast(LibraryPlexFacet, plex),
-            plex_source=plex_source,
-            junk_genres=junk_genres_of(settings),
-            recent_days=(
-                settings.library_recent_changes_days
-                if recent_changes_days is None
-                else recent_changes_days
-            ),
-            recent_include_outside=(
-                settings.library_recent_changes_include_outside
-                if recent_changes_include_outside is None
-                else recent_changes_include_outside
-            ),
-        )
         with self.session_factory() as session:
             repository = InventoryRepository(session)
-            # 0.9.10: without a saved folder too, the Library is only what is there now.
             scope = library_filter(session) if active_roots_only else InventoryFilter()
-            # 0.8.64: the Plex filter pinned to one published read for the count and the page
-            # (a read published meanwhile never mixes into one answer); the view counts keep the
-            # Library's scope and do not read it.
             from beatneat.automation.plex_plays_operations import pin_plex_read
 
             inventory_filter = pin_plex_read(
-                replace(
+                self._selection_filter(
                     scope,
+                    pipeline=pipeline,
                     text=text,
-                    pipeline=pipeline_filter,
-                    formats=tuple(formats or ()),
-                    browse=browse,
+                    formats=formats,
+                    view=view,
+                    quality=quality,
+                    genre=genre,
+                    year=year,
+                    need=need,
+                    plex=plex,
+                    recent_changes_days=recent_changes_days,
+                    recent_changes_include_outside=recent_changes_include_outside,
                 )
             )
+            browse = inventory_filter.browse
+            pipeline_filter = inventory_filter.pipeline
             total = repository.count(inventory_filter=inventory_filter)
             records = repository.list_page(
                 limit=limit,
@@ -19573,6 +19923,19 @@ class AutomationService(ReviewAlbumArtistRules):
             create_musicbrainz_discography_gateway(self.session_factory, settings),
             create_musicbrainz_artist_profile_gateway(
                 self.session_factory, settings, best_effort_cache=True
+            ),
+        )
+
+    def explain_album_split(self, title: str) -> dict[str, Any]:
+        from beatneat.application.why_split import explain
+
+        settings = self._settings()
+        return explain(
+            self.session_factory,
+            title,
+            settings=settings,
+            observed=lambda rows: catalog.saved_albums(
+                self.paths.cache_dir, settings, {r.id: r.path for r in rows}
             ),
         )
 
@@ -19846,8 +20209,12 @@ class AutomationService(ReviewAlbumArtistRules):
         _approved_playlists: RemovalPlaylistBatch | None = None,
         _refusal: Callable[[Path], str | None] | None = None,
         _room: BatchReservation | None = None,
+        _name_stays: bool = False,
     ) -> dict[str, Any]:
         """Execute only an unchanged recoverable Library deletion preview.
+
+        0.9.13: ``_name_stays`` (internal): another song gets each name right after, so the
+        playlists of Plex keep what they have (``application/inbox_copies``).
 
         0.9.10: ``_refusal`` (internal) is asked right before each file: words mean it stays.
 
@@ -19943,6 +20310,7 @@ class AutomationService(ReviewAlbumArtistRules):
             [_absolute(path) for path in paths],
             operation_kind="library.delete",
             successors=successors,
+            moving=not _name_stays,
         ) as playlist_carry:
             details_by_path = {
                 normalize_path(_absolute(Path(path))): dict(values)
@@ -20220,6 +20588,8 @@ class AutomationService(ReviewAlbumArtistRules):
         confirmation = str(arguments.get("confirmation_id") or "")
         if operation == SOUND_EXECUTE:
             return self._sound_writes().continue_problem(confirmation)
+        if operation == SPLIT_EXECUTE:
+            return SplitAlbumOperations(self).continue_problem(confirmation)
         if operation != CONVERSION_EXECUTE:
             return None
         return FormatConversionOperations(self).continue_problem(confirmation)
@@ -20277,6 +20647,26 @@ class AutomationService(ReviewAlbumArtistRules):
             values = request.model_dump(mode="json", exclude_defaults=True)
             return self.submit_operation_run(SOUND_UNDO, values)
         return writes.undo(request, controls)
+
+    def _find_albums_to_split(
+        self, request: SplitAlbumFindRequest, controls: Any
+    ) -> dict[str, Any]:
+        if controls is None:
+            values = request.model_dump(mode="json", exclude_defaults=True)
+            return self.submit_operation_run(SPLIT_FIND, values)
+        return SplitAlbumOperations(self).find(request, **_run_hooks(controls, "items"))
+
+    @after_media_write
+    def _start_album_split(self, confirmation_id: str, controls: Any) -> dict[str, Any]:
+        if controls is None:
+            return self.submit_operation_run(SPLIT_EXECUTE, {"confirmation_id": confirmation_id})
+        return SplitAlbumOperations(self).execute(confirmation_id, controls)
+
+    @after_media_write
+    def _undo_album_split(self, run_id: str, controls: Any) -> dict[str, Any]:
+        if controls is None:
+            return self.submit_operation_run(SPLIT_UNDO, {"run_id": run_id})
+        return SplitAlbumOperations(self).undo(run_id, **_run_hooks(controls, "items"))
 
     @after_media_write
     def _start_format_conversion(
@@ -20433,6 +20823,7 @@ class AutomationService(ReviewAlbumArtistRules):
         return result
 
     @after_media_write
+    @explains_moved_folder
     def undo_lossless_conversion(self, operation_id: str) -> dict[str, Any]:
         """Restore one conversion's original from recovery and move its FLAC to recovery."""
 
@@ -21362,6 +21753,7 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     @after_media_write
+    @explains_moved_folder
     def undo_tag_batch(
         self,
         operation: str,
@@ -21908,6 +22300,7 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     @after_media_write
+    @explains_moved_folder
     def undo_genre_repair(self, operation_id: str) -> dict[str, Any]:
         """``library.genres.repair.undo``."""
 
@@ -22440,6 +22833,7 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     @after_media_write
+    @explains_moved_folder
     def undo_content_mismatch_rename(self, operation_id: str) -> dict[str, Any]:
         """``library.content_mismatch.rename.undo``."""
 
@@ -22928,6 +23322,7 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     @after_media_write
+    @explains_moved_folder
     def undo_repair_files(
         self,
         operation_ids: Sequence[str],
@@ -22940,6 +23335,7 @@ class AutomationService(ReviewAlbumArtistRules):
         return RepairFiles(self).undo(operation_ids, is_cancelled=is_cancelled, progress=progress)
 
     @after_media_write
+    @explains_moved_folder
     def undo_lossless_repairs(
         self,
         *,
@@ -23009,6 +23405,7 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     @after_media_write
+    @explains_moved_folder
     def undo_audio_trim(
         self,
         *,
@@ -23449,6 +23846,7 @@ class AutomationService(ReviewAlbumArtistRules):
         }
 
     @after_media_write
+    @explains_moved_folder
     def undo_truncated_frame_repair(self, operation_id: str) -> dict[str, Any]:
         """Restore one repaired file from the bytes its receipt keeps, then re-audit it.
 
@@ -24394,18 +24792,28 @@ class AutomationService(ReviewAlbumArtistRules):
         artwork_choices: Mapping[str, Mapping[str, Any]] | None = None,
         progress: Callable[[int, int, str | None], None] | None = None,
         is_cancelled: Callable[[], bool] | None = None,
+        inbox_folder: Path | None = None,
     ) -> dict[str, Any]:
         """``library.full_auto.plan`` (0.7.82, roadmap 25): what Full Auto would do, kept nowhere.
 
         See ``automation/full_auto_plan.py``: each track is decided by
         ``_full_auto_decide_track`` and the shared hold helpers, exactly as execute decides it,
         inside a database rehearsal that is rolled back.
+
+        ``inbox_folder`` (0.9.13, not an argument of the operation): the check of this Inbox folder
+        asks, for its own songs. It has a permission of its own, or it only prepares, so neither
+        Full Auto itself nor Full Auto for Inbox folders has to be on.
         """
 
+        from beatneat.application.standing_permission import running_grant
         from beatneat.automation.full_auto_plan import FullAutoPlanner
+        from beatneat.automation.intake_operations import require_own_songs
 
-        self._require_intake_full_auto(paths)
-        return FullAutoPlanner(self).plan(
+        if inbox_folder is not None and running_grant() is None:
+            require_own_songs(self, paths, inbox_folder)
+        else:
+            self._require_intake_full_auto(paths)
+        return FullAutoPlanner(self, for_inbox=inbox_folder is not None).plan(
             paths,
             naming_template=naming_template,
             path_update_mode=path_update_mode,
@@ -34541,10 +34949,14 @@ class AutomationService(ReviewAlbumArtistRules):
 
         if (album := undo_move(self, operation_id, preview=True)) is not None:
             return album
+        from beatneat.application.inbox_copies import InboxCopies
+
+        linked = InboxCopies(self).receipt(operation_id)
         receipt = FilenameRenameService(self.session_factory).preview_undo(operation_id)
         return {
             "operation_id": operation_id,
-            "restored_paths": [str(member.source.path) for member in receipt.plan.members],
+            "restored_paths": [str(member.source.path) for member in receipt.plan.members]
+            + ([str(linked.library_path)] if linked and linked.removal else []),
             "restored_companion_paths": [
                 str(item.source.path) for item in receipt.restored_companions if not item.copy
             ],
@@ -34558,6 +34970,7 @@ class AutomationService(ReviewAlbumArtistRules):
         }
 
     @after_media_write
+    @explains_moved_folder
     def undo_filename_rename(
         self,
         operation_id: str,
@@ -34585,13 +34998,29 @@ class AutomationService(ReviewAlbumArtistRules):
         rename_service = FilenameRenameService(self.session_factory)
         committed = rename_service.committed_receipt(operation_id)
         self.let_navidrome_read_tags([member.target_path for member in committed.plan.members])
+        from beatneat.application.inbox_copies import InboxCopies
+
+        copies = InboxCopies(self)
+        linked = copies.receipt(operation_id)
+        inbox = committed.plan.inbox
         with self._plex_playlists().scope(
             [member.target_path for member in committed.plan.members],
             operation_kind="library.rename.undo",
+            # The library copy comes back to this name, and Plex still has its item, its stars
+            # and its places. They don't follow the song to its Inbox folder.
+            moving=linked is None or not linked.same_name,
+            # A scan dropping an entry while the song is outside music looks just like
+            # the listener removing it. Do not queue a replay through the Inbox path.
+            carry_entries=inbox is None or is_manual_lane(inbox.folder, self._library_root_paths()),
         ) as playlist_carry:
             if before_undo is not None:
                 before_undo()
-            receipt = rename_service.undo(operation_id)
+            of_copy: list[dict[str, Any]] = []
+            if linked is not None:
+                receipt = rename_service.preview_undo(operation_id)
+                of_copy = copies.undo(linked)
+            else:
+                receipt = rename_service.undo(operation_id)
             for member in receipt.plan.members:
                 playlist_carry.moved(member.target_path, member.source.path)
         result: dict[str, Any] = {
@@ -34617,6 +35046,7 @@ class AutomationService(ReviewAlbumArtistRules):
             "id3_tags_changed": False,
             **self._moved_along(operation_id),
         }
+        result |= playlists_left_in([result, {"playlists_left": of_copy}])
         if synchronize_plex:
             result.update(
                 self._plex_after_rename(
@@ -34624,6 +35054,9 @@ class AutomationService(ReviewAlbumArtistRules):
                     origin="library.rename.undo",
                 )
             )
+        if linked and linked.removal:
+            result["restored_paths"].append(str(linked.library_path))
+            result["restored_count"] += 1
         carry_summary = playlist_carry.summary()
         if carry_summary is not None:
             result["playlist_carry"] = carry_summary
@@ -35668,8 +36101,15 @@ class AutomationService(ReviewAlbumArtistRules):
         if earlier.get("outcome") == "waiting":
             raise DuplicateRecycleError(f"An earlier restore still waits. {earlier['detail']}")
         own = {**(_context or {}), "parent_operation_id": operation_id}
+        recorded = details.get("path")
+        with self.session_factory() as session:
+            details, folder_moved = removal_as_moved(
+                MovedPlaces(session), details, completed.occurred_at
+            )
         if details.get("artifact") == "companion_file":
-            return self._restore_removed_companion(operation_id, details, context=own)
+            return self._restore_removed_companion(
+                operation_id, details, recorded=recorded, context=own
+            )
         if _plex_run is None:
             return self._restore_song(events[0], completed, details, earlier, playlists, _context)
         songs, run = self._restored_songs(), _plex_run or uuid4().hex
@@ -35683,6 +36123,8 @@ class AutomationService(ReviewAlbumArtistRules):
         if not _plex_run:
             path = _mapping_string(details, "path")
             result |= songs.finish(run, [path], origin="duplicates.restore")
+        if folder_moved:
+            result["playlists_left"] = folder_moved
         return result
 
     def _restored_songs(self) -> RestoredSongs:
@@ -35789,14 +36231,19 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     def _restore_removed_companion(
-        self, operation_id: str, details: dict[str, object], *, context: Mapping[str, object]
+        self,
+        operation_id: str,
+        details: dict[str, object],
+        *,
+        recorded: object,
+        context: Mapping[str, object],
     ) -> dict[str, Any]:
         from beatneat.application.filename_playlist_recovery import guard_rename_paths
 
         store = DuplicateRecoveryEventStore(self.session_factory)
         target = Path(_mapping_string(details, "path"))
         backup = Path(_mapping_string(details, "recovery_path"))
-        if store.restorable_library_removals((operation_id,)).get(operation_id) != str(target):
+        if store.restorable_library_removals((operation_id,)).get(operation_id) != recorded:
             raise ValueError("This companion removal is no longer available to Undo.")
         with self.session_factory() as session:
             roots = available_mutation_roots(
@@ -38849,6 +39296,7 @@ class AutomationService(ReviewAlbumArtistRules):
         return TagEditorBatches(self).apply(confirmation_id, controls)
 
     @after_media_write
+    @explains_moved_folder
     def undo_tag_edit(
         self,
         operation_id: str,
@@ -40565,6 +41013,7 @@ class AutomationService(ReviewAlbumArtistRules):
         result["filename_numbered"] = entry
 
     @after_media_write
+    @explains_moved_folder
     def undo_review_apply(
         self,
         operation_id: str,
@@ -43731,6 +44180,7 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     @after_media_write
+    @explains_moved_folder
     def undo_bulk_review_apply(
         self,
         operation_id: str,
@@ -44668,6 +45118,12 @@ class AutomationService(ReviewAlbumArtistRules):
         ):
             return True
         return others
+
+    def album_covers(self, *, key: str) -> dict[str, Any]:
+        """Read artwork.album_covers from the current Library facts."""
+        from beatneat.application.album_covers import album_covers
+
+        return album_covers(self.session_factory, key)
 
     def discover_artwork(
         self,
@@ -47283,6 +47739,7 @@ class AutomationService(ReviewAlbumArtistRules):
         return ArtistImageOperations(self).execute(confirmation_id)
 
     @after_media_write
+    @explains_moved_folder
     def undo_artist_image(self, operation_id: str) -> dict[str, Any]:
         return ArtistImageOperations(self).undo(operation_id)
 
@@ -48203,6 +48660,7 @@ class AutomationService(ReviewAlbumArtistRules):
         return mapped
 
     @after_media_write
+    @explains_moved_folder
     def undo_artwork(
         self, operation_id: str, *, require_writer: Callable[[], None] | None = None
     ) -> dict[str, Any]:
@@ -49440,6 +49898,8 @@ class AutomationService(ReviewAlbumArtistRules):
     def ai_app_refusal(self, operation: str | None, arguments: object) -> str | None:
         """Why a connected AI app may not call this now, or ``None``."""
 
+        if reason := ai_app_limits.folder_refusal(operation, arguments):
+            return reason
         if ai_app_limits.makes_the_choice(operation, arguments):
             return ai_app_limits.REFUSED_CHOICE
         if ai_app_limits.looks_or_prepares(operation, arguments) or self.ai_app_access().may_apply:
@@ -49449,7 +49909,11 @@ class AutomationService(ReviewAlbumArtistRules):
     def _ai_app_run_problem(
         self, operation: str, transport: str, arguments: Mapping[str, Any]
     ) -> str | None:
-        if transport != "mcp" or ai_app_limits.looks_or_prepares(operation, arguments):
+        if transport != "mcp":
+            return None
+        if reason := ai_app_limits.folder_refusal(operation, arguments):
+            return reason
+        if ai_app_limits.looks_or_prepares(operation, arguments):
             return None
         return None if self.ai_app_access().may_apply else ai_app_limits.REFUSED
 
@@ -49818,6 +50282,9 @@ class AutomationService(ReviewAlbumArtistRules):
                 _required_string(values, "confirmation_id"),
                 _optional_string(values.get("playlist_exception_confirmation_id")),
             )
+        if operation == SPLIT_EXECUTE:
+            confirmation = _required_string(arguments or {}, "confirmation_id")
+            arguments = SplitAlbumOperations(self).arguments_for_submit(confirmation)
         if operation == LEVELING_EXECUTE:
             confirmation = _required_string(arguments or {}, "confirmation_id")
             arguments = AudioLevelingOperations(self).arguments_for_submit(confirmation)
@@ -51227,6 +51694,7 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     @after_media_write
+    @explains_moved_folder
     def undo_artist_name_unify(
         self, operation_id: str, *, synchronize_plex: bool = True
     ) -> dict[str, Any]:
@@ -51314,6 +51782,7 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     @after_media_write
+    @explains_moved_folder
     def undo_release_id_repair(self, operation_id: str) -> dict[str, Any]:
         return self._release_ids().undo(operation_id)
 
@@ -51381,6 +51850,7 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     @after_media_write
+    @explains_moved_folder
     def undo_credits_repair(self, operation_id: str) -> dict[str, Any]:
         return self._credits().undo(operation_id)
 
@@ -51518,6 +51988,7 @@ class AutomationService(ReviewAlbumArtistRules):
             )
         )
 
+    @explains_moved_folder
     def undo_stale_frames_rewrite(self, operation_ids: Sequence[str]) -> dict[str, Any]:
         """``library.stale_frames.rewrite.undo``."""
 
@@ -51818,6 +52289,7 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     @after_media_write
+    @explains_moved_folder
     def undo_comment_frames_repair(self, operation_id: str) -> dict[str, Any]:
         return self._comment_frames().undo(operation_id)
 
@@ -51977,8 +52449,19 @@ class AutomationService(ReviewAlbumArtistRules):
     ) -> dict[str, Any]:
         return self._duplicate_copies().waveforms(paths, is_cancelled=is_cancelled)
 
-    def remember_duplicate_exclusion(self, *, paths: Sequence[Path]) -> dict[str, Any]:
-        return self._duplicate_copies().remember_exclusion(paths)
+    def duplicate_exclusion_evidence(self, *, paths: Sequence[Path]) -> tuple[ExcludedCopy, ...]:
+        """Read the copies a removal takes, for ``remember_duplicate_exclusion(gone=...)``."""
+
+        return self._duplicate_copies().exclusion_evidence(paths)
+
+    def remember_duplicate_exclusion(
+        self,
+        *,
+        paths: Sequence[Path],
+        kept_paths: Sequence[Path] | None = None,
+        gone: Sequence[ExcludedCopy] = (),
+    ) -> dict[str, Any]:
+        return self._duplicate_copies().remember_exclusion(paths, kept_paths=kept_paths, gone=gone)
 
     def forget_duplicate_exclusion(self, *, exclusion_id: str) -> dict[str, Any]:
         return self._duplicate_copies().forget_exclusion(exclusion_id)
@@ -51996,12 +52479,14 @@ class AutomationService(ReviewAlbumArtistRules):
         playlist_removal_choice: PlaylistRemovalChoice | None = None,
         chosen: Sequence[ChosenGroup] | None = None,
         remove_own_copies: Sequence[Path] = (),
+        kept_paths: Sequence[Path] = (),
     ) -> dict[str, Any]:
         """Plan a removal. Desktop browsing can defer capacity checking until confirmation."""
 
         return self._duplicate_copies().preview(
             chosen=chosen,
             remove_own_copies=remove_own_copies,
+            kept_paths=kept_paths,
             paths=paths,
             group_ids=group_ids,
             synchronize_plex=synchronize_plex,
@@ -52028,10 +52513,12 @@ class AutomationService(ReviewAlbumArtistRules):
         playlist_removal_choice: PlaylistRemovalChoice | None = None,
         chosen: Sequence[ChosenGroup] | None = None,
         remove_own_copies: Sequence[Path] = (),
+        kept_paths: Sequence[Path] = (),
     ) -> dict[str, Any]:
         return self._duplicate_copies().execute(
             chosen=chosen,
             remove_own_copies=remove_own_copies,
+            kept_paths=kept_paths,
             allow_other_albums=allow_other_albums,
             paths=paths,
             confirmation_id=confirmation_id,
@@ -52288,6 +52775,7 @@ class AutomationService(ReviewAlbumArtistRules):
         pilot: bool = True,
         comparison_id: str | None = None,
         synchronize_plex: bool = True,
+        kept_paths: Sequence[Path] = (),
         retry_refused: bool = False,
         oversized_components: str | None = None,
         split_groups: str | None = None,
@@ -52316,6 +52804,10 @@ class AutomationService(ReviewAlbumArtistRules):
                 is_cancelled=is_cancelled,
             )
             if not group_ids:
+                if kept_paths:
+                    from beatneat.ui.messages_duplicates import DUP_KEEP_FILES
+
+                    raise ValueError(DUP_KEEP_FILES.text)
                 return {
                     "read_only": True,
                     "pattern": pattern,
@@ -52334,6 +52826,7 @@ class AutomationService(ReviewAlbumArtistRules):
             allowed_group_ids=group_ids,
             pattern=pattern,
             synchronize_plex=synchronize_plex,
+            kept_paths=kept_paths,
             retry_refused=retry_refused,
             oversized_components=oversized_components,
             split_groups=split_groups,
@@ -52353,6 +52846,7 @@ class AutomationService(ReviewAlbumArtistRules):
         *,
         confirmation_id: str,
         synchronize_plex: bool = True,
+        kept_paths: Sequence[Path] = (),
         is_cancelled: Callable[[], bool] | None = None,
         progress: Callable[[int, int, str], None] | None = None,
         operation_run_id: str | None = None,
@@ -52366,6 +52860,7 @@ class AutomationService(ReviewAlbumArtistRules):
             batches,
             confirmation_id=confirmation_id,
             synchronize_plex=synchronize_plex,
+            kept_paths=kept_paths,
             is_cancelled=is_cancelled,
             progress=progress,
             operation_run_id=operation_run_id,
@@ -58926,25 +59421,15 @@ class AutomationService(ReviewAlbumArtistRules):
             )
             self.manifest_check_monitor.start()
         if self.intake_monitor is None:
-            from beatneat.application.intake_inbox import decide_intake, intake_schedule
-            from beatneat.application.manifest_schedule import (
-                ManifestCheckMonitor,
-                ManifestCheckStateStore,
-            )
-            from beatneat.automation.intake_operations import submit_scheduled_intake
+            from beatneat.automation.inbox_operations import start_monitor as start_inbox
 
-            self.intake_monitor = ManifestCheckMonitor(
-                read_settings=lambda: intake_schedule(self._settings()),
-                store=ManifestCheckStateStore(self.paths.data_dir / "intake-check-state.json"),
-                submit=lambda moment: submit_scheduled_intake(self, moment),
-                decide_slot=decide_intake,
-                label="intake check",
-                thread_name="mp3-cleaner-intake",
+            self.intake_monitor = start_inbox(
+                lambda: self,
+                transport="schedule",
                 paused=self._update_checks_paused,
                 report=report,
                 first_delay_seconds=max(60.0, self.update_check_start_delay_seconds),
             )
-            self.intake_monitor.start()
         if self.deep_checkup_monitor is None:
             from beatneat.application.manifest_schedule import (
                 ManifestCheckMonitor,

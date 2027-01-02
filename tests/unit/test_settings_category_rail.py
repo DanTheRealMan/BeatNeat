@@ -4,9 +4,10 @@ from beatneat.ui.documentation_business_logic import group_references
 from beatneat.ui.settings_layout import SETTINGS_GROUPS, placement
 
 
-def test_category_rail_uses_the_fourteen_approved_labels() -> None:
+def test_category_rail_uses_the_fifteen_approved_labels() -> None:
     assert [group.label for group in SETTINGS_GROUPS] == [
         "Library and scanning",
+        "Inbox",
         "Identification and research",
         "Albums and releases",
         "Tags and names",

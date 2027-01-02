@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from beatneat.ui import messages_help_routes, messages_pages
+
 
 @dataclass(frozen=True, slots=True)
 class TourStep:
@@ -40,6 +42,13 @@ class TourStep:
     # 0.8.x (unreleased, part U): the stop's target when ``target`` is hidden (the Settings
     # group list gives way to the Group choice box in a narrow window).
     fallback: str = ""
+
+    def displayed_body(self) -> str:
+        if self.key == "tools-list":
+            return messages_help_routes.FINDINGS()
+        if self.key == "analytics":
+            return messages_pages.ANALYTICS_TOUR()
+        return self.body
 
 
 # The example completion message of the "completion-messages" stop: clearly an example, with
@@ -116,6 +125,7 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "Approve what you agree with",
         "Use A to approve, K to keep the file as it is or S to skip. "
         "Approve saves your choices without changing files.",
+        fallback="reviewPromptTitle",
     ),
     # 0.8.25 (part W): the proposal's own Why area (it replaced the one-line "Why:").
     TourStep(
@@ -124,6 +134,7 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "Why this proposal",
         "Open Why this proposal under the card header to see the match confidence, what to "
         "check and which evidence decided each value.",
+        fallback="reviewPromptTitle",
     ),
     # 0.8.59: Review's redesigned parts (option D, 0.8.58): the filters rail and the bulk bar.
     TourStep(
@@ -187,8 +198,7 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "tools-list",
         "toolsCheckupHeader",
         "Library check-up",
-        "See what the saved checks found and select Review with its number to go through it. "
-        "Every tool is in the list below; Ctrl+K finds one.",
+        messages_help_routes.FINDINGS.text,
     ),
     TourStep(
         "tools-steps",
@@ -220,8 +230,7 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "analytics",
         "analyticsTabBar",
         "Analytics shows the whole library",
-        "Charts of formats, lengths, years, genres, health and changes. Click any bar to open "
-        "its tracks in Library; every chart also has a table.",
+        messages_pages.ANALYTICS_TOUR.text,
     ),
     TourStep(
         "settings",
@@ -240,7 +249,7 @@ TOUR_STEPS: tuple[TourStep, ...] = (
     ),
     TourStep(
         "settings-profile",
-        "settingsProfileChangeCount",
+        "settingsStartingProfileComboBox",
         "Changes from your profile",
         "Settings start from a profile, Recommended by default. A setting you change is marked "
         "Changed from profile, and its Reset puts the profile's value back.",

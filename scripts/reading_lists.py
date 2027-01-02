@@ -32,7 +32,7 @@ type Part = tuple[Block, ...]
 PAGES = {
     "home work startup": ("Start", "Accueil", "Inicio"),
     (
-        "review apply confirm decision detail joinalbum joinstatus "
+        "review inbox apply confirm decision detail joinalbum joinstatus "
         "keys research standing why wikidata"
     ): (
         "Prüfen",
@@ -60,7 +60,11 @@ PAGES = {
         "Statistiques",
         "Estadísticas",
     ),
-    "claudeplay nameerror naming settings": ("Einstellungen", "Paramètres", "Ajustes"),
+    "claudeplay database_copies moved_folder nameerror naming settings": (
+        "Einstellungen",
+        "Paramètres",
+        "Ajustes",
+    ),
     "setup installer": ("Einrichtung", "Installation", "Configuración inicial"),
     "full_auto auto": ("Vollautomatik", "Mode automatique", "Modo automático"),
     "intake": ("Eingang", "Arrivée", "Entrada"),

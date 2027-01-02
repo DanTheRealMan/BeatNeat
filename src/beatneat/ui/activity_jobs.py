@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from beatneat.application.activity_feed import PLEX_ARTIST_RUN
+from beatneat.application.activity_names import PLEX_ARTIST_RUN
 from beatneat.application.job_progress import ProgressSnapshot, ScopeProgress
 from beatneat.ui import review_messages as msg
 

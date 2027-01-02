@@ -55,6 +55,11 @@ ocupa una fila, por ejemplo *Se recortaron 250 canciones*.
   de las canciones.
 - Si pausaste el recorte y luego lo reanudaste, verás una fila por cada parte.
 
+**La división de un álbum** ([Dividir álbumes en canciones](tools.md#split-albums-into-songs)) ocupa una sola
+fila, por ejemplo *Álbum dividido en 12 canciones*. Se deshace toda la división, nunca una sola canción. Al
+deshacerla, primero vuelven el archivo grande y su hoja CUE, si la división los movió, y después las canciones
+van a la carpeta de recuperación. Una canción cambiada desde entonces se queda y se indica cuál es.
+
 Los cambios se muestran en el orden anterior → nuevo, por ejemplo *Título: "afterglow"
 → "Afterglow"; Álbum: "Old Album" → "Copper Fields"*. BeatNeat compara el título, el
 artista, el álbum, el artista del álbum, la fecha, el género y el compositor escritos

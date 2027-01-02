@@ -859,6 +859,26 @@ TOOLS: Final = (
         ),
     ),
     Tool(
+        "split-albums",
+        "Split albums into songs",
+        AUDIO,
+        ("split_album",),
+        "The copy has no album in one long file yet. This only tries the search and the reason. "
+        "For more, put a FLAC or WAV of a whole album with its cue sheet into a folder of the "
+        "copy, and scan that folder.",
+        (
+            (
+                "Look for albums in the whole library.",
+                "“0 albums can be split”, and no list.",
+            ),
+            (
+                "Choose the file “Wave” in “Workshop / Formats”.",
+                "The page says that no cue sheet is beside the file and none is inside it. The "
+                "button to split stays off.",
+            ),
+        ),
+    ),
+    Tool(
         "convert",
         "Format conversion",
         AUDIO,

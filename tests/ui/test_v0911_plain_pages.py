@@ -28,6 +28,7 @@ def test_rename_says_where_to_find_help():
 @pytest.mark.parametrize("lang", ["de", "fr", "es"])
 def test_guide_titles_and_rename_recovery_follow_the_reader(lang):
     from beatneat.application.filename_rename import RENAME_RECOVERY
+    from beatneat.application.move_folders import AWAY
     from beatneat.messages import load_catalog, using_catalog
     from beatneat.ui import documentation_workspace as guide
     from beatneat.ui.album_notes import rename_failure
@@ -37,6 +38,7 @@ def test_guide_titles_and_rename_recovery_follow_the_reader(lang):
         assert set(titles) == guide.SECTION_IDS
         assert titles["library"] != "Library"
         assert titles["review"] != "Review proposals and evidence"
+        assert rename_failure(AWAY) not in {AWAY, rename_failure(RENAME_RECOVERY)}
         assert rename_failure(RENAME_RECOVERY) != RENAME_RECOVERY
         detail = RENAME_RECOVERY + " detail 123"
         localized = rename_failure(detail)

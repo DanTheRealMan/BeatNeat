@@ -18,11 +18,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from tests.ui.test_v08xw_review_why_panel import _library
 
-from beatneat.db.engine import create_database, create_session_factory
+from beatneat.config import UserSettings
 from beatneat.ui.albums_view import AlbumDetailsPanel
 from beatneat.ui.duplicates_presenter import CopyView
 from beatneat.ui.duplicates_workspace import CopyCard
+from beatneat.ui.focus_order import show_in_view
 from beatneat.ui.fonts import register_bundled_fonts
 from beatneat.ui.library_workspace import LibraryCallbacks, LibraryWorkspace
 from beatneat.ui.main_window import MainWindow
@@ -194,8 +196,8 @@ def test_duplicate_copy_tags_have_rounded_corners(qtbot: Any, theme: str) -> Non
 def test_workspace_corners_show_the_enclosing_surface(
     qtbot: Any, tmp_path: Path, theme: str
 ) -> None:
-    engine = create_database(tmp_path / "inventory.sqlite3")
-    window = MainWindow(create_session_factory(engine))
+    factory = _library(tmp_path)
+    window = MainWindow(factory, user_settings=UserSettings(review_start_state="all"))
     qtbot.addWidget(window)
     window.resize(1366, 768)
     window.show()
@@ -204,11 +206,12 @@ def test_workspace_corners_show_the_enclosing_surface(
 
     def check_corners(surface: str, *names: str) -> None:
         QApplication.processEvents()
-        image = window.grab().toImage()
         expected = (QColor(THEME_TOKENS[theme][surface]).name(),) * 4
         for name in names:
             widget = window.findChild(QWidget, name)
             assert widget is not None and widget.isVisible(), name
+            show_in_view(widget)
+            image = window.grab().toImage()
             actual = _outer_corners(image, widget, window)
             if actual != expected:
                 mismatches.append(f"{name}: {actual}, expected {expected}")
@@ -232,6 +235,8 @@ def test_workspace_corners_show_the_enclosing_surface(
             window.job_surface_controller.refresh_job_bars()
 
         window.navigation_controller.go_to_workspace(Workspace.REVIEW)
+        # Review now offers the first song before it shows a proposal.
+        window.review_queue_controller._select_review_row(0)
         check_corners("surface", "reviewQueueTable", "reviewCandidateComboBox")
 
         for workspace, names in (
@@ -246,6 +251,6 @@ def test_workspace_corners_show_the_enclosing_surface(
             check_corners("bg", *names)
     finally:
         window.close()
-        engine.dispose()
+        factory.kw["bind"].dispose()
 
     assert not mismatches, "\n".join(mismatches)

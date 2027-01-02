@@ -635,6 +635,13 @@ def test_a_segment_has_room_for_its_checked_words_at_any_text_size(
     section = _section(qtbot, relations=True)
     section.show_view(section_id)
     _flush(qtbot)
+    if section_id == "stream":
+        section.resize(1196, 640)
+        _flush(qtbot)
+        assert section.group_bar.count() == 7
+        assert (
+            section.choices["level"].geometry().center().y() < section.group_bar.geometry().bottom()
+        )
     segments = [button for button in _segments(section) if button.isVisibleTo(section)]
     texts = {button.text() for button in segments}
     assert expected <= texts, texts

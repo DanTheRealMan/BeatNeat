@@ -294,6 +294,22 @@ def test_the_banner_names_the_refused_key_and_the_swap(window: MainWindow) -> No
     QApplication.processEvents()
 
 
+def test_connect_account_buttons_use_the_dialog_language(request: pytest.FixtureRequest) -> None:
+    from beatneat.messages import load_catalog, using_catalog
+    from beatneat.ui import messages_acoustid_link as link
+
+    with using_catalog(load_catalog("fr")):
+        # Settings builds the buttons when the window is created.
+        window = request.getfixturevalue("window")
+        _open_sources(window)
+        connect = window.findChild(QPushButton, "connectAcoustidAccountButton")
+        change = window.findChild(QPushButton, "storeAcoustidUserKeyButton")
+        assert connect.text() == link.ACOUSTID_LINK_CONNECT()
+        assert connect.accessibleName() == link.ACOUSTID_LINK_TITLE()
+        assert change.text() == link.ACOUSTID_LINK_ENTER()
+        assert connect.toolTip() == link.ACOUSTID_LINK_APPROVAL_TIP()
+
+
 def test_connect_account_shares_the_user_key_row_and_explains_when_blocked(
     window: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:

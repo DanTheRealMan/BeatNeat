@@ -224,6 +224,25 @@ copy of the original for it:
 - An enhanced file (one with added sound) takes the place of its original only when the setting allows
   it and you chose that song. The journal refuses it otherwise, whatever asked for it.
 
+**An album split into songs** (0.9.13) is written through the same journal, one entry for each song:
+
+- The big file is only read, and kept open, so that no other program can change it unseen. The songs are
+  written beside their places under hidden names.
+- **One proof for all of them.** Each new file is decoded again. Joined together they must give the
+  checksum of the big file's own samples. A FLAC must also agree with the checksum it carries itself.
+  Only then does the first song get its name.
+- **All or none.** A failure, Cancel or a song whose place was taken meanwhile takes back the songs that
+  already have their names. If the program stops, the next start does it. If every song had its place
+  before that, the split counts as finished.
+- **The big file goes last.** With the tick, it and its cue sheet move to the recovery folder after all
+  songs are written and checked. Right before that, BeatNeat reads every song once more: if one is gone
+  or was changed, also while BeatNeat was closed, the big file stays. What can't be moved stays, and the
+  page says why. If the program stops between the two, Continue moves the sheet as well.
+- Undo works on the whole split. It puts the big file and its cue sheet back first and only then moves
+  the songs to the recovery folder. Format conversion's own Undo refuses a single song of a split.
+- A song that was changed since, or that a playlist plays, stays. So do all songs while the big file can't
+  go back, for example because another file has its place. Undo says what is still in the recovery folder.
+
 What the row says is what BeatNeat finds there at that moment:
 
 - **You changed the song since the conversion** (its tags, for example): Undo changes nothing, and

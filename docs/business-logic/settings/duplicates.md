@@ -17,7 +17,7 @@ How copies are compared, which copy is kept and what moves to it. This page expl
 | `duplicate_copies_sound_workshop` | [Duplicates → Comparing and ranking copies → Copies made by the Sound workshop](#setting-duplicate-copies-sound-workshop) | Leave them alone, but show them | `leave_alone` · `like_any_other` | Choose whether copies you made in the Sound workshop count as duplicates. | yes |
 | `duplicate_copies_collect_steps` | [Duplicates → Comparing and ranking copies → Step through decisions](#setting-duplicate-copies-collect-steps) | On | On · Off | Review a page of duplicate decisions and preview the selected groups together. | yes |
 | `duplicate_copies_pattern_pilot_groups` | [Duplicates → Comparing and ranking copies → Groups in a removal pilot](#setting-duplicate-copies-pattern-pilot-groups) | 50 | 1 to 49 groups · 50 groups · 51 to 256 groups | Preview a small number of groups in the chosen duplicate pattern first. | yes |
-| `duplicate_copies_compact_threshold` | [Duplicates → Comparing and ranking copies → Show compact comparison from](#setting-duplicate-copies-compact-threshold) | 6 | 2 to 5 copies · 6 copies · 7 to 30 copies | Show the selected card at or above this number of copies. Smaller groups stack all cards. | machine-local |
+| `duplicate_copies_compact_threshold` | [Duplicates → Comparing and ranking copies → Show compact comparison from](#setting-duplicate-copies-compact-threshold) | 6 | 2 to 5 copies · 6 copies · 7 to 30 copies | Show one copy at a time from this many copies. Smaller groups can show two side by side. | machine-local |
 | `duplicate_copies_required_proof` | [Duplicates → Comparing and ranking copies → Duplicate copies: required proof](#setting-duplicate-copies-required-proof) | Any proof | `recording` · `fingerprint` · `identical_audio` | Choose the weakest evidence you will accept before removing a copy. | yes |
 | `duplicate_copies_keep_per_format_class` | [Duplicates → Comparing and ranking copies → Duplicate copies: formats](#setting-duplicate-copies-keep-per-format-class) | Keep the best lossless and the best lossy copy | `per_format_class` · `single_best` | Keep the best lossless and lossy copies, or keep one copy overall. | yes |
 | `duplicate_copies_album_scope` | [Duplicates → Comparing and ranking copies → Duplicate copies: albums](#setting-duplicate-copies-album-scope) | Copies of one album only | `same_album` · `any_album` | Choose whether a removal can include copies from other albums. | yes |
@@ -109,12 +109,12 @@ How copies are compared, which copy is kept and what moves to it. This page expl
 <details>
 <summary><b>Keep pairs apart</b> · <code>duplicate_copies_remember_exclusions</code> · default: On</summary>
 
-**What it decides.** Keep a decision to compare two copies separately after you close Duplicates.
+**What it decides.** Choose whether to remember extra copies and Not duplicates decisions.
 
 **Choices and their effect**
 
-- **On**: Save new Not duplicates decisions for the two copies you choose.
-- **Off**: Skip the group without saving a decision when you choose Not duplicates.
+- **On**: Remember extra copies by default and save new Not duplicates decisions.
+- **Off**: Keep extra copies just this time unless you tick Don’t suggest. Skip Not duplicates without saving.
 
 **Default.** On, so a pair you mark stays separate in later comparisons.
 
@@ -235,21 +235,21 @@ How copies are compared, which copy is kept and what moves to it. This page expl
 <details>
 <summary><b>Show compact comparison from</b> · <code>duplicate_copies_compact_threshold</code> · default: 6</summary>
 
-**What it decides.** Groups below this size show all copy cards in a stack. At this size or larger, the middle shows the selected card. The copy list stays on the left.
+**What it decides.** At this size or larger the middle shows just the selected copy. In smaller groups you can compare it with a copy you keep when the window is wide enough.
 
 **Choices and their effect**
 
-- **2 to 5 copies**: Show the selected card in smaller groups.
-- **6 copies**: Stack all cards in groups of five or fewer copies.
-- **7 to 30 copies**: Stack all cards in more groups.
+- **2 to 5 copies**: Show one copy at a time in smaller groups.
+- **6 copies**: Compare two copies side by side in groups of up to five.
+- **7 to 30 copies**: Compare two copies side by side in larger groups too.
 
-**Default.** Six copies. Smaller groups stack all their cards.
+**Default.** Six copies. In smaller groups the kept copy can stay in view.
 
-**Example.** With the threshold at six, a three-copy group shows three cards in the middle.
+**Example.** With the threshold at six, select the third copy to compare it with a keeper.
 
-**Works with other settings.** The same display applies while browsing groups and using Step through.
+**Works with other settings.** A narrow window always shows one copy at a time.
 
-**When to change it.** Lower it to compare more groups in a compact view on this computer.
+**When to change it.** Lower it to give the selected copy more room.
 
 **What never changes.** All copies stay available to inspect in either layout.
 

@@ -183,9 +183,9 @@ no approvals.
 | What you see | What Full Auto does |
 |---|---|
 | One song is unresolved in the album’s own folder | Keeps the folder and cover in place. Other songs can still get new tags. |
-| One song is unresolved in an intake folder, Downloads or another unrelated folder | Files the songs it identified and leaves the unresolved song there with its own result. |
+| One song is unresolved in an Inbox folder, Downloads or another unrelated folder | Files the songs it identified and leaves the unresolved song there with its own result. |
 | The album already has several folders | Can bring songs together in the folder holding most of them or at one shared destination. It avoids splitting the album further. |
-| The album has its own folder outside your [Intake folders](scanning-and-the-library.md#intake-inbox) | Leaves it there when only the year, edition or release type would change the folder name, even when it updates tags. Check the suggested name and use **Rename** on the whole album to make that change. |
+| The album has its own folder outside your [Inbox folders](scanning-and-the-library.md#inbox) | Leaves it there when only the year, edition or release type would change the folder name, even when it updates tags. Check the suggested name and use **Rename** on the whole album to make that change. |
 
 An incoming song can still move when its tags already match. Without research
 of its own, a song keeps its path if its tags cannot confirm the year, edition
@@ -206,8 +206,8 @@ again to confirm the new paths.
 When every track in an album folder is confirmed to go to one directory, the last track to leave
 carries the shared folder images. Activity identifies that track. Use the Full Auto entry to undo the run.
 
-If you enable Full Auto for intake files, a cover can follow a complete album out
-of an intake folder. Check the cover’s destination in the confirmation. If songs
+With **Full Auto by hand may include Inbox folders** enabled, a cover can follow
+a complete album out of an Inbox folder. Check the cover’s destination in the confirmation. If songs
 from different albums share that folder, the cover stays there. When all the songs
 would otherwise leave, the plan shows which song stays with the cover.
 
@@ -244,8 +244,11 @@ checks the already restored tracks before starting the next one.
 in **Settings > Automation > Full Auto** only when you want automatic best-artwork selection, approval and
 verified Apply. If setup is incomplete, start Full Auto to see what is missing and open that setting.
 
-The Full Auto page counts every selected song once. Select a song to see what was written,
-what already matched, what needs your attention or what failed. **Details** shows the evidence.
+The first line shows how many songs BeatNeat checked and wrote. It also lists songs left
+unchanged, left out, failed or never checked. A song can have a saved change and a later
+failure. Look under each reason for the songs it affects. **Open in Review** takes you to
+the proposals for those songs. When all the tags match, choose **Show all 10 fields** to
+compare them. **Details** shows the evidence.
 Use **Previous songs** and **Next songs** to browse a long run. If only some songs from an
 album moved, check the folder named in the result. Use **Continue** if paused, or **Undo**
 to put the moved songs back. Check Activity after an interruption.
@@ -477,7 +480,7 @@ decides, every option and the default:
 - **Settings > Plex and media servers > Sync > Album containers a sync split** (`plex_merge_sync_album_splits`, on)
   decides whether a Plex sync merges the parts of a split album. Full Auto merges an album that Plex
   split inside one folder. It holds an album whose files are in different folders, and Activity names
-  it: merge it in **Tools > Plex > Duplicate albums**.
+  it: merge it in **Tools > Plex and players > Duplicate albums**.
 
 ## Reviewed covers in Full Auto
 
@@ -554,7 +557,7 @@ preferred size** (`reviewed_cover_below_minimum`) decides:
 - **Covers without a candidate** (`full_auto_cover_only_without_candidate`, on). A track whose tags
   are already right, a values row, or a track research found nothing for has no Review candidate,
   so Embed cannot write its cover. `artwork.cover_only.preview` and `.execute` (HTTP API, MCP, the
-  terminal, or [Library > More > Write a cover…](review-and-apply.md#cover-only-0771)) write a reviewed cover to such a track: a
+  terminal, or [Library > More > Check and repair files > Write a cover…](review-and-apply.md#cover-only-0771)) write a reviewed cover to such a track: a
   chosen image file or address, the SHA-256 of a cover Full Auto kept, or an image a search offered.
   Only the cover is written, with a backup and Undo, and the tags never change. Full Auto does the
   same for a held track without a candidate.
@@ -616,7 +619,7 @@ warning only. A cover you wrote yourself is never flagged.
 art**, `full_auto_quarantine_compilation_folder_art`, on). When Full Auto moves a folder's tracks
 off a compilation to their own albums, the folder's `Folder.jpg` or `AlbumArt` images that show none
 of the folder's albums are the compilation's sleeve, which Plex showed as every album's poster. They
-are moved to the Recovery folder (**Tools > Tags and names > Folder artwork** restores them) and
+are moved to the Recovery folder (**Tools > Covers, names and genres > Folder artwork** restores them) and
 the posters are checked again. Full Auto also checks the album posters a second time, one delay
 later: **Settings > Plex and media servers > Sync > Check posters twice** (`plex_second_poster_recheck`, on).
 
@@ -639,7 +642,7 @@ copy. It restores nothing automatically.
 ## Rehearsal and failure isolation
 
 - **Settings > Backups and recovery > Writes > Rehearse tag writes** (`rehearse_tag_writes`, on). The previews of Library >
-  Credits, Library > More > Release IDs… and Artist Names try each MP3/MP2 tag write in memory first and
+  Credits, Library > More > Tags and names > Release IDs… and Artist Names try each MP3/MP2 tag write in memory first and
   refuse a file whose write would fail, instead of finding out during the write. So do **Apply**
   (the status reads *Apply refused: the write would fail*, with the reason, before you are asked to
   confirm) and **Full Auto** (such a track shows **Write Refused** and nothing of it is written).

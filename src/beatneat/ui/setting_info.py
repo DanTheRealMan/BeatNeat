@@ -102,6 +102,10 @@ def info_button_name(control: str) -> str:
 
 
 def _summary(reference: SettingReference) -> str:
+    if reference.field == "main_menu_form":
+        from beatneat.ui.messages_settings import MENU_SUMMARY
+
+        return MENU_SUMMARY()
     if reference.field == "artwork_selection":
         from beatneat.ui.messages_pages import COVER_PICK_SUMMARY
 

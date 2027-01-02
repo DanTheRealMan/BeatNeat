@@ -345,7 +345,9 @@ def test_changes_right_after_each_other_do_not_hide_the_song(tmp_path: Path, sha
         _save(song, stage)
         for old, new in ((song, other), (other, song)):
             member = rename.FilenameRenameMember(mutation._identity(old), new, tmp_path)
-            rename.FilenameRenameService._move_member(member, operation_id=uuid4().hex)
+            rename.FilenameRenameService._move_member(
+                member, operation_id=uuid4().hex, folders=rename.MoveFolders([tmp_path])
+            )
             assert os.listdir(tmp_path) == [new.name]
             assert shown(new) == 0
 
@@ -434,7 +436,9 @@ def test_the_letter_case_of_a_picture_leaves_it_as_it_was(
     picture.write_bytes(b"picture")
     mark(picture, bits)
     move = rename.CompanionMove(rename.capture_file_identity(picture), target)
-    rename.FilenameRenameService._move_member(move, operation_id=uuid4().hex)
+    rename.FilenameRenameService._move_member(
+        move, operation_id=uuid4().hex, folders=rename.MoveFolders([tmp_path])
+    )
     assert os.listdir(tmp_path) == [target.name]
     assert shown(target) == bits
 

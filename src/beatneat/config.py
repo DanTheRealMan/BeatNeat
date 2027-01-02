@@ -2595,6 +2595,9 @@ class UserSettings(BaseModel):
     library_checkup_deep_schedule: str = Field(
         default="off", pattern=r"^(off|([01][0-9]|2[0-3]):00)$"
     )
+    # 0.9.13: the main menu's form. "fit_window": names beside the pictures while the window has
+    # room, the narrow menu in a small window. The button in the menu saves the same choice.
+    main_menu_form: Literal["fit_window", "wide", "narrow"] = "fit_window"
     duplicates_menu_visibility: Literal["when_needed", "always"] = "when_needed"
     tools_write_pilot_first: bool = True
     # 0.8.61: what the top bar's Back and Forward step
@@ -3106,7 +3109,27 @@ class UserSettings(BaseModel):
     # The API server prepares proposals from these machine-local folders. No folders means idle.
     trusted_tag_folders: list[str] = Field(default_factory=list, max_length=64)
     intake_folders: list[str] = Field(default_factory=list, max_length=32)
-    intake_check_schedule: Literal["daily", "hourly", "at_start", "off"] = "daily"
+    intake_playlist: str = ""
+    intake_playlist_programs: list[str] = Field(default_factory=list)
+    intake_playlist_folder: str = ""
+    intake_check_schedule: Literal[
+        "every_15_minutes",
+        "every_30_minutes",
+        "hourly",
+        "every_2_hours",
+        "every_6_hours",
+        "every_12_hours",
+        "daily",
+        "at_start",
+        "off",
+    ] = "every_15_minutes"
+    intake_run_songs: Literal[25, 50, 100, 250] = 250
+    intake_daily_limit: Literal[250, 500, 1000, 5000] = 1000
+    intake_settle_minutes: Literal[2, 5, 10, 30] = 5
+    intake_source_retry_days: Literal[1, 3, 7] = 3
+    intake_playlist_wait_hours: Literal[6, 24, 72] = 24
+    intake_remove_empty: bool = True
+    intake_pause_full_screen: bool = True
     intake_check_time: str = Field(default="03:00", pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
     intake_full_auto: bool = False
     # 0.8.37 part QX: Compare with backup copies (library.backup_compare.audit). How a library
@@ -3870,6 +3893,27 @@ class UserSettings(BaseModel):
             seen.add(folder)
             rules.append(("!" if normal else "") + str(folder))
         return rules
+
+    @field_validator("intake_playlist")
+    @classmethod
+    def _inbox_playlist(cls, value: str) -> str:
+        from beatneat.domain.inbox import checked_choice
+
+        return str(checked_choice("playlist", value) or "")
+
+    @field_validator("intake_playlist_programs")
+    @classmethod
+    def _inbox_programs(cls, value: list[str]) -> list[str]:
+        from beatneat.domain.inbox import checked_choice
+
+        return list(checked_choice("playlist_programs", value))
+
+    @field_validator("intake_playlist_folder")
+    @classmethod
+    def _inbox_playlist_folder(cls, value: str) -> str:
+        from beatneat.domain.inbox import checked_choice
+
+        return str(checked_choice("playlist_folder", value or None) or "")
 
     @field_validator("intake_folders")
     @classmethod

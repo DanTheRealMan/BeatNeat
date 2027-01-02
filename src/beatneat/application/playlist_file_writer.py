@@ -215,6 +215,8 @@ class PlaylistFiles:
             self.transactions.store.preview(
                 plan.target_key, plan.serialize(), operation_id=change_id, claim=claim
             )
+            if plan.purpose in {"export", "copy"}:
+                self.transactions.clear_abandoned_stages(plan.target.parent)
             try:
                 self.transactions.execute(
                     plan, change_id, data=data, max_path=settings_max_path(self.use.settings())

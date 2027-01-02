@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
+from threading import Event
 from typing import Any, Final
 from uuid import uuid4
 
 from beatneat.application.plex_integration import PlexTrack
+from beatneat.config import UserSettings
 
 MAX_IDENTITIES: Final = 500_000
 RECENT_SECONDS: Final = 30 * 60
@@ -114,11 +117,65 @@ def rows(path: Path) -> Iterable[tuple[str, Any]]:
         raise ValueError  # A truncated stream has no closing braces.
 
 
-def load(path: Path, now: float) -> dict[str, Identity]:
+def saved_albums(
+    cache: Path | None,
+    settings: UserSettings,
+    paths: Mapping[int, Path],
+    *,
+    cancel: Event | None = None,
+) -> dict[int, str]:
+    """A recent path match only, never authority to edit or merge an album."""
+    from beatneat.application.plex_integration import PlexIntegrationError, PlexPathMapper
+    from beatneat.db.settings_repository import (
+        plex_configuration_digest,
+        plex_configuration_signature,
+    )
+
+    if (
+        cache is None
+        or not paths
+        or not settings.plex_windows_root
+        or not settings.plex_server_root
+    ):
+        return {}
+    try:
+        digest = plex_configuration_digest(plex_configuration_signature(settings))
+        mapper = PlexPathMapper(settings.plex_windows_root, settings.plex_server_root)
+    except (ValueError, PlexIntegrationError):
+        return {}
+    wanted = {}
+    for key, path in paths.items():
+        with suppress(PlexIntegrationError, ValueError):
+            wanted[key] = mapper.to_plex(path)
+    if not wanted:
+        return {}
+    entries = load(
+        cache / "plex-path-identities-v1.json",
+        time.time(),
+        wanted={path_key(p) for p in wanted.values()},
+        cancel=cancel,
+    )
+    return {
+        key: entry.parent_rating_key
+        for key, mapped in wanted.items()
+        if (entry := entries.get(path_key(mapped)))
+        and entry.configuration_digest == digest
+        and entry.mapped_path == entry.plex_item_path == mapped
+        and entry.parent_rating_key
+    }
+
+
+def load(
+    path: Path, now: float, *, wanted: set[str] | None = None, cancel: Event | None = None
+) -> dict[str, Identity]:
     entries: dict[str, Identity] = {}
     digests: dict[str, str] = {}
     try:
         for key, raw in rows(path):
+            if cancel is not None and cancel.is_set():
+                return {}
+            if wanted is not None and key not in wanted:
+                continue
             if not isinstance(raw, dict):
                 continue
             expiry = raw.get("expires_at")

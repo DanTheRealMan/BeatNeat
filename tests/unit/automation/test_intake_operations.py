@@ -78,7 +78,13 @@ def test_the_same_intake_operation_run_can_continue_after_stop(
             assert release.wait(10)
         return []
 
-    monkeypatch.setattr(intake_operations, "discover_intake_files", discover)
+    from beatneat.automation import inbox_run
+
+    def work(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        discover()
+        return {"status": "checked", "folders": []}
+
+    monkeypatch.setattr(inbox_run, "tick", work)
     try:
         run_id = service.submit_operation_run("library.intake.run")["run_id"]
         assert first_discovery.wait(10)
@@ -106,7 +112,7 @@ def test_intake_without_folders_does_not_discover_files(
     monkeypatch.setattr(
         intake_operations, "discover_intake_files", lambda *args, **kw: pytest.fail("discovery")
     )
-    assert service.invoke("library.intake.run", {})["count"] == 0
+    assert service.run_intake_inbox()["count"] == 0
 
 
 def test_intake_ranks_a_matching_library_file_and_skips_unchanged_arrivals(
@@ -162,14 +168,14 @@ def test_intake_ranks_a_matching_library_file_and_skips_unchanged_arrivals(
 
     monkeypatch.setattr(service, "scan", scan)
     monkeypatch.setattr(service, "process_library", process)
-    outcome = service.invoke("library.intake.run")
+    outcome = service.run_intake_inbox()
     assert outcome["verdicts"] == {"better_copy": 1}
     assert outcome["media_changed"] is False
     listed = service.invoke("library.intake.list")["items"]
     assert [(row["verdict"], row["library_path"]) for row in listed] == [
         ("better_copy", str(library))
     ]
-    assert service.invoke("library.intake.run")["scope_count"] == 0
+    assert service.run_intake_inbox()["scope_count"] == 0
     assert source.read_bytes() == b"synthetic source"
 
 

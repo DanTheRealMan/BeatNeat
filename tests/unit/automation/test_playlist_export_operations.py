@@ -309,6 +309,98 @@ def test_a_full_disk_leaves_no_file_and_the_old_one(
     assert not there or target.read_bytes() == b"mine.mp3\n"
 
 
+@pytest.mark.parametrize("failure", [errno.ENOSPC, errno.EIO])
+@pytest.mark.parametrize("short", [True, False])
+def test_a_refused_export_clears_its_written_stage(
+    service: AutomationService,
+    music: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: int,
+    short: bool,
+) -> None:
+    target = tmp_path / "Out" / "Mix.m3u8"
+    target.write_bytes(b"old.mp3\n")
+    row = _preview(service, _ask(music, path=str(target)))
+    real = os.fsync
+
+    def fail_stage(fd: int) -> None:
+        if any(
+            item != target and os.path.samestat(item.stat(), os.fstat(fd))
+            for item in target.parent.iterdir()
+        ):
+            if short:
+                os.ftruncate(fd, 5)
+            raise OSError(failure, "write refused")
+        real(fd)
+
+    monkeypatch.setattr(playlist_copies.os, "fsync", fail_stage)
+    result = _write(service, row, replace=True)
+    assert result["status"] == "refused"
+    assert target.read_bytes() == b"old.mp3\n"
+    assert list(target.parent.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("left", ["ours", "replaced", "changed", "linked", "unfinished"])
+def test_the_next_export_retries_only_its_folders_proven_stages(
+    service: AutomationService,
+    music: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    left: str,
+) -> None:
+    from beatneat.application import playlist_recipe_files
+
+    folder = tmp_path / "Out"
+    target = folder / "Mix.m3u8"
+    target.write_bytes(b"old.mp3\n")
+    row = _preview(service, _ask(music, path=str(target)))
+
+    def refuse(*_args: Any) -> None:
+        raise OSError(errno.ENOSPC, "full")
+
+    with monkeypatch.context() as patch:
+        if left == "unfinished":
+            real = os.fsync
+
+            def full(fd: int) -> None:
+                if any(item != target for item in folder.iterdir()):
+                    raise OSError(errno.ENOSPC, "full")
+                real(fd)
+
+            patch.setattr(playlist_copies.os, "fsync", full)
+        else:
+            patch.setattr(plex_nfo_transactions, "_retire", refuse)
+        patch.setattr(playlist_recipe_files, "_discard_abandoned_stage", lambda *_: None)
+        result = _write(service, row, replace=True)
+    assert result["status"] == "refused"
+    (stage,) = [item for item in folder.iterdir() if item != target]
+    stranger = folder / (stage.name + ".other")
+    stranger.write_bytes(stage.read_bytes())
+    if left == "replaced":
+        replacement = folder / "other"
+        replacement.write_bytes(stage.read_bytes())
+        stamp = stage.stat().st_mtime_ns
+        os.utime(replacement, ns=(stamp, stamp))
+        replacement.replace(stage)
+    elif left == "changed":
+        stamp = stage.stat().st_mtime_ns
+        stage.write_bytes(b"x" * stage.stat().st_size)
+        os.utime(stage, ns=(stamp, stamp))
+    elif left == "linked":
+        (folder / "another").hardlink_to(stage)
+    before = stage.read_bytes()
+    for destination in (tmp_path / "Other.m3u8", folder / "New.m3u8"):
+        next_row = _preview(service, _ask(music, path=str(destination)))
+        assert stage.exists()
+        assert _write(service, next_row)["status"] == "applied"
+        if destination.parent == folder and left in {"ours", "unfinished"}:
+            assert not stage.exists()
+        else:
+            assert stage.read_bytes() == before
+    assert stranger.exists() and target.read_bytes() == b"old.mp3\n"
+
+
 def test_what_reads_back_differently_is_said(
     service: AutomationService, music: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

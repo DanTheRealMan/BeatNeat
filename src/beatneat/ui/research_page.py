@@ -292,6 +292,7 @@ class ResearchPage(ToolShell):
     came_back = Signal()
     # The job the page followed ended (it finished, paused or was cancelled).
     job_ended = Signal()
+    recheck_requested = Signal()
 
     def __init__(
         self,
@@ -310,6 +311,9 @@ class ResearchPage(ToolShell):
             self.setParent(parent)
         # Research stores what it finds, so a window that only reads can't run it.
         self.check_writes = True
+        from beatneat.ui.joined_tool_parts import research_parts
+
+        self.parts = research_parts(self, 0, self.recheck_requested.emit)
         self._jobs = jobs
         self._kind = SELECTED
         self._folder: Path | None = None
@@ -542,7 +546,9 @@ class ResearchPage(ToolShell):
         self._seconds_each, self._limit = seconds_each, limit
         self._print_seconds = print_seconds
         without = () if scope is None else scope.without
-        self._bare = tuple(path for path in without if path not in self.print_tried)[:limit]
+        if self.print_tried:
+            without = tuple(path for path in without if path not in self.print_tried)
+        self._bare = without[:limit]
         if kind == CHOSEN:
             self._chosen = 0 if scope is None else scope.total
         self._show_kind()
@@ -901,7 +907,7 @@ class ResearchPage(ToolShell):
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
-        if not event.spontaneous():
+        if not event.spontaneous() and not self.resuming_part:
             self.came_back.emit()
 
     @Slot()

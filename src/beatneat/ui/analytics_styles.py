@@ -41,6 +41,20 @@ _RULES: Final = Template(
         font-family: $family_text;
         font-size: $font_caption;
     }
+    QFrame#chartCard QLabel#chartScope, QFrame#statTile QLabel#chartScope {
+        color: $text2;
+        font-family: $family_text;
+        font-size: $font_caption;
+        font-weight: 600;
+        border: 1px solid $line_strong;
+        border-radius: 10px;
+        padding: 2px 9px;
+        background: transparent;
+    }
+    QLabel#analyticsTrackCount {
+        color: $text;
+        font-weight: 600;
+    }
     QLabel#homeHealthCaption {
         color: $text2;
         font-family: $family_text;
@@ -61,6 +75,9 @@ _RULES: Final = Template(
     QFrame#statTile[clickable="true"]:hover {
         background: $raised;
         border-color: $line_strong;
+    }
+    QFrame#chartCard QFrame#statTile:!focus:!hover {
+        border: 1px solid transparent;
     }
     QFrame#statTile:focus {
         border: 2px solid $focus;
@@ -109,7 +126,7 @@ _RULES: Final = Template(
         background: transparent;
         border: 0;
         border-bottom: 2px solid transparent;
-        padding: 6px 12px;
+        padding: 5px 12px;
         min-height: $pointer_min;
     }
     QTabBar#analyticsTabBar::tab:hover {
@@ -121,6 +138,33 @@ _RULES: Final = Template(
         font-weight: 600;
     }
     QTabBar#analyticsTabBar::tab:focus {
+        border: 2px solid $focus;
+    }
+    QTabBar#analyticsPageBar::tab, QTabBar#genresTimeViewBar::tab {
+        color: $text2;
+        background: $raised;
+        font-size: $font_label;
+        font-weight: 600;
+        border: 1px solid $line_strong;
+        border-radius: $control_radius;
+        padding: 2px 12px;
+        margin-right: 6px;
+        min-height: $pointer_min;
+    }
+    QTabBar#genresTimeViewBar::tab {
+        padding: 2px 9px;
+        margin-right: 5px;
+    }
+    QTabBar#analyticsPageBar::tab:hover, QTabBar#genresTimeViewBar::tab:hover {
+        color: $text;
+        border-color: $accent;
+    }
+    QTabBar#analyticsPageBar::tab:selected, QTabBar#genresTimeViewBar::tab:selected {
+        color: $accent;
+        background: $accent_bg;
+        border-color: $accent;
+    }
+    QTabBar#analyticsPageBar::tab:focus, QTabBar#genresTimeViewBar::tab:focus {
         border: 2px solid $focus;
     }
     QFrame#libraryAnalyticsFilter {

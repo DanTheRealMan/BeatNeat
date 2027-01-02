@@ -222,14 +222,14 @@ servers > Other media servers** says so, and the Library shows how many such fil
 
 **Settings > Audio and formats > Formats and conversion > Matroska: rename audio-only WebM and
 MKV to .mka** (off by default) proposes the `.mka` name for each audio-only file, in
-**Tools > Audio files > Files named as another format**. After you confirm a rename, the server
+**Tools > Files and sound > Files named as another format**. After you confirm a rename, the server
 is told the old and new paths, as for any rename, and may list the renamed file as a new item.
 Keep the setting off when a web browser plays your files directly: browsers play `.webm`, not
 `.mka`. See [`.webm` and `.mkv` names media servers skip](scanning-and-the-library.md#webm-and-mkv-names-media-servers-skip).
 
 ## The Media servers tool
 
-**Tools > Media servers** has a tab for each server, and each tab has its tasks:
+**Tools > Plex and players > Media servers** has a tab for each server, and each tab has its tasks:
 
 | Tab | Tasks |
 | --- | --- |
@@ -286,7 +286,7 @@ mappings stays out of the request. Review, filename and artwork writes, Full Aut
 removal and restore can show a separate notice when a refresh needs attention. Automation
 results include the server outcomes alongside the completed write.
 
-1. Open **Tools > Media servers > All servers > Refresh after writes**.
+1. Open **Tools > Plex and players > Media servers > All servers > Refresh after writes**.
 2. Keep **Recent writes** or choose **One write** or **A folder**, then **Check**. Recent writes are up
    to 256 receipts from the past seven days. For one write, paste its receipt ID, or choose
    **Review media server refresh** on that write in **Activity**.
@@ -553,8 +553,7 @@ until they are given to a kept copy:
   kept copy (**Duplicate copies: playlist target**) at the same position, before the old entry
   can go. Where the playlist holds the kept copy already, the place goes instead: no playlist
   gets a second copy.
-- **For past removals** (made while JRiver was off or not yet verified), open **Tools > Media
-  servers > JRiver > Playlist places**. **Check** lists each place, the kept copy that takes it
+- **For past removals** (made while JRiver was off or not yet verified), open **Tools > Plex and players > Media servers > JRiver > Playlist places**. **Check** lists each place, the kept copy that takes it
   and the Smartlists. **Repair 12 places…** shows one confirmation and runs in Activity with
   "X of Y playlists done", the time left, Pause, Continue and Cancel. When it has ended, choose
   **Check** again: **Undo the repair…** then rebuilds each playlist exactly.
@@ -780,7 +779,7 @@ in a folder mapped to the selected Kodi device. Choose full-file backups and a r
 folder outside the Library first. Kodi can be offline.
 
 1. In **Settings > Media servers > Kodi**, choose the saved device and select
-   **Check saved covers**. Open **Tools > Media servers > Kodi > Album covers**, choose the
+   **Check saved covers**. Open **Tools > Plex and players > Media servers > Kodi > Album covers**, choose the
    same device and choose **Check**. Both checks show how many folders have
    been checked and estimate the time left. Choose **Cancel** to end the check without
    changing any files. The check uses the tags from the last scan. If a song's size
@@ -861,7 +860,7 @@ choice journals to be empty for a downgrade.
 ### Repair saved Kodi playlists
 
 Use **Settings > Media servers > Kodi > Check saved playlists** to check the selected saved
-device. Open **Tools > Media servers > Kodi > Playlists**, choose the same device and choose
+device. Open **Tools > Plex and players > Media servers > Kodi > Playlists**, choose the same device and choose
 **Check** to see each proposed replacement and each unresolved entry. The check uses the saved **Playlist folder** and **Folders…** mappings and can run while Kodi is offline.
 
 A replacement needs one current library file proved by the exact old path in inventory
@@ -903,7 +902,7 @@ runs on its own.
 > can't reach then. BeatNeat saves the ratings and plays of the listed songs only. Before you
 > confirm, make sure every share is on and that Kodi can play a song from each.
 
-1. Open **Tools > Media servers > Kodi > Clean library** and choose the device.
+1. Open **Tools > Plex and players > Media servers > Kodi > Clean library** and choose the device.
 2. Choose **Check**. BeatNeat looks for the current names in the same history it uses for
    playlist repair. It also checks the same folder for names that differ only in spaces or
    punctuation. It lists possible new paths separately from files it couldn't find.

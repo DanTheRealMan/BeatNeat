@@ -28,6 +28,8 @@ from beatneat.application import data_move_start as start
 from beatneat.application.data_move_backup import estimate
 from beatneat.application.data_move_starters import starters
 from beatneat.file_locations import DataFolderStartupError
+from beatneat.messages import current_catalog, display_number, using_catalog
+from beatneat.ui import messages_data_move as msg
 from beatneat.ui.service_task import Progress, TaskRunner, Work
 
 
@@ -42,29 +44,23 @@ def _review(item: start.Request) -> tuple[move.MovePlan, tuple[str, ...]] | None
     except move.DeferMove:
         return None
     if item.back != plan.back:
-        raise DataFolderStartupError("The folders changed. Reopen BeatNeat to check them.")
+        raise DataFolderStartupError(msg.DATA_MOVE_CHANGED())
     return plan, () if item.back else starters()
 
 
 def _details(plan: move.MovePlan, warnings: tuple[str, ...]) -> str:
-    explain = (
-        "Move the whole folder back, including changes you made since the move."
-        if plan.back
-        else "The app's new name is BeatNeat. You can give your library's data the new folder "
-        "name too, or leave it where it is. You can move it back at any time."
-    )
-    text = (
-        f"{explain} Your songs stay where they are.\n\n"
-        f"From\n{plan.source}\n\nTo\n{plan.destination}\n\n"
-        f"Last complete backup — {plan.last_backup or 'None made in this window'}\n"
-        "Back up first saves your library's data, reviewed covers and saved work separately.\n\n"
-        "If a backup program or virus scanner uses the old path, give it the new path."
-    )
+    explain = msg.DATA_MOVE_RETURN() if plan.back else msg.DATA_MOVE_RENAME()
+    backup = plan.last_backup or msg.DATA_MOVE_NONE()
+    parts = [
+        explain + " " + msg.DATA_MOVE_SONGS(),
+        msg.DATA_MOVE_SOURCE() + "\n" + str(plan.source),
+        msg.DATA_MOVE_TARGET() + "\n" + str(plan.destination),
+        msg.DATA_MOVE_LAST(backup=backup) + "\n" + msg.DATA_MOVE_SEPARATE(),
+        msg.DATA_MOVE_PATH(),
+    ]
     if warnings:
-        text += (
-            "\n\nThese shortcuts or apps may start an older program. It won't start after "
-            "the move. Choose Repair in setup to renew the entries.\n• " + "\n• ".join(warnings)
-        )
+        parts.append(msg.DATA_MOVE_WARNING() + "\n• " + "\n• ".join(warnings))
+    text = "\n\n".join(parts)
     return text
 
 
@@ -79,7 +75,7 @@ def _button(text: str) -> QPushButton:
 class MoveDialog(QDialog):
     def __init__(self, item: start.Request) -> None:
         super().__init__()
-        self.setWindowTitle("Move your library's data")
+        self.setWindowTitle(msg.DATA_MOVE_TITLE())
         self.setAccessibleName(self.windowTitle())
         self.resize(540, 492)
         self._item = item
@@ -98,31 +94,31 @@ class MoveDialog(QDialog):
 
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
-        self.details.setAccessibleName("What will move")
-        self.status = QLabel("Checking your library…")
+        self.details.setAccessibleName(msg.DATA_MOVE_WHAT())
+        self.status = QLabel(msg.DATA_MOVE_CHECKING())
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         self.bar = QProgressBar()
         self.bar.setRange(0, 0)
-        self.bar.setAccessibleName("Progress")
-        self.action = _button("Move back" if item.back else "Move now")
+        self.bar.setAccessibleName(msg.DATA_MOVE_PROGRESS())
+        self.action = _button(msg.DATA_MOVE_BACK() if item.back else msg.DATA_MOVE_MOVE())
         self.action.setEnabled(False)
         self.action.clicked.connect(self._move)
-        self.backup = _button("Back up first…")
+        self.backup = _button(msg.DATA_MOVE_BACKUP())
         self.backup.setEnabled(False)
         self.backup.clicked.connect(self._choose)
         from beatneat.ui.incomplete_move_backup import review_button
 
         self.incomplete = review_button(item.source, startup=(item.old, item.new))
         self.incomplete.hide()
-        self.pause = _button("Pause")
+        self.pause = _button(msg.DATA_MOVE_PAUSE())
         self.pause.hide()
         self.pause.clicked.connect(self._toggle)
-        self.retry = _button("Try again at the next start")
+        self.retry = _button(msg.DATA_MOVE_RETRY())
         self.retry.setEnabled(False)
         self.retry.hide()
         self.retry.clicked.connect(self._retry)
-        self.later = _button("Later")
+        self.later = _button(msg.DATA_MOVE_LATER())
         self.later.setDefault(True)
         self.later.setFocus()
         self.later.clicked.connect(self.reject)
@@ -139,7 +135,13 @@ class MoveDialog(QDialog):
             self.later,
         ):
             layout.addWidget(widget)
-        self._run("review", lambda _: _review(item))
+        catalog = current_catalog()
+
+        def review(_: Progress) -> object:
+            with using_catalog(catalog):
+                return _review(item)
+
+        self._run("review", review)
 
     def _run(self, phase: str, work: Work) -> None:
         # TaskRunner reports failures as text. Preserve the retry decision without
@@ -163,16 +165,16 @@ class MoveDialog(QDialog):
     def _choose(self) -> None:
         if self._backup is not None:
             self._backup = None
-            self.status.setText("No extra backup requested.")
-            self._text(self.backup, "Back up first…")
+            self.status.setText(msg.DATA_MOVE_NO_BACKUP())
+            self._text(self.backup, msg.DATA_MOVE_BACKUP())
             return
         plan = self._plan
         if not plan:
             return
-        selected = QFileDialog.getExistingDirectory(self, "Where to save the backup")
+        selected = QFileDialog.getExistingDirectory(self, msg.DATA_MOVE_WHERE())
         if selected:
             self._backup = Path(selected)
-            self._busy("Checking how much space the backup needs…")
+            self._busy(msg.DATA_MOVE_SPACE())
             self._run("estimate", lambda _: estimate(plan))
 
     def _busy(self, text: str) -> None:
@@ -182,7 +184,7 @@ class MoveDialog(QDialog):
         self.action.setEnabled(False)
         self.backup.setEnabled(False)
         self.incomplete.setEnabled(False)
-        self._text(self.later, "Cancel")
+        self._text(self.later, msg.DATA_MOVE_CANCEL())
 
     @staticmethod
     def _text(button: QPushButton, text: str) -> None:
@@ -192,15 +194,15 @@ class MoveDialog(QDialog):
     def _toggle(self) -> None:
         if self._paused.is_set():
             self._paused.clear()
-            self._text(self.pause, "Pause")
+            self._text(self.pause, msg.DATA_MOVE_PAUSE())
         else:
             self._paused.set()
-            self._text(self.pause, "Continue")
-            self.status.setText("Pausing after the current step…")
+            self._text(self.pause, msg.DATA_MOVE_RESUME())
+            self.status.setText(msg.DATA_MOVE_PAUSING())
 
     def _move(self) -> None:
         if self._runner.busy:
-            self.status.setText("Wait for the current step to finish before starting a move.")
+            self.status.setText(msg.DATA_MOVE_WAIT())
             return
         if self._moved:
             try:
@@ -208,7 +210,7 @@ class MoveDialog(QDialog):
             except move.TemporaryMoveError as exc:
                 self.status.setText(str(exc))
             except (OSError, DataFolderStartupError):
-                self.status.setText("Ask to move back in Settings > Updates and diagnostics.")
+                self.status.setText(msg.DATA_MOVE_REQUEST())
             else:
                 self.accept()
             return
@@ -241,7 +243,7 @@ class MoveDialog(QDialog):
                 progress=progress,
             )
 
-        self._busy("Moving your library's data…" if backup is None else "Backing up…")
+        self._busy(msg.DATA_MOVE_MOVING() if backup is None else msg.DATA_MOVE_SAVING())
         self.pause.setVisible(backup is not None)
         self._started = time.monotonic()
         self._run("move", work)
@@ -249,13 +251,15 @@ class MoveDialog(QDialog):
     def _progress(self, _phase: str, done: int, total: int, text: str) -> None:
         if self._stop.is_set() or self._paused.is_set():
             return
-        label = {"copying": "Backing up", "verifying": "Checking the backup"}.get(text, text)
+        label = {"copying": msg.DATA_MOVE_COPYING(), "verifying": msg.DATA_MOVE_VERIFYING()}.get(
+            text, text
+        )
         if total:
             self.bar.setRange(0, 100)
             self.bar.setValue(done * 100 // total)
             if done and total > done:
                 seconds = (time.monotonic() - self._started) * (total - done) / done
-                label += f" · About {math.ceil(seconds / 60):,} min left in this step"
+                label += msg.DATA_MOVE_ETA(minutes=math.ceil(seconds / 60))
         else:
             self.bar.setRange(0, 0)
         self.status.setText(label)
@@ -273,13 +277,13 @@ class MoveDialog(QDialog):
                 # The result replaces the one-time "already moved" dialog.
                 with suppress(OSError, DataFolderStartupError):
                     start._mark(self._plan.destination / ".library-location-notice")
-            self.status.setText("Done opens BeatNeat. Restart any server or AI apps you use.")
+            self.status.setText(msg.DATA_MOVE_FINISH())
             self.backup.hide()
             self.incomplete.hide()
             self.action.setVisible(not self._plan.back)
-            self._text(self.action, "Move back at next start…")
+            self._text(self.action, msg.DATA_MOVE_NEXT())
             self.action.setEnabled(True)
-            self._text(self.later, "Done")
+            self._text(self.later, msg.DATA_MOVE_DONE())
             self.later.setEnabled(True)
             return
         if result is None:
@@ -292,18 +296,21 @@ class MoveDialog(QDialog):
             self._plan = plan
             self.incomplete.setVisible(has_pending(plan.source))
             self.details.setPlainText(_details(plan, warnings))
-            self.status.setText("Later leaves everything in place. You can ask again in Settings.")
+            self.status.setText(msg.DATA_MOVE_UNCHANGED())
         elif phase == "estimate" and isinstance(result, int):
             minutes = max(1, math.ceil(result / 10_000_000 / 60))
             self.status.setText(
-                f"Save {result / 1_000_000:,.1f} MB in {self._backup} before moving. "
-                f"At 10 MB/s allow about {minutes:,} min plus time to check the copy."
+                msg.DATA_MOVE_ESTIMATE(
+                    size=display_number(result / 1_000_000, decimals=1),
+                    path=str(self._backup),
+                    minutes=minutes,
+                )
             )
-            self._text(self.backup, "Skip the extra backup")
+            self._text(self.backup, msg.DATA_MOVE_SKIP())
         if self._stop.is_set():
             self.reject()
             return
-        self._text(self.later, "Later")
+        self._text(self.later, msg.DATA_MOVE_LATER())
         self.action.setEnabled(True)
         self.backup.setEnabled(True)
         self.incomplete.setEnabled(True)
@@ -318,11 +325,9 @@ class MoveDialog(QDialog):
         self.incomplete.hide()
         self.backup.hide()
         self.details.setPlainText(message)
-        self.details.setAccessibleName("Why the move stopped")
-        close = "Not now" if retry else "Close"
-        self.status.setText(
-            f"{close} clears this request. You can ask again in Settings > Updates and diagnostics."
-        )
+        self.details.setAccessibleName(msg.DATA_MOVE_REASON())
+        close = msg.DATA_MOVE_NOT_NOW() if retry else msg.DATA_MOVE_CLOSE()
+        self.status.setText(msg.DATA_MOVE_DISMISS(close=close))
         self.retry.setEnabled(retry)
         self.retry.setVisible(retry)
         self._text(self.later, close)
@@ -333,7 +338,7 @@ class MoveDialog(QDialog):
     def reject(self) -> None:
         if self._runner.busy:
             self._stop.set()
-            self.status.setText("Waiting for a safe place to stop…")
+            self.status.setText(msg.DATA_MOVE_STOPPING())
             self.later.setEnabled(False)
             return
         if not self._dismissed.is_set() and not self._dismiss_failed:
@@ -342,7 +347,7 @@ class MoveDialog(QDialog):
             except (OSError, DataFolderStartupError) as exc:
                 self._dismiss_failed = True
                 self._failure("dismiss", str(exc))
-                self.status.setText("BeatNeat couldn't clear the request. It may appear again.")
+                self.status.setText(msg.DATA_MOVE_FAILED())
                 return
         super().reject()
 

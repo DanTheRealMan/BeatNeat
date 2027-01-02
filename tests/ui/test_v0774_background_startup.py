@@ -253,7 +253,7 @@ def test_saving_an_unrelated_setting_neither_restyles_nor_rereads(
     window.findChild(QLineEdit, "githubCredentialRefEdit").setText("keyring:github/mp3-cleaner")
     window.save_settings()
 
-    assert window.settings_save_status.text() == "Saved just now"
+    assert window.settings_save_status.text() == "Settings saved just now"
     assert len(reads.threads) == before
     assert styles == []
     assert redraws == []
@@ -322,7 +322,7 @@ def test_a_deferred_window_reloads_review_in_the_background_after_a_queue_settin
     policy.setCurrentIndex((policy.currentIndex() + 1) % policy.count())
     window.save_settings()
 
-    assert window.settings_save_status.text() == "Saved just now"  # the save did not wait
+    assert window.settings_save_status.text() == "Settings saved just now"  # the save did not wait
     assert window.review_page.review_model.rowCount() == 4
     reads.release.set()
     qtbot.waitUntil(lambda: window.review_page.review_model.rowCount() == 6, timeout=_WAIT_MS)  # type: ignore[attr-defined]

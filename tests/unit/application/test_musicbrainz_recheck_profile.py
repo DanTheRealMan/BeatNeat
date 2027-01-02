@@ -18,6 +18,7 @@ from beatneat.application.settings_profile import (
     V0910_PROFILE_FIELDS,
     V09100_PROFILE_FIELDS,
     V0911_PROFILE_FIELDS,
+    V0913_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
@@ -75,6 +76,7 @@ def test_an_older_profile_without_the_match_age_keeps_the_current_value(tmp_path
         | V0990_PROFILE_FIELDS
         | V09100_PROFILE_FIELDS
         | V0911_PROFILE_FIELDS
+        | V0913_PROFILE_FIELDS
     ):
         del content["settings"][field]
     path.write_text(json.dumps(content), encoding="utf-8")

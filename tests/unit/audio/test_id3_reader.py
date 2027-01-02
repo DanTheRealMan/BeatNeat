@@ -3,6 +3,7 @@
 import base64
 from pathlib import Path
 
+import pytest
 from mutagen.id3 import APIC, ID3, TALB, TCOM, TCON, TDRC, TIPL, TIT2, TPE1, TPE2, TPOS, TPUB, TRCK
 
 from beatneat.audio.id3_reader import (
@@ -14,6 +15,41 @@ from beatneat.audio.id3_reader import (
 _ONE_PIXEL_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )
+
+
+@pytest.mark.parametrize("pictures", [True, False], ids=["pictures", "empty-artists"])
+def test_inspection_decodes_the_id3_tag_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pictures: bool
+) -> None:
+    path = tmp_path / "music.mp3"
+    path.write_bytes((b"\xff\xfb\x90\x00" + bytes(413)) * 12)
+    tags = ID3()
+    if pictures:
+        for number in range(3000):
+            tags.add(
+                APIC(encoding=3, mime="image/png", type=3, desc=str(number), data=_ONE_PIXEL_PNG)
+            )
+    else:
+        tags.add(TPE1(encoding=3, text=[""] * 60_000 + ["Artist"]))
+    tags.save(path)
+    load = ID3.load
+    reads = 0
+
+    def counted(*args, **kwargs):
+        nonlocal reads
+        reads += 1
+        return load(*args, **kwargs)
+
+    monkeypatch.setattr(ID3, "load", counted)
+    result = inspect_mp3(path, keep_front_cover=True)
+    assert result.status == "ok" and result.reads_complete
+    assert result.technical.bitrate == 128000
+    assert result.metadata.artwork_count == (3000 if pictures else 0)
+    assert result.metadata.artists == (() if pictures else ("Artist",))
+    assert (result.front_cover.data if result.front_cover else None) == (
+        _ONE_PIXEL_PNG if pictures else None
+    )
+    assert reads == 1
 
 
 def test_reads_core_id3_fields_and_track_totals(tmp_path: Path) -> None:

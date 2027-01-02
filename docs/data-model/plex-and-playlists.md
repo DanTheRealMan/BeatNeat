@@ -10,7 +10,7 @@ Every change on the Plex server is journaled like a file write: an entry starts 
 
 JRiver Media Center and Kodi have their own journal, `media_server_follow_up_events`, built the same way, and a daily read-only copy of their ratings and plays (`media_server_history_copies` and `media_server_history_entries`).
 
-This page describes 24 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
+This page describes 28 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
 
 ## Contents
 
@@ -39,6 +39,10 @@ This page describes 24 tables. Each column's type, whether it is required, its a
 - [`media_server_playlist_snapshots`](#media_server_playlist_snapshots)
 - [`plex_field_locks`](#plex_field_locks)
 - [`plex_field_lock_checks`](#plex_field_lock_checks)
+- [`playlist_additions`](#playlist_additions)
+- [`playlist_addition_songs`](#playlist_addition_songs)
+- [`playlist_addition_results`](#playlist_addition_results)
+- [`playlist_addition_targets`](#playlist_addition_targets)
 
 ## How the tables relate
 
@@ -47,6 +51,10 @@ erDiagram
     plex_playlist_recipes ||--o| plex_playlist_previews : "recipe_id"
     media_server_history_copies ||--o{ media_server_history_entries : "copy_id"
     plex_field_locks ||--o{ plex_field_lock_checks : "id"
+    playlist_additions |o--o{ playlist_additions : "undo_of"
+    playlist_additions ||--o{ playlist_addition_songs : "operation_id"
+    playlist_additions ||--o| playlist_addition_results : "operation_id"
+    playlist_additions ||--o| playlist_addition_targets : "operation_id"
     inventory_records ||..o{ plex_playlist_carry_events : "moved file"
     inventory_records ||..o{ plex_various_artists_split_events : "track path"
     inventory_records ||..o{ plex_nfo_events : "owner track"
@@ -1131,6 +1139,121 @@ The values and locks read back after a Plex edit, just before Undo and after Und
 - Primary key: `id`, `phase`.
 - Foreign key `id` to [`plex_field_locks`](plex-and-playlists.md#plex_field_locks) (on delete: no action).
 - Triggers (3): `plex_field_lock_checks_delete_guard`, `plex_field_lock_checks_insert_guard`, `plex_field_lock_checks_update_guard`.
+
+## `playlist_additions`
+
+An approved addition or Undo and the exact playlist seen before it started.
+
+| | |
+|---|---|
+| **Written by** | [Playlists](how-data-is-used.md#playlists) |
+| **Read by** | [Playlists](how-data-is-used.md#playlists) |
+| **Kept** | Kept for recovery and Undo. Downgrade refuses to lose this history. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `operation_id` | `TEXT` | yes | Unique identifier of this confirmation. *Primary key.* |
+| `undo_of` | `TEXT` | no | The original addition for Undo, otherwise empty. *Refers to [`playlist_additions`](plex-and-playlists.md#playlist_additions).`operation_id`.* |
+| `program` | `TEXT` | yes | The selected program or file. *Allowed: `file`, `kodi`, `navidrome`, `plex`, `jellyfin`, `emby`, `jriver`.* |
+| `digest` | `TEXT` | yes | SHA-256 of the plan, checked before use. |
+| `started` | `INTEGER` | yes | Start time in seconds since the Unix epoch. |
+| `run_id` | `TEXT` | no | The same for every playlist of one click, and for the additions of one Inbox run. Activity shows them as one row. Empty for a single addition. |
+| `playlist` | `TEXT` | yes | The playlist's name when the change began. |
+| `songs` | `INTEGER` | yes | How many songs the change adds, or how many entries an Undo takes out. |
+| `already` | `INTEGER` | yes | How many of the chosen songs were in the playlist before. |
+| `unknown` | `INTEGER` | yes | How many of the chosen songs the program doesn't know. |
+| `plan` | `BLOB` | yes | The ordered entries, selection, destination identity and intended change, as JSON packed with zlib. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `operation_id`.
+- Index `playlist_addition_run` on `run_id` where `run_id IS NOT NULL`.
+- Index `playlist_addition_undo` on `undo_of`.
+- Foreign key `undo_of` to [`playlist_additions`](plex-and-playlists.md#playlist_additions) (on delete: no action).
+- Referred to by [`playlist_addition_results`](plex-and-playlists.md#playlist_addition_results).`operation_id` (on delete: no action).
+- Referred to by [`playlist_addition_songs`](plex-and-playlists.md#playlist_addition_songs).`operation_id` (on delete: no action).
+- Referred to by [`playlist_addition_targets`](plex-and-playlists.md#playlist_addition_targets).`operation_id` (on delete: no action).
+- Referred to by [`playlist_additions`](plex-and-playlists.md#playlist_additions).`undo_of` (on delete: no action).
+- Triggers (3): `playlist_additions_delete_guard`, `playlist_additions_insert_guard`, `playlist_additions_update_guard`.
+
+## `playlist_addition_songs`
+
+Entries found after appending songs, in the order added.
+
+| | |
+|---|---|
+| **Written by** | [Playlists](how-data-is-used.md#playlists) |
+| **Read by** | [Playlists](how-data-is-used.md#playlists) |
+| **Kept** | Kept with the addition. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `operation_id` | `TEXT` | yes | The addition that created this entry. *Primary key. Refers to [`playlist_additions`](plex-and-playlists.md#playlist_additions).`operation_id`.* |
+| `position` | `INTEGER` | yes | Zero-based place among the new entries. *Primary key.* |
+| `item_id` | `TEXT` | yes | The program's song identifier or a playlist path. |
+| `entry_id` | `TEXT` | yes | The playlist entry identifier, or the position for a file or JRiver. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `operation_id`, `position`.
+- Unique constraint on `operation_id, entry_id`.
+- Unique constraint on `operation_id, item_id`.
+- Foreign key `operation_id` to [`playlist_additions`](plex-and-playlists.md#playlist_additions) (on delete: no action).
+- Triggers (3): `playlist_addition_songs_delete_guard`, `playlist_addition_songs_insert_guard`, `playlist_addition_songs_update_guard`.
+
+## `playlist_addition_results`
+
+The checked outcome of a playlist addition or Undo. An intent without a result waits for recovery.
+
+| | |
+|---|---|
+| **Written by** | [Playlists](how-data-is-used.md#playlists) |
+| **Read by** | [Playlists](how-data-is-used.md#playlists) |
+| **Kept** | Kept with the addition. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `operation_id` | `TEXT` | yes | The confirmation that started the change. *Primary key. Refers to [`playlist_additions`](plex-and-playlists.md#playlist_additions).`operation_id`.* |
+| `playlist_id` | `TEXT` | yes | The playlist checked, including the number a program gave a new playlist. |
+| `outcome` | `TEXT` | yes | Whether the addition or Undo succeeded, nothing changed or another change was found. *Allowed: `added`, `undone`, `unchanged`, `changed`, `short`.* |
+| `finished` | `INTEGER` | yes | Time checked in seconds since the Unix epoch. |
+| `short_count` | `INTEGER` | no | How many of the original entries remained in order after an interrupted JRiver Undo. A fresh confirmation can restore the missing end. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `operation_id`.
+- Foreign key `operation_id` to [`playlist_additions`](plex-and-playlists.md#playlist_additions) (on delete: no action).
+- Triggers (3): `playlist_addition_results_delete_guard`, `playlist_addition_results_insert_guard`, `playlist_addition_results_update_guard`.
+
+## `playlist_addition_targets`
+
+The exact remote playlist confirmed immediately before sending the first song.
+
+| | |
+|---|---|
+| **Written by** | [Playlists](how-data-is-used.md#playlists) |
+| **Read by** | [Playlists](how-data-is-used.md#playlists) |
+| **Kept** | Kept with the addition. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `operation_id` | `TEXT` | yes | The addition or Undo. *Primary key. Refers to [`playlist_additions`](plex-and-playlists.md#playlist_additions).`operation_id`.* |
+| `playlist_id` | `TEXT` | yes | The server's playlist identifier, including for a newly created playlist. |
+| `identity` | `TEXT` | yes | Additional lasting playlist identity where the program provides one. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `operation_id`.
+- Foreign key `operation_id` to [`playlist_additions`](plex-and-playlists.md#playlist_additions) (on delete: no action).
+- Triggers (3): `playlist_addition_targets_delete_guard`, `playlist_addition_targets_insert_guard`, `playlist_addition_targets_update_guard`.
 
 ---
 

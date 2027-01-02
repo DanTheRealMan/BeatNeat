@@ -8418,8 +8418,8 @@ def test_apply_refuses_a_folder_companion_role_that_appears_during_publication(
         competing = planned.with_suffix(".png")
         move_member = FilenameRenameService._move_member
 
-        def race(member, *, operation_id):
-            move_member(member, operation_id=operation_id)
+        def race(member, **options):
+            move_member(member, **options)
             if member.target_path == planned:
                 competing.write_bytes(b"A late image")
 

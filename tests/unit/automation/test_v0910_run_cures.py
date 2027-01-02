@@ -187,17 +187,22 @@ def test_history_follows_confirmed_backup_retention(tmp_path, monkeypatch):
 
 def test_history_list_and_clear(tmp_path, monkeypatch):
     from types import SimpleNamespace
+    from unittest.mock import Mock
 
     from beatneat.application.recovery_capacity import measure_recovery_usage
-    from beatneat.ui.backup_controls import BackupControls, format_bytes
+    from beatneat.ui.backup_controls import BackupControls
+    from beatneat.ui.storage_sizes import removal_size
 
     service, _ = applied(tmp_path, monkeypatch)
     root = Path(service._settings().backup_directory)
     size = sum(map(len, history(service).values()))
     assert service.backup_status()["history_bytes"] == size
-    text = []
+    status = Mock(spec=["setText", "text", "setToolTip", "toolTip"])
+    status.text.side_effect = lambda: status.setText.call_args.args[0]
+    status.toolTip.side_effect = lambda: status.setToolTip.call_args.args[0]
     controls = SimpleNamespace(
-        backup_usage_status=SimpleNamespace(setText=text.append, setToolTip=lambda value: None),
+        backup_usage_status=status,
+        recovery_space=Mock(spec=["present", "setToolTip", "setAccessibleDescription"]),
         recovery_limit_mode_setting=SimpleNamespace(currentData=lambda: "both"),
         recovery_max_file_count_setting=SimpleNamespace(value=lambda: 3000),
         recovery_min_free_percent_setting=SimpleNamespace(value=lambda: 10),
@@ -207,9 +212,12 @@ def test_history_list_and_clear(tmp_path, monkeypatch):
         _recovery_max_bytes_value=lambda: 1024**3,
         _backup_usage_as_of=lambda: "",
         _history_bytes=size,
+        refresh_eligibility=Mock(),
     )
     BackupControls._show_backup_usage(view, measure_recovery_usage(root))
-    assert format_bytes(size) in text[0] and "old tags" in text[0]
+    assert removal_size(size) in status.text() and "old tags" in status.text()
+    assert controls.recovery_space.present.call_args.args[3] == size
+    controls.recovery_space.setAccessibleDescription.assert_called_once_with(status.text())
     assert service.preview_backup_clear("permanent")["history_bytes"] == size
     recycle = service.preview_backup_clear("recycle_bin")
     assert recycle["history_bytes"] == 0 and recycle["history_bytes_kept"] == size

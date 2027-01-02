@@ -1225,3 +1225,405 @@ DUP_FIND_PAIR = Message(
     "Find a saved pair by file name or path",
     "duplicates. Local picker label.",
 )
+
+DUP_APART_FILES = Message(
+    "duplicates.apart_files",
+    "Choose 2 to 30 different copies from one group.",
+    "Duplicates, copies you choose to keep.",
+)
+
+DUP_KEEP_FILES = Message(
+    "duplicates.keep_files",
+    "Choose up to 30 different copies to keep in each selected group.",
+    "Duplicates, copies you choose to keep.",
+)
+
+DUP_KEPT_HERE = Message(
+    "duplicates.kept_here",
+    "You chose to keep these copies.",
+    "Duplicates, copies you choose to keep.",
+)
+
+DUP_KEPT_GROUP = Message(
+    "duplicates.kept_group",
+    "You changed this group. Review it on its own.",
+    "Duplicates, copies you choose to keep.",
+)
+
+DUP_KEPT_ALL = Message(
+    "duplicates.kept_all",
+    "All copies stay.",
+    "Duplicates, copies you choose to keep.",
+)
+
+DUP_KEPT_ALBUM = Message(
+    "duplicates.kept_album",
+    "The whole album stays together.",
+    "Duplicates, copies you choose to keep.",
+)
+
+DUP_KEEP_AGAIN = Message(
+    "duplicates.keep_again",
+    "The saved copies changed. Check them again.",
+    "Duplicates, copies you choose to keep.",
+)
+
+DUP_TICK_HINT = Message(
+    "duplicates.tick.hint",
+    "Untick a file to keep it.",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_ON = Message(
+    "duplicates.tick.on",
+    "Remove, ticked, {file}",
+    "Duplicates, files to keep or remove.",
+    fields={"file": "text"},
+)
+DUP_TICK_OFF = Message(
+    "duplicates.tick.off",
+    "Remove, unticked, {file}",
+    "Duplicates, files to keep or remove.",
+    fields={"file": "text"},
+)
+DUP_TICK_COUNTS = Message(
+    "duplicates.tick.counts",
+    "Keep {keep} · Remove {remove} · Frees {size}",
+    "Duplicates, files to keep or remove.",
+    fields={"keep": "number", "remove": "number", "size": "text"},
+)
+DUP_TICK_ZERO = Message(
+    "duplicates.tick.zero",
+    "Keep {keep} · nothing to remove",
+    "Duplicates, files to keep or remove.",
+    fields={"keep": "number"},
+)
+DUP_TICK_BOTH = Message(
+    "duplicates.tick.both",
+    "Keep both files",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_ALL = Message(
+    "duplicates.tick.all",
+    "Keep all {n} files",
+    "Duplicates, files to keep or remove.",
+    fields={"n": "number"},
+)
+DUP_TICK_AGAIN = Message(
+    "duplicates.tick.again",
+    "Don\u2019t suggest copy {number} again",
+    "Duplicates, files to keep or remove.",
+    fields={"number": "number"},
+)
+DUP_TICK_THESE = Message(
+    "duplicates.tick.these",
+    "Don\u2019t suggest these {n} files again",
+    "Duplicates, files to keep or remove.",
+    fields={"n": "number"},
+)
+DUP_TICK_SAVE = Message(
+    "duplicates.tick.save",
+    "Saved when you remove the other copies. Clear this to keep them only this time.",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_ONCE = Message(
+    "duplicates.tick.once",
+    "Clear this to skip them only this time.",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_TOTAL = Message(
+    "duplicates.tick.total",
+    "Remove · {count} of {total} ticked",
+    "Duplicates, files to keep or remove.",
+    fields={"count": "number", "total": "number"},
+)
+DUP_TICK_NONE = Message(
+    "duplicates.tick.none",
+    "Remove · none ticked",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_STAYS = Message(
+    "duplicates.tick.stays",
+    "You keep it. Its places in playlists stay.",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_FOLLOWS = Message(
+    "duplicates.tick.follows",
+    "What follows",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_READING = Message(
+    "duplicates.tick.reading",
+    "Checking playlists, stars and plays…",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_CHANGED = Message(
+    "duplicates.tick.changed",
+    "You changed the list. BeatNeat shows the new list before it removes anything.",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_BADGE = Message(
+    "duplicates.tick.badge",
+    "Changed",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_CHANGE = Message(
+    "duplicates.tick.change",
+    "Change the list",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_ALBUM = Message(
+    "duplicates.tick.album",
+    "An album stays or goes as a whole. Untick one song and all stay.",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_STEP = Message(
+    "duplicates.tick.step",
+    "T ticks or unticks the selected copy. Space plays it.",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_FORGET = Message(
+    "duplicates.tick.forget",
+    "Forget this entry",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_PAIRS = Message(
+    "duplicates.tick.pairs",
+    "Saved pairs",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_SAVED = Message(
+    "duplicates.tick.saved",
+    "Forget an entry to let the next comparison suggest it again.",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_SHOW = Message(
+    "duplicates.tick.show",
+    "Show these groups",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_LIST = Message(
+    "duplicates.tick.list",
+    "Files that stay",
+    "Duplicates, files to keep or remove.",
+)
+DUP_TICK_FILES = Message(
+    "duplicates.tick.files",
+    "{n} file kept",
+    "Duplicates, files to keep or remove.",
+    plural="{n} files kept",
+    fields={"n": "number"},
+)
+DUP_TICK_FAILED = Message(
+    "duplicates.tick.failed",
+    "The files have been moved, but BeatNeat couldn\u2019t save your choice. Check Saved pairs.",
+    "Duplicates, files to keep or remove.",
+)
+
+DUP_BACK_CHECK = Message(
+    "duplicates.back.check",
+    "Checking recovery copies",
+    "Duplicates, Past removals.",
+)
+
+DUP_BACK_RESTORED = Message(
+    "duplicates.back.restored",
+    "{count} restored",
+    "Duplicates, Past removals.",
+    fields={"count": "number"},
+)
+
+DUP_BACK_READY = Message(
+    "duplicates.back.ready",
+    "{count} can come back",
+    "Duplicates, Past removals.",
+    fields={"count": "number"},
+)
+
+DUP_BACK_BIN = Message(
+    "duplicates.back.bin",
+    "{count} in the {trash}",
+    "Duplicates, Past removals.",
+    fields={"count": "number", "trash": "text"},
+)
+
+DUP_BACK_MISSING = Message(
+    "duplicates.back.missing",
+    "{count} unavailable",
+    "Duplicates, Past removals.",
+    fields={"count": "number"},
+)
+
+DUP_BACK_FOLDER = Message(
+    "duplicates.back.folder",
+    "In the recovery folder",
+    "Duplicates, Past removals.",
+)
+
+DUP_BACK_OTHER = Message(
+    "duplicates.back.other",
+    "Undo the other {count}…",
+    "Duplicates, Past removals.",
+    fields={"count": "number"},
+)
+
+DUP_BACK_UNDO = Message(
+    "duplicates.back.undo",
+    "Undo {count}…",
+    "Duplicates, Past removals.",
+    fields={"count": "number"},
+)
+
+DUP_BACK_FILES = Message(
+    "duplicates.back.files",
+    "Show files",
+    "Duplicates, Past removals.",
+)
+
+DUP_GRID_KEEP = Message(
+    "duplicates.grid.keep",
+    "You keep",
+    "Duplicates, comparing copies.",
+)
+
+DUP_GRID_CHOOSE = Message(
+    "duplicates.grid.choose",
+    "Choose a kept copy to compare",
+    "Duplicates, comparing copies.",
+)
+
+DUP_GRID_PREV = Message(
+    "duplicates.grid.prev",
+    "Previous copy",
+    "Duplicates, comparing copies.",
+)
+
+DUP_GRID_NEXT = Message(
+    "duplicates.grid.next",
+    "Next copy",
+    "Duplicates, comparing copies.",
+)
+
+DUP_GRID_POSITION = Message(
+    "duplicates.grid.position",
+    "{proof} · Copy {index} of {total}",
+    "Duplicates, comparing copies.",
+    fields={"proof": "text", "index": "number", "total": "number"},
+)
+
+DUP_GRID_SOUND = Message(
+    "duplicates.grid.sound",
+    "Sound",
+    "Duplicates, comparing copies.",
+)
+
+DUP_GRID_COMMON = Message(
+    "duplicates.grid.common",
+    "The same in both",
+    "Duplicates, comparing copies.",
+)
+
+DUP_GRID_ALBUM = Message(
+    "duplicates.grid.album",
+    "This {n} file goes",
+    "Duplicates, comparing copies.",
+    plural="These {n} files go",
+    fields={"n": "number"},
+)
+
+DUP_GRID_NUMBER = Message(
+    "duplicates.grid.number",
+    "No.",
+    "Duplicates, comparing copies.",
+)
+
+DUP_GRID_CHANGED = Message(
+    "duplicates.grid.changed",
+    "You changed the list.",
+    "Duplicates, comparing copies.",
+)
+
+DUP_GRID_AFTER = Message(
+    "duplicates.grid.after",
+    "BeatNeat shows the new list before it removes anything.",
+    "Duplicates, comparing copies.",
+)
+
+DUP_ASK_GO = Message(
+    "duplicates.ask.go",
+    "Files that go",
+    "Duplicates, review before removing copies and saved pairs.",
+)
+
+DUP_ASK_GROUPS = Message(
+    "duplicates.ask.groups",
+    "groups",
+    "Duplicates, review before removing copies and saved pairs.",
+)
+
+DUP_ASK_FREED = Message(
+    "duplicates.ask.freed",
+    "freed",
+    "Duplicates, review before removing copies and saved pairs.",
+)
+
+DUP_ASK_RANGE = Message(
+    "duplicates.ask.range",
+    "1 to {count} of {total}",
+    "Duplicates, review before removing copies and saved pairs.",
+    fields={"count": "number", "total": "number"},
+)
+
+DUP_ASK_FILES = Message(
+    "duplicates.ask.files",
+    "Files",
+    "Duplicates, review before removing copies and saved pairs.",
+)
+
+DUP_ASK_SAVED = Message(
+    "duplicates.ask.saved",
+    "Saved",
+    "Duplicates, review before removing copies and saved pairs.",
+)
+
+DUP_ASK_INTRO = Message(
+    "duplicates.ask.intro",
+    "Files you keep although BeatNeat sees them as copies. "
+    "It does not suggest them again while the music in them stays the same.",
+    "Duplicates, review before removing copies and saved pairs.",
+)
+
+DUP_ASK_FIND = Message(
+    "duplicates.ask.find",
+    "Find by file name or folder",
+    "Duplicates, review before removing copies and saved pairs.",
+)
+
+DUP_ASK_ONE = Message(
+    "duplicates.ask.one",
+    "file goes",
+    "Duplicates, review before removing copies and saved pairs.",
+)
+
+DUP_ASK_SEVERAL = Message(
+    "duplicates.ask.several",
+    "files go",
+    "Duplicates, review before removing copies and saved pairs.",
+)
+
+DUP_ASK_EMPTY = Message(
+    "duplicates.ask.empty",
+    "No saved pairs.",
+    "Duplicates, review before removing copies and saved pairs.",
+)
+
+DUP_ASK_READING = Message(
+    "duplicates.ask.reading",
+    "Reading saved pairs…",
+    "Duplicates, review before removing copies and saved pairs.",
+)
+
+DUP_BACK_CANCELLED = Message(
+    "duplicates.back.cancelled",
+    "Check cancelled. Open Past removals again to check the copies.",
+    "Duplicates, Past removals.",
+)

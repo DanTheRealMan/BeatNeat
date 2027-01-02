@@ -56,17 +56,16 @@ _RULES: Final = Template(
         border-radius: $panel_radius;
     }
     QLabel#activityDayHeading {
-        color: $muted;
-        background: $raised;
+        color: $text;
+        background: $surface;
         border-bottom: 1px solid $line;
-        padding: 8px 16px;
+        padding: 6px 16px;
         font-family: $family_text;
-        font-size: $font_label;
+        font-size: $font_heading;
         font-weight: 600;
-        letter-spacing: 1px;
     }
     QFrame#activityRow, QFrame#activityRowSample {
-        background: transparent;
+        background: $bg;
         border: 0;
         border-bottom: 1px solid $line;
     }
@@ -79,9 +78,36 @@ _RULES: Final = Template(
     QLabel#activityRowTitle {
         color: $text;
     }
-    QLabel#activityTime, QLabel#activityRowDetail, QLabel#activityTrack,
-    QLabel#activityJournalStep {
-        color: $muted;
+    QLabel#activityTime, QLabel#activityRowDetail, QLabel#activityJournalStep,
+    QLabel#activityRestoreField {
+        color: $text2;
+    }
+    QLabel#activityRowDetail[warning="true"], QLabel#activityTrack {
+        color: $text;
+    }
+    QPushButton#activityJournalFold, QPushButton#activityRelated {
+        color: $accent;
+        background: transparent;
+        border: 1px solid transparent;
+        padding: 0 3px;
+        min-height: 24px;
+    }
+    QPushButton#activityRelated, QLabel#activityRowTitle { font-weight: 700; }
+    QPushButton#activityUndoButton, QPushButton#activityBatchUndoButton {
+        padding: 4px 12px;
+        min-height: 20px;
+        font-weight: 700;
+    }
+    QPushButton#activityOpenJournalButton {
+        padding: 0 3px;
+        min-height: 24px;
+    }
+    QLabel#activityVerified { color: $ok; }
+    QPushButton#activityJournalFold:focus, QPushButton#activityRelated:focus {
+        border: 2px solid $focus;
+    }
+    QPushButton#activityJournalFold:hover, QPushButton#activityRelated:hover {
+        background: $accent_bg;
     }
     QFrame#activityRow[outcome="undone"] QLabel#activityRowTitle {
         color: $text2;
@@ -96,7 +122,7 @@ _RULES: Final = Template(
         color: $write_text;
         background: $write_soft;
     }
-    QFrame#activityRow QLabel#activityGlyph[kind="stopped"] {
+    QFrame#activityRow QLabel#activityGlyph[glyphShape="warning"] {
         color: $danger;
         background: $danger_bg;
     }
@@ -105,7 +131,7 @@ _RULES: Final = Template(
         border: 0;
         border-radius: 8px;
     }
-    QFrame#activityRowDetails QLabel, QFrame#activityJournalSteps {
+    QFrame#activityRowDetails QLabel, QFrame#activityJournalSteps, QWidget#activityRestorePaths {
         background: transparent;
     }
     QToolButton#activityExpandButton {
@@ -132,6 +158,76 @@ _RULES: Final = Template(
     }
     QLabel#activityInterruptedText {
         color: $text2;
+    }
+    QScrollArea#toolsScroll QScrollBar:vertical:disabled,
+    QScrollArea#toolsScroll QScrollBar::handle:vertical:disabled {
+        background: transparent;
+        border-color: transparent;
+    }
+    QLineEdit#toolsFinder {
+        border: 1px solid $line_strong;
+        border-radius: 8px;
+    }
+    QLineEdit#toolsFinder:focus { border: 2px solid $focus; }
+    QPushButton#toolsShow, QPushButton[findingButton="true"][kind=""],
+    QPushButton#toolsCheckupAgain {
+        color: $text;
+        background: $raised;
+    }
+    QLabel#toolsStateMark, QLabel#toolsInfo, QLabel#toolRowArrow, QLabel#toolsGroupArrow {
+        color: $text2;
+        background: transparent;
+        border: 0;
+        padding: 0;
+    }
+    QLabel#toolsStateMark[tone="clear"] { color: $ok; }
+    QFrame#toolsFilterFrame {
+        background: $surface;
+        border: 1px solid $line_strong;
+        border-radius: 8px;
+    }
+    QWidget#toolsFilters QPushButton#toolPageChip {
+        border: 1px solid transparent;
+        border-radius: 6px;
+        padding: 2px 9px;
+        min-height: 22px;
+    }
+    QWidget#toolsFilters QPushButton#toolPageChip:checked {
+        background: $accent_bg;
+        color: $accent;
+        border-color: $accent;
+    }
+    QWidget#toolsFilters QPushButton#toolPageChip:focus {
+        border: 2px solid $focus;
+        padding: 1px 8px;
+    }
+    QWidget#toolsWhereLine, QWidget#toolsParts {
+        background: transparent;
+    }
+    QPushButton#toolsWhere, QPushButton[toolPart="true"] {
+        color: $text2;
+        background: $raised;
+        font-size: $font_caption;
+        border: 1px solid $line;
+        border-radius: 5px;
+        min-height: 20px;
+        padding: 1px 5px;
+    }
+    QPushButton#toolsWhere {
+        color: $accent;
+        font-weight: 600;
+        background: transparent;
+        border-color: transparent;
+    }
+    QPushButton#toolsWhere::menu-indicator { width: 0; }
+    QPushButton#toolsWhere:hover, QPushButton[toolPart="true"]:hover {
+        color: $accent;
+        background: $accent_bg;
+        border-color: $accent;
+    }
+    QPushButton#toolsWhere:focus, QPushButton[toolPart="true"]:focus {
+        border: 2px solid $focus;
+        padding: 0 4px;
     }
     QLabel#toolsFinderKeys {
         color: $text2;
@@ -179,8 +275,15 @@ _RULES: Final = Template(
         color: $text2;
         background: transparent;
     }
-    QLabel#toolsCheckupLine, QLabel#toolsFindingName, QLabel#toolsPlexSetupText {
-        font-size: $font_caption;
+    QLabel#toolsFindingName, QLabel#toolsPlexSetupText {
+        font-size: $font_label;
+    }
+    QLabel#toolsCheckupLine { font-size: $font_body; }
+    QFrame#toolsCheckupHeader QPushButton[findingButton="true"] {
+        font-weight: 600;
+    }
+    QFrame#toolsCheckupHeader QLabel#toolsFindingWhat {
+        font-weight: 700;
     }
     QPushButton#toolsGroupHeader, QPushButton[toolRow="true"], QPushButton[toolsResult="true"] {
         background: transparent;
@@ -195,6 +298,52 @@ _RULES: Final = Template(
     }
     QPushButton[toolRow="true"] {
         border-top: 1px solid $line;
+    }
+    QPushButton[toolRow="true"][inBlock="false"] {
+        min-height: 49px;
+    }
+    QPushButton[toolRow="true"][inBlock="true"] {
+        min-height: 28px;
+        border-top: 0;
+    }
+    QFrame#toolsBlock {
+        background: transparent;
+        border: 0;
+        border-top: 1px solid $line;
+    }
+    QLabel#toolsBlockTitle {
+        color: $text2;
+        font-weight: 600;
+        background: transparent;
+    }
+    QLabel#toolsGroupIcon {
+        border: 0;
+        padding: 0;
+        background: $accent_bg;
+        color: $accent;
+        border-radius: 6px;
+    }
+    QLabel#toolsTile {
+        border: 0;
+        padding: 0;
+        color: $text2;
+        background: $raised2;
+        border-radius: 8px;
+    }
+    QLabel#toolsTile[tone="need"], QLabel#toolRowStatus[tone="need"] {
+        background: $accent_bg;
+        color: $accent;
+    }
+    QLabel#toolsTile[tone="danger"], QLabel#toolRowStatus[tone="danger"] {
+        background: $danger_bg;
+        color: $danger;
+    }
+    QLabel#toolRowStatus[tone="danger"], QLabel#toolRowStatus[tone="need"] {
+        min-height: 17px;
+        padding: 2px 0;
+        border: 0;
+        border-radius: 8px;
+        font-weight: 600;
     }
     QPushButton#toolsGroupHeader:hover, QPushButton[toolRow="true"]:hover,
     QPushButton[toolsResult="true"]:hover {
@@ -227,6 +376,23 @@ _RULES: Final = Template(
     QLabel#toolRowArrow, QLabel#toolsGroupArrow {
         color: $muted;
         background: transparent;
+    }
+    QPushButton#toolsShow[filtered="true"] {
+        color: $accent;
+        background: $accent_bg;
+    }
+    QLabel#toolRowStatus[tone="neutral"] {
+        background: transparent;
+        border: 0;
+        padding: 0;
+    }
+    QLabel#toolRowImpact, QLabel#toolRowStatus, QLabel#toolRowWhat {
+        color: $text2;
+        font-size: $font_label;
+    }
+    QLabel#toolRowName {
+        font-weight: 600;
+        font-size: $font_body;
     }
     QLabel#toolsSearchKeys {
         color: $muted;

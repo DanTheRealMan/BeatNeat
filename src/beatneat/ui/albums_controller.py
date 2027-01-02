@@ -81,13 +81,17 @@ from beatneat.application.album_index import (
     read_album_facts,
     read_album_index,
 )
+from beatneat.application.cover_fact_reader import facts_from_picture
+from beatneat.application.cover_fact_reader import (
+    read_front_picture as read_media_embedded_front_cover,
+)
 from beatneat.application.gui_yield import pause_for_gui
 from beatneat.application.job_progress import progress_text, time_left_text
 from beatneat.audio.id3_writer import ID3WriteError
-from beatneat.audio.media import read_media_embedded_front_cover
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import InventoryRecord
 from beatneat.db.ui_state_repository import AlbumsViewState, AlbumsViewStateRepository
+from beatneat.domain.cover_facts import PictureFact, picture_fact, picture_groups
 from beatneat.domain.saved_views import AlbumViewLayout
 from beatneat.messages import display_number, viewing_draft
 from beatneat.ui import messages_albums
@@ -103,10 +107,11 @@ from beatneat.ui.albums_view import (
     local_day,
     plural,
 )
+from beatneat.ui.cover_pictures import ThumbnailCache
+from beatneat.ui.cover_views import cover_size, dimensions
 from beatneat.ui.gui_thread_priority import full_collections_paused
 from beatneat.ui.image_decode import decode_image, decode_to_fit
 from beatneat.ui.mixed_covers_flow import MixedCoversFlow, MixedCoversHost
-from beatneat.ui.pixmap_cache import PixmapCache
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.table_widgets import PersistentTableBehavior
 
@@ -138,14 +143,8 @@ class CoverMeta:
 
     def text(self) -> str:
         kind = self.mime.rpartition("/")[2].upper() or words.LIBRARY_ALBUM_IMAGE()
-        if self.byte_count >= 1_000_000:
-            megabytes = self.byte_count / 1_000_000
-            value = display_number(megabytes, decimals=1) if viewing_draft() else f"{megabytes:.1f}"
-            size = f"{value} MB"
-        else:
-            size = f"{display_number(max(1, round(self.byte_count / 1000)))} KB"
-        dimensions = f"{display_number(self.width)} \u00d7 {display_number(self.height)}"
-        return f"{dimensions} · {size} · {kind}"
+        size = cover_size(self.byte_count)
+        return f"{dimensions(self.width, self.height, unit=False)} · {size} · {kind}"
 
     def encode(self) -> str:
         return f"{self.width};{self.height};{self.byte_count};{self.mime}"
@@ -327,7 +326,7 @@ class AlbumThumbnails(QObject):
         self._cache_dir = None if cache_dir is None else cache_dir / THUMBNAIL_FOLDER
         self._side = side
         self._exact_track = exact_track
-        self._memory = PixmapCache[str](MEMORY_THUMBNAILS, THUMBNAIL_BYTES)
+        self._memory = ThumbnailCache[str](MEMORY_THUMBNAILS, THUMBNAIL_BYTES)
         self._meta: dict[str, CoverMeta] = {}
         self._pending: OrderedDict[str, tuple[str, int]] = OrderedDict()
         self._in_flight: dict[int, tuple[str, ...]] = {}
@@ -465,7 +464,7 @@ class AlbumThumbnails(QObject):
             if item.image is None:
                 self._remember_missing((item.token,))
                 continue
-            evicted = self._memory.keep(item.token, QPixmap.fromImage(item.image))
+            evicted = self._memory.remember(item.token, item.image)
             if item.meta is not None:
                 self._meta[item.token] = item.meta
             for old in evicted:
@@ -576,6 +575,7 @@ class AlbumsHost:
     # 0.8.61: MusicBrainz's Add Release form for the album with this key (see
     # application/musicbrainz_add_release.py).
     add_to_musicbrainz: Callable[[str], None] = _noop
+    why_split: Callable[[str], None] = _noop
     recycle: Callable[[tuple[Path, ...]], None] = _noop
     folder_posters: Callable[[Path], None] = _noop
     read_cover_facts: Callable[[], None] = _noop
@@ -842,6 +842,7 @@ def details_facts(
 def mixed_pictures(tracks: Sequence[AlbumTrack]) -> list[tuple[str, QImage | None]]:
     """Only show current pictures. Keep file access and decoding on the details worker."""
     pictures: list[tuple[str, QImage | None]] = []
+    facts: list[PictureFact] = []
     for track in tracks:
         pause_for_gui()
         try:
@@ -852,13 +853,16 @@ def mixed_pictures(tracks: Sequence[AlbumTrack]) -> list[tuple[str, QImage | Non
             )
             if front is not None and _matches_cover_source(track):
                 decoded = scaled_cover(front.data, 64)
-                if decoded is not None:
-                    pictures.append((hashlib.sha256(front.data).hexdigest(), decoded[0]))
+                fact = picture_fact(facts_from_picture(front.data, front.mime_type))
+                if decoded is not None and fact is not None:
+                    facts.append(fact)
+                    pictures.append((fact[0], decoded[0]))
                     continue
         except (ValueError, OSError, ID3WriteError):
             pass
         pictures.append(("", None))
-    return pictures
+    groups = {item.sha256: group[0].sha256 for group in picture_groups(facts) for item in group}
+    return [(groups.get(digest, digest), image) for digest, image in pictures]
 
 
 def main_cover_facts(facts: DetailsFacts, plan: mixed_covers.AlbumCoverPlan | None) -> DetailsFacts:
@@ -2001,6 +2005,10 @@ class AlbumsController(QObject):
         """One action of the selection bar or the details panel, through the window's flows."""
 
         if self._closed:
+            return
+        if action == "why_split":
+            entry = self._details_entry()
+            self.host.why_split(entry.title if entry and entry.key != SINGLES_KEY else "")
             return
         if action == "copy_completeness":
             entry = self._details_entry()

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.db.engine import SessionFactory
+from beatneat.ui import messages_inbox
 from beatneat.ui import messages_pages as words
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.service_task import TaskRunner
@@ -42,7 +43,7 @@ class IntakeInboxView(QWidget):
     ) -> None:
         super().__init__()
         self.setObjectName("reviewIntakeInbox")
-        self.setAccessibleName("Intake inbox")
+        self.setAccessibleName(messages_inbox.INBOX_HEADING())
         self._read_page = read_page
         self._offset = 0
         self._total = 0
@@ -55,7 +56,7 @@ class IntakeInboxView(QWidget):
 
         layout = QVBoxLayout(self)
         self.status = QLabel("Reading intake files…")
-        self.status.setAccessibleName("Intake inbox status")
+        self.status.setAccessibleName(words.INTAKE_STATUS())
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
 
@@ -174,7 +175,7 @@ class IntakeInboxView(QWidget):
 
     @Slot(str, str)
     def _show_failure(self, _phase: str, reason: str) -> None:
-        self._set_status(f"Could not read the intake inbox. {reason}")
+        self._set_status(words.INTAKE_FAILED(reason=reason))
 
     def _selected_path(self) -> str | None:
         if not self.table.selectedItems():

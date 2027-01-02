@@ -171,6 +171,7 @@ _MEASUREMENT_RUNS: Final = {
     "audio_leveling": "library.leveling.measure",
     "audio_trim": "audio.trim.find",
     "sound_workshop": "library.sound.check",
+    "split_album": "library.split_album.find",
     "tempo_key": "library.tempo_key.batch.measure",
     "mood": "library.mood.batch.measure",
     "lossless": "library.convert_formats.execute",

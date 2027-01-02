@@ -184,7 +184,13 @@ def test_a_topic_answers_first_then_builds_the_rest_after_the_first_frame(
 
     panel.ensure_built()
     sections = [label.accessibleName() for label in panel.findChildren(QLabel, "helpSectionLabel")]
-    assert sections[:4] == ["Keys on this page", "Do next", "Understand", "Settings for this page"]
+    assert sections == [
+        "Keys on this page",
+        "Do next",
+        "Understand",
+        "Words used here",
+        "Settings for this page",
+    ]
     # Six keys at first; Show all lists ten.
     keys = [hint.spec for hint in panel.content.findChildren(KeyHint)]
     assert len(keys) == 6 and keys == list(help_topic("review").keys[:6])

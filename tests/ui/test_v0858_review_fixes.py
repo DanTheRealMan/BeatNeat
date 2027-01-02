@@ -169,7 +169,8 @@ def test_the_covers_keep_box_sits_under_the_current_cover_below_its_size(
         release=None, candidates=_candidates(1), context_id=candidate_id
     )
     window.artwork_lookup_controller.on_artwork_candidate_selected(0)
-    qtbot.wait(20)
+    first, second = page.current_cover_art_preview, page.proposed_cover_art_preview
+    qtbot.waitUntil(lambda: _x(first, window) + first.width() <= _x(second, window))
     keep = window.findChild(QCheckBox, "keepCurrentArtworkCheckBox")
     assert keep is page.keep_current_artwork_checkbox
     assert keep.isEnabled() and keep.isVisible()

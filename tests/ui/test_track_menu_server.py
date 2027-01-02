@@ -1334,7 +1334,8 @@ def test_tools_audio_catalog_writes_and_undoes_only_selected_tracks_on_the_verif
 
     window.navigation.setCurrentRow(Workspace.TOOLS)
     tools = window.tools_workspace
-    tools.rows["audio_leveling"].open_button.click()
+    tools._finder.setText("Audio leveling")
+    tools.rows["sound_workshop"].open_button.click()
     leveling = tools.pages.currentWidget()
     assert isinstance(leveling, LevelingWorkbench), window.status_label.text()
     assert leveling.method_buttons["mp3"].isChecked()
@@ -1980,7 +1981,7 @@ def test_verified_full_auto_can_continue_or_end_a_paused_run(
     resumed = server.writer.get(run_id)
     assert resumed["status"] == "completed" and resumed["segment"] == 2
     assert panel.progress.value() == panel.progress.maximum() == 2
-    assert "2 written" in panel.summary_label.text()
+    assert "2 written" in panel.headline.text()
     assert not remaining.exists() and not remaining.with_suffix(".lrc").exists()
 
 

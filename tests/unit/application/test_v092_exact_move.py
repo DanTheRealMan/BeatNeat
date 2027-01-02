@@ -182,13 +182,14 @@ def test_first_case_only_step_uses_the_same_method_as_the_return(
     )
     monkeypatch.setattr(filename_rename, "_path_key", lambda p: str(p).casefold())
     move = filename_rename.FilenameRenameService._move_member
+    folders = filename_rename.MoveFolders([tmp_path])
     if links:
-        move(member, operation_id="case-change")
+        move(member, operation_id="case-change", folders=folders)
         assert os.listdir(tmp_path) == [target.name] and target.read_bytes() == _DATA
     else:
         monkeypatch.setattr(drive, "link", _fail(errno.EOPNOTSUPP))
         with pytest.raises(OSError, match="without the risk of replacing"):
-            move(member, operation_id="case-change")
+            move(member, operation_id="case-change", folders=folders)
         assert os.listdir(tmp_path) == [source.name] and source.read_bytes() == _DATA
 
 

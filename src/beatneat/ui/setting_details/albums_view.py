@@ -24,7 +24,7 @@ DETAILS: dict[str, SettingDetails] = {
             "filter includes Small cover albums once the facts exist, and the Albums list "
             "reports the same state. It is a setting of its own: Reviewed covers: preferred "
             "minimum size decides what the writer accepts, this one only what the Albums view "
-            "flags."
+            "flags. Review uses the same size for the Small label in the album cover chooser."
         ),
         options=(
             level(

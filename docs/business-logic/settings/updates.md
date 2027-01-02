@@ -28,13 +28,13 @@ New versions, the SQLite engine and the responsiveness monitor. This page explai
 <details>
 <summary><b>Update checks</b> · <code>update_check_schedule</code> · default: Daily</summary>
 
-**What it decides.** Daily asks GitHub at start once the last completed check is over 24 hours old and every 24 hours after; Weekly uses seven days, and Only when I check never asks on its own. The desktop application and the background server (`beatneat automation api`) each run the scheduled checks while they run; the check is the same as the explicit one (Check for Verified Updates, `beatneat update-check`, Check for updates) and reads Releases to check. A check runs in the background: in the desktop it never blocks the window, a running job or a maintenance action (while one runs a due check waits and is tried again in five minutes) and it never shows a dialog; a server that is draining for a restart checks nothing.
+**What it decides.** Daily asks GitHub at start once the last completed check is over 24 hours old and every 24 hours after; Weekly uses seven days, and Only when I check never asks on its own. The desktop application and the background server (`beatneat automation api`) each run the scheduled checks while they run; the check is the same as the explicit one (BeatNeat updates, Check now, `beatneat update-check`, Check for updates) and reads Releases to check. A check runs in the background: in the desktop it never blocks the window, a running job or a maintenance action (while one runs a due check waits and is tried again in five minutes) and it never shows a dialog; a server that is draining for a restart checks nothing.
 
 The last check, its result and the failures are kept per release channel in `update-check-state.json` in the application's data folder, shared by every BeatNeat process of this user, so a check one process completed is not repeated by another or after a restart. Update status (and `beatneat update-check --status`) reads that state without contacting GitHub. Every interface reads the same saved value; the settings update saves it.
 
 **Choices and their effect**
 
-- **Only when I check** (`on_request`): No scheduled check: GitHub is contacted only when you press Check for Verified Updates, run `beatneat update-check` or call Check for updates. The last result is still shown at start.
+- **Only when I check** (`on_request`): No scheduled check: GitHub is contacted only when you press Check now in BeatNeat updates, run `beatneat update-check` or call Check for updates. The last result is still shown at start.
 - **At each start** (`startup`): One check shortly after each start of the desktop (about ten seconds after the window opens) or of the background server, unless a check already completed since that start; a failed one is retried with the backoff below until one completes. Nothing more while it runs.
 - **Daily** (`daily`): At start when the last completed check is older than 24 hours (or there was none), then every 24 hours while the desktop or the server runs. A check any process completed counts, an explicit one included.
 - **Weekly** (`weekly`): The same with seven days: at start when the last completed check is older than a week, then every seven days while running.
@@ -51,11 +51,11 @@ Without it a check is anonymous and sees the releases of a public repository. Wh
 
 Safe Mode (`--safe-mode`) runs no scheduled check. A failed scheduled check is retried after 15 minutes, doubling with every further failure up to six hours, and never before its regular time; one process never starts two scheduled checks within a minute.
 
-A newer release shows a notice in the activity strip and enables Open Release Page. A refused GitHub token, a rate limit or a token that cannot be read is such a failure: the status line names the cause.
+A newer release shows a notice in the activity strip and enables Release page. A refused GitHub token, a rate limit or a token that cannot be read is such a failure: the status line names the cause.
 
 **When to change it.** Choose Only when I check if this computer must not contact GitHub on its own (an offline or tightly controlled machine); At each start or Weekly if you restart often or want fewer checks; keep Daily to hear of releases promptly.
 
-**What never changes.** BeatNeat announces new versions without downloading or installing them. SQLite updates can allow a source installation to update SQLite automatically. A BeatNeat installer is offered only for an immutable, final, digest-bound, attested release with the exact asset name, and opening it stays your choice (Open Release Page); a pre-release is announced only. No file, tag, decision or database row of your library changes, no library data is sent, and the background server's scheduler never takes the database writer lease.
+**What never changes.** BeatNeat announces new versions without downloading or installing them. SQLite updates can allow a source installation to update SQLite automatically. A BeatNeat installer is offered only for an immutable, final, digest-bound, attested release with the exact asset name, and opening it stays your choice (Release page); a pre-release is announced only. No file, tag, decision or database row of your library changes, no library data is sent, and the background server's scheduler never takes the database writer lease.
 
 *Settings → Updates and diagnostics → Updates → Update checks · exported and imported with settings profiles.*
 
@@ -190,7 +190,7 @@ A program running under this Windows account can read the Credential Manager ent
 
 **Example.** When pysqlite3 0.6.2 (a newer SQLite) appears, the next daily check stages it while no write runs, the notice says SQLite update ready, and the next start of the desktop or the background server runs it; an installer build only announces it.
 
-**Works with other settings.** Paced by Update checks (Only when I check runs it only from Check SQLite Now, Check for SQLite updates or `beatneat update-check --sqlite`). The library itself is SQLite library.
+**Works with other settings.** Paced by Update checks (Only when I check runs it only from Check now in the SQLite row, Check for SQLite updates or `beatneat update-check --sqlite`). The library itself is SQLite library.
 
 **When to change it.** Choose Check and notify only to approve SQLite updates yourself, or Never check on a computer without internet access.
 

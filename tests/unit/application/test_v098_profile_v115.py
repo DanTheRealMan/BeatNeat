@@ -9,6 +9,7 @@ import pytest
 from beatneat.application.settings_profile import (
     V09100_PROFILE_FIELDS,
     V0911_PROFILE_FIELDS,
+    V0913_PROFILE_FIELDS,
     V0980_ALPHABET_PROFILE_FIELDS,
     V0980_CLASSICAL_CREDITS_PROFILE_FIELDS,
     V0980_PROFILE_FIELDS,
@@ -37,7 +38,9 @@ def _document(settings: UserSettings, schema: str) -> dict:
     """A profile as an older version wrote it, before 0.9.9 and 0.9.10 added their fields."""
     document = SettingsProfileService().portable_document(settings)
     document["schema"] = schema
-    for field in V0990_PROFILE_FIELDS | V09100_PROFILE_FIELDS | V0911_PROFILE_FIELDS:
+    for field in (
+        V0990_PROFILE_FIELDS | V09100_PROFILE_FIELDS | V0911_PROFILE_FIELDS | V0913_PROFILE_FIELDS
+    ):
         del document["settings"][field]
     return document
 

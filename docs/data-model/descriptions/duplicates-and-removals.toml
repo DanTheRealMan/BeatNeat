@@ -82,18 +82,20 @@ media_fields_set = "On a managed restore's `COMPLETED` event, the tag fields it 
 
 [tables.duplicate_exclusions]
 purpose = """
-The pairs of copies you marked **Not duplicates**. A comparison never groups the two again while both are unchanged.
+The pairs of copies you chose to keep apart. One saved choice can include several pairs. A comparison never groups the two again while both are unchanged.
 """
 details = [
-    "The two copies are stored in a fixed order (the first's normalized path sorts before the second's), so a pair is stored once whichever way it was marked.",
-    "The `id` is a digest of both copies' identities, so marking the same pair again changes nothing.",
+    "The two copies are stored in a fixed order (the first's normalized path sorts before the second's), so the order in which you named the files does not matter.",
+    "The `entry_id` groups all pairs saved together. Decisions may overlap and can be forgotten separately.",
 ]
 written_by = ["duplicates"]
 read_by = ["duplicates", "settings"]
 retention = "Added when you mark a pair while **Keep pairs apart** (**Settings > Duplicates > Comparing and ranking copies**) is on. Kept until you forget the pair in the list of pairs marked Not duplicates."
 
 [tables.duplicate_exclusions.columns]
-id = "The pair's identity: a SHA-256 of both copies' identities, as 64 lowercase hexadecimal characters."
+entry_id = "One identifier for all pairs saved together. Empty for an original two-file decision, whose id stands alone."
+kept_mask = "Which copies stay apart from the rest of the group. 1 means the first, 2 the second and 3 both."
+id = "The pair's identity, a SHA-256 of the copies' identities and, for grouped choices, their entry."
 first_key = "The first copy's normalized path (the comparison form of its path)."
 second_key = "The second copy's normalized path; always sorts after the first."
 first_path = "The first copy's full path as it was shown when the pair was marked."

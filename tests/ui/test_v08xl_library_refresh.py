@@ -109,7 +109,7 @@ def test_the_header_names_the_folders_counts_and_scan_now(
     window = MainWindow(session_factory)
     qtbot.addWidget(window)
     workspace = window.library_workspace
-    assert workspace.folder_button.text() == "Choose a library folder"
+    assert workspace.folder_button.text() == "Add"
     assert window.library_page.scan_button.text() == "Scan now"
     window.close()
 
@@ -124,7 +124,7 @@ def test_the_header_names_the_folders_counts_and_scan_now(
     qtbot.addWidget(window)
     workspace = window.library_workspace
 
-    assert workspace.folder_button.text() in {f"{root}, 1 more", f"{tmp_path / 'More'}, 1 more"}
+    assert set(workspace.folder_buttons) == {root, tmp_path / "More"}
     workspace.folder_button.folder_menu.aboutToShow.emit()
     names = {action.objectName() for action in workspace.folder_button.folder_menu.actions()}
     assert {"libraryAddFolderAction", "libraryAddFilesAction", "libraryFolderListAction"} <= names
@@ -588,7 +588,7 @@ def test_library_more_and_tools_open_the_same_tools(
 ) -> None:
     from beatneat.ui.leveling_workbench import LevelingWorkbench
     from beatneat.ui.tempo_key_workbench import TempoKeyWorkbench
-    from beatneat.ui.tool_catalog import TOOL_GROUPS
+    from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 
     track = tmp_path / "selected.mp3"
     with session_factory.begin() as session:
@@ -600,9 +600,7 @@ def test_library_more_and_tools_open_the_same_tools(
     qtbot.addWidget(window)
     build_page(window, Workspace.TOOLS)  # 0.8.x: built when it is first opened
     tools = window.tools_workspace
-    run_tools = {
-        entry.key for group in TOOL_GROUPS for entry in group.tools if entry.opens == "run"
-    }
+    run_tools = {entry.key for entry in TOOLS_BY_KEY.values() if entry.opens == "run"}
     assert run_tools == {
         "artist_names",
         "release_ids",
@@ -643,6 +641,8 @@ def test_library_more_and_tools_open_the_same_tools(
         "plex_sync",
         # 0.9.11: opens from Tools and from the right-click menu of tracks.
         "sound_workshop",
+        # 0.9.13: opens from Tools and from the right-click menu of tracks.
+        "split_album",
     }
 
     # These Library > More shortcuts share the same tool page as their Tools entries.
@@ -659,8 +659,10 @@ def test_library_more_and_tools_open_the_same_tools(
         button = window.findChild(QPushButton, name)
         assert button is not None
         button.click()
-        assert window.navigation.currentRow() == Workspace.TOOLS
-        assert tools.run_page.adapter is not None and tools.run_page.adapter.key == key
+        repair = key in {"release_ids", "credits", "comment_frames"}
+        assert window.navigation.currentRow() == (Workspace.ACTIVITY if repair else Workspace.TOOLS)
+        page = tools.current_moved_page() if repair else tools.run_page
+        assert page.adapter is not None and page.adapter.key == key
         tools.show_list()
 
     window.navigation.setCurrentRow(Workspace.LIBRARY)

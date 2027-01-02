@@ -107,6 +107,7 @@ from beatneat.ui.review_keys import text_input_has_focus
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.toast import announce
 from beatneat.ui.tool_chips import CountChip, CountChips
+from beatneat.ui.tool_header import PAGE_TOUCHES
 from beatneat.ui.tool_left_open import UNREACHABLE, LeftOpen
 from beatneat.ui.tool_scope import CoverageLine, ScopeCards, ScopeChoice
 from beatneat.ui.tool_server_service import (
@@ -197,7 +198,7 @@ class AudioTrimPage(AudioToolPage):
             words.AUDIO_TRIM_TITLE(),
             "trim-songs",
             description=words.TRIM_SUBTITLE(),
-            touches=("files", "undo"),
+            touches=PAGE_TOUCHES["audio_trim"],
             writing=self._writes_now,
             running=self._runs_now,
             write_blocked=write_blocked,
@@ -509,7 +510,7 @@ class AudioTrimPage(AudioToolPage):
         self.fit_body.start()
         opening, self._opening = self._opening, False
         asked = self._work.busy and self._work.phase not in _QUIET
-        if self._answered and not (opening or asked or self._working()):
+        if self._answered and not (opening or asked or self._working() or self.resuming_part):
             self.refresh()
             self._ask_last()
 

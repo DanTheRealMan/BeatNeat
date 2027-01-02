@@ -771,7 +771,9 @@ def test_a_selection_is_read_on_a_worker_and_shown_on_the_gui_thread(
     # The read waits on its worker; the decisions that act on the shown candidate wait too.
     assert window.review_selection_controller.selection_pending
     assert not window.review_page.approve_button.isEnabled()
-    assert window.review_page.review_proposal_title.text() == item.proposed_title
+    assert window.review_page.review_proposal_title.text() == (
+        item.current_title or Path(item.path).stem
+    )
     reads.gate.set()
     qtbot.waitUntil(
         lambda: not window.review_selection_controller.selection_pending, timeout=_WAIT_MS

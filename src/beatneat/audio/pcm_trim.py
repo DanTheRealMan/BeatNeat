@@ -84,6 +84,24 @@ class PcmSource:
 def read_source(path: Path, container: Container) -> PcmSource:
     """The file's chunks and the shape of its samples, checked by the format's own reader."""
 
+    facts = read_shape(path, container)
+    with path.open("rb") as stream:
+        for chunk in facts.chunks:
+            place = _PLACES.get(chunk.name)
+            if chunk.name == b"LIST":
+                stream.seek(chunk.data)
+                place = "labels for places in the audio" if stream.read(4) == b"adtl" else None
+            if place is not None:
+                raise PcmTrimError(
+                    f"The file holds {place}; the cut would leave them in the wrong place.",
+                    code="positions_in_audio",
+                )
+    return facts
+
+
+def read_shape(path: Path, container: Container) -> PcmSource:
+    """The same for a file that is only read (0.9.13): places in its audio stay with it."""
+
     size = path.stat().st_size
     order = "<" if container == "wav" else ">"
     with path.open("rb") as stream:
@@ -102,19 +120,7 @@ def read_source(path: Path, container: Container) -> PcmSource:
                 f"The file's structure is damaged: {error}", code="damaged"
             ) from error
         chunks = _chunks(stream, size, order)
-        for chunk in chunks:
-            place = _PLACES.get(chunk.name)
-            if chunk.name == b"LIST":
-                stream.seek(chunk.data)
-                place = "labels for places in the audio" if stream.read(4) == b"adtl" else None
-            if place is not None:
-                raise PcmTrimError(
-                    f"The file holds {place}; the cut would leave them in the wrong place.",
-                    code="positions_in_audio",
-                )
-        if container == "wav":
-            return _wav(stream, size, chunks)
-        return _aiff(stream, size, chunks)
+        return _wav(stream, size, chunks) if container == "wav" else _aiff(stream, size, chunks)
 
 
 def _chunks(stream: BinaryIO, size: int, order: str) -> tuple[_Chunk, ...]:
@@ -248,6 +254,7 @@ __all__ = [
     "PcmSource",
     "PcmTrimError",
     "other_chunks",
+    "read_shape",
     "read_source",
     "write_trimmed",
 ]

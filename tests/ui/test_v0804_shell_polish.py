@@ -107,7 +107,8 @@ def test_the_help_collapse_and_search_icons_are_the_drawn_ones(window: MainWindo
     assert collapse.text() == "Collapse menu"
     assert _image(collapse.icon()) == _own(collapse, "collapse")
     collapse.click()
-    assert collapse.text() == "Menu"
+    assert collapse.text() == ""  # 0.9.13: the narrow menu's button is the drawn icon alone
+    assert collapse.accessibleName() == "Expand workspace menu"
     assert _image(collapse.icon()) == _own(collapse, "expand")
     assert _image(action_icon("expand")) != _image(action_icon("collapse"))
     collapse.click()

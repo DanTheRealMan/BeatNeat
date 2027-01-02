@@ -1,5 +1,9 @@
 ## Décider et appliquer
 
+**Voir les pochettes** ouvre l’album du titre sélectionné dans la bibliothèque. Si la fenêtre est étroite, les titres figurent sous les images. Passez d’un album de la liste à l’autre avec les flèches ou **Passer**. **Retour à la liste** revient à la proposition.
+
+**Utiliser pour cet album** enregistre le choix pour le nombre de titres indiqué. Les titres qui ont déjà cette pochette ou un autre choix enregistré sont exclus. Pour inclure un titre dont vous aviez gardé la pochette, cochez-le. **Garder les pochettes actuelles** conserve celles des titres sans décision. Vérifiez d’abord les informations manquantes dans Albums. Une décision porte sur 256 titres au maximum. Vous pouvez la révoquer dans les décisions de vérification. Ce choix pour le mode automatique laisse les approbations et les écritures prévues intactes. L’écriture demande toujours un aperçu et une confirmation.
+
 **Écrire les fichiers** indique le nombre de fichiers du lot. Afficher toutes les modifications détaille chaque changement et l’emplacement de chaque fichier. L’aperçu compte séparément les nouvelles pochettes et les remplacements.
 
 Vous pouvez approuver les propositions avant de choisir un dossier de récupération. Si Appliquer attend ce dossier, **Choisir un dossier…** dans Vérification ouvre le réglage des copies pour l’annulation. Revenez dans Vérification pour prévisualiser les modifications approuvées.
@@ -8,10 +12,7 @@ Vous pouvez approuver les propositions avant de choisir un dossier de récupéra
 Les modifications attendent dans la barre ambrée au bas de Vérification jusqu’à ce que vous les appliquiez ensemble.
 Par défaut, BeatNeat demande votre confirmation avant d’écrire.
 
-**La colonne de droite** présente la proposition sélectionnée. La fiche **Proposition**
-contient la rubrique **Pourquoi cette proposition ?**, repliée sous l’en-tête. La fiche des
-décisions, en dessous, rassemble toutes les décisions possibles. Rien n’est écrit dans les
-fichiers à ce stade. L’infobulle de chaque bouton indique sa touche (« Approuver (A) »).
+**La colonne de droite** présente la proposition sélectionnée. **Ce morceau** ne concerne que cette chanson. Si la sélection change pendant que vous appuyez sur un bouton, vérifiez la proposition et cliquez à nouveau. L’infobulle de chaque bouton indique sa touche (« Approuver (A) »).
 La touche `?` affiche dans l’aide la liste de toutes les touches regroupées par tâche.
 
 | Commande | Touche | Fonction |
@@ -51,7 +52,7 @@ vérifie restent de côté). La décision d’approbation demeure dans Activité
 l’application des modifications. Rien n’est écrit. Depuis le terminal, l’API HTTP ou MCP,
 utilisez `review.unapprove`.
 
-**La barre d’application des modifications.** Tant qu’il reste des modifications approuvées mais pas encore écrites, une barre ambrée s’affiche au bas de Vérification. Elle indique par exemple « 3 modifications prêtes à appliquer », les éléments concernés (« Tags de 3 fichiers · 1 fichier à renommer · 2 fichiers à déplacer vers leurs dossiers d’album ») et propose **Vérifier la sélection (3)** (état Approuvées, qui limite la liste aux modifications approuvées) et **Appliquer 3 modifications…**, également accessible par `Ctrl+Enter`. C’est la seule zone ambrée de Vérification. Dans les deux modes de sauvegarde, vous pouvez annuler tout le lot terminé dans Activité.
+**La barre d’application des modifications.** Tant qu’il reste des modifications approuvées mais pas encore écrites, une barre ambrée s’affiche au bas de Vérification. Elle indique par exemple « **Fichiers approuvés à écrire** : 3 », les éléments concernés (« Tags de 3 fichiers · 1 fichier à renommer · 2 fichiers à déplacer vers leurs dossiers d’album ») et propose **Vérifier la sélection (3)** (état Approuvées, qui limite la liste aux modifications approuvées) et **Appliquer 3 modifications…**, également accessible par `Ctrl+Enter`. C’est la seule zone ambrée de Vérification. Dans les deux modes de sauvegarde, vous pouvez annuler tout le lot terminé dans Activité.
 
 - Si vous avez approuvé un seul morceau, cliquez une fois sur **Appliquer**. Vérification attend que la proposition se charge, même si la liste s’actualise. Si votre sélection ou l’une des propositions change entre-temps, Vérification annule toute l’opération et vous demande de sélectionner à nouveau les morceaux.
 - Appliquez ensemble tous les morceaux approuvés avec l’un ou l’autre mode de sauvegarde. La confirmation indique le nombre de copies et leur taille estimée. Si le disque a assez de place, vous pouvez relever les limites pour cette opération seulement.

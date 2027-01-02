@@ -1742,8 +1742,9 @@ def test_the_tool_opens_from_tools_finds_silence_and_plays_it(
     window._user_settings = window._user_settings.model_copy(update={"ffmpeg_executable": ffmpeg})
     window.show()
     window.navigation.setCurrentRow(Workspace.TOOLS)
-    qtbot.waitUntil(lambda: "audio_trim" in window.tools_workspace.rows, timeout=20_000)
-    window.tools_workspace.rows["audio_trim"].open_button.click()
+    window.tools_workspace._finder.setText("Trim song starts and ends")
+    assert window.tools_workspace.list_page.results.matches[0].opens == "audio_trim"
+    window.tools_workspace.rows["sound_workshop"].open_button.click()
     page = window.tools_workspace.pages.currentWidget()
     assert isinstance(page, AudioTrimPage)
     assert has_help_topic(TOOLS_BY_KEY["audio_trim"].help_topic)

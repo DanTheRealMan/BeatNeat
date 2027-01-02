@@ -275,7 +275,9 @@ def test_a_song_is_chosen_by_its_name(page: QWidget) -> None:
 
 
 def test_the_two_views_of_playlists_are_stops_and_have_their_old_names() -> None:
-    stops = [s for s in walk.tools_of(Path(sys.executable)) if walk.is_wanted(s, ["playlists"])]
+    all_stops = walk.tools_of(Path(sys.executable))
+    assert {"lossless", "credits", "plex_sidecars", "cover_facts"} <= set(all_stops)
+    stops = [s for s in all_stops if walk.is_wanted(s, ["playlists"])]
     assert stops == ["playlists.arrange", "playlists.build"]
     assert walk_window.OLD_NAMES["Plex playlists"] == "playlists.build"
     assert walk_window.OLD_NAMES["Plex playlist repeats"] == "playlists.arrange"

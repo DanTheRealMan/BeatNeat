@@ -97,6 +97,11 @@ class PictureSummary:
         return len(self.groups) > 1
 
 
+def pixel_size(width: object, height: object, *, unit: bool = True) -> str:
+    suffix = " px" if unit else ""
+    return f"{width} \u00d7 {height}{suffix}"
+
+
 def hash_distance(left: str, right: str) -> int:
     """Bits that differ between two 64-bit difference hashes (16 hex digits each)."""
 
@@ -184,6 +189,13 @@ def picture_groups(
 
     groups.sort(key=lambda group: (-sum(item.count for item in group), -largest(group)))
     return tuple(tuple(group) for group in groups)
+
+
+def matching_hashes(left: str, right: str, *, distance: int = MATCH_DISTANCE) -> bool:
+    """Compare two known fingerprints by the album grouping rule, without assuming equal bytes."""
+    return (
+        len(picture_groups((("a", left, 0, 0, 0), ("b", right, 0, 0, 0)), distance=distance)) == 1
+    )
 
 
 def summarize_pictures(

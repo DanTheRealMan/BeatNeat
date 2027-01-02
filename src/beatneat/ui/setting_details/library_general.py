@@ -338,8 +338,8 @@ DETAILS: dict[str, SettingDetails] = {
         example="Collapse the pane by default to give the track table more room.",
         interactions=(
             "The Library's Details button or Enter can open the pane during a session. "
-            "Select a track to see its file facts and saved evidence, or select several "
-            "to see the selection summary."
+            "Select a track to see its cover, pending changes and issues. Use Show full path "
+            "for its location and All details for more facts. Select several tracks for a summary."
         ),
         when_to_change="Change it to suit your window size and how you review tracks.",
         safety="Presentation only. This preference stays on this computer.",
@@ -389,7 +389,8 @@ DETAILS: dict[str, SettingDetails] = {
             "tracks of any of them, and each mark becomes a chip there that you can remove on "
             "its own. A right-click, the Menu key, Shift+F10 or a long press opens the chart's "
             "menu. In the Genre explorer a click always selects, so that its analysis shows; a "
-            "double-click, Enter or Show tracks opens the Library."
+            "double-click, Enter or Show tracks opens the Library. The count beside the filters "
+            "shows how many tracks match. Whole library marks figures that ignore the filters."
         ),
         when_to_change="Choose Selects it if you often open several bars together.",
         safety="Presentation only. Analytics never changes files.",
@@ -1167,7 +1168,8 @@ DETAILS: dict[str, SettingDetails] = {
             "later. Read by Full Auto's preview (the Full Auto preview), by every write that "
             "resolves a reviewed cover (Full Auto, the cover write, the cover-only write, the "
             "confirmed cover retry) and by cover embed preview, on every interface and also "
-            "while Full Auto Process is off."
+            "while Full Auto Process is off. Review needs this store to save a picture from "
+            "the album or Saved covers as an album choice."
         ),
         options=(
             on(

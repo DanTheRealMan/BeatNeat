@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import BinaryIO, Literal, Protocol
 
@@ -193,12 +194,17 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
             raise CompanionFileError("The sidecar staging name is already occupied.")
         event = self._advance(events[0], "INTENT_RECORDED")
         saving = plan.existing is not None
+        creation = _PlaylistStage() if plan.stage_prefix == "playlist-file" else None
         try:
             if plan.existing is not None:
                 recorded = _original_backup(plan, event.operation_id)
                 _copy_exact(plan.existing, active_backup_path(plan, recorded))
                 saving = False
-            staged = _write_new(stage_path, data)
+            staged = (
+                _write_new(stage_path, data, creation=creation)
+                if creation is not None
+                else _write_new(stage_path, data)
+            )
             event = self._advance(event, "PREPARED", {"stage": staged.document()})
             self._require_current(plan)
             if plan.existing is not None:
@@ -211,7 +217,16 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
             _publish(plan, staged)
         except _FILE_ERRORS as exc:
             occupied = event.phase == "INTENT_RECORDED" and _stage_collision(exc, stage_path)
-            receipt = self._settle(event, plan, events, occupied=stage_path if occupied else None)
+            unfinished = None
+            if creation is not None and event.phase == "INTENT_RECORDED" and not occupied:
+                unfinished = creation.proof(stage_path, data)
+            receipt = self._settle(
+                event,
+                plan,
+                events,
+                occupied=stage_path if occupied else None,
+                unfinished=unfinished,
+            )
             if occupied:
                 raise CompanionFileError(_collision_message(stage_path)) from exc
             if receipt.phase == "COMMITTED":
@@ -415,6 +430,7 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
         past: tuple[PlexNfoEvent, ...],
         *,
         occupied: Path | None = None,
+        unfinished: NfoFileSnapshot | None = None,
     ) -> PlexNfoEvent:
         details: dict[str, object] = {"kept_stage": str(occupied)} if occupied else {}
         try:
@@ -434,6 +450,8 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
                 phase = self._other_version(event, plan, past, details) or phase
             except availability.RecoveryUnavailable:
                 return self._wait(event, plan)
+        if phase == "ABORTED" and unfinished is not None:
+            details["unfinished_stage"] = unfinished.document()
         return self._advance(event, phase, details)
 
     def _other_version(
@@ -737,11 +755,52 @@ def _exclusive_copy(path: Path) -> Iterator[BinaryIO]:
             raise
 
 
+@dataclass
+class _PlaylistStage:
+    """Keep the exclusive writer's file number even if the write fails before PREPARED."""
+
+    created: os.stat_result | None = None
+
+    def proof(self, path: Path, data: bytes | StreamedPayload) -> NfoFileSnapshot | None:
+        if self.created is None:
+            return None
+        try:
+            info = path.lstat()
+            if info.st_nlink != 1 or not os.path.samestat(self.created, info):
+                return None
+            size, digest = payload_identity(data)
+            stage = stream_sidecar(path, maximum_bytes=size)
+            if (stage.device, stage.inode) != (self.created.st_dev, self.created.st_ino):
+                return None
+            # A full drive can stop in the middle of a chunk. Check precisely the prefix
+            # that reached disk, without loading a large export into memory.
+            remaining = stage.identity.size_bytes
+            if remaining < size:
+                prefix = hashlib.sha256()
+                for part in data.chunks() if isinstance(data, StreamedPayload) else (data,):
+                    prefix.update(part[:remaining])
+                    remaining -= min(len(part), remaining)
+                    if not remaining:
+                        break
+                if remaining:
+                    return None
+                digest = prefix.hexdigest()
+            return stage if stage.identity.sha256_hex == digest else None
+        except _FILE_ERRORS:
+            return None
+
+
 def _write_new(
-    path: Path, data: bytes | StreamedPayload | NfoFileSnapshot, *, attributes: int = 0
+    path: Path,
+    data: bytes | StreamedPayload | NfoFileSnapshot,
+    *,
+    attributes: int = 0,
+    creation: _PlaylistStage | None = None,
 ) -> NfoFileSnapshot:
     _assert_no_reparse_components(path)
     with _exclusive_copy(path) as stream:
+        if creation is not None:
+            creation.created = _only_ours(stream.fileno(), path)
         if isinstance(data, NfoFileSnapshot):
             expected = _content(data)
             current = stream_sidecar(

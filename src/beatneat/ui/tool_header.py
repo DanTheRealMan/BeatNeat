@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.ui import review_messages as labels
-from beatneat.ui.page_parts import show_part
+from beatneat.ui.page_parts import show_with_page
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
 # 0.8.36 (V-12): running text on the page stays near 65 characters wide.
@@ -47,6 +47,21 @@ Touch = Literal[
 ]
 OUTSIDE: Final = frozenset({"files", "plex", "server"})
 UNDO_KINDS: Final = frozenset({"undo", "can_undo", "undo_here", "no_undo", "some_undo"})
+
+
+# The fixed chips on standalone pages also describe those pages in Help. Adapters
+# and pages whose guarantees vary by selection keep their own declarations.
+PAGE_TOUCHES: Final[dict[str, tuple[Touch, ...]]] = {
+    "plex_sync": ("plex", "no_undo"),
+    "plex_sidecars": ("files", "undo"),
+    "audio_trim": ("files", "undo"),
+    "look_alikes": ("files", "undo"),
+    "split_album": ("files", "undo"),
+    "genres": ("files", "undo"),
+    "decode_verify": ("files", "undo"),
+    "playlists": ("plex", "files", "can_undo"),
+}
+MEASUREMENT_TOUCHES: Final[tuple[Touch, ...]] = ("files", "undo")
 
 
 class ToolRunHeader(QVBoxLayout):
@@ -117,6 +132,8 @@ class TouchChips(QWidget):
         self.setAccessibleName(labels.TOOL_PAGE_TOUCHES())
         self.touches: tuple[Touch, ...] = ()
         self.chips: list[QLabel] = []
+        # The touches and the server that the chips were made for.
+        self._made_for: tuple[tuple[Touch, ...], str] | None = None
         self._row = WrappingRowLayout(self)
         self._row.setContentsMargins(0, 0, 0, 0)
         self._row.setSpacing(6)
@@ -124,6 +141,12 @@ class TouchChips(QWidget):
     def set_touches(self, touches: Sequence[Touch], *, server: str = "") -> None:
         """Show ``touches`` in this order; ``server`` names the program of "server"."""
 
+        made_for = tuple(touches), server
+        if made_for == self._made_for:
+            # A page says it with each of its steps. New chips cost a millisecond each.
+            show_with_page(self, bool(self.chips))
+            return
+        self._made_for = made_for
         while (item := self._row.takeAt(0)) is not None:
             widget = item.widget()
             if widget is not None:
@@ -141,11 +164,12 @@ class TouchChips(QWidget):
             chip.setAccessibleDescription(tip)
             self.chips.append(chip)
             self._row.addWidget(chip)
-        show_part(self, bool(self.chips))
+        show_with_page(self, bool(self.chips))
 
     def set_tip(self, touch: Touch, tip: str) -> None:
         """What ``touch`` means for this tool, where the usual explanation would not be true."""
 
+        self._made_for = None  # ``set_touches`` brings the usual one back.
         for chip in self.chips:
             if chip.property("touch") == touch:
                 chip.setToolTip(tip)
@@ -290,7 +314,7 @@ class ToolHeader(QWidget):
                 self.control_list.count() - 1, text, Qt.ItemDataRole.ToolTipRole
             )
         self.control_list.setCurrentIndex(max(0, self.control_list.findData(kept)))
-        self.control_bar.setVisible(bool(fields))
+        show_with_page(self.control_bar, bool(fields))
         self.refresh_effective()
 
     def refresh_effective(self) -> None:
@@ -301,7 +325,7 @@ class ToolHeader(QWidget):
         value = self._current(field) if self._current and field else None
         shown = preference_value(field, value) if value is not None else ""
         self.effective.setText(TOOL_RUN() + " · " + shown if shown else "")
-        self.effective.setVisible(bool(shown))
+        show_with_page(self.effective, bool(shown))
         self.control_list.setToolTip(self.control_list.currentText())
 
     def _follow_control(self) -> None:

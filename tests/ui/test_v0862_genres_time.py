@@ -322,7 +322,7 @@ def test_a_selected_family_lists_its_largest_styles(qtbot: Any) -> None:
         if target.pick is not None and target.pick.key[1] == "rock" and target.pick.tracks > 50
     )
     section._picked(rock.pick, False)
-    section._count_selection()
+    qtbot.waitUntil(lambda: bool(section.panel.styles.rows()))
     names = [name for name, _count, _colour in section.panel.styles.rows()]
     assert names and set(names) <= {
         "Classic Rock",
@@ -336,6 +336,19 @@ def test_a_selected_family_lists_its_largest_styles(qtbot: Any) -> None:
     counts = [count for _name, count, _colour in section.panel.styles.rows()]
     assert counts == sorted(counts, reverse=True)
     assert section.panel.styles_caption.isVisibleTo(section.panel)
+    # The 1080-wide shell leaves the explorer this much space. Keep the leading
+    # styles clear of both actions and restore the longer list without another read.
+    calls = list(section.source.calls)
+    section.resize(836, 438)
+    _flush(qtbot)
+    assert len(section.panel.styles.rows()) == 3
+    assert section.panel.styles.geometry().bottom() < section.clear_button.geometry().top()
+    assert section.panel.width() <= 258
+    assert chart.preferred_height() <= section.scroll_area.viewport().height()
+    section.resize(1196, 640)
+    _flush(qtbot)
+    assert len(section.panel.styles.rows()) == len(names)
+    assert section.source.calls == calls
 
 
 def test_the_view_switches_counts_share_and_each_row(qtbot: Any) -> None:
@@ -485,11 +498,11 @@ def test_the_section_is_built_when_its_tab_opens_and_each_view_when_shown(qtbot:
         lambda tab_id, filters: (_ for _ in ()).throw(AssertionError("no Library read")),
         lambda: (_ for _ in ()).throw(AssertionError("no options read")),
         background=lambda: False,
-        sections=(AnalyticsSection(SECTION_TAB, "Genre explorer", "words", build, "genres"),),
+        sections=(AnalyticsSection(SECTION_TAB, "Genre explorer", "words", build),),
     )
     qtbot.addWidget(workspace)
     labels = [workspace.tab_bar.tabText(i) for i in range(workspace.tab_bar.count())]
-    assert labels[labels.index("Genres") + 1] == "Genre explorer"
+    assert labels[labels.index("Quality") + 1] == "Genre explorer"
     assert not built and workspace.section(SECTION_TAB) is None
     workspace._filters = AnalyticsFilters(year_from=1980, year_to=1999)
     workspace.show_tab(SECTION_TAB)
@@ -517,11 +530,14 @@ def test_figures_are_read_and_laid_out_on_a_worker(qtbot: Any) -> None:
     section.resize(1200, 900)
     section.show()
     section.shown()
+    pending = section.findChild(QLabel, "genresTimeReading")
+    assert pending is not None and pending.isVisibleTo(section)
     qtbot.waitUntil(
         lambda: section.chart("stream") is not None and section.chart("stream").has_figure(),
         timeout=10_000,
     )
     assert threads and threading.get_ident() not in threads
+    assert not pending.isVisibleTo(section)
     section.shutdown()
 
 
@@ -927,7 +943,6 @@ def test_analytics_warms_the_genre_worker_once_off_the_gui_thread(
                 "Genre explorer",
                 "words",
                 lambda parent: GenresTimeSection(SyntheticGenresSource(), background=lambda: False),
-                "genres",
                 warm=lambda: warmed.append("warm"),
             ),
         ),

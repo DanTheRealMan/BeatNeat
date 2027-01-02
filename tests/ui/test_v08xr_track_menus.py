@@ -1175,6 +1175,9 @@ def test_open_in_tool_covers_catalog_and_snapshots_library(window, qtbot, monkey
     assert all(EXCEPTIONS.values())
     listed = [item.data() for item in tools.actions() if item.data()]
     assert sorted(listed) == sorted(SONG_TOOLS)
+    assert {"lossless", "audio_trim", "musicbrainz_recheck", "credits", "plex_sidecars"} <= set(
+        listed
+    )
     assert all(a.menu() is None for a in tools.actions())
     menu.popup(QPoint(10, 10))
     menu.setActiveAction(action)
@@ -1382,11 +1385,14 @@ def test_scoped_adapters_open_with_the_snapshot_both_from_tools_and_from_library
     paths = window.library_actions_controller.selected_inventory_paths()
     window.tools_wiring.open_for_files("release_ids", paths[:2])
     tools = window.tools_workspace
-    page = tools.run_page
+    page = tools.current_moved_page()
     assert page.filter_value("target") == "selected"
     assert page.adapter.selected_files == paths[:2]
     for key in sorted(FILE_AUDITS):
+        tools.show_list()
         tools._open_from_list(key)
+        page = tools.current_moved_page() or tools.run_page
+        assert page.adapter.key == key
         assert page.adapter.selected_files == paths
         assert page.filter_value("target") == "selected"
         assert not page.busy
@@ -1440,11 +1446,12 @@ def test_library_shortcuts_distinguish_hints_from_only_these_files(window):
     named = window.library_actions_controller.selected_inventory_paths()
     wiring = window.tools_wiring
     wiring.open_tool("release_ids")
-    page = window.tools_workspace.run_page
+    page = window.tools_workspace.current_moved_page()
     assert page.adapter.selected_files == named
     assert page.filter_value("target") == "selected"
     for key in ("artist_names", "album_duplicates"):
         wiring.open_tool(key)
+        page = window.tools_workspace.run_page
         assert "search hint" in page._view.shell.header.description_label.text()
         assert not page.busy
     wiring.open_folder_art()

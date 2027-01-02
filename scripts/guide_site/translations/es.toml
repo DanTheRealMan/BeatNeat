@@ -13,7 +13,7 @@ del grupo. En Ajustes puedes decidir cómo elige BeatNeat al artista del álbum.
 '''
 
 [sections."recovery.intro"]
-source_sha256 = "c2a461dff85c6c0f9359b1c4914d84d5e13a0c8f3ac9c873f4d0d77a9ccde73e"
+source_sha256 = "1260a5ff5ffe24e157d670949ae00a6de1d5671a4cc56da9fba99a01fb19677d"
 approved = false
 text = '''
 # Actividad, Deshacer y recuperación
@@ -41,6 +41,9 @@ Si no se puede deshacer un cambio de nombre, BeatNeat indica cada canción y cad
 lo impide, y por qué. El álbum se queda entonces como está. Si cambiaste el nombre de varios álbumes a
 la vez, se restauran todos los que se puede y BeatNeat indica cuáles se quedan. Corrige lo que indica
 y vuelve a intentarlo.
+
+Las canciones que añadiste a listas con un solo clic forman una única fila. Al deshacer solo se
+quitan esas canciones. [Añadir canciones](plex.md) explica cuáles se quedan.
 
 Al deshacer, BeatNeat decide por separado sobre cada archivo de lista de reproducción:
 
@@ -279,7 +282,7 @@ demasiado grande, resuelve el problema en la propia carpeta antes de volver a in
 '''
 
 [sections."recovery.activity"]
-source_sha256 = "22170e8aa681af2278c12ed2519eaefe413901551f214622f2e63e7f8035adc3"
+source_sha256 = "599cce5e2be39ec69d86ad9e1e610293ef96197af8c1d599d34c068837d62f98"
 approved = false
 parts = 2
 continued_list = false
@@ -307,13 +310,13 @@ incluso después de abrir otra herramienta o de volver a iniciar BeatNeat:
 '''
 
 [sections."recovery.undo-album-pictures"]
-source_sha256 = "2891ede207c41585b5ebc06ce626dc30171400d257ce2cce415f159126ad3180"
+source_sha256 = "48ffd2a6e2099968d9e664d4f858723381381d7b9d1759f51ea5c41ac51bbfd2"
 approved = false
 text = '''
 ### Deshacer el guardado de imágenes de álbumes
 
 Cuando [guardes varias carátulas nuevas a la vez](media-servers.md#save-a-shared-album-cover)
-en **Herramientas > Servidores multimedia > Kodi > Carátulas de álbumes**, busca una sola fila en **Actividad**.
+en **Herramientas > Plex y reproductores > Servidores multimedia > Kodi > Carátulas de álbumes**, busca una sola fila en **Actividad**.
 Para deshacer el cambio de una sola carátula, abre la fila y elige **Deshacer en esta imagen…**
 junto al archivo correspondiente.
 
@@ -345,7 +348,7 @@ la confirmación, vuelve a abrir la fila para revisar las imágenes pendientes.
 
 Deshacer no modifica las canciones ni las carátulas de la caché de Kodi. Para actualizar
 lo que ves en Kodi, actualiza la carpeta en
-**Herramientas > Servidores multimedia > Kodi > Imágenes en caché**. Para volver a mostrar una
+**Herramientas > Plex y reproductores > Servidores multimedia > Kodi > Imágenes en caché**. Para volver a mostrar una
 imagen incrustada, analiza la carpeta en Kodi.
 '''
 
@@ -564,26 +567,32 @@ parts = 2
 continued_list = true
 
 [sections."recovery.backup-retention-and-cleanup"]
-source_sha256 = "4ec90743706c4c1bfbfd49bd687cbadbdabe04d75b14275a7e69c181a43ff2bb"
+source_sha256 = "b1a8bd74cbe83cc369544a2e8ab74bee3c314527c4656d8dd0445a4ad8f320bf"
 approved = false
 parts = 2
 continued_list = false
 
 [sections."recovery.current-backup-usage"]
-source_sha256 = "95c044f8cfeb58e322d2f9eb67b15a400d02e9c7aaa5b94c81aabb4ae5d474ea"
+source_sha256 = "6aa61fc0ffd10a75fb8e0388a4d0adaa27bb43bace70f415d18b8be8d59fbc78"
 approved = false
 text = '''
 ## Uso actual de las copias de seguridad
 
 Si un cambio superaría un límite, **Ver el límite en Ajustes** muestra el límite correspondiente. **Abrir Recuperación** muestra el uso actual. Las copias de seguridad quedan intactas en ambos casos.
 
-**Uso actual de las copias de seguridad**, en Ajustes > Copias de seguridad y recuperación,
-muestra el total de archivos normales, los bytes
-que ocupan en conjunto y el espacio libre en el disco de las copias de seguridad.
+Abre **Ajustes > Copias de seguridad y recuperación > Copias de seguridad y deshacer**.
+Encima de **Backups for Undo**, compara el número de archivos y el espacio utilizado con
+los límites activos. El espacio libre de la unidad tiene un umbral de aviso. El cálculo
+usa el tamaño medio de los archivos contados. Un archivo grande puede necesitar más espacio.
+BeatNeat comprueba siempre el espacio necesario antes de escribir.
 
-- La medición se hace en segundo plano. Hasta que aparece la primera cifra verás
-  «Measuring backup usage in the background…» (Midiendo el uso de las copias de seguridad
-  en segundo plano…). En una carpeta de red grande puede tardar un minuto. Pasa el
+El panel muestra el historial de etiquetas por separado y cuenta las copias antiguas
+que las reglas de limpieza permiten retirar. Los demás archivos se conservan, incluidas
+las copias necesarias para deshacer cambios. Elige **Liberar espacio de recuperación…**
+para comprobarlo de nuevo, ver la lista y decidir. El recuento no borra nada.
+
+- **Contando…** indica que BeatNeat sigue leyendo los datos en segundo plano.
+  En una carpeta de red grande puede tardar un minuto. Pasa el
   puntero por encima para ver cuándo se hizo la medición. Desde la versión 0.8.34,
   la aplicación de escritorio recorre la carpeta en un proceso aparte y solo hace un
   recorrido a la vez. Así, ni siquiera una carpeta muy grande en un NAS ralentiza la ventana.
@@ -631,7 +640,7 @@ con la opción Limitar por número de archivos y espacio en disco).
 '''
 
 [sections."recovery.database-size-and-make-the-database-smaller"]
-source_sha256 = "92661ec48f3292b05ab21d456143fef02ec0b1fad4ea0cc390f003e2ffa7f186"
+source_sha256 = "bc6c681416db5816bdb59fff4c2fd37915f650e89407a2204adbf04184c028ce"
 approved = false
 text = '''
 ## Tamaño de la base de datos y «Reducir el tamaño de la base de datos»
@@ -677,7 +686,7 @@ siguiente arranque.
 Antes de empezar, ten en cuenta lo siguiente.
 
 - **Haz una copia de seguridad de la base de datos** (Ajustes > Actualizaciones y diagnósticos >
-  Diagnósticos y mantenimiento > **Crear copia de seguridad de la base de datos…**).
+  Diagnósticos y mantenimiento > **Copia de la base de datos** > **Crear copia…**).
   Aunque la compresión no tiene pérdidas y el archivo anterior se conserva al reiniciar,
   conviene guardar una copia en otro lugar antes de hacer un cambio importante.
 - **Espacio libre**. La unidad que contiene la base de datos necesita, una sola vez,
@@ -693,6 +702,19 @@ El ajuste **Compresión de la base de datos** (`database_compression`,
 guardan los registros nuevos. Con «Desactivado» se guardan como texto sin formato y
 Reducir el tamaño de la base de datos… no está disponible.
 Los registros ya guardados se leen correctamente en ambos casos.
+'''
+
+[sections."recovery.database-copies"]
+source_sha256 = "d5de69a673a5ba66e5a7cedb188c8123e1688c64cdf6f35ea48b0b0802f1e9a7"
+approved = false
+text = '''
+### Las copias que BeatNeat hace de su base de datos
+
+BeatNeat copia toda su base de datos antes de una actualización que la cambia, antes de una restauración, antes de reducirla y antes de adoptar una carpeta de música movida. Nunca quita una copia por su cuenta. **Ajustes > Copias de seguridad y recuperación > Tamaño de la base de datos** muestra cuántas copias hay y cuánto ocupan juntas. **Ver las copias…** muestra cada una con su fecha, su tamaño y el motivo.
+
+- Elija las copias que ya no necesita y pulse **Mover a la papelera de reciclaje**. El espacio queda libre cuando la vacíe.
+- Mientras pueda deshacer la adopción de una carpeta movida, su copia lo indica. Sin la copia, al deshacer se hace primero una nueva.
+- Una copia que algo usa en ese momento no se puede elegir.
 '''
 
 [sections."recovery.checking-a-backup-with-a-library-manifest"]
@@ -1129,12 +1151,14 @@ omitir Plex y el Asistente. Para volver a abrirla, elige
 '''
 
 [sections."review.intro"]
-source_sha256 = "44b4ec83e695bd54a2b2995d442070f884d6c0a221f163485caa7afbe08578c5"
+source_sha256 = "7c0ebcbef14fe7dd0bd4f3d5e0ee2beb1d5466154969a3ae7a2f545ff9f4a47a"
 approved = false
 text = '''
 # Revisar y aplicar cambios
 
 **[Guía del usuario](../user-guide.md)** · Anterior: [Identificación e investigación](identification-and-research.md) · Siguiente: [Modo automático y procesamiento por lotes](full-auto.md)
+
+Si aún no hay propuestas en Revisión, elija su carpeta de música con **Añadir carpeta…**. Cuando haya una carpeta o un archivo en la lista, pulse **Analizar ahora**. **Identificar más…** muestra las canciones listas para identificar.
 
 En Revisión puedes comparar los datos actuales de un archivo con los cambios propuestos.
 Cada fila guarda una propuesta y las pruebas que la respaldan. Puedes aprobarla, conservar
@@ -1188,21 +1212,18 @@ flowchart LR
 '''
 
 [sections."review.reading-a-proposal"]
-source_sha256 = "c8e06f1c453e999588c66ab9465db43aa04f6ea18aec4fd30fe09c97986383a3"
+source_sha256 = "cd4e9a388985b9beb101718100f14010faff0bed0cbdcff982e11ebcb107cdb5"
 approved = false
 text = '''
 ## Cómo leer una propuesta
 
-Revisión solo muestra datos de los informes guardados sobre candidatos y pruebas.
-Selecciona una propuesta para ver los valores actuales y los propuestos, el proveedor
-que los facilitó, cuándo se obtuvieron, las pruebas a favor y en contra, la fiabilidad
-y una vista previa del nombre de archivo y la ruta con los caracteres no válidos corregidos.
+Elige una canción o **Empezar por la primera**. Arriba aparece el título actual o el nombre del archivo y debajo el título nuevo. **Revisar título** marca la fila del título. Los avisos sobre la grabación completa aparecen encima de la comparación.
+
+Compara las columnas **Ahora** y **Propuesta**. Los cambios, las eliminaciones y los valores que conservas siguen visibles. **Mostrar todas las etiquetas** abre las filas sin cambios. Al corregir se abren todos los campos. Si se propone otra portada, primero se ven las dos imágenes. **Ampliar para comparar** amplía las imágenes disponibles. La vista previa puede ser más pequeña que la imagen completa. Comprueba los datos y la opción **Conservar esta carátula**.
 
 Al comprobar un álbum o volver a investigar, BeatNeat conserva tu aprobación sin usar si la primera propuesta para el mismo archivo sigue siendo idéntica. Deben coincidir la grabación, la edición y todos los valores de etiquetas propuestos. Se conservan tus elecciones de campos. La fila indica si necesitas aprobar de nuevo. Revisa los valores nuevos antes de decidir.
 
-- **Fiabilidad.** Tanto la cola como la propuesta seleccionada muestran la fiabilidad
-  según el modo activo en Revisión. Pasa el puntero sobre la propuesta para ver el modo
-  y su umbral. Para que la fiabilidad calibrada alcance o supere el umbral configurado
+- **Fiabilidad.** En la lista, un aviso ocupa el lugar de la puntuación. **¿Por qué esta propuesta?** muestra la fiabilidad. Pasa el puntero para ver el modo y el umbral. Para que la fiabilidad calibrada alcance o supere el umbral configurado
   hacen falta dos tipos de pruebas independientes.
 - **Selector de edición.** Si seleccionas un solo archivo, el selector **Edición** del
   panel de la propuesta muestra primero la propuesta de la cola y luego las demás
@@ -1291,10 +1312,55 @@ y TPUB.
 '''
 
 [sections."review.the-review-queue"]
-source_sha256 = "05bebda1814ac264724ac07bae716190d24f49e5a75db47f53b79b1ef52d6710"
+source_sha256 = "4d7a3628edee67ec72fa7641465a5afad633e5de3fbe6635766adbf664cab699"
 approved = false
 parts = 2
 continued_list = true
+
+[sections."review.inbox-folders"]
+source_sha256 = "e507616fd6163b6748d5cb5d66a67014246d017156716ff7f866b334e77be669"
+approved = false
+text = '''
+## Carpetas de entrada
+
+En **Ajustes > Bandeja de entrada**, elige **+ Añadir carpeta…**. Indica dónde llega la música nueva. Lee **En pocas palabras** y las comprobaciones siguientes. Elige **Guardar, solo preparar** para preparar propuestas. Cada carpeta puede tener sus propias opciones. **Volver a la elección general** quita la excepción. Las opciones atenuadas no están disponibles.
+
+Para añadir las canciones terminadas a una lista, elige su nombre y al menos un programa. Para **Archivo de lista**, elige la carpeta donde irá el archivo. Con **Cambiar…** puedes elegir otra. Si cancelas, la casilla queda vacía. **Todas las carpetas** contiene las opciones generales de este ordenador. Cada carpeta puede tener las suyas. Si falta el destino, el programa o la carpeta de la lista, la canción espera antes de que cambie nada. Desde **Espera su decisión**, abre los ajustes de la carpeta, guarda la opción que falta y comprueba el permiso. **Revisar ahora** también continúa con una canción ya archivada.
+
+Abre **Revisión > Bandeja de entrada** para ver la música nueva y lo que espera tu decisión:
+
+- Cada carpeta tiene una tarjeta con su estado. **Opciones** abre debajo sus ajustes más importantes.
+- **Espera su decisión** muestra el nombre del archivo y el motivo de la espera. Sin etiquetas se usa el nombre del archivo. **Elegir…** abre la propuesta en Revisión. **Comparar…** muestra las copias juntas. Elija qué copia conservar para ver lo que ocurrirá. Sin una vista previa, **Continuar** queda desactivado y ambos archivos se quedan donde están. **Ponerle nombre…** lleva a la canción en la biblioteca para editar sus etiquetas. Si hay que incrustar una portada, la canción espera antes de que cambien las etiquetas.
+- **En curso** muestra el paso actual. **Archivadas hoy** indica la hora y el destino en esta página. **Mostrar…** abre la carpeta con los archivos restantes. La barra de actividad cuenta por separado las canciones archivadas y las que esperan en la revisión actual.
+- **Revisar ahora** comprueba la carpeta elegida. Cuando se conoce la cantidad de canciones, se muestran el progreso y una estimación del tiempo restante. **Detener** pausa la carpeta en un momento seguro. Elige **Continuar** para reanudar la revisión.
+
+Cada carpeta empieza con **Solo preparar**. Elegir un destino o una lista deja intactos los archivos. La revisión puede omitir canciones que aún se están copiando.
+
+Para que BeatNeat trabaje por su cuenta, abre **Permiso…** para esa carpeta en la aplicación de escritorio. Lee los pasos y confirma una vez. Según lo que permitas, BeatNeat puede escribir etiquetas y una portada, añadir el tempo, la tonalidad, el estado de ánimo y el volumen de reproducción, comparar copias, cambiar el nombre de las canciones, archivarlas y añadirlas a una lista. Antes de escribir, verifica una copia de seguridad. Las copias apartadas van a la carpeta de recuperación. BeatNeat nunca borra una canción para siempre ni cambia el sonido. Si hay dudas, la canción espera y las demás siguen adelante. Para ampliar el permiso se necesita otra vista previa. En **Ajustes > Bandeja de entrada** puedes ver si una carpeta trabaja por su cuenta. Elige **Revocar** para que no haga más cambios por sí sola.
+
+La barra de guardar cuenta los cambios de todas las carpetas. **Descartar** recupera las opciones guardadas. Si un cambio necesita un permiso nuevo, la carpeta solo prepara después de guardar. Puedes responder en ese momento o abrir más tarde **Mostrar…** en la pestaña de la carpeta.
+
+Con **Conservar la mejor**, una copia mejor puede sustituir a la anterior aunque los archivos se llamen igual. **Conservar la nueva** también funciona con el mismo nombre. BeatNeat comprueba que las canciones coincidan y guarda la copia anterior en la carpeta de recuperación antes de usar el nombre. Conservas la valoración, las reproducciones y los puestos en las listas. Las estrellas o el número de reproducciones que un reproductor haya guardado en el archivo anterior no se pueden trasladar. En ese caso, BeatNeat deja ambas copias en su sitio y te pregunta. Si otro archivo ocupa el nombre, BeatNeat lo deja intacto y te indica dónde mirar. **Deshacer** devuelve ambas copias a sus carpetas originales.
+
+Si se supera el límite diario, elige **Archivarlas…**. Revisa las canciones, los álbumes, los destinos, las copias que irán a la carpeta de recuperación y las listas de reproducción. Confirma una sola vez para esas canciones. El límite sigue igual. Si algo cambia, vuelve a revisar.
+
+Desde **Inicio > Necesita tu atención** puedes abrir la carpeta que se ha detenido o espera tu respuesta. **Actividad > Bandeja de entrada** agrupa las canciones de cada proceso por álbum. Abre un álbum para ver las canciones y su destino. Una revisión vacía no añade ninguna entrada. Elige **Deshacer…** junto a una canción o debajo del proceso entero. Revisa los cambios antes de confirmar. A veces hay que devolver juntas las canciones añadidas a una lista. Si solo se puede deshacer una parte, verás qué canciones o entradas se mantienen y por qué. Si cambias una canción, conserva su lugar en la lista. Antes de que confirmes, BeatNeat indica otras entradas de listas que quizá dejen de reproducirse cuando una canción salga de la biblioteca y las listas que no pudo comprobar. Si la cambias después de la vista previa, vuelve a abrir la opción de deshacer. En **Actividad > Todo** puedes ver los cambios de un proceso reciente o elegir **Deshacer…** en su fila para revisar todo el proceso.
+'''
+
+[sections."review.inbox-copies"]
+source_sha256 = "3c4e9aee59524a5406472353be342e6755ea6adc70793118f417f2746f01affd"
+approved = false
+text = '''
+### Elegir entre copias
+
+**Comparar…** lee los dos archivos que aparecen en pantalla. Revise el formato y la tasa de bits, el tamaño, la duración, las etiquetas, las dimensiones de la portada, las valoraciones, las reproducciones, las listas conocidas y la carpeta. Verá las valoraciones y reproducciones del archivo junto a las de la biblioteca. **Mejor sonido** sigue las mismas reglas que **Conservar la mejor**. En caso de empate o duda, ninguna copia lleva la marca.
+
+En **Comparar…**, elija la grabación que quiere conservar. Si conserva la nueva, elija las etiquetas y la portada. Puede rellenar los campos vacíos con datos de la otra copia. Se conserva la portada incrustada más grande. Pase el puntero sobre cada paso para ver las rutas completas. Si la canción nueva necesita el mismo nombre, BeatNeat mueve primero la copia anterior a la carpeta de recuperación y la comprueba. Si el nombre es distinto, BeatNeat guarda y comprueba primero la canción nueva. Si conserva las dos, la copia de la biblioteca queda intacta. Si hay varias copias, puede conservarlas todas.
+
+Puede sustituir una sola canción de un álbum completo si se queda en la misma carpeta y coinciden el álbum, el artista del álbum, el disco y el número de pista. Si las etiquetas nuevas dejaran un hueco, pruebe **Las anteriores** o conserve las dos copias. Si la canción nueva llegó con un álbum entero, puede conservar solo la copia de la biblioteca cuando allí ya está ese álbum completo. La comparación explica qué opción dejaría fuera una canción.
+
+Confirme una vez. Solo se continuará con esa canción. Si cambia un archivo, abra **Comparar…** de nuevo. Sin permiso, abra la propuesta en Revisión y elija **Aplicar**. Si la carpeta se ha detenido, elija **Decidir más tarde**, compruebe las canciones con errores y elija **Continuar** en la carpeta. Si hay dudas sobre el álbum, **Abrir propuesta** permite comprobar la coincidencia. **Conservar siempre la mejor…** cambia la elección de la carpeta. Revise el número de canciones en espera y el permiso antes de aceptar. En **Actividad**, puede deshacer los cambios de una canción o de toda la ejecución.
+'''
 
 [sections."review.review-an-album"]
 source_sha256 = "ca68620b81fbf9945e97c027e8320ec19ce3f400da3304a86b3953de819305d9"
@@ -1420,14 +1486,12 @@ tal como están, una a una.
 '''
 
 [sections."review.why-this-proposal"]
-source_sha256 = "865045259f266589013df4601bceb1e6a4bfa967de0cfdf9d872c0d0aabfacae"
+source_sha256 = "1634791bae20a360b4a85011ed71d0c50997e96e679b26884767f67f9b3192cd"
 approved = false
 text = '''
 ## ¿Por qué esta propuesta?
 
-**¿Por qué esta propuesta?** aparece bajo el encabezado de la tarjeta Propuesta y al principio
-está contraído. Si hay espacio, muestra la misma fiabilidad que el encabezado de la propuesta.
-Haz clic en el título o en la flecha hacia abajo para desplegar el apartado. La flecha hacia
+**¿Por qué esta propuesta?** aparece después de la comparación. Al principio está contraído y muestra la fiabilidad si hay espacio. Haz clic en el título o en la flecha hacia abajo para desplegar el apartado. La flecha hacia
 arriba lo vuelve a contraer. Si el foco está en el título, pulsa **Espacio** o **Intro**.
 Para cambiar cómo se muestra al iniciar, ve a **Ajustes > Identificación e investigación > Revisión > «¿Por qué esta propuesta?» al iniciar**
 y elige **Contraído · Recomendado**, **Expandido** o
@@ -1496,7 +1560,7 @@ Usa la ventana con acceso de escritura para guardar la consulta en la caché de 
 '''
 
 [sections."review.deciding-and-applying"]
-source_sha256 = "06ea45403bc14e218a57d760d32c062f986040c509ee8529b31b7f9d9a7bab5b"
+source_sha256 = "f11742d168ad5021f2a9d07a38ba13f14e9a3275f8ee9e54ba624fb337a70966"
 approved = false
 parts = 4
 continued_list = false
@@ -2012,12 +2076,12 @@ MusicBrainz, donde cualquiera puede añadir uno.
 '''
 
 [sections."review.artist-alphabet-look-up"]
-source_sha256 = "1034701f9421f45cb2f0767c81a347a197714d73f92327b03347dc5e1413c36c"
+source_sha256 = "b255d1d47aeceef3ae6a016775ff356cabf0ea3d99dfb98593a7d59eb8e1f5da"
 approved = false
 text = '''
 ### Buscar los nombres
 
-Abre **Herramientas > Etiquetas y nombres > Nombres de artistas**. Elige **Más > Buscar nombres en
+Abre **Herramientas > Portadas, nombres y géneros > Nombres de artistas**. Elige **Más > Buscar nombres en
 tu alfabeto…**. BeatNeat cuenta los artistas por los que tiene que preguntar a MusicBrainz y
 primero te pide confirmación. Envía una solicitud por artista y guarda cada respuesta, así que la
 próxima búsqueda es rápida. Todavía no cambia ningún archivo. Las consultas en línea deben estar
@@ -2317,7 +2381,7 @@ ver antes la vista previa.
 '''
 
 [sections."review.write-a-cover"]
-source_sha256 = "c3f300c0567889f88a4703c5e42d1be0905a3bd8026614a875d0fd2e0b0fee02"
+source_sha256 = "cddb9bd8d1af2bce43e3285aa3caa769819b0ad497a2efb81184f7974ffb3cf8"
 approved = false
 text = '''
 ## Escribir carátula
@@ -2334,6 +2398,9 @@ Si un archivo ha cambiado desde el último análisis, vuelve a analizarlo antes 
 
 Cada ficha de álbum compara la carátula actual con tu elección. Si el álbum es **Mixto**, despliega la lista de pistas para ver la imagen de cada canción. En Biblioteca, **Usar esta imagen para todas…** muestra una vista previa si hay una sola imagen más frecuente y cumple tus ajustes de carátulas.
 
+- **En este álbum** muestra las imágenes de las canciones que has comprobado. Si hay varios
+  tamaños de una imagen, verás la más grande. Elige **Comparar en grande** para ver los detalles.
+  **Parece ampliada** solo es un aviso y no afecta a la elección.
 - **Encontradas en línea** busca carátulas de álbumes. **Cambiar la búsqueda** muestra las palabras
   que busca. También puede encontrar una
   [imagen sustitutiva](identification-and-research.md#representative-covers-0786).
@@ -2342,7 +2409,17 @@ Cada ficha de álbum compara la carátula actual con tu elección. Si el álbum 
   imagen HTTPS autorizada.
 - **Detener** termina una búsqueda en cualquier momento. La carátula se queda como estaba.
 
-Haz clic en una carátula para usarla en el álbum. Si haces clic en **Ahora** o **Nueva**, se abren
+En una pantalla pequeña, **Más** da acceso al archivo de imagen y a la dirección web.
+Encontrarás el mismo selector en **Biblioteca > Álbumes > Elegir una carátula**. Los
+**Ajustes de portadas** se aplican a las búsquedas y los tamaños. El límite para marcar
+una carátula como pequeña puede ser distinto del tamaño mínimo que quieras escribir.
+
+Haz clic en una imagen para comprobarla. **Nueva** muestra la imagen comprobada. Elegir
+una imagen no modifica ningún archivo. Si decidiste conservar la carátula de una canción,
+esa canción queda fuera aunque elijas una imagen para todos los álbumes. Para incluirla,
+marca la casilla junto a la canción en el selector.
+
+Si haces clic en **Ahora** o **Nueva** en la ficha del álbum, se abren
 las dos a tamaño completo. Después, la tarjeta cuenta las pistas: cuántas reciben la carátula,
 cuántas ya la tienen y cuántas tienen una más grande y la conservan. **Mostrar … pistas** las
 enumera. Marca una pista con una carátula más grande para sustituirla de todos modos. Las pistas
@@ -2467,12 +2544,12 @@ Activa **Synced lyrics file (Archivo de letra sincronizada)** para escribir tamb
 '''
 
 [sections."review.look-up-an-album-or-the-library"]
-source_sha256 = "c82f423de6d4ba1a7facaadd9f3abc765705c38bf3c30c39794917622830f1b9"
+source_sha256 = "7506174b20df0392d2034076426546ce19801c9be41a7ae022159413de2ce86b"
 approved = false
 text = '''
 ### Buscar letras de un álbum o de la biblioteca
 
-Abre **Biblioteca > Más > Letras…**. Elige **Album (Álbum)** e introduce el título del álbum y su artista tal como aparecen en la biblioteca, o elige **Entire Library (Toda la biblioteca)**. Si el álbum no tiene la etiqueta de artista del álbum, se usa el artista de la pista. **Look up lyrics (Buscar letras)** utiliza los mismos ajustes y la misma comprobación de duración que la búsqueda de una sola pista. Se omiten las pistas que ya tienen letra y aquellas en las que el destino del archivo de letra sincronizada ya está ocupado.
+Abre **Biblioteca > Más > Comprobar y reparar archivos > Letras…**. Elige **Album (Álbum)** e introduce el título del álbum y su artista tal como aparecen en la biblioteca, o elige **Entire Library (Toda la biblioteca)**. Si el álbum no tiene la etiqueta de artista del álbum, se usa el artista de la pista. **Look up lyrics (Buscar letras)** utiliza los mismos ajustes y la misma comprobación de duración que la búsqueda de una sola pista. Se omiten las pistas que ya tienen letra y aquellas en las que el destino del archivo de letra sincronizada ya está ocupado.
 
 **Pause (Pausar)** conserva el progreso de la búsqueda. **Continue (Reanudar)** reanuda la búsqueda donde se quedó.
 **Cancel… (Cancelar…)** pide confirmación antes de descartar el progreso. Las letras que ya guardaste se conservan. Si alcanzas un límite de consultas o el proveedor falla temporalmente, prueba **Continue (Reanudar)** más tarde. Puedes cerrar el cuadro de diálogo después de pausar la búsqueda y abrir de nuevo la búsqueda más reciente desde **Letras…**.
@@ -2542,14 +2619,14 @@ text = '''
 '''
 
 [sections."review.credits-and-comment-frames-that-earlier-writes-changed"]
-source_sha256 = "768cc6f04dc2cbf6e84d32fc792b30bb7ba0db7aca7cada06091acd4ca1e4048"
+source_sha256 = "fd3de801d513a2220b940ed78bea6d226c5f81e11e7d623af5aaceeae92f596e"
 approved = false
 text = '''
 ## Créditos y marcos de comentarios que cambiaron en escrituras anteriores
 
 Dos herramientas reparan archivos que una versión anterior de BeatNeat modificó de una forma en que
 ya no lo hace: **Créditos** y **Comentarios copiados** (llamada Marcos de comentarios hasta la
-versión 0.9.8). Ábrelas desde **Herramientas > Etiquetas y nombres** o desde **Biblioteca > Más**.
+versión 0.9.8). Ábrelas desde **Actividad > Reparar cambios anteriores** o desde **Biblioteca > Más**.
 
 Las dos tienen [la nueva página de herramientas](tools.md#the-new-tool-page) y funcionan igual:
 
@@ -2643,7 +2720,7 @@ El terminal, la API HTTP y MCP tienen las mismas operaciones: `library.credits.a
 '''
 
 [sections."review.musicbrainz-release-ids-in-written-files"]
-source_sha256 = "2c29a9031abcbc96db8854b47213f2df8f6557a28f8dc87ee8b0884963d7e470"
+source_sha256 = "6f4bcec13a26d76a4560fc110a04ea11cdd57e003bad13b13b29ac3c29ce33ef"
 approved = false
 text = '''
 ## ID de edición de MusicBrainz en los archivos escritos
@@ -2664,7 +2741,7 @@ esos datos al álbum que escribe:
 El ID de grabación es independiente. Al abrirse, la ventana de confirmación de Aplicar enumera
 los identificadores que se escribirán y los que se eliminarán.
 
-**Biblioteca > Más > Identificadores de edición…** (o **Herramientas > Etiquetas y nombres > Identificadores de edición**)
+**Biblioteca > Más > Etiquetas y nombres > Identificadores de edición…** (o **Actividad > Reparar cambios anteriores > Identificadores de edición**)
 encuentra archivos cuyos identificadores aún corresponden a la edición de la que se sacó la pista,
 por ejemplo una recopilación de varios artistas. Esto puede ocurrir en archivos modificados por una
 escritura anterior. Se abre en la [nueva página de herramientas](tools.md#the-new-tool-page). Si la
@@ -2910,14 +2987,14 @@ de los propios archivos.
 '''
 
 [sections."review.format-conversion"]
-source_sha256 = "13a60e1d773ae64b52bf3536bd5bd16f3dde2ba4a5d090e103dca5a358a7375a"
+source_sha256 = "0a2a033653ae7943c9678f48968801f0ad458745b42e0406f962fc2f19ad6378"
 approved = false
 text = '''
 ## Conversión de formato
 
 **Conversión de formato** abre el [Taller de sonido](tools.md#sound-workshop) con el paso
 **Guardar como** elegido para las canciones seleccionadas en la Biblioteca. Elige
-**Herramientas > Archivos de audio > Conversión de formato** o **Conversión de formato…** en la
+**Herramientas > Archivos y sonido > Taller de sonido > Convertir** o **Conversión de formato…** en la
 Biblioteca.
 
 1. **Qué canciones.** Elige las canciones seleccionadas en la Biblioteca (hasta 10 000), un álbum, una
@@ -3325,7 +3402,7 @@ cifras de uso y el coste de la solicitud.
 '''
 
 [sections."privacy.update-checks"]
-source_sha256 = "2513c80715317201a2d39d60506937988aea7a44807493fc12392e7a4bcfcb92"
+source_sha256 = "ebe8ee84e5a4ed65ef8896f0bdb2b6c63fba991e6abfc66a5132dc2c31a753d7"
 approved = false
 text = '''
 ### Comprobaciones de actualizaciones
@@ -3357,7 +3434,7 @@ ambos ajustes en **Ajustes > Actualizaciones y diagnósticos > Updates (Actualiz
 - **SQLite updates (Actualizaciones de SQLite) > Check and notify only (Solo comprobar y avisar)**
   permite hacer comprobaciones sin descargar el paquete. **Never check (No comprobar nunca)**
   desactiva las comprobaciones programadas de SQLite. Aún puedes elegir
-  **Check SQLite Now (Comprobar SQLite ahora)**. Si activas las actualizaciones automáticas,
+  **Comprobar** en la fila **SQLite**. Si activas las actualizaciones automáticas,
   una comprobación manual también puede descargar una actualización.
 '''
 
@@ -4402,13 +4479,12 @@ y aquí están desactivados.
 '''
 
 [sections."app.tour.tools-list"]
-source_sha256 = "00eea35e23515242d2d13db01a5e8e0d09423572296162cadff291c409f0fa72"
+source_sha256 = "f6d36ecf960fee203b64af49c4b840e2fc2e1f8f1f5e8f6030ce09bae672cf3a"
 approved = false
 text = '''
 # Diagnóstico de la biblioteca
 
-Consulta qué encontraron las comprobaciones guardadas y selecciona Revisar, con su número, para
-repasarlo. Todas las herramientas están en la lista de abajo. Ctrl+K encuentra una.
+Ver resultados muestra los resultados guardados. Abre uno para revisarlo. Ctrl+K también encuentra los nombres anteriores.
 '''
 
 [sections."app.tour.tools-steps"]
@@ -4443,13 +4519,12 @@ abre el detalle de cada paso.
 '''
 
 [sections."app.tour.analytics"]
-source_sha256 = "ff8cbe4fad0f6c4e7586e9a9ab71b275b0d6a1b5424a6a39cda1f10e65335a93"
+source_sha256 = "a1e66e07b2651e7c6b4e1c94760cc482e9d4388b8b8e660ea3c5099cace03a87"
 approved = false
 text = '''
 # Toda la biblioteca en Análisis
 
-Los gráficos muestran formatos, duraciones, años, géneros, estado y cambios, y cada uno incluye
-también una tabla. Pulsa una barra para abrir sus canciones en Biblioteca.
+Elige una pestaña y luego una página debajo. Junto a los filtros se muestra cuántas canciones coinciden.
 '''
 
 [sections."app.tour.settings"]
@@ -4505,7 +4580,7 @@ pero solo empieza cuando haces clic. Tú eliges quién responde y qué puede env
 '''
 
 [sections."start.intro"]
-source_sha256 = "51770b109a81e597cb076111559f4303ae57b51e8be8bc2bcbee655635b7b7ac"
+source_sha256 = "9f642febf65e572952287e86e4181ce55e69953edace29e80ce419e6cdc6b0cf"
 approved = false
 text = '''
 # Guía del usuario
@@ -4516,7 +4591,7 @@ Empieza con [un álbum](#quick-start). Analiza la carpeta, compara las sugerenci
 y decide qué cambios quieres escribir. Cada capítulo de esta guía trata una parte distinta de
 la aplicación de escritorio.
 
-En **Herramientas**, busca por nombre o filtra la lista según lo que pueda cambiar cada herramienta. Abre **Ajustes de esta herramienta** para ver las opciones guardadas. **Esta vez** muestra las opciones actuales. **Cambiar valor predeterminado** fija la opción inicial para las próximas comprobaciones. Si cambias un ajuste, revisa la nueva vista previa. Si la comprobación necesita un servicio o la pusiste en pausa, vuelve a iniciarla cuando quieras.
+En Herramientas, elige **Ver resultados** para consultar los resultados guardados. En **Herramientas**, busca por nombre o filtra la lista según lo que pueda cambiar cada herramienta. Abre **Ajustes de esta herramienta** para ver las opciones guardadas. **Esta vez** muestra las opciones actuales. **Cambiar valor predeterminado** fija la opción inicial para las próximas comprobaciones. Si cambias un ajuste, revisa la nueva vista previa. Si la comprobación necesita un servicio o la pusiste en pausa, vuelve a iniciarla cuando quieras.
 
 Para actualizar las imágenes en **Sincronizar con Plex**, elige **Solo portadas**. Antes de confirmar, comprueba qué álbumes comparten una imagen. Si Plex también ha cambiado un campo que dejaste fuera, BeatNeat te avisará cuando pueda verificar ambos valores.
 
@@ -4886,7 +4961,7 @@ Añade primero una carpeta de música.
 '''
 
 [sections."start.contents"]
-source_sha256 = "c34f792dd7748cd16912c84264c3414880b1743cee58b1ba64765243e9ed3f19"
+source_sha256 = "db1b5474051cf4f75ddf256cc6c1567a19e1bf7555d9afbb1ae7fed40ec79ffa"
 approved = false
 parts = 2
 continued_list = true

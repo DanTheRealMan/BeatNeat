@@ -46,6 +46,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from beatneat.application.media_fields_set import only_labels
 from beatneat.application.metadata_comparison import (
     metadata_values_differ,
     metadata_write_differs,
@@ -503,7 +504,12 @@ def _twin_of_record(
     if not writes:
         return None
     write = writes[-1]
-    if write.decision_id is None or write.managed_values is None:
+    if (
+        write.decision_id is None
+        or write.managed_values is None
+        # Part of the tags only: the journal does not hold the album and the rest.
+        or only_labels(write.managed_values)
+    ):
         return None
     decision = history.decisions((write.decision_id,)).get(write.decision_id)
     if (

@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
     QGridLayout,
+    QHBoxLayout,
     QLabel,
     QPushButton,
     QSizePolicy,
@@ -55,6 +56,7 @@ from beatneat.application.library_analytics import (
     library_drill,
 )
 from beatneat.messages import viewing_draft
+from beatneat.ui import messages_home as home_words
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON, set_action_icon
 from beatneat.ui.charts import (
@@ -329,7 +331,14 @@ class HomeHealthPanel(QFrame):
         charts_layout.addWidget(self.meters)
         self.formats_caption = _caption(msg.HOME_FORMATS().upper())
         charts_layout.addSpacing(4)
-        charts_layout.addWidget(self.formats_caption)
+        self.lossless = QLabel(charts)
+        self.lossless.setWordWrap(True)
+        self.lossless.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.lossless.hide()
+        formats_row = QHBoxLayout()
+        formats_row.addWidget(self.formats_caption)
+        formats_row.addWidget(self.lossless, 1)
+        charts_layout.addLayout(formats_row)
         self.formats_chart = ChartView(thin=True)
         self.formats_chart.setObjectName("homeFormatsChart")
         self.formats_chart.activated.connect(self._formats_activated)
@@ -339,7 +348,14 @@ class HomeHealthPanel(QFrame):
         charts_layout.addWidget(self.formats_legend)
         self.changes_caption = _caption(msg.HOME_WEEKLY().upper())
         charts_layout.addSpacing(4)
-        charts_layout.addWidget(self.changes_caption)
+        self.written = QLabel(charts)
+        self.written.setWordWrap(True)
+        self.written.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.written.hide()
+        changes_row = QHBoxLayout()
+        changes_row.addWidget(self.changes_caption)
+        changes_row.addWidget(self.written, 1)
+        charts_layout.addLayout(changes_row)
         self.changes_chart = ChartView(compact_height=True)
         self.changes_chart.setObjectName("homeChangesChart")
         self.changes_chart.activated.connect(self._changes_activated)
@@ -572,6 +588,19 @@ class HomeHealthPanel(QFrame):
             self._show_note(msg.HOME_HEALTH_ERROR())
             self._set_charts_visible(False)
             return
+        lossless = health.lossless_share if health.has_snapshot else None
+        self.lossless.setText(
+            home_words.LOSSLESS_TRACKS(count=lossless.count, total=lossless.tracks)
+            if lossless
+            else ""
+        )
+        self.lossless.setVisible(bool(lossless and health.formats))
+        self.written.setText(
+            home_words.WRITTEN_PERIOD(count=health.recent_changes, days=health.trend_days)
+            if health.recent_changes is not None
+            else ""
+        )
+        self.written.setVisible(health.recent_changes is not None)
         self._formats = formats_result(health)
         self._weekly = weekly_result(health)
         self.changes_chart.set_result(self._weekly)
@@ -633,6 +662,8 @@ class HomeHealthPanel(QFrame):
         for widget in (
             self.meters,
             self.formats_caption,
+            self.lossless,
+            self.written,
             self.formats_chart,
             self.formats_legend,
             self.changes_caption,
@@ -665,6 +696,10 @@ class HomeHealthPanel(QFrame):
                     short_trend(share),
                 )
             )
+        if not self.lossless.isHidden():
+            rows.append((msg.HOME_LOSSLESS(), self.lossless.text(), ""))
+        if not self.written.isHidden():
+            rows.append((msg.HOME_CHANGES_WRITTEN(), self.written.text(), ""))
         self.table.setHorizontalHeaderLabels(
             [
                 msg.HOME_MEASURE(),

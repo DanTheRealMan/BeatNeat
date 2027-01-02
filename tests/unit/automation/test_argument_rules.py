@@ -159,7 +159,32 @@ def test_free_objects_are_listed_with_their_reason() -> None:
     assert all(reason.strip() for reason in FREE_FORM.values())
 
 
+def test_folder_choices_accept_resets_only_for_the_individual_folder_settings() -> None:
+    from beatneat.domain.inbox import FOLDER_CHOICES
+
+    operation = "library.intake.folders.update"
+    document = argument_document()
+    ref = document["operations"][operation]["choices"]["$ref"]
+    assert set(document["models"][ref]["properties"]) == FOLDER_CHOICES
+    check_arguments(operation, {"choices": dict.fromkeys(FOLDER_CHOICES)})
+    check_arguments(operation, {"choices": {"tags": False, "playlist_ids": [["plex", "12"]]}})
+
+
 CASES: tuple[tuple[str, dict[str, Any], str, str | None], ...] = (
+    ("library.selection.summary", {"filter": {"gernre": "Rock"}}, "filter.gernre", "genre"),
+    ("library.selection.summary", {"filter": {"year": True}}, "filter.year", None),
+    (
+        "library.intake.folders.update",
+        {"folder": "Incoming", "choices": {"copise": "new"}},
+        "choices.copise",
+        "copies",
+    ),
+    (
+        "library.intake.folders.update",
+        {"folder": "Incoming", "choices": {"tags": 1}},
+        "choices.tags",
+        None,
+    ),
     ("history.activity", {"limitt": 5}, "limitt", "limit"),
     ("library.sound.copies.update", {"original": ["C:/Music/a.mp3"]}, "original", "originals"),
     ("library.sound.preview", {"check_run_id": "x", "choosen": {}}, "choosen", "chosen"),
@@ -182,6 +207,18 @@ CASES: tuple[tuple[str, dict[str, Any], str, str | None], ...] = (
     ("library.sound.copies.update", {"originals": [""]}, "originals[0]", None),
     ("library.duplicates.remove.preview", {"remove_own_copies": False}, "remove_own_copies", None),
     ("library.duplicates.remove.preview", {"remove_own_copies": {}}, "remove_own_copies", None),
+    (
+        "library.moved_folder.takeover.preview",
+        {"move_id": "0" * 32, "old_folder_is_gone": 1},
+        "old_folder_is_gone",
+        None,
+    ),
+    (
+        "library.moved_folder.compare",
+        {"old_folder": "D:/Music", "new_folderr": "E:/Music"},
+        "new_folderr",
+        "new_folder",
+    ),
 )
 
 

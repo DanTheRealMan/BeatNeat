@@ -39,7 +39,12 @@ EXPLAINED = re.compile(
     r"remember_table_layout|prepare_table)\("
 )
 # Without column headings, or given its layout by the main window.
-NOT_HERE = {"documentation_contents.py", "library_workspace.py"}
+NOT_HERE = {
+    "documentation_contents.py",
+    "library_workspace.py",
+    "library_selection_details.py",  # A single list of songs with both headers hidden.
+    "review_album_covers.py",  # The tree groups songs under covers and hides its header.
+}
 
 
 def _header(table: QTableView | QTreeView) -> QHeaderView:
@@ -151,6 +156,36 @@ def test_the_tool_inspector_explains_comparison_headings(qtbot: Any) -> None:
     panel.show()
     QApplication.processEvents()
     assert _hover(panel.comparison, 0) == title
+
+
+def test_database_copies_explains_a_cut_heading(qtbot: Any, tmp_path: Path) -> None:
+    from beatneat.ui.database_copies_dialog import DatabaseCopiesDialog
+
+    dialog = DatabaseCopiesDialog(lambda: pytest.fail("Unexpected database access"), tmp_path)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    table = dialog.copies
+    header = table.header()
+    header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+    header.setMinimumSectionSize(20)
+    header.resizeSection(0, 24)
+    assert _hover(table, 0) == table.headerItem().text(0)
+
+
+@pytest.mark.parametrize("kind", ["duplicates", "inbox"])
+def test_song_lists_explain_a_cut_heading(qtbot: Any, kind: str) -> None:
+    from beatneat.ui.duplicate_ticks import PlanTable
+    from beatneat.ui.inbox_table import SongTable
+
+    if kind == "duplicates":
+        table = PlanTable(0, 2)
+        table.setHorizontalHeaderLabels(["Song", TITLE])
+    else:
+        table = SongTable("Waiting", ("Song", TITLE), (1, 1))
+    qtbot.addWidget(table)
+    table.show()
+    table.setColumnWidth(1, 50)
+    assert _hover(table, 1) == TITLE
 
 
 def test_every_table_explains_its_cut_headings() -> None:

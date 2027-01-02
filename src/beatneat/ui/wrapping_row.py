@@ -40,6 +40,9 @@ class WrappingRowLayout(QLayout):
         # 0.8.34 (part SB): heights already worked out, per width, until the layout changes
         # (every page's rows were laid out again for each width a layout pass asked about).
         self._heights: dict[int, int] = {}
+        # The items in view with their hints, for the same time: one opening of a page asked for
+        # them several hundred times, and each answer is a few calls into Qt.
+        self._shown: list[tuple[QLayoutItem, QSize]] | None = None
 
     # -- building ---------------------------------------------------------------------------
 
@@ -113,6 +116,7 @@ class WrappingRowLayout(QLayout):
 
     def invalidate(self) -> None:
         self._heights = {}
+        self._shown = None
         super().invalidate()
 
     def sizeHint(self) -> QSize:
@@ -149,12 +153,15 @@ class WrappingRowLayout(QLayout):
     # -- arranging --------------------------------------------------------------------------
 
     def _visible(self) -> list[tuple[QLayoutItem, QSize]]:
+        if self._shown is not None:
+            return self._shown
         visible: list[tuple[QLayoutItem, QSize]] = []
         for item in self._items:
             if item.spacerItem() is not None:
                 visible.append((item, QSize(0, 0)))
             elif not item.isEmpty():
                 visible.append((item, item.sizeHint()))
+        self._shown = visible
         return visible
 
     def _arrange(self, rect: QRect, *, apply: bool) -> int:
@@ -278,6 +285,9 @@ class EqualColumnsLayout(QLayout):
         self._spacing = 6
         self._minimum = minimum
         self._heights: dict[int, int] = {}
+        # The items in view and the widest of their minimum widths, for the same time.
+        self._shown: list[QLayoutItem] | None = None
+        self._least: int | None = None
 
     def addItem(self, item: QLayoutItem) -> None:
         self._items.append(item)
@@ -311,6 +321,8 @@ class EqualColumnsLayout(QLayout):
 
     def invalidate(self) -> None:
         self._heights = {}
+        self._shown = None
+        self._least = None
         super().invalidate()
 
     def heightForWidth(self, width: int) -> int:
@@ -320,10 +332,16 @@ class EqualColumnsLayout(QLayout):
         return height
 
     def _visible(self) -> list[QLayoutItem]:
-        return [item for item in self._items if not item.isEmpty()]
+        if self._shown is None:
+            self._shown = [item for item in self._items if not item.isEmpty()]
+        return self._shown
 
     def _cell(self) -> int:
-        return max((self._minimum, *(item.minimumSize().width() for item in self._visible())))
+        if self._least is None:
+            least = (item.minimumSize().width() for item in self._visible())
+            self._least = max(least, default=0)
+        # Without ``_minimum`` in what is kept: the cards of the inbox change it as they arrange.
+        return max(self._minimum, self._least)
 
     def sizeHint(self) -> QSize:
         items = self._visible()

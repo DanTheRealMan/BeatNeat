@@ -187,7 +187,12 @@ from beatneat.db.tempo_key_batch_repository import (
     CONTINUABLE_MEASUREMENTS,
     measurement_restart_message,
 )
-from beatneat.db.writer_lease import WriterDrainingError, WriterLeaseUnavailableError
+from beatneat.db.writer_lease import (
+    WriterDrainingError,
+    WriterLeaseUnavailableError,
+    long_write_refusal,
+    patient_writes,
+)
 from beatneat.process_alive import program_still_runs
 
 from .activity import BACKGROUND_SCHEDULES, ActivityRegistry
@@ -411,10 +416,24 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     "library.playlists.arrange.execute": RunSpec(hooks="m3u", items=None, stop="between_items"),
     "library.playlists.arrange.undo": RunSpec(hooks="m3u", items=None, stop="before_write"),
     "library.playlists.arrange.resolve": RunSpec(hooks="m3u", items=None, stop="before_write"),
+    "playlists.songs.add.preview": RunSpec(hooks="m3u", items=None, stop="before_write"),
+    "playlists.songs.add.execute": RunSpec(hooks="m3u", items=None, stop="before_write"),
+    "playlists.songs.add.undo.preview": RunSpec(hooks="m3u", items=None, stop="before_write"),
+    "playlists.songs.add.undo.execute": RunSpec(hooks="m3u", items=None, stop="before_write"),
     "library.playlists.export.preview": RunSpec(hooks="m3u", items=None, stop="before_write"),
     "library.playlists.export.execute": RunSpec(hooks="m3u", items=None, stop="before_write"),
     # 0.9.12: Stop between two copies leaves the finished ones renewed.
     "library.playlists.copies.renew": RunSpec(hooks="m3u", items=None, stop="between_items"),
+    # 0.9.13: a stopped comparison continues. A takeover is one step in the library database.
+    "library.moved_folder.compare": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
+    "library.moved_folder.takeover.execute": RunSpec(
+        hooks="items", items=None, stop="before_write", resume="all", resume_after_stop=True
+    ),
+    "library.moved_folder.undo.execute": RunSpec(
+        hooks="items", items=None, stop="before_write", resume="all", resume_after_stop=True
+    ),
     # 0.9.9: Cancel also ends the lookups in Plex, one request for each folder.
     "plex.playlists.recipes.preview": RunSpec(
         hooks="playlist_preview", items=None, stop="before_write"
@@ -519,6 +538,15 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     ),
     # Its Continue leaves the songs alone that are back already.
     "library.sound.undo": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
+    "library.split_album.find": RunSpec(hooks="items", items=None, stop="between_items"),
+    # 0.9.13: Cancel takes the songs back, so a stopped split doesn't go on. One that was
+    # interrupted after all songs got their places does the rest.
+    "library.split_album.execute": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all"
+    ),
+    "library.split_album.undo": RunSpec(
         hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
     ),
     "library.convert_formats.execute": RunSpec(
@@ -2938,9 +2966,12 @@ class OperationRunManager:
                     raise NotWriterError(RUN_NOT_WRITER)
                 return call(repository)
 
-        if attempts is not None:
-            return retry_when_busy(transaction, attempts=attempts)
-        return retry_when_busy(transaction)
+        # 0.9.13: while a moved music folder is taken over (one long change), the state of a run
+        # waits for its end. Everything else is refused at once.
+        with patient_writes(self._engine):
+            if attempts is not None:
+                return retry_when_busy(transaction, attempts=attempts)
+            return retry_when_busy(transaction)
 
     def _run_write(self, state: Any, call: Callable[[OperationRunRepository], Any]) -> Any:
         """A run's own write (its start, progress and end): under its segment's writer permit
@@ -3107,6 +3138,8 @@ class OperationRunManager:
                 _report(f"progress of run {state.run_id} not saved yet: {type(error).__name__}")
 
     def _flush_all(self) -> None:
+        if long_write_refusal(self._engine) is not None:
+            return  # 0.9.13: who asks for the progress gets it from memory meanwhile.
         with self._lock:
             states = list(self._states.values())
         for state in states:

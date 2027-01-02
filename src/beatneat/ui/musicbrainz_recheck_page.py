@@ -38,6 +38,7 @@ from PySide6.QtWidgets import QComboBox, QLabel, QWidget
 from beatneat.application.lookup_consent import UNREADABLE
 from beatneat.automation.musicbrainz_recheck_runs import RECHECK_STATUS
 from beatneat.messages import Message, display_number, viewing_draft
+from beatneat.ui import messages_joined_tools as joined
 from beatneat.ui import review_messages as msg
 from beatneat.ui.review_handoff_card import ReviewHandoffCard, change_rows, set_kind, time_text
 from beatneat.ui.tool_left_open import LeftOpen
@@ -204,6 +205,7 @@ class MusicBrainzRecheckPage(ToolShell):
     # The paths of the tracks whose recording is gone from MusicBrainz.
     research_requested = Signal(object)
     settings_requested = Signal()
+    lookup_requested = Signal()
 
     def __init__(
         self,
@@ -225,6 +227,9 @@ class MusicBrainzRecheckPage(ToolShell):
         )
         # The check stores its proposals, so a window that only reads can't run it (0.9.7).
         self.check_writes = True
+        from beatneat.ui.joined_tool_parts import research_parts
+
+        self.parts = research_parts(self, 1, self.lookup_requested.emit)
         self._job = job
         # Home and the activity strip open the page of this job (``ToolsWorkspace.show_job``).
         self.job = job.job
@@ -246,6 +251,7 @@ class MusicBrainzRecheckPage(ToolShell):
         self._whole = False  # the check on the card compared every track that was due
         # A read asked for while one runs is queued once, never dropped (0.8.61).
         self._counts_again = False
+        self._saving_age = False
         self._proposals_again = False
         # Showing the page follows the check again from where it lives now.
         self._reattach = False
@@ -313,13 +319,17 @@ class MusicBrainzRecheckPage(ToolShell):
         value = str(self.age.currentData())
         if value == self._status.get("match_age"):
             return
+        self._saving_age = True
+        self._show_job()
         self._save_age(value, partial(self._age_saved, value))
 
     def _age_saved(self, value: str, problem: str | None) -> None:
         if self._closed:
             return
+        self._saving_age = False
         if problem is not None:
             self._show_age()
+            self._show_job()
             if problem:
                 self._tell(msg.MATCHES_AGE_FAILED(error=problem), "danger")
             return
@@ -379,7 +389,7 @@ class MusicBrainzRecheckPage(ToolShell):
     def _on_counts(self, _phase: str, result: object) -> None:
         superseded = self._counts_again
         self._counts_follow_up()
-        if self._closed or not isinstance(result, Mapping) or superseded:
+        if self._closed or self._saving_age or not isinstance(result, Mapping) or superseded:
             return
         self._status = dict(result)
         self._counted_run = self._job.run.get("run_id")
@@ -571,13 +581,13 @@ class MusicBrainzRecheckPage(ToolShell):
         status = self._status
         library = status.get("library")
         self.songs.setEnabled(not running and not paused)
-        self.age.setEnabled(bool(status) and not running)
+        self.age.setEnabled(bool(status) and not running and not self._saving_age)
         due = int((library or {}).get("due_count") or 0)
         matched = int((library or {}).get("matched_count") or 0)
         # Matched tracks whose file can't be found are left out, and named.
         left_out = int((library or {}).get("unavailable_count") or 0)
         if library is None:
-            headline, note = msg.RECHECK_READING(), ""
+            headline, note = joined.COUNTING(), ""
         elif not matched and not left_out:
             headline = msg.MATCHES_NONE_MATCHED()
             note = " ".join((msg.MATCHES_NONE_MATCHED_NOTE(), *_left_out_lines(library)))
@@ -610,7 +620,9 @@ class MusicBrainzRecheckPage(ToolShell):
         button.setToolTip(msg.MATCHES_START_OVER_TIP() if paused else msg.MATCHES_CHECK_TIP())
         button.setVisible(library is not None and matched > 0)
         lookups = bool(status.get("lookups_enabled", False))
-        button.setEnabled(not job.command_pending and not running and lookups and due > 0)
+        button.setEnabled(
+            not self._saving_age and not job.command_pending and not running and lookups and due > 0
+        )
 
     def _result_status(self) -> Mapping[str, Any]:
         # The job counts are scoped. The separate Library totals and gaps never are.
@@ -842,8 +854,9 @@ class MusicBrainzRecheckPage(ToolShell):
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
-        self._reattach = True
-        self.refresh_counts()
+        if not self.resuming_part or self._unread:
+            self._reattach = True
+            self.refresh_counts()
         self._show_job()
 
     def shutdown(self) -> None:

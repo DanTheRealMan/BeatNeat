@@ -41,14 +41,15 @@ def test_leveling_search_shortcut(
             )
             tools._finder.setText(query)
             results = tools.list_page.results
-            assert tools.rows["audio_leveling"].isVisibleTo(tools)
+            assert tools.rows["sound_workshop"].isVisibleTo(tools)
             assert results.matches[0].action == "audio_leveling_tags"
-            tools.rows["audio_leveling"].open_button.click()
+            tools.rows["sound_workshop"].open_button.click()
             assert opened == ["tags"]
             assert tools._finder.text() == query
             tools._finder.clear()
             monkeypatch.setattr(tools, "open_tool", opened.append)
-            tools.rows["audio_leveling"].open_button.click()
+            tools._finder.setText("Audio leveling")
+            tools.rows["sound_workshop"].open_button.click()
             assert opened == ["tags", "audio_leveling"]
         finally:
             window.close()

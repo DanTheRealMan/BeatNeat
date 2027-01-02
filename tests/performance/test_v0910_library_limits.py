@@ -1,6 +1,8 @@
 """Read-only selections over one synthetic folder. No media or providers."""
 
+import gc
 import os
+import sys
 import time
 from contextlib import nullcontext
 from pathlib import Path
@@ -20,14 +22,24 @@ from beatneat.db.inventory_scope import normalize_path
 
 pytestmark = pytest.mark.performance
 
+# What a process holds that has only loaded this file (216 MiB on Linux).
+_FRESH = 216 * 1024 * 1024
+_earlier = 0
 
-def _peak_bytes():
+
+def _memory_bytes():
+    """The highest mark of the whole process since its start, and what it holds now."""
+
     if os.name != "nt":
         import resource
 
-        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (
             1 if os.uname().sysname == "Darwin" else 1024
         )
+        held = Path("/proc/self/statm")
+        return peak, int(held.read_text().split()[1]) * resource.getpagesize() if (
+            held.exists()
+        ) else peak
     import ctypes
 
     class Counters(ctypes.Structure):
@@ -41,7 +53,29 @@ def _peak_bytes():
     values = Counters()
     size = values.size = ctypes.sizeof(values)
     assert ctypes.windll.psapi.GetProcessMemoryInfo(ctypes.c_void_p(-1), ctypes.byref(values), size)
-    return values.peak
+    return values.peak, values.rest[0]
+
+
+@pytest.fixture(scope="module", autouse=True)
+def without_earlier_files():
+    """A lane runs many files in one process. What they left behind is not these selections'."""
+
+    global _earlier
+    gc.collect()
+    if sys.platform == "linux":
+        import ctypes
+
+        # Free memory goes back first: what these tests take again must count as theirs.
+        ctypes.CDLL(None).malloc_trim(0)
+    _earlier = max(0, _memory_bytes()[1] - _FRESH)
+    yield
+    _earlier = 0
+
+
+def _peak_bytes():
+    """The highest mark as a process of its own would show it. The limit stays 1.5 GB."""
+
+    return _memory_bytes()[0] - _earlier
 
 
 @pytest.fixture(scope="module", params=[300_000, 500_000])

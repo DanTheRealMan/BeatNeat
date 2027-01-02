@@ -2,7 +2,7 @@
 
 # <img src="../../../src/beatneat/assets/icons/settings-identify.svg" width="36" alt=""> Identification and research settings
 
-**[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Library and scanning](library.md) · Next: [Albums and releases](albums.md)
+**[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Inbox](inbox.md) · Next: [Albums and releases](albums.md)
 
 How songs are recognised and which online services can help. This page explains the 119 settings of **Settings > Identification and research**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
@@ -1006,7 +1006,7 @@ System status checks its version once per session and recommends an upgrade belo
 <details>
 <summary><b>Accuracy report</b> · <code>accuracy_report_schedule</code> · default: Monthly</summary>
 
-**What it decides.** On Monthly the server makes the report as an operation run on the chosen day and time, or soon after starting if it missed that time; Off leaves reports to Analytics on request. The report shows how often the proposals called confident were right in your latest decisions.
+**What it decides.** On Monthly the server makes the report as an operation run on the chosen day and time, or soon after starting if it missed that time; Off leaves reports to Analytics on request. The report shows how often the proposals called confident were right in your latest decisions. Accuracy uses Review decisions, so Analytics filters pause while you read the report.
 
 **Choices and their effect**
 
@@ -1017,7 +1017,7 @@ System status checks its version once per session and recommends an upgrade belo
 
 **Example.** On 1 December the server reports on the decisions of the 30 days before.
 
-**Works with other settings.** The background server runs it as an operation run with Pause, Continue and Cancel. Analytics \> Accuracy shows each report; Run report now makes one at any time.
+**Works with other settings.** The server runs reports in the background. You can pause, continue or cancel them. Find them in Analytics \> Quality \> Accuracy. Choose Run report now for a new one.
 
 **When to change it.** Turn it off when you only want reports on request.
 
@@ -1582,7 +1582,7 @@ System status checks its version once per session and recommends an upgrade belo
 <details>
 <summary><b>Check matched tracks after</b> · <code>musicbrainz_recheck_age</code> · default: 90 days</summary>
 
-**What it decides.** Which matched tracks Check matched tracks against MusicBrainz looks at (Tools \> Tags and names, or its automation run): only tracks whose MusicBrainz match is at least this old. A match counts from its approval in Review, or from its last check when that is newer, so a track checked recently waits before it is checked again. The check reads each recording from MusicBrainz as it is today and sends what changed (title, artist, album or release date) to Review as a normal proposal.
+**What it decides.** Which matched tracks Check matched tracks against MusicBrainz looks at (Tools \> Songs and albums \> Research \> Check your matches again, or its automation run): only tracks whose MusicBrainz match is at least this old. A match counts from its approval in Review, or from its last check when that is newer, so a track checked recently waits before it is checked again. The check reads each recording from MusicBrainz as it is today and sends what changed (title, artist, album or release date) to Review as a normal proposal.
 
 **Choices and their effect**
 
@@ -3201,4 +3201,4 @@ The source's year comes from the reviewer (`source_years`) or Wikidata (`lookup_
 
 </details>
 
-**[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Library and scanning](library.md) · Next: [Albums and releases](albums.md)
+**[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Inbox](inbox.md) · Next: [Albums and releases](albums.md)

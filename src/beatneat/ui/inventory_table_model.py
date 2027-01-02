@@ -29,7 +29,7 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 
 from beatneat.application.fingerprint_service import has_unavailable_fingerprint_anchor
 from beatneat.application.gui_yield import foreground_read
@@ -624,6 +624,7 @@ class InventoryTableModel(TextTableModel):
         self._trusted_tag_folders = tuple(trusted_tag_folders)
         self._row_selection: QItemSelectionModel | None = None
         self._cover_provider: Callable[[InventoryRecord], QPixmap | None] | None = None
+        self.review_warning: Callable[[InventoryRecord], tuple[str, str] | None] = lambda _: None
         self._live_stages: dict[Path, tuple[int, str]] = {}
         self._reload_batches = 0
         self._reload_pending = False
@@ -1082,10 +1083,14 @@ class InventoryTableModel(TextTableModel):
         self,
         index: QModelIndex | QPersistentModelIndex,
         role: int = int(Qt.ItemDataRole.DisplayRole),
-    ) -> str | int | QColor | Qt.CheckState | QIcon | tuple[tuple[str, str], ...] | None:
+    ) -> str | int | QColor | QFont | Qt.CheckState | QIcon | tuple[tuple[str, str], ...] | None:
         if not index.isValid():
             return None
         role = int(role)
+        if role == Qt.ItemDataRole.FontRole and self.emphasized(index.column()):
+            font = QFont()
+            font.setWeight(QFont.Weight.DemiBold)
+            return font
         if role == LIBRARY_NEEDS_ROLE and index.column() == INVENTORY_NEEDS_COLUMN:
             row_number = index.row()
             painted = self._paint_row(row_number)
@@ -1128,6 +1133,12 @@ class InventoryTableModel(TextTableModel):
         if role == STATE_KEY_ROLE:
             if column != INVENTORY_STATE_COLUMN:
                 return None
+            if (
+                live_stage is None
+                and inventory_state_key(row) == "ready"
+                and self.review_warning(row)
+            ):
+                return "review_check"
             painted = self._paint_row(index.row())
             if painted.state is None:
                 painted.state = (
@@ -1191,6 +1202,9 @@ class InventoryTableModel(TextTableModel):
         return self._detail_text(row, column, live_stage)
 
     def text_for_paint(self, row: int, column: int) -> str | None:
+        if column == INVENTORY_STATE_COLUMN:
+            record = self._rows[row]
+            return self._track_text(record, column, self._live_stages.get(record.path))
         if column < DETAIL_COLUMN_COUNT:
             record = self._rows[row]
             return self._detail_text(record, column, self._live_stages.get(record.path))
@@ -1291,6 +1305,8 @@ class InventoryTableModel(TextTableModel):
             if column == INVENTORY_STATE_COLUMN:
                 if live_stage is not None:
                     return live_label(live_stage[1])
+                if inventory_state_key(row) == "ready" and (warning := self.review_warning(row)):
+                    return warning[1]
                 return badge_meaning(inventory_state_key(row))
             return None
         if role == int(Qt.ItemDataRole.TextAlignmentRole):
@@ -1322,6 +1338,8 @@ class InventoryTableModel(TextTableModel):
         if column == INVENTORY_STATE_COLUMN:
             if live_stage is not None:
                 return live_label(live_stage[1])
+            if inventory_state_key(row) == "ready" and (warning := self.review_warning(row)):
+                return warning[0]
             return badge_word(inventory_state_key(row))
         if column == INVENTORY_FOLDER_COLUMN:
             return self.folder_text(row.path)
@@ -1478,6 +1496,15 @@ class InventoryTableModel(TextTableModel):
             self.fetchMore()
             if self._next_offset() <= previous:
                 break
+
+    def emphasized(self, column: int) -> bool:
+        """Only primary sort text changes weight. Badges and artwork keep their own style."""
+        return column == self._sort_column and column not in (
+            INVENTORY_SELECT_COLUMN,
+            INVENTORY_STATE_COLUMN,
+            INVENTORY_COVER_COLUMN,
+            INVENTORY_NEEDS_COLUMN,
+        )
 
     def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
         """Reload the first page using deterministic whole-inventory SQL ordering."""

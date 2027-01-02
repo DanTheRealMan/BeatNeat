@@ -4,8 +4,8 @@ Vous décidez toujours vous-même quand retirer les anciennes sauvegardes. Le ne
 déclenche jamais à heure fixe ni lors de l’enregistrement des paramètres.
 
 La commande **Libérer de l’espace de récupération…** se trouve dans
-Paramètres > Sauvegarde et récupération, sous
-**Espace occupé par les sauvegardes**. Elle retire les sauvegardes des
+Paramètres > Sauvegarde et récupération, au-dessus de
+**Backups for Undo**. Elle retire les sauvegardes des
 anciennes modifications, une page à la fois.
 
 1. Choisissez l’ancienneté des modifications avec **Modifications datant de plus de**.

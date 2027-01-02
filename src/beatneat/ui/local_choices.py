@@ -12,10 +12,11 @@ from __future__ import annotations
 from array import array
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from heapq import merge
-from itertools import accumulate, islice
+from io import StringIO
+from itertools import accumulate, batched, islice
 from threading import Event
 from typing import Any
 from unicodedata import combining, normalize
@@ -48,6 +49,7 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
+from beatneat.application.gui_yield import release_pausing
 from beatneat.ui import messages_pages as msg
 from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.service_task import TaskRunner
@@ -92,26 +94,41 @@ def listed_row(typed: str, rows: Sequence[Listed], fold: Callable[[str], str] = 
     return same[0] if len({rows[row][1] for row in same}) == 1 else -1
 
 
-def in_order[Row](rows: Sequence[Row], key: Callable[[Row], Any], piece: int = 10_000) -> list[Row]:
-    """Sorted in pieces: one long sort would keep Python's lock, and the window would wait."""
+def ordered[Row](
+    rows: Iterable[Row], key: Callable[[Row], Any], piece: int = 10_000
+) -> Iterator[Row]:
+    """The rows in their order. Sorted in pieces: one long sort would keep Python's lock, and the
+    window would wait."""
 
-    parts = [sorted(rows[at : at + piece], key=key) for at in range(0, len(rows), piece)]
-    return parts[0] if len(parts) == 1 else list(merge(*parts, key=key))
+    parts = [sorted(part, key=key) for part in batched(rows, piece)]
+    return iter(parts[0]) if len(parts) == 1 else merge(*parts, key=key)
+
+
+def in_order[Row](rows: Sequence[Row], key: Callable[[Row], Any], piece: int = 10_000) -> list[Row]:
+    return list(ordered(rows, key, piece))
 
 
 class Names[Row: tuple[Any, ...]]:
     """Rows in their order, each beginning with its folded name, for a search on every key press.
 
-    Long lists give plain rows made in their final order: Python's garbage collection walks
-    through all of them while the window waits, and scattered ones took it a second.
     The names also stand in one text. Rows by count lie all over the memory, so that going
-    through 300,000 of them held the window up for a quarter of a second."""
+    through 300,000 of them held the window up for a quarter of a second. A list that can grow
+    with the library is a :class:`CountedNames`."""
 
     def __init__(self, rows: Sequence[Row]) -> None:
         self.rows = rows if isinstance(rows, list) else list(rows)
         names = [row[0] for row in rows]
         self.text = "\0".join(("", *names, ""))
         self.starts = array("q", accumulate((len(name) + 1 for name in names), initial=0))
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def __iter__(self) -> Iterator[Row]:
+        return map(self.row, range(len(self)))
+
+    def row(self, number: int) -> Row:
+        return self.rows[number]
 
     def let_go(self, count: int) -> bool:
         """Free the text and the last rows of a list nobody reads any more. Whether some are left:
@@ -127,10 +144,70 @@ class Names[Row: tuple[Any, ...]]:
         at = self.text.find(part)
         while at >= 0:
             number = bisect_right(self.starts, at) - 1
-            if number == len(self.rows):
+            if number == len(self):
                 return
-            yield self.rows[number]
+            yield self.row(number)
             at = self.text.find(part, self.starts[number + 1])
+
+
+class CountedNames(Names[tuple[str, str, int]]):
+    """Rows of a folded name, the name itself and its count, for a whole library of names.
+
+    A row is made when somebody asks for it. Python's garbage collection runs in the window's own
+    thread, and it walks through every new object: one tuple for each of 300,000 titles and paths
+    held the window up for a third of a second while the person typed. Here it finds a text, a run
+    of bytes and some numbers, however many names there are."""
+
+    def __init__(self, rows: Iterable[tuple[str, str, int]]) -> None:
+        text, self._spelled = StringIO(), bytearray()
+        self.starts, self._ends = array("q", (0,)), array("q", (0,))
+        self._counts = array("q")
+        for name, spelled, count in rows:
+            text.write("\0")
+            text.write(name)
+            self.starts.append(self.starts[-1] + len(name) + 1)
+            self._spelled += spelled.encode("utf-8", "surrogatepass")
+            self._ends.append(len(self._spelled))
+            self._counts.append(count)
+        text.write("\0")
+        self.text = text.getvalue()
+
+    def __len__(self) -> int:
+        return len(self._counts)
+
+    def row(self, number: int) -> tuple[str, str, int]:
+        spelled = self._spelled[self._ends[number] : self._ends[number + 1]]
+        return (
+            self.text[self.starts[number] + 1 : self.starts[number + 1]],
+            spelled.decode("utf-8", "surrogatepass"),
+            self._counts[number],
+        )
+
+    def let_go(self, count: int) -> bool:
+        """Free all of it: these are a few large objects, so nobody waits for that."""
+
+        self.text, self._spelled = "", bytearray()
+        self.starts, self._ends = array("q", (0,)), array("q", (0,))
+        self._counts = array("q")
+        return False
+
+
+def counted_names(
+    counts: Mapping[str, int],
+    spelled: Mapping[str, str] | None = None,
+    *,
+    fold: Callable[[str], str] = folded,
+) -> CountedNames:
+    """The names with the largest count first, then by name. ``spelled``: how each of them is
+    written, where ``counts`` has another key for it. Only a few rows exist at a time."""
+
+    shown = {name: name for name in counts} if spelled is None else spelled
+    # Once for each name, as accents take their time. A dictionary of texts is not walked either.
+    keys = {name: fold(shown[name]) for name in counts}
+    names = ordered(counts, lambda name: (-counts[name], keys[name], shown[name]))
+    made = CountedNames((keys[name], shown[name], counts[name]) for name in names)
+    release_pausing(keys)
+    return made
 
 
 def best_rows[Row: tuple[Any, ...]](

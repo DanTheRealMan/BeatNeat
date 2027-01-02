@@ -83,7 +83,9 @@ def test_the_decides_chip_follows_the_removal_that_is_planned_after_a_copy_is_ke
     keeper = view.copies[0]
     also_kept = next(copy for copy in view.copies if copy.path == SECOND)
     assert keeper.path == KEPT and also_kept.keep
-    (low,) = view.why.removed
+    (cleared,) = (row for row in view.why.removed if row.icon == "yours")
+    assert cleared.path == SECOND
+    (low,) = (row for row in view.why.removed if row.icon == "remove")
     assert (low.path, low.reason) == (THIRD, "Lower bit rate than the MP3 you keep.")
     assert keeper.deciding_field != "Tags", (
         f"the planned removal says {low.reason!r}; the card marks "
@@ -152,9 +154,14 @@ def test_the_stack_stays_where_the_person_scrolled_it_when_the_plan_arrives(
     for _ in range(5):
         QCoreApplication.processEvents()
         qtbot.wait(20)
-    assert comparison.copy_table.currentRow() == 0 and bar.maximum() > 0
+    comparison.copy_table.selectRow(4)
+    selected = comparison.grid.right.path
+    assert comparison.copy_table.currentRow() == 4
 
-    bar.setValue(bar.maximum())  # the person scrolls down to read the last cards
+    # Use a short viewport to exercise actual scrolling even with the new single table.
+    comparison.cards_scroll.setMaximumHeight(160)
+    qtbot.waitUntil(lambda: bar.maximum() > 0)
+    bar.setValue(bar.maximum())
     scrolled = bar.value()
     previews = sum(1 for name, _options in service.calls if name == "preview")
     controller._plans.clear()
@@ -170,7 +177,7 @@ def test_the_stack_stays_where_the_person_scrolled_it_when_the_plan_arrives(
     for _ in range(5):
         QCoreApplication.processEvents()
         qtbot.wait(20)
-    assert comparison.copy_table.currentRow() == 0
+    assert comparison.copy_table.currentRow() == 4 and comparison.grid.right.path == selected
     assert comparison.cards[0].copy.path == KEPT
     assert bar.value() == scrolled, f"scrolled to {scrolled}, now at {bar.value()}"
     window.close()

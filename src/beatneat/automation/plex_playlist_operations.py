@@ -186,7 +186,7 @@ class CarryScope:
         *,
         operation_kind: str,
         successors: Mapping[Path, Path] | None,
-        lazy: bool,
+        carry_entries: bool,
     ) -> None:
         self._operations = operations
         self._sources = {normalize_path(path): path for path in sources}
@@ -195,9 +195,9 @@ class CarryScope:
         }
         self.operation_kind = operation_kind
         self.batch_id = uuid4().hex
-        self._lazy = lazy
+        self._carry_entries = carry_entries
         self._captured = False
-        self.status = "pending"
+        self.status = "pending" if carry_entries else "disabled"
         self.message = ""
         # source key -> carry ids captured for it in this scope
         self._carries: dict[str, list[str]] = {}
@@ -219,7 +219,7 @@ class CarryScope:
         """Capture the playlists once; and the Plex user data of ``sources`` (default all of
         the scope's files; a nested operation names only the files it is about to move)."""
 
-        if not self._captured:
+        if self._carry_entries and not self._captured:
             self._captured = True
             try:
                 with _APPLY_LOCK:
@@ -427,19 +427,21 @@ class PlexPlaylistOperations:
         successors: Mapping[Path, Path] | None = None,
         lazy: bool = False,
         moving: bool = True,
+        carry_entries: bool = True,
     ) -> Iterator[Scope]:
         """Capture the playlist entries of ``sources`` before the body moves them.
 
         ``moving`` False (an in-place write keeps its Plex item) captures nothing. ``lazy``
         defers the capture until a nested operation is about to move a file (Full Auto: most
         tracks keep their path). A nested scope inside an open scope that covers its sources
-        records its moves there.
+        records its moves there. With ``carry_entries`` false only the separate user-data
+        capture follows the move. No playlist transfer can chain through this destination.
         """
 
         stack = cast(list[CarryScope], getattr(_SCOPES, "stack", None) or [])
         _SCOPES.stack = stack
         outer = stack[-1] if stack else None
-        if outer is not None and outer.covers(sources):
+        if carry_entries and outer is not None and outer.covers(sources):
             if moving:
                 outer.ensure_captured(sources)
             yield _DelegatingScope(outer)
@@ -448,7 +450,11 @@ class PlexPlaylistOperations:
             yield _NoScope()
             return
         scope = CarryScope(
-            self, sources, operation_kind=operation_kind, successors=successors, lazy=lazy
+            self,
+            sources,
+            operation_kind=operation_kind,
+            successors=successors,
+            carry_entries=carry_entries,
         )
         stack.append(scope)
         try:

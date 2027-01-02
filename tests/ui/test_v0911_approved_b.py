@@ -225,6 +225,7 @@ def test_styled_tool_routes(qtbot, qapp, monkeypatch, tmp_path, theme, size):
     from PySide6.QtWidgets import QWidget
 
     from beatneat.db.engine import create_database, create_session_factory
+    from beatneat.ui import messages_settings
     from beatneat.ui.app import build_main_window
     from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD
     from beatneat.ui.fonts import register_bundled_fonts
@@ -268,8 +269,7 @@ def test_styled_tool_routes(qtbot, qapp, monkeypatch, tmp_path, theme, size):
         tools = window.tools_wiring
         pages = window.tools_workspace.pages
 
-        def inspect():
-            page = pages.currentWidget()
+        def inspect(page):
             for width in (875, 1360):
                 window.resize(width, 860)
                 qapp.processEvents()
@@ -286,8 +286,14 @@ def test_styled_tool_routes(qtbot, qapp, monkeypatch, tmp_path, theme, size):
             "repair_files",
         ):
             tools.open_tool_window(name)
-            inspect()
-            page = window.tools_workspace.run_page
+            if name in {"release_ids", "credits", "comment_frames"}:
+                assert window.navigation.currentRow() == Workspace.ACTIVITY
+                page = window.tools_workspace.current_moved_page()
+            else:
+                assert window.navigation.currentRow() == Workspace.TOOLS
+                page = window.tools_workspace.run_page
+            assert page is not None
+            inspect(page)
             assert page.adapter.key == name
             if name in FIELDS and page._view is not None:
                 combo = page._view.shell.header.control_list
@@ -307,7 +313,7 @@ def test_styled_tool_routes(qtbot, qapp, monkeypatch, tmp_path, theme, size):
             tools.open_plex_playlists,
         ):
             visit()
-            inspect()
+            inspect(pages.currentWidget())
             if visit == tools.open_audio_leveling:
                 level = window.tools_workspace._sound_workshop.page
                 values = level.header.control_list
@@ -328,7 +334,7 @@ def test_styled_tool_routes(qtbot, qapp, monkeypatch, tmp_path, theme, size):
         qtbot.keyClick(builder.source, Qt.Key.Key_Down)
         assert builder.source.value() in {"selected", "m3u"}
         before = builder.source.currentIndex()
-        inspect()
+        inspect(pages.currentWidget())
         assert builder.source.currentIndex() == before
         workspace = window.settings_workspace
         window.resize(1000, 700)
@@ -347,8 +353,20 @@ def test_styled_tool_routes(qtbot, qapp, monkeypatch, tmp_path, theme, size):
         qapp.processEvents()
         workspace.show_profile_state(workspace.profile_combo.currentData(), (), {})
         qapp.processEvents()
-        compare = workspace.profile_change_count
-        assert compare.width() >= compare.minimumSizeHint().width()
+        workspace.profile_combo.showPopup()
+        menu = workspace.profile_menu
+        qtbot.waitUntil(menu.isVisible)
+        try:
+            label = messages_settings.PROFILE_DIFFERENCES()
+            compare = next(a for a in menu.actions() if a.text().startswith(label))
+            assert compare.text().split() == [*label.split(), "0"]
+            assert not compare.isEnabled()
+            bounds = menu.actionGeometry(compare)
+            assert menu.rect().contains(bounds)
+            assert menu.width() >= menu.sizeHint().width()
+            assert bounds.width() >= menu.fontMetrics().horizontalAdvance(compare.text()) + 28
+        finally:
+            menu.close()
     finally:
         window.hide()
         qapp.setStyleSheet(old)

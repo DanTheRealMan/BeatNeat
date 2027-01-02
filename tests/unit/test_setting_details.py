@@ -55,6 +55,28 @@ MINIMUM_PART_CHARACTERS = 40
 _EMPTY = SettingDetails("", (), "", "", "", "")
 
 
+@pytest.mark.parametrize(
+    "field",
+    (
+        "intake_check_schedule",
+        "intake_check_time",
+        "intake_pause_full_screen",
+        "intake_playlist_wait_hours",
+        "intake_remove_empty",
+        "intake_settle_minutes",
+        "intake_source_retry_days",
+    ),
+)
+def test_inbox_advice_and_example_add_to_the_explanation(field: str) -> None:
+    details = SETTING_DETAILS[field]
+    parts = (details.decides, details.when_to_change, details.example)
+    assert len(set(parts)) == 3
+    assert all(part and len(part) >= MINIMUM_PART_CHARACTERS for part in parts)
+    assert details.decides != details.default
+    if field == "intake_check_time":
+        assert "daily" in details.example.lower()
+
+
 def _d() -> SettingDetails:
     details = SETTINGS_BY_FIELD["full_auto_moderate_evidence"].details
     assert details is not None
@@ -396,3 +418,37 @@ def test_the_informationals_are_a_declared_desktop_only_interaction() -> None:
     assert "docs/business-logic.md" in interaction.reason
     automation = (BUSINESS_LOGIC_DOC.parent / "automation.md").read_text(encoding="utf-8")
     assert "| `settings.details_info` |" in automation
+
+
+def test_shared_inbox_controls_have_their_own_reference() -> None:
+    titles = set()
+    for field in (
+        "run_songs",
+        "daily_limit",
+        "settle_minutes",
+        "source_retry_days",
+        "playlist_wait_hours",
+        "remove_empty",
+        "pause_full_screen",
+    ):
+        key = "intake_" + field
+        reference = SETTINGS_BY_FIELD[key]
+        assert reference.control.startswith("intake")
+        assert reference.details is SETTING_DETAILS[key]
+        assert reference.topic.strip() and reference.topic not in titles
+        titles.add(reference.topic)
+    assert SETTINGS_BY_FIELD["intake_check_schedule"].default == "15 minutes"
+
+
+def test_inbox_time_explains_daily_checks_and_overdue_checks() -> None:
+    clock = SETTING_DETAILS["intake_check_time"]
+    assert "Daily" in clock.decides and "local" in clock.decides
+    assert "03:00" in clock.default
+    assert "15 minutes" in clock.interactions
+    assert "asleep" in clock.safety and "closed" in clock.safety
+    hourly = next(
+        option
+        for option in SETTING_DETAILS["intake_check_schedule"].options
+        if option.value == "hourly"
+    )
+    assert "60 minutes" in hourly.effect

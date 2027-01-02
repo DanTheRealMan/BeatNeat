@@ -31,7 +31,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -64,6 +63,7 @@ from beatneat.providers.lastfm_top_tags import (
     LASTFM_ARTWORK_WARNING,
     LASTFM_PERSONAL_USE,
 )
+from beatneat.ui import messages_acoustid_link as link
 from beatneat.ui import messages_full_auto as auto
 from beatneat.ui import messages_settings as batches
 from beatneat.ui import messages_write_safety as safety
@@ -72,12 +72,6 @@ from beatneat.ui.accuracy_engine_settings import ROWS as ACCURACY_ENGINE_ROWS
 from beatneat.ui.accuracy_engine_settings import AccuracyEngineSettingsGroup
 from beatneat.ui.accuracy_evidence_settings import ROWS as ACCURACY_EVIDENCE_ROWS
 from beatneat.ui.accuracy_evidence_settings import AccuracyEvidenceSettingsGroup
-from beatneat.ui.acoustid_link_dialog import (
-    CONNECT_ACOUSTID_ACCOUNT,
-    CONNECT_ACTION,
-    CONNECT_NOTICE,
-    ENTER_KEY_ACTION,
-)
 from beatneat.ui.addon_setup import open_addon_setup
 from beatneat.ui.ai_app_settings import AiAppSettings
 from beatneat.ui.ai_evidence_settings import AiEvidenceSettingsGroup
@@ -118,6 +112,7 @@ from beatneat.ui.curation_rule_settings import CurationRuleSettingsGroup
 from beatneat.ui.database_size import (
     DatabaseCompressionSettingsGroup,
     DatabaseSizeSettingsGroup,
+    open_copies_dialog,
     open_make_smaller_dialog,
 )
 from beatneat.ui.decode_verify_settings import DecodeVerifySettingsGroup
@@ -198,6 +193,7 @@ from beatneat.ui.responsiveness_settings import ResponsivenessSettingsGroup
 from beatneat.ui.review_evidence_settings import ReviewEvidenceSettingsGroup
 from beatneat.ui.review_reread_settings import ReviewRereadSettingsGroup
 from beatneat.ui.reviewer_decision_settings import ReviewerDecisionSettingsGroup
+from beatneat.ui.settings_capacity import RecoverySpace
 from beatneat.ui.settings_credentials import (
     CHANGE_CREDENTIAL,
     CredentialStatusLabel,
@@ -213,6 +209,7 @@ from beatneat.ui.settings_deferred import (
     SettingsEditorRow,
     SettingsGroupForm,
 )
+from beatneat.ui.settings_maintenance import BackupFailure, CategoryLink, task_row
 from beatneat.ui.settings_row_label import ROW_DESCRIPTION_PROPERTY
 from beatneat.ui.settings_workspace import set_search_terms, settings_form
 from beatneat.ui.sound_settings import SoundSettingsGroup
@@ -1061,6 +1058,7 @@ class SettingsControls(WindowController):
         editors = LibraryCoverageSettingsGroup(settings, scan.library_coverage_display)
         editors.setParent(self._window)
         editors.check_requested.connect(scan.toggle_library_coverage_audit)
+        editors.moved_requested.connect(scan.open_moved_folder)
         self._coverage_editors = editors
         return editors
 
@@ -1272,15 +1270,17 @@ class SettingsControls(WindowController):
         self.acoustid_user_key_status.setWordWrap(False)
         user_key_layout.addWidget(self.acoustid_user_key_status)
         self.acoustid_user_key_policy = self._window.settings_form._read_only_status(
-            CONNECT_NOTICE, "acoustidUserKeyPolicyLabel"
+            words.HOME_CONNECT_NOTE(), "acoustidUserKeyPolicyLabel"
         )
         user_key_layout.addWidget(self.acoustid_user_key_policy)
         user_key_actions = QHBoxLayout()
-        connect = self.connect_acoustid_account_button = QPushButton(CONNECT_ACTION, user_key_row)
+        connect = self.connect_acoustid_account_button = QPushButton(
+            link.ACOUSTID_LINK_CONNECT(), user_key_row
+        )
         connect.setObjectName("connectAcoustidAccountButton")
-        connect.setAccessibleName(CONNECT_ACOUSTID_ACCOUNT)
+        connect.setAccessibleName(link.ACOUSTID_LINK_TITLE())
         connect.setMinimumHeight(24)
-        connect.setToolTip("Get an AcoustID approval code and approve it in your browser.")
+        connect.setToolTip(link.ACOUSTID_LINK_APPROVAL_TIP())
         connect.clicked.connect(self._window.maintenance_controller.connect_acoustid_account)
         user_key_actions.addWidget(connect)
         self.acoustid_account_link_blocked = QLabel(user_key_row)
@@ -1289,7 +1289,7 @@ class SettingsControls(WindowController):
         self.acoustid_account_link_blocked.setWordWrap(True)
         user_key_layout.addWidget(self.acoustid_account_link_blocked)
         store_user_key = self.enter_acoustid_key_button = QPushButton(
-            ENTER_KEY_ACTION, user_key_row
+            link.ACOUSTID_LINK_ENTER(), user_key_row
         )
         store_user_key.setObjectName("storeAcoustidUserKeyButton")
         mark_key_control(store_user_key)
@@ -1309,9 +1309,9 @@ class SettingsControls(WindowController):
         mark_key_control(change)
         methods = QMenu(change)
         methods.setToolTipsVisible(True)
-        self.connect_acoustid_account_action = methods.addAction(CONNECT_ACTION)
+        self.connect_acoustid_account_action = methods.addAction(link.ACOUSTID_LINK_CONNECT())
         self.connect_acoustid_account_action.triggered.connect(connect.click)
-        methods.addAction(ENTER_KEY_ACTION).triggered.connect(store_user_key.click)
+        methods.addAction(link.ACOUSTID_LINK_ENTER()).triggered.connect(store_user_key.click)
         change.setMenu(methods)
         user_key_actions.addWidget(change)
         self.acoustid_user_key_status.test_availability_changed.connect(
@@ -2705,20 +2705,7 @@ class SettingsControls(WindowController):
         self.backup_cleanup_blocked.setWordWrap(True)
         self.backup_cleanup_blocked.hide()
         form.addRow("", self.backup_cleanup_blocked)
-        self.backup_usage_status: QLabel = QLabel(auto.USAGE())
-        self.backup_usage_status.setObjectName("backupUsageStatus")
-        self.backup_usage_status.setWordWrap(True)
-        self.backup_usage_status.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        form.addRow(words.SETTINGS_ACTION_USAGE(), self.backup_usage_status)
-        # 0.8.x (unreleased; part H): free the recovery folder's space by removing the backups
-        # of older changes, with a preview and a confirmation (ui/free_recovery_space.py).
-        free_space_actions = QWidget()
-        free_space_actions.setObjectName("freeRecoverySpaceActions")
-        free_space_layout = QHBoxLayout(free_space_actions)
-        free_space_layout.setContentsMargins(0, 0, 0, 0)
-        free_space_layout.setSpacing(8)
+        # The summary has no cleanup authority. This button still opens the preview.
         self.free_recovery_space_button: QPushButton = QPushButton(words.SETTINGS_ACTION_RELEASE())
         self.free_recovery_space_button.setObjectName("freeRecoverySpaceButton")
         self.free_recovery_space_button.setToolTip(
@@ -2729,7 +2716,26 @@ class SettingsControls(WindowController):
         self.free_recovery_space_button.clicked.connect(
             self._window.backup_controls.free_recovery_space
         )
-        free_space_layout.addWidget(self.free_recovery_space_button)
+        self.recovery_database_link = CategoryLink(batches.DATABASE_LINK())
+        self.recovery_database_link.setObjectName("recoveryDatabaseLink")
+        self.recovery_database_link.clicked.connect(
+            lambda: self._window.settings_workspace.open_setting("updates", "databaseBackupButton")
+        )
+        self.recovery_space = RecoverySpace(
+            self.free_recovery_space_button, self.recovery_database_link
+        )
+        self.backup_usage_status = self.recovery_space.status
+        self.backup_usage_status.setText(auto.USAGE())
+        set_search_terms(
+            self.recovery_space, words.SETTINGS_ACTION_USAGE(), words.SETTINGS_ACTION_FREE()
+        )
+        form.addRow(self.recovery_space)
+        self.backup_directory_setting.textChanged.connect(
+            self._window.backup_controls.folder_edited
+        )
+        self.backup_retention_setting.valueChanged.connect(
+            self._window.backup_controls.refresh_eligibility
+        )
         # 0.8.37 (part LA): the incomplete copies startup recovery set aside, with a preview and
         # a confirmation (ui/interrupted_stage_dialog.py).
         self.clear_interrupted_stage_button: QPushButton = QPushButton(
@@ -2741,8 +2747,6 @@ class SettingsControls(WindowController):
         self.clear_interrupted_stage_button.clicked.connect(
             self._window.backup_controls.clear_interrupted_stage
         )
-        free_space_layout.addStretch(1)
-        form.addRow(words.SETTINGS_ACTION_FREE(), free_space_actions)
         interrupted_actions = QWidget()
         interrupted_actions.setObjectName("clearInterruptedStageActions")
         interrupted_layout = QHBoxLayout(interrupted_actions)
@@ -2790,7 +2794,7 @@ class SettingsControls(WindowController):
         self._window.backup_controls.refresh_backup_usage()
         # 0.7.74: each visit shows a current figure (measured again only when a write may have
         # changed the folder since; see _refresh_backup_usage).
-        ShowWatcher(self.backup_usage_status, self._window.backup_controls.refresh_backup_usage)
+        ShowWatcher(self.recovery_space, self._window.backup_controls.refresh_backup_usage)
         self.content_preferences = ContentPreferences(self._window)
         self.write_safety_panel = WriteSafetyPanel(self._window, self.content_preferences)
         form.addRow(self.write_safety_panel)
@@ -2924,7 +2928,8 @@ class SettingsControls(WindowController):
         # compression setting (ui/database_size.py); Settings places them under Safety &
         # recovery > Database size.
         self.database_size_settings: DatabaseSizeSettingsGroup = DatabaseSizeSettingsGroup(
-            lambda: open_make_smaller_dialog(self._window)
+            lambda: open_make_smaller_dialog(self._window),
+            lambda: open_copies_dialog(self._window),
         )
         self.database_size_settings.add_rows(form)
         self.database_compression_settings: (
@@ -2932,21 +2937,32 @@ class SettingsControls(WindowController):
         ) = self._add_combo_settings_group(form, DatabaseCompressionSettingsGroup)
         factory = getattr(self._window, "_session_factory", None)
         self.database_size_settings.refresh(None if factory is None else database_path_of(factory))
-        maintenance = QGroupBox("Recovery, maintenance, and updates")
+        maintenance = QWidget()
         maintenance.setObjectName("recoveryMaintenanceGroup")
         maintenance_layout = QVBoxLayout(maintenance)
-        maintenance_layout.setContentsMargins(12, 12, 12, 12)
-        maintenance_layout.setSpacing(8)
+        maintenance_layout.setContentsMargins(0, 0, 0, 0)
+        maintenance_layout.setSpacing(0)
+        maintenance.setAccessibleName("Recovery, maintenance, and updates")
+        set_search_terms(
+            maintenance,
+            "Create Database Backup",
+            "Schedule Restore",
+            "Export Portable Profile",
+            "Check for Verified Updates",
+            "Check SQLite Now",
+            "Open Release Page",
+            "Clear Local Report",
+        )
 
         self.safe_mode_status = self._window.settings_form._read_only_status(
-            "Normal mode · restart with --safe-mode after an unexpected shutdown.",
+            batches.NORMAL_MODE(),
             "safeModeStatus",
             tone="neutral",
         )
         maintenance_layout.addWidget(self.safe_mode_status)
 
         profile_actions = QHBoxLayout()
-        self.export_settings_profile_button = QPushButton("Export Portable Profile…")
+        self.export_settings_profile_button = QPushButton(batches.EXPORT_FILE())
         self.export_settings_profile_button.setObjectName("exportSettingsProfileButton")
         self.export_settings_profile_button.setAccessibleName("Export portable settings profile")
         self.export_settings_profile_button.setToolTip(
@@ -2956,7 +2972,8 @@ class SettingsControls(WindowController):
         self.export_settings_profile_button.clicked.connect(
             self._window.settings_form._export_settings_profile
         )
-        self.import_settings_profile_button = QPushButton("Import Profile…")
+        self.import_settings_profile_button = QPushButton(batches.IMPORT_FILE())
+        self.import_settings_profile_button.setProperty("actionIcon", "none")
         self.import_settings_profile_button.setObjectName("importSettingsProfileButton")
         self.import_settings_profile_button.setAccessibleName("Preview and import settings profile")
         self.import_settings_profile_button.setToolTip(
@@ -2973,20 +2990,20 @@ class SettingsControls(WindowController):
                 "settings-profiles", self._window.navigation_controller.show_documentation
             )
         )
-        profile_actions.addStretch(1)
-        maintenance_layout.addLayout(profile_actions)
-        self.settings_profile_status: QLabel = QLabel(
-            "Portable profiles exclude credentials and machine-specific paths."
-        )
+        self.settings_profile_status: QLabel = QLabel(batches.PORTABLE_NOTE())
         self.settings_profile_status.setObjectName("settingsProfileStatus")
         self.settings_profile_status.setAccessibleName("Settings profile status")
         self.settings_profile_status.setWordWrap(True)
-        maintenance_layout.addWidget(self.settings_profile_status)
+        task_row(
+            maintenance_layout,
+            batches.SETTINGS_FILE(),
+            self.settings_profile_status,
+            profile_actions,
+            first=True,
+        )
 
         database_actions = QHBoxLayout()
-        self.database_backup_button: QPushButton = QPushButton(
-            words.SETTINGS_ACTION_DATABASE_BACKUP()
-        )
+        self.database_backup_button: QPushButton = QPushButton(batches.BACK_UP_DATABASE())
         self.database_backup_button.setObjectName("databaseBackupButton")
         self.database_backup_button.setToolTip(
             "Create a verified SQLite snapshot containing application state, not MP3 files."
@@ -2994,7 +3011,7 @@ class SettingsControls(WindowController):
         self.database_backup_button.clicked.connect(
             self._window.maintenance_controller._create_database_backup
         )
-        self.database_restore_button: QPushButton = QPushButton("Schedule Restore…")
+        self.database_restore_button: QPushButton = QPushButton(batches.RESTORE_COPY())
         self.database_restore_button.setObjectName("databaseRestoreButton")
         self.database_restore_button.setToolTip(
             "Validate and stage a database backup. Replacement occurs only before the next launch."
@@ -3004,8 +3021,6 @@ class SettingsControls(WindowController):
         )
         database_actions.addWidget(self.database_backup_button)
         database_actions.addWidget(self.database_restore_button)
-        database_actions.addStretch(1)
-        maintenance_layout.addLayout(database_actions)
         review_copy = self._window.install_offers.incomplete_button()
         if review_copy is not None:
             maintenance_layout.addWidget(review_copy, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -3013,12 +3028,27 @@ class SettingsControls(WindowController):
         self.database_maintenance_blocked.setWordWrap(True)
         self.database_maintenance_blocked.hide()
         maintenance_layout.addWidget(self.database_maintenance_blocked)
-        self.database_maintenance_status: QLabel = QLabel(
-            "Database maintenance · no restore scheduled"
-        )
+        self.database_maintenance_status: QLabel = QLabel(batches.NO_RESTORE())
         self.database_maintenance_status.setObjectName("databaseMaintenanceStatus")
         self.database_maintenance_status.setWordWrap(True)
-        maintenance_layout.addWidget(self.database_maintenance_status)
+        self.database_backup_button.setAccessibleName(words.SETTINGS_ACTION_DATABASE_BACKUP())
+        self.database_restore_button.setAccessibleName(
+            batches.DATABASE_COPY() + " · " + batches.RESTORE_COPY()
+        )
+        task_row(
+            maintenance_layout,
+            batches.DATABASE_COPY(),
+            self.database_maintenance_status,
+            database_actions,
+        )
+        self.backup_failure = BackupFailure(self.database_backup_button)
+        maintenance_layout.addWidget(self.backup_failure)
+        self.backup_verified = QLabel()
+        self.backup_verified.setObjectName("lastVerifiedDatabaseBackup")
+        self.backup_verified.setTextFormat(Qt.TextFormat.PlainText)
+        self.backup_verified.setWordWrap(True)
+        self.backup_verified.hide()
+        maintenance_layout.addWidget(self.backup_verified)
         self.unused_restore_copies_status: QLabel = QLabel()
         self.unused_restore_copies_status.setWordWrap(True)
         self.unused_restore_copies_status.hide()
@@ -3034,20 +3064,19 @@ class SettingsControls(WindowController):
         maintenance_layout.addWidget(self.unused_restore_copies_button)
 
         crash_actions = QHBoxLayout()
-        self.export_crash_report_button: QPushButton = QPushButton("Export Crash Report…")
+        self.export_crash_report_button: QPushButton = QPushButton(batches.EXPORT_FILE())
+        self.export_crash_report_button.setProperty("actionIcon", "none")
         self.export_crash_report_button.setObjectName("exportCrashReportButton")
         self.export_crash_report_button.clicked.connect(
             self._window.maintenance_controller._export_crash_report
         )
-        self.clear_crash_report_button: QPushButton = QPushButton("Clear Local Report")
+        self.clear_crash_report_button: QPushButton = QPushButton(batches.CLEAR_REPORT())
         self.clear_crash_report_button.setObjectName("clearCrashReportButton")
         self.clear_crash_report_button.clicked.connect(
             self._window.maintenance_controller._clear_crash_report
         )
         crash_actions.addWidget(self.export_crash_report_button)
         crash_actions.addWidget(self.clear_crash_report_button)
-        crash_actions.addStretch(1)
-        maintenance_layout.addLayout(crash_actions)
         self.crash_report_blocked: QLabel = QLabel()
         self.crash_report_blocked.setWordWrap(True)
         self.crash_report_blocked.hide()
@@ -3055,10 +3084,16 @@ class SettingsControls(WindowController):
         self.crash_report_status: QLabel = QLabel()
         self.crash_report_status.setObjectName("crashReportStatus")
         self.crash_report_status.setWordWrap(True)
-        maintenance_layout.addWidget(self.crash_report_status)
+        self.export_crash_report_button.setAccessibleName(
+            batches.CRASH() + " · " + batches.EXPORT_FILE()
+        )
+        self.clear_crash_report_button.setAccessibleName(
+            batches.CRASH() + " · " + batches.CLEAR_REPORT()
+        )
+        task_row(maintenance_layout, batches.CRASH(), self.crash_report_status, crash_actions)
 
         update_actions = QHBoxLayout()
-        self.check_updates_button: QPushButton = QPushButton("Check for Verified Updates")
+        self.check_updates_button: QPushButton = QPushButton(batches.CHECK_UPDATE())
         self.check_updates_button.setObjectName("checkUpdatesButton")
         self.check_updates_button.setToolTip(
             "Check GitHub now (the releases Releases to check names). Contacts only the public "
@@ -3067,7 +3102,7 @@ class SettingsControls(WindowController):
         self.check_updates_button.clicked.connect(
             self._window.maintenance_controller._check_for_updates
         )
-        self.open_update_page_button: QPushButton = QPushButton(words.OPEN_RELEASE_PAGE())
+        self.open_update_page_button: QPushButton = QPushButton(batches.RELEASE_PAGE())
         self.open_update_page_button.setObjectName("openUpdatePageButton")
         self.open_update_page_button.setEnabled(False)
         self.open_update_page_button.clicked.connect(
@@ -3080,18 +3115,31 @@ class SettingsControls(WindowController):
                 "maintenance", self._window.navigation_controller.show_documentation
             )
         )
-        update_actions.addStretch(1)
-        maintenance_layout.addLayout(update_actions)
         self.manual_update_blocked: QLabel = QLabel()
         self.manual_update_blocked.setWordWrap(True)
         self.manual_update_blocked.hide()
         maintenance_layout.addWidget(self.manual_update_blocked)
-        addon_action = QPushButton(words.AUDIO_TEMPO_ADDONS())
+        self.update_check_status: QLabel = QLabel(
+            schedule_text(self._window._user_settings.update_check_schedule)
+        )
+        self.update_check_status.setObjectName("updateCheckStatus")
+        self.update_check_status.setAccessibleName("Update check status")
+        self.update_check_status.setWordWrap(True)
+        self.check_updates_button.setAccessibleName(
+            batches.APP_UPDATES() + " · " + batches.CHECK_UPDATE()
+        )
+        task_row(
+            maintenance_layout, batches.APP_UPDATES(), self.update_check_status, update_actions
+        )
+        addon_action = QPushButton(batches.CHANGE_ADDONS())
         addon_action.setObjectName("manageOptionalAddonsButton")
         addon_action.setAccessibleName(words.INSTALLER_MODIFY())
         addon_action.setMinimumHeight(24)
+        addon_action.setProperty("actionIcon", "none")
         addon_action.clicked.connect(open_addon_setup)
-        maintenance_layout.addWidget(addon_action, alignment=Qt.AlignmentFlag.AlignLeft)
+        addons = QHBoxLayout()
+        addons.addWidget(addon_action)
+        task_row(maintenance_layout, batches.ADDONS(), QLabel(batches.EXTRAS()), addons)
         sign_in_action = self._window.install_offers.sign_in_button()
         if sign_in_action is not None:
             maintenance_layout.addWidget(sign_in_action, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -3123,17 +3171,10 @@ class SettingsControls(WindowController):
             )
             addon_note.setWordWrap(True)
             maintenance_layout.addWidget(addon_note)
-        self.update_check_status: QLabel = QLabel(
-            schedule_text(self._window._user_settings.update_check_schedule)
-        )
-        self.update_check_status.setObjectName("updateCheckStatus")
-        self.update_check_status.setAccessibleName("Update check status")
-        self.update_check_status.setWordWrap(True)
-        maintenance_layout.addWidget(self.update_check_status)
         # 0.7.95: the SQLite this window runs on, the latest known and an update
         # staged for the next start; Check SQLite Now checks (and, automatic, installs) at once.
         sqlite_actions = QHBoxLayout()
-        self.check_sqlite_button: QPushButton = QPushButton("Check SQLite Now")
+        self.check_sqlite_button: QPushButton = QPushButton(batches.CHECK_UPDATE())
         self.check_sqlite_button.setObjectName("checkSqliteButton")
         self.check_sqlite_button.setToolTip(
             "Check sqlite.org and PyPI's pysqlite3 now; with SQLite updates = Check and update "
@@ -3144,8 +3185,6 @@ class SettingsControls(WindowController):
             self._window.maintenance_controller._check_sqlite_now
         )
         sqlite_actions.addWidget(self.check_sqlite_button)
-        sqlite_actions.addStretch(1)
-        maintenance_layout.addLayout(sqlite_actions)
         self.sqlite_check_blocked: QLabel = QLabel()
         self.sqlite_check_blocked.setWordWrap(True)
         self.sqlite_check_blocked.hide()
@@ -3154,7 +3193,19 @@ class SettingsControls(WindowController):
         self.sqlite_status_label.setObjectName("sqliteStatusLabel")
         self.sqlite_status_label.setAccessibleName("SQLite version and updates")
         self.sqlite_status_label.setWordWrap(True)
-        maintenance_layout.addWidget(self.sqlite_status_label)
+        self.check_sqlite_button.setAccessibleName(
+            batches.SQLITE_NAME() + " · " + batches.CHECK_UPDATE()
+        )
+        task_row(
+            maintenance_layout, batches.SQLITE_NAME(), self.sqlite_status_label, sqlite_actions
+        )
+        self.maintenance_recovery_link = CategoryLink(batches.MUSIC_LINK())
+        self.maintenance_recovery_link.clicked.connect(
+            lambda: self._window.settings_workspace.open_setting("safety", "backupUsageStatus")
+        )
+        maintenance_layout.addWidget(
+            self.maintenance_recovery_link, alignment=Qt.AlignmentFlag.AlignLeft
+        )
         form.addRow(maintenance)
         self._window._verified_update_url = None
         self._window.maintenance_controller._refresh_maintenance_status()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import sys
@@ -13,9 +14,70 @@ import pytest
 from coverage import CoverageData
 from scripts import ci_qt_batches, ci_shard_evidence, ci_test_plan
 from scripts.ci_qt_batches import file_batches
+from scripts.ci_test_timings import load_durations
 
 
-@pytest.mark.parametrize(("layout", "count"), [("private", 5), ("public", 8)])
+@pytest.mark.parametrize(
+    ("module", "function"),
+    [
+        (
+            "test_v0910v_conversion_goes_on",
+            "test_a_killed_conversion_goes_on_and_undoes_whatever_step_it_was_at",
+        ),
+        ("test_v0910v_conversion_goes_on", "test_a_killed_undo_is_finished_by_the_next_start"),
+        (
+            "test_v0911_sound_goes_on",
+            "test_a_killed_write_goes_on_and_undoes_whatever_step_it_was_at",
+        ),
+        ("test_plex_playlist_listener_edits", "test_two_listener_edits_at_every_write"),
+    ],
+)
+def test_repeated_recovery_checks_fit_their_individual_watchdogs(
+    module: str, function: str
+) -> None:
+    # Check only these exhaustive loops. A slow application operation must not
+    # acquire a bigger timeout automatically when the timing file changes.
+    path = Path("tests/unit/automation") / f"{module}.py"
+    times = load_durations(Path(".github/ci-public-durations.json"))
+    peak = max(t for k, t in times.items() if k.startswith(f"{path.as_posix()}::{function}"))
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    case = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == function)
+    limit = next(
+        (
+            ast.literal_eval(d.args[0])
+            for d in case.decorator_list
+            if isinstance(d, ast.Call) and ast.unparse(d.func) == "pytest.mark.timeout"
+        ),
+        180,
+    )
+    assert 2 * peak <= limit <= 480
+
+
+def test_timed_public_cases_are_balanced_in_their_actual_batches() -> None:
+    root = Path.cwd()
+    times = load_durations(root / ".github/ci-public-durations.json")
+    files = ci_test_plan.files_by_shard(ci_test_plan.plan(root), "public")
+    by_file: dict[str, list[str]] = {}
+    for node in times:
+        by_file.setdefault(node.partition("::")[0], []).append(node)
+    for shard in ci_test_plan.shards_for_layout("public"):
+        if shard.shard_count == 1 or shard.shard_index:
+            continue
+        paths = files[shard.name]
+        batches = file_batches(paths) if shard.lane == "serial-qt" else [paths]
+        for batch in batches:
+            cases = [node for path in batch for node in by_file.get(path, [])]
+            split = ci_test_plan.timing_balanced_shards(cases, shard.shard_count, times)
+            assert set(split) == set(cases)
+            assert set(split.values()) == set(range(shard.shard_count))
+            loads = [0.0] * shard.shard_count
+            for node, group in split.items():
+                loads[group] += max(0.001, times[node])
+            # A whole case is indivisible, even if it dominates a batch.
+            assert max(loads) - min(loads) <= max(times[node] for node in cases) + 0.001
+
+
+@pytest.mark.parametrize(("layout", "count"), [("private", 5), ("public", 11)])
 def test_every_group_has_one_assignment_even_for_untimed_files(
     layout: str, count: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -23,7 +85,10 @@ def test_every_group_has_one_assignment_even_for_untimed_files(
     assert ci_test_plan.main() == 0
     names = capsys.readouterr().out.splitlines()
     private = [part.name for part in ci_test_plan.TEST_SHARDS]
-    assert names == private[:7] + [f"qt-{i + 1}" for i in range(count)]
+    expected = private[:7]
+    if layout == "public":
+        expected.insert(3, "unit-automation-3")
+    assert names == expected + [f"qt-{i + 1}" for i in range(count)]
     files = ci_test_plan.plan(Path.cwd())["serial-qt"]
     groups = []
     for i in range(count):
@@ -50,7 +115,7 @@ def test_every_group_has_one_assignment_even_for_untimed_files(
         assert Counter(key for i in groups for key in ids if split[key] == i) == Counter(ids)
 
 
-@pytest.mark.parametrize(("layout", "count"), [("private", 5), ("public", 8)])
+@pytest.mark.parametrize(("layout", "count"), [("private", 5), ("public", 11)])
 def test_quality_rejects_a_lost_group_and_a_duplicate_partition(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str, count: int
 ) -> None:
@@ -59,10 +124,9 @@ def test_quality_rejects_a_lost_group_and_a_duplicate_partition(
     assignment = {f"test_example.py::test_item_{i}": i for i in range(count)}
     digest = hashlib.sha256(json.dumps(assignment, sort_keys=True).encode()).hexdigest()
     sizes = ",".join(["1"] * count)
-    for name in [s.name for s in ci_test_plan.TEST_SHARDS[:7]] + [
-        f"qt-{i + 1}" for i in range(count)
-    ]:
-        i = int(name[-1]) - 1 if name.startswith("qt-") else 0
+    for part in ci_test_plan.shards_for_layout(layout):
+        name = part.name
+        i = part.shard_index if name.startswith("qt-") else 0
         (tmp_path / f".coverage.{name}").write_bytes(b"coverage")
         (tmp_path / f"junit-{name}.xml").write_text(
             f'<testsuites><testsuite tests="1" errors="0" failures="0" ci_assignment="{digest}" '

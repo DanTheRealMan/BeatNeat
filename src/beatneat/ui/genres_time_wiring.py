@@ -18,6 +18,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QWidget
 from sqlalchemy.orm import Session, sessionmaker
 
+from beatneat.application.library_analytics import compute_metrics
 from beatneat.ui import review_messages as words
 from beatneat.ui.albums_controller import THUMBNAIL_SIDE, AlbumThumbnails
 from beatneat.ui.analytics_workspace import AnalyticsSection
@@ -108,8 +109,8 @@ def genres_time_section(window: object) -> AnalyticsSection:
         words.ANALYTICS_EXPLORER_TAB(),
         words.ANALYTICS_EXPLORER_DESCRIPTION(),
         build,
-        after="genres",
         warm=warm,
+        read_scope=lambda filters: compute_metrics(factory(), (), filters, count_tracks=True),
     )
 
 

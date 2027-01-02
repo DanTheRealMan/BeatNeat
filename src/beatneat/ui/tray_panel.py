@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QDateTime, QEvent, QObject, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QGuiApplication, QHideEvent, QKeyEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -24,8 +24,11 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.service_control import Command, Instance, JobCommand, View, Work
+from beatneat.messages import display_number, text_locale, viewing_draft
 from beatneat.ui import job_choices
+from beatneat.ui import messages_tray_panel as msg
 from beatneat.ui import review_messages as words
+from beatneat.ui.activity_jobs import job_name
 from beatneat.ui.fonts import register_bundled_fonts
 from beatneat.ui.layout_items import layout_widgets
 from beatneat.ui.theme import THEME_TOKENS, resolve_theme
@@ -145,60 +148,76 @@ def _set_badge(tag: QLabel, text: str, active: bool) -> None:
         tag.updateGeometry()
 
 
+def _job_unit(unit: str, count: int) -> str:
+    if viewing_draft():
+        return job_choices._unit(unit, count)
+    return unit.removesuffix("s") if count == 1 else unit
+
+
 def _details(view: View) -> tuple[str, str, str]:
     """Keep unknown ownership and unknown progress distinct from idleness."""
     observed = view.observation
     if observed is None:
         if view.newer_library:
-            return "Stopped", words.DIALOG_NEWER_LIBRARY(), ""
+            return msg.TRAY_PANEL_STOPPED(), words.DIALOG_NEWER_LIBRARY(), ""
         return {
             "occupied": (
-                "In use",
-                "Another program has this address.",
-                "Only status is available.",
+                msg.TRAY_PANEL_BUSY(),
+                msg.TRAY_PANEL_ADDRESS(),
+                msg.TRAY_PANEL_STATUS_ONLY(),
             ),
-            "unreachable": ("Unknown", *UPDATE_HELP),
-            "down": ("Stopped", "Check the server before continuing.", "It stopped unexpectedly."),
-            "starting": ("Starting", "Waiting for the server.", "Checking this installation."),
-        }.get(view.state, ("Stopped", "You can still open BeatNeat.", "Start it here when needed."))
+            "unreachable": (msg.TRAY_PANEL_UNKNOWN(), UPDATE_HELP[0](), UPDATE_HELP[1]()),
+            "down": (msg.TRAY_PANEL_STOPPED(), msg.TRAY_PANEL_CHECK(), msg.TRAY_PANEL_DOWN()),
+            "starting": (
+                msg.TRAY_PANEL_STARTING(),
+                msg.TRAY_PANEL_WAITING(),
+                msg.TRAY_PANEL_INSTALLATION(),
+            ),
+        }.get(view.state, (msg.TRAY_PANEL_STOPPED(), msg.TRAY_PANEL_STILL(), msg.TRAY_PANEL_HERE()))
     status = observed.status
     job = status.work
     parts = []
     if job.running:
-        parts.append("1 job runs" if job.running == 1 else f"{job.running:,} jobs run")
+        parts.append(msg.TRAY_PANEL_JOBS(n=job.running, count=job.running))
     if job.waiting:
-        noun = "" if parts else " job" if job.waiting == 1 else " jobs"
-        parts.append(f"{job.waiting:,}{noun} {'waits' if job.waiting == 1 else 'wait'}")
+        waiting = msg.TRAY_PANEL_WAITS if parts else msg.TRAY_PANEL_WAITING_JOBS
+        parts.append(waiting(n=job.waiting, count=job.waiting))
     if job.paused:
-        parts.append(f"{job.paused:,} paused")
+        parts.append(msg.TRAY_PANEL_PAUSED(count=job.paused))
     summary = ", ".join(parts)
-    label = "Running"
+    label = msg.TRAY_PANEL_RUNNING()
     if status.starting:
-        label, summary = "Starting", status.starting
+        label, summary = msg.TRAY_PANEL_STARTING(), status.starting
     elif status.stopping or observed.exiting:
-        label = "Stopping"
-        summary = summary or "Finishing work safely."
+        label = msg.TRAY_PANEL_STOPPING()
+        summary = summary or msg.TRAY_PANEL_FINISHING()
     elif status.writing:
-        summary = "Writing files" + (f" · {summary}" if summary else "")
+        summary = " · ".join([msg.TRAY_PANEL_WRITING(), *parts])
     elif status.attention:
-        summary = summary or "Open BeatNeat to check the recovery details."
+        summary = summary or msg.TRAY_PANEL_RECOVERY()
     elif status.update:
-        summary = summary or "The server is waiting for an update."
+        summary = summary or msg.TRAY_PANEL_UPDATE()
     detail = {
-        "server": "It may change your library.",
-        "window": "The window makes the changes.",
-        "another": "Another program makes the changes.",
-        "unknown": "On this computer.",
+        "server": msg.TRAY_PANEL_CHANGE(),
+        "window": msg.TRAY_PANEL_WINDOW(),
+        "another": msg.TRAY_PANEL_ANOTHER(),
+        "unknown": msg.TRAY_PANEL_LOCAL(),
     }[status.writer]
     if observed.since is not None and not status.starting:
         when = datetime.fromtimestamp(observed.since, UTC).astimezone()
-        day = "today" if when.date() == datetime.now().date() else f"on {when:%d %b}"
-        detail = f"Up since {when:%H:%M} {day}. {detail}"
+        day = (
+            msg.TRAY_PANEL_TODAY()
+            if when.date() == datetime.now().date()
+            else msg.TRAY_PANEL_ON(
+                day=text_locale().toString(QDate(when.year, when.month, when.day), "dd MMM")
+            )
+        )
+        detail = msg.TRAY_PANEL_SINCE(time=when.strftime("%H:%M"), day=day, detail=detail)
     if observed.instance.origin == "scheduler":
-        detail += " Use Task Scheduler to control it."
+        detail += msg.TRAY_PANEL_SCHEDULER()
     elif observed.instance.origin == "terminal":
-        detail += " Start it again from the terminal."
-    return label, summary or "No jobs running.", detail
+        detail += msg.TRAY_PANEL_TERMINAL()
+    return label, summary or msg.TRAY_PANEL_IDLE(), detail
 
 
 class TrayPanel(QWidget):
@@ -217,7 +236,7 @@ class TrayPanel(QWidget):
         if self._floating:
             self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint)
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setWindowTitle("BeatNeat status")
+        self.setWindowTitle(msg.TRAY_PANEL_TITLE())
         self.setAccessibleName(self.windowTitle())
         register_bundled_fonts()
         outer = QVBoxLayout(self)
@@ -240,7 +259,7 @@ class TrayPanel(QWidget):
         labels.addWidget(self.heading)
         labels.addWidget(self.summary)
         title.addLayout(labels, 1)
-        self.more = _button("•••", "More status options", self._more)
+        self.more = _button("•••", msg.TRAY_PANEL_OPTIONS(), self._more)
         self.more.setObjectName("more")
         self.more.setFixedSize(28, 28)
         title.addWidget(self.more, 0, Qt.AlignmentFlag.AlignTop)
@@ -258,23 +277,18 @@ class TrayPanel(QWidget):
         layout.addWidget(self.middle, 1)
 
         self.question, ask = _section(body, "question")
-        ask.addWidget(_label("Stop the server while it works?", "name"))
-        ask.addWidget(
-            _label(
-                "It finishes the current file. Jobs that can pause continue at the next start. "
-                "Other jobs finish first."
-            )
-        )
+        ask.addWidget(_label(msg.TRAY_PANEL_ASK(), "name"))
+        ask.addWidget(_label(msg.TRAY_PANEL_EFFECT()))
         self.pause = _button(
-            "Pause work and stop",
-            "Pause work and stop the server",
+            msg.TRAY_PANEL_PAUSE_STOP(),
+            msg.TRAY_PANEL_PAUSE_SERVER(),
             lambda: self._answer("pause_stop"),
         )
         self.pause.setObjectName("primary")
         self.after = _button(
-            "Stop after this job", "Stop the server after this job", lambda: self._answer("stop")
+            msg.TRAY_PANEL_AFTER(), msg.TRAY_PANEL_AFTER_JOB(), lambda: self._answer("stop")
         )
-        self.cancel = _button("Keep running", "Keep the server running", self._dismiss)
+        self.cancel = _button(msg.TRAY_PANEL_KEEP(), msg.TRAY_PANEL_KEEP_SERVER(), self._dismiss)
         self.options = _row(ask)
         self.options.addWidget(self.pause)
         self.options.addWidget(self.after)
@@ -282,7 +296,7 @@ class TrayPanel(QWidget):
         self.question.hide()
 
         self.update_note = _label(
-            "An update is waiting. Finish the update before starting or stopping the server.",
+            msg.TRAY_PANEL_UPDATE_NOTE(),
             "notice",
         )
         self.update_note.setContentsMargins(16, 10, 16, 10)
@@ -297,7 +311,7 @@ class TrayPanel(QWidget):
         job.addWidget(self.count, 2)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
-        self.progress.setAccessibleName("Job progress")
+        self.progress.setAccessibleName(msg.TRAY_PANEL_PROGRESS())
         self.progress.setFixedHeight(6)
         work.addWidget(self.progress)
         self.estimate = _label()
@@ -306,8 +320,12 @@ class TrayPanel(QWidget):
         self.job_actions = QHBoxLayout()
         self.job_actions.setSpacing(8)
         self.job_row.addLayout(self.job_actions)
-        self.job_action = _button("Pause", "Pause the job", self._change_job)
-        self.job_cancel = _button("Cancel…", "Cancel the job", self._cancel_job)
+        self.job_action = _button(
+            msg.TRAY_PANEL_PAUSE(), msg.TRAY_PANEL_PAUSE_JOB(), self._change_job
+        )
+        self.job_cancel = _button(
+            msg.TRAY_PANEL_CANCEL(), msg.TRAY_PANEL_CANCEL_JOB(), self._cancel_job
+        )
         self.job_actions.addWidget(self.job_action)
         self.job_actions.addWidget(self.job_cancel)
         self.next_jobs = _label()
@@ -321,15 +339,17 @@ class TrayPanel(QWidget):
         left.setSpacing(2)
         server.addLayout(left, 1)
         self.server_heading, self.server_name, self.badge = _name_and_badge(
-            left, "Background server"
+            left, msg.TRAY_PANEL_SERVER()
         )
         self.server_line = _label()
         left.addWidget(self.server_line)
-        self.start = _button("Start", "Start the background server", menu.start.trigger)
+        self.start = _button(
+            msg.TRAY_PANEL_START(), msg.TRAY_PANEL_START_SERVER(), menu.start.trigger
+        )
         self.start.setObjectName("primary")
-        self.stop = _button("Stop", "Stop the background server", self._stop)
-        self.keep = _button("Keep running", "Keep the background server running", menu.keep.trigger)
-        self.server_more = _button("•••", "More for the background server", self._server_menu)
+        self.stop = _button(msg.TRAY_PANEL_STOP(), msg.TRAY_PANEL_STOP_SERVER(), self._stop)
+        self.keep = _button(msg.TRAY_PANEL_KEEP(), msg.TRAY_PANEL_BACKGROUND(), menu.keep.trigger)
+        self.server_more = _button("•••", msg.TRAY_PANEL_MORE(), self._server_menu)
         self.server_more.setObjectName("more")
         self.server_more.setFixedSize(28, 28)
         controls = QHBoxLayout()
@@ -343,13 +363,15 @@ class TrayPanel(QWidget):
         mirror_text = QVBoxLayout()
         mirror_text.setSpacing(2)
         self.copy_heading, self.copy_name, self.copy_badge = _name_and_badge(
-            mirror_text, "MusicBrainz copy"
+            mirror_text, msg.TRAY_PANEL_COPY()
         )
         self.mirror_line = _label()
         mirror_text.addWidget(self.mirror_line)
         self.mirror_row.addLayout(mirror_text, 1)
-        self.copy_action = _button("Start", "Start MusicBrainz", self._change_copy)
-        self.mirror_more = _button("•••", "More for the MusicBrainz copy", self._mirror_menu)
+        self.copy_action = _button(
+            msg.TRAY_PANEL_START(), msg.TRAY_PANEL_START_COPY(), self._change_copy
+        )
+        self.mirror_more = _button("•••", msg.TRAY_PANEL_MORE_COPY(), self._mirror_menu)
         self.mirror_more.setObjectName("more")
         self.mirror_more.setFixedSize(28, 28)
         copy_controls = QHBoxLayout()
@@ -368,21 +390,21 @@ class TrayPanel(QWidget):
         sizes.addWidget(self.backup)
         sizes.addWidget(self.space)
         self.backups = _button(
-            "Open backups",
-            "Open backups in BeatNeat",
+            msg.TRAY_PANEL_BACKUPS(),
+            msg.TRAY_PANEL_OPEN_BACKUPS(),
             lambda: self.menu.dispatch("backups", self.menu.view),
         )
         self.storage_row.addWidget(self.backups)
 
         self.footer, foot = _section(layout, "footer")
         self.launchers = _row(foot)
-        self.desktop = _button("Open BeatNeat", "Open BeatNeat", menu.desktop.trigger)
-        self.review = _button("Review in browser", menu.review.text(), menu.review.trigger)
+        self.desktop = _button(msg.TRAY_PANEL_OPEN(), msg.TRAY_PANEL_OPEN(), menu.desktop.trigger)
+        self.review = _button(msg.TRAY_PANEL_REVIEW(), menu.review.text(), menu.review.trigger)
         for button in (self.desktop, self.review):
             self.launchers.addWidget(button, 1)
         self.health = _button(
-            "Health and logs",
-            "Health and logs",
+            msg.TRAY_PANEL_HEALTH(),
+            msg.TRAY_PANEL_HEALTH(),
             lambda: self.menu.dispatch("health", self.menu.view),
         )
         foot.addWidget(self.health)
@@ -489,15 +511,20 @@ class TrayPanel(QWidget):
         self.mirror.setVisible(shown)
         if shown:
             state = self.menu.mirror_state
-            _set_badge(self.copy_badge, state, state == "Ready")
+            caption = {
+                "Off": msg.TRAY_PANEL_OFF(),
+                "Ready": msg.TRAY_PANEL_READY(),
+                "Starting": msg.TRAY_PANEL_STARTING(),
+            }.get(state, state)
+            _set_badge(self.copy_badge, caption, state == "Ready")
             start = state == "Off"
             action = self.menu.mirror_start if start else self.menu.mirror_stop
-            self.copy_action.setText("Start" if start else "Stop")
+            self.copy_action.setText(msg.TRAY_PANEL_START() if start else msg.TRAY_PANEL_STOP())
             self.copy_action.setAccessibleName(action.text())
             self.copy_action.setVisible(bool(state) and action.isVisible() and action.isEnabled())
             text = self.menu.mirror_line.text().removeprefix("MusicBrainz · ")
             if not self.menu.mirror_start.isVisible():
-                text = "Only watching · " + text
+                text = msg.TRAY_PANEL_WATCH() + text
             self.mirror_line.setText(text)
 
         observed = view.observation
@@ -508,23 +535,32 @@ class TrayPanel(QWidget):
             return
         self._facts_for = observed.instance
         facts = view.facts
-        stamp = "No database backup recorded"
+        stamp = msg.TRAY_PANEL_NONE()
+        spoken = stamp
         if facts.backup_time is not None:
-            when = datetime.fromtimestamp(facts.backup_time, UTC).astimezone()
-            stamp = f"Last backup · {when:%d %b %Y, %H:%M}"
+            when = QDateTime.fromSecsSinceEpoch(facts.backup_time)
+            date_text = text_locale().toString(when, "dd MMM yyyy, HH:mm")
+            stamp = msg.TRAY_PANEL_LAST(when=date_text)
+            spoken = msg.TRAY_PANEL_LAST_DATABASE(when=date_text)
         self.backup.setText(stamp)
-        self.backup.setAccessibleName(stamp.replace("Last backup", "Last database backup"))
+        self.backup.setAccessibleName(spoken)
         parts = []
         if facts.database_bytes is not None:
-            parts.append(f"Database {facts.database_bytes / 1024**2:,.1f} MB")
+            parts.append(
+                msg.TRAY_PANEL_DATABASE(
+                    size=display_number(facts.database_bytes / 1024**2, decimals=1)
+                )
+            )
+        spoken_parts = parts.copy()
         if facts.free_bytes is not None:
-            parts.append(f"{facts.free_bytes / 1024**3:,.1f} GB free")
+            size = display_number(facts.free_bytes / 1024**3, decimals=1)
+            parts.append(msg.TRAY_PANEL_FREE(size=size))
+            spoken_parts.append(msg.TRAY_PANEL_FREE_DISK(size=size))
         if facts.space_level:
-            parts.append("Getting low" if facts.space_level == 1 else "Check disk space in Health")
+            parts.append(msg.TRAY_PANEL_LOW() if facts.space_level == 1 else msg.TRAY_PANEL_DISK())
+            spoken_parts.append(parts[-1])
         self.space.setText(" · ".join(parts))
-        self.space.setAccessibleName(
-            self.space.text().replace("GB free", "GB free on the database disk")
-        )
+        self.space.setAccessibleName(" · ".join(spoken_parts))
         self.space.setVisible(bool(parts))
         self.storage.show()
 
@@ -577,15 +613,16 @@ class TrayPanel(QWidget):
             paused=job.paused,
         )
         if work.done:
-            unit = job.unit.removesuffix("s") if work.done == 1 else job.unit
-            kept = f"{work.done:,} {unit}"
+            unit = _job_unit(job.unit, work.done)
+            kept = f"{display_number(work.done)} {unit}"
             detail = (
-                f"Of the {kept} processed, any files already written stay written."
-                if job.writes
-                else f"Work already finished on {kept} is kept."
+                msg.TRAY_PANEL_KEPT(kept=kept) if job.writes else msg.TRAY_PANEL_DONE(kept=kept)
             )
         else:
-            detail = f"No completed {job.unit} reported yet for {work.job}. " + question.detail
+            detail = (
+                msg.TRAY_PANEL_NO_DONE(unit=_job_unit(job.unit, 0), job=job_name(work.job))
+                + question.detail
+            )
         self._asking = True
         try:
             confirmed = job_choices.ask_cancel(self, replace(question, detail=detail))
@@ -604,24 +641,27 @@ class TrayPanel(QWidget):
 
     def _job(self, work: Work) -> None:
         self.work.setVisible(bool(work.job))
-        self.job.setText(work.job)
+        current = job_name(work.job)
+        self.job.setText(current)
         waiting = []
         for item in work.upcoming:
-            name = item.name
+            name = job_name(item.name)
             if item.total is not None:
-                unit = item.unit.removesuffix("s") if item.total == 1 else item.unit
-                name += f" ({item.total:,} {unit})"
+                unit = _job_unit(item.unit, item.total)
+                name += f" ({display_number(item.total)} {unit})"
             waiting.append(name)
         self.next_jobs.setVisible(bool(waiting))
-        self.next_jobs.setAccessibleName("Then: " + ", ".join(waiting) if waiting else "")
+        self.next_jobs.setAccessibleName(
+            msg.TRAY_PANEL_THEN(jobs=", ".join(waiting)) if waiting else ""
+        )
         self._fit_queue()
         view = self.menu.view
         resume = view.permits("continue_job")
-        label = "Continue" if resume else "Pause"
+        label = msg.TRAY_PANEL_RESUME() if resume else msg.TRAY_PANEL_PAUSE()
         self.job_action.setText(label)
-        self.job_action.setAccessibleName(f"{label} {work.job}")
+        self.job_action.setAccessibleName(f"{label} {current}")
         self.job_action.setVisible(resume or view.permits("pause_job"))
-        self.job_cancel.setAccessibleName(f"Cancel {work.job}")
+        self.job_cancel.setAccessibleName(msg.TRAY_PANEL_CANCEL_NAMED(job=current))
         self.job_cancel.setVisible(view.permits("cancel_job"))
         done, total = work.done, work.total
         known = done is not None and bool(total)
@@ -629,11 +669,16 @@ class TrayPanel(QWidget):
         self.count.setVisible(known)
         self.estimate.setVisible(known)
         if done is not None and total:
-            count, estimate = progress_text(done, total, work.eta_seconds)
+            count, percent, left = progress_text(done, total, work.eta_seconds)
             self.count.setText(count)
-            self.progress.setValue(min(100, done * 100 // total))
+            self.progress.setValue(percent)
             paused = work.control is not None and work.control.paused
-            self.estimate.setText("Paused" if paused else estimate.partition(" · ")[2].capitalize())
+            estimate = (
+                msg.TRAY_PANEL_ESTIMATING() if left is None else msg.TRAY_PANEL_LEFT(left=left)
+            )
+            self.estimate.setText(
+                msg.TRAY_PANEL_PAUSED_LABEL() if paused else estimate[:1].upper() + estimate[1:]
+            )
         else:
             self.count.clear()
             self.estimate.clear()
@@ -693,12 +738,19 @@ class TrayPanel(QWidget):
         label, summary, detail = _details(view)
         self.summary.setText(summary)
         self.server_line.setText(detail)
-        running = label == "Running"
-        _set_badge(self.badge, "✓ Running" if running else label, running)
+        running = bool(
+            observed
+            and not (observed.status.starting or observed.status.stopping or observed.exiting)
+        )
+        _set_badge(self.badge, msg.TRAY_PANEL_RUNNING_BADGE() if running else label, running)
         self._job(observed.status.work if observed else Work())
         self.start.setVisible(view.can_start)
         self.stop.setVisible(view.can_stop)
-        self.stop.setText("Stop…" if observed and observed.status.busy else "Stop")
+        self.stop.setText(
+            msg.TRAY_PANEL_STOP_MENU()
+            if observed and observed.status.busy
+            else msg.TRAY_PANEL_STOP()
+        )
         self.keep.setVisible(view.can_cancel)
         self.server_more.setVisible(view.can_restart)
         self.review.setVisible(self.menu.review.isVisible())

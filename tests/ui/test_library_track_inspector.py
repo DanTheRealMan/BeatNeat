@@ -32,16 +32,17 @@ def test_track_inspector_follows_single_and_album_selections(qtbot: Any, tmp_pat
         table = window.library_page.inventory_table
         table.selectRow(0)
         assert pane.track_heading.text() == "A track"
-        assert pane.track_subtitle.text() == "Neon Atlas · One album"
-        assert pane.play_button.isVisible()
-        assert pane.edit_button.isEnabled()
+        assert pane.track_subtitle.text() == "Neon Atlas"
+        assert pane.album.text() == "One album"
+        assert window.library_workspace.play_button.isVisible()
+        assert window.library_workspace.tag_editor_button.isEnabled()
         assert any(label == "Full path" for label, _value in pane.fields)
 
         table.selectAll()
         assert pane.track_heading.text() == "3 tracks selected"
         assert pane.track_subtitle.text() == "Looks like one album"
-        assert pane.research_button.isVisible()
-        assert not pane.play_button.isVisible()
+        assert window.library_workspace.research_button.isVisible()
+        assert not pane.file_block.isVisible()
         assert table.currentIndex().isValid()
         table.clearSelection()
         assert pane.empty_label.isVisible()

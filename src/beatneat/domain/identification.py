@@ -70,6 +70,7 @@ LOUDNESS_TAGS_PROVIDER = "loudness-tags"
 LYRICS_WRITE_PROVIDER = "lrclib-lyrics"
 MUSICAL_TAGS_PROVIDER = "musical-tags"
 TAG_EDITOR_WRITE_PROVIDER = "tag-editor"
+INBOX_WRITE_PROVIDER = "inbox"
 # Decisions that only authorize a transaction-owned write, never a Review decision of the file.
 TRANSACTION_ONLY_PROVIDERS = frozenset(
     {
@@ -83,6 +84,7 @@ TRANSACTION_ONLY_PROVIDERS = frozenset(
         LYRICS_WRITE_PROVIDER,
         MUSICAL_TAGS_PROVIDER,
         TAG_EDITOR_WRITE_PROVIDER,
+        INBOX_WRITE_PROVIDER,
     }
 )
 

@@ -63,16 +63,20 @@ def test_small_window_shows_three_groups_after_the_preview(
         assert view.model().rowCount() == len(SONGS)
         assert view.isVisible()
         assert view.verticalHeader().defaultSectionSize() == table_row_height()
-        viewport = view.viewport().visibleRegion().boundingRect()
-        for row in range(3):
-            cell = view.visualRect(view.model().index(row, 0))
-            assert cell.isValid() and viewport.contains(cell), (
-                row,
-                cell,
-                viewport,
-                workspace.header_text.geometry(),
-                workspace.group_splitter.sizes(),
-            )
+        # 0.9.13: a small window's menu is narrow; the wide one leaves the least room.
+        for form in ("fit_window", "wide"):
+            window.main_menu.set_choice(form)
+            _relaid(qtbot)
+            viewport = view.viewport().visibleRegion().boundingRect()
+            for row in range(3):
+                cell = view.visualRect(view.model().index(row, 0))
+                assert cell.isValid() and viewport.contains(cell), (
+                    row,
+                    cell,
+                    viewport,
+                    workspace.header_text.geometry(),
+                    workspace.group_splitter.sizes(),
+                )
         columns = workspace.findChild(QPushButton, "duplicateGroupColumns")
         assert columns is not None and columns.isVisible()
         assert columns.geometry().top() >= workspace.tabs.geometry().bottom()
@@ -81,9 +85,22 @@ def test_small_window_shows_three_groups_after_the_preview(
             workspace.summary_label.width()
         )
         comparison = workspace.comparison
+        assert comparison.grid.left is None
+        comparison.copy_table.selectRow(0)
+        _relaid(qtbot)
+        assert comparison.cards[0].isVisible()
         assert comparison.cards[0].width() <= comparison.cards_scroll.viewport().width()
         tag = comparison.cards[0].tag_label
+        assert tag.isVisible()
         assert tag.height() >= tag.heightForWidth(tag.width()) > 0
+
+        table = comparison.copy_table
+        table.selectRow(1)
+        _relaid(qtbot)
+        plan = table.visualItemRect(table.item(0, 1))
+        image = table.viewport().grab().toImage()
+        x, y = plan.left(), plan.top() + 4
+        assert image.pixelColor(x + 3, y) == image.pixelColor(x - 4, y)
 
         window.resize(1920, 1080)
         _relaid(qtbot)

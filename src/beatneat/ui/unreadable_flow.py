@@ -13,13 +13,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import PureWindowsPath
 from typing import Any, Final
 
-from beatneat.domain.unreadable_audio import kind_label, kind_text
+from beatneat.messages import Message
 from beatneat.ui import messages_home
+from beatneat.ui import messages_unreadable as msg
 from beatneat.ui.duplicates_presenter import (
-    REMOVAL_DESTINATION_LABELS,
+    removal_destination,
     removal_destination_summary,
 )
-from beatneat.ui.home_workspace import plural
 from beatneat.ui.playlist_file_confirmation import (
     playlist_removal_dialog_fields,
     playlist_removal_rows,
@@ -27,35 +27,71 @@ from beatneat.ui.playlist_file_confirmation import (
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
 # A row's state, in plain words.
-STATES: Final[dict[str, str]] = {
-    "removable": "Has a readable copy",
-    "no_readable_copy": "No readable copy",
-    "name_tags_disagree": "Name and tags disagree",
-    "only_changed_copy": "Only copies with changed sound",
-    "backup_better": "A backup decodes better",
+_STATES: Final[dict[str, Message]] = {
+    "removable": msg.UNREADABLE_REMOVABLE,
+    "no_readable_copy": msg.UNREADABLE_NO_READABLE_COPY,
+    "name_tags_disagree": msg.UNREADABLE_NAME_TAGS_DISAGREE,
+    "only_changed_copy": msg.UNREADABLE_ONLY_CHANGED_COPY,
+    "backup_better": msg.UNREADABLE_BACKUP_BETTER,
 }
 # Why a file was left out of a removal, in plain words.
-REASONS: Final[dict[str, str]] = {
-    "not_unreadable": "its audio is not recorded as unreadable (fingerprint it first)",
-    "file_missing": "it is no longer where the Library has it",
-    "no_readable_copy": "no other file of the song has a fingerprint",
-    "name_tags_disagree": "its name names another song than its tags",
-    "only_changed_copy": "the Sound workshop changed the sound of its only readable copies",
-    "copy_unavailable": "its readable copy is gone",
-    "copy_not_listed": "the chosen copy is not one of its copies",
-    "backup_decodes_better": "a backup copy decodes better: replace its audio instead",
-    "backup_check_unavailable": "the backups could not be compared (ffmpeg is not available)",
-    "user_data_unreadable": "Plex did not answer, so its ratings and plays could not be kept",
-    "user_data_target_not_in_plex": "its readable copy is not in Plex yet; synchronize it first",
-    "user_data_carry_failed": "its Plex ratings and plays could not be carried; it was kept",
+_REASONS: Final[dict[str, Message]] = {
+    "not_unreadable": msg.UNREADABLE_NOT_UNREADABLE,
+    "file_missing": msg.UNREADABLE_FILE_MISSING,
+    "no_readable_copy": msg.UNREADABLE_NO_PRINT,
+    "name_tags_disagree": msg.UNREADABLE_DIFFERENT_SONG,
+    "only_changed_copy": msg.UNREADABLE_SOUND_CHANGED,
+    "copy_unavailable": msg.UNREADABLE_COPY_UNAVAILABLE,
+    "copy_not_listed": msg.UNREADABLE_COPY_NOT_LISTED,
+    "backup_decodes_better": msg.UNREADABLE_BACKUP_DECODES_BETTER,
+    "backup_check_unavailable": msg.UNREADABLE_BACKUP_CHECK_UNAVAILABLE,
+    "user_data_unreadable": msg.UNREADABLE_USER_DATA_UNREADABLE,
+    "user_data_target_not_in_plex": msg.UNREADABLE_USER_DATA_TARGET_NOT_IN_PLEX,
+    "user_data_carry_failed": msg.UNREADABLE_USER_DATA_CARRY_FAILED,
 }
 # The backup check's words.
-BACKUPS: Final[dict[str, str]] = {
-    "no_mirror_folders": "No mirror folders set",
-    "check_unavailable": "Could not compare",
-    "no_better_backup": "No better backup",
-    "backup_better": "Decodes better",
+_BACKUPS: Final[dict[str, Message]] = {
+    "no_mirror_folders": msg.UNREADABLE_NO_MIRROR_FOLDERS,
+    "check_unavailable": msg.UNREADABLE_CHECK_UNAVAILABLE,
+    "no_better_backup": msg.UNREADABLE_NO_BETTER_BACKUP,
+    "backup_better": msg.UNREADABLE_BETTER,
 }
+
+# Keep the exported English vocabulary independent of the viewer's language.
+STATES: Final = {key: label.text for key, label in _STATES.items()}
+REASONS: Final = {key: label.text for key, label in _REASONS.items()}
+BACKUPS: Final = {key: label.text for key, label in _BACKUPS.items()}
+
+_KINDS: Final = {
+    "drm_protected": (msg.UNREADABLE_DRM, msg.UNREADABLE_DRM_HELP),
+    "audio_all_zero": (msg.UNREADABLE_ZEROS, msg.UNREADABLE_ZEROS_HELP),
+    "not_audio": (msg.UNREADABLE_NOT_AUDIO, msg.UNREADABLE_NOT_AUDIO_HELP),
+    "mostly_undecodable": (msg.UNREADABLE_MOSTLY, msg.UNREADABLE_MOSTLY_HELP),
+    "damaged_frames": (msg.UNREADABLE_FRAMES, msg.UNREADABLE_FRAMES_HELP),
+}
+
+
+def _kind_label(item: Mapping[str, Any]) -> str:
+    pair = _KINDS.get(str(item.get("kind")))
+    return pair[0]() if pair else ""
+
+
+def _kind_text(item: Mapping[str, Any]) -> str:
+    kind = str(item.get("kind"))
+    share = item.get("decoded_share")
+    if kind == "mostly_undecodable" and share is not None and 0 <= share < 1:
+        return msg.UNREADABLE_PERCENT(percent=min(99, round(share * 100)))
+    pair = _KINDS.get(kind)
+    return pair[1]() if pair else ""
+
+
+def _destination(item: Mapping[str, Any]) -> str:
+    code = (
+        "windows_recycle_bin"
+        if item.get("destination") == "windows_recycle_bin"
+        else "managed_recovery"
+    )
+    return removal_destination(code)
 
 
 def name(path: str) -> str:
@@ -69,28 +105,29 @@ def row_words(item: Mapping[str, Any]) -> tuple[str, str, str, str, str]:
         if item.get("empty"):
             state = messages_home.EMPTY_FILE()
         elif item.get("fingerprinted"):
-            state = "Already fingerprinted"
+            state = msg.UNREADABLE_FINGERPRINTED()
         elif item.get("fingerprint_blocked_by_scan"):
-            state = "Scan could not inspect the file"
+            state = msg.UNREADABLE_SCAN_FAILED()
         else:
-            state = "Fingerprint to check for readable copies"
+            state = msg.UNREADABLE_FINGERPRINT()
         return (name(str(item["path"])), str(item["message"]), "", "", state)
     copy = item.get("copy") or ""
     copies = item.get("copies") or []
     if copy:
         copy_text = name(str(copy))
     elif copies:
-        copy_text = f"{name(str(copies[0]['path']))} (not confirmed)"
+        copy_text = msg.UNREADABLE_NOT_CONFIRMED(file=name(str(copies[0]["path"])))
     else:
-        copy_text = "None"
+        copy_text = msg.UNREADABLE_NO_COPY()
     backup = item.get("backup") or {}
-    backup_text = BACKUPS.get(str(backup.get("status")), "Not checked") if backup else "Not checked"
+    backup_text = _BACKUPS.get(str(backup.get("status")), msg.UNREADABLE_UNCHECKED)()
+    state_label = _STATES.get(str(item.get("status")))
     return (
         name(str(item["path"])),
-        kind_label(str(item.get("kind") or "")),
+        _kind_label(item),
         copy_text,
         backup_text,
-        STATES.get(str(item.get("status")), ""),
+        state_label() if state_label else "",
     )
 
 
@@ -99,17 +136,16 @@ def row_tooltip(item: Mapping[str, Any]) -> str:
 
     if item.get("status") == "measurement_failed":
         return f"{item['path']}\n{item['message']}"
-    lines = [str(item["path"]), kind_text(item.get("kind"), item.get("decoded_share"))]
+    lines = [str(item["path"]), _kind_text(item)]
     if item.get("name_agrees") is False:
         lines.append(
-            f"The file name names “{item.get('name_title')}”, its tags "
-            f"“{item.get('title')}”: a copy of the tagged song is not its copy."
+            msg.UNREADABLE_MISMATCH(name=str(item.get("name_title")), title=str(item.get("title")))
         )
     for copy in item.get("copies") or []:
-        lines.append(f"Readable copy: {copy['path']}")
+        lines.append(msg.UNREADABLE_READABLE_COPY(path=str(copy["path"])))
     backup = item.get("backup") or {}
     if backup.get("copy"):
-        lines.append(f"Backup copy that decodes better: {backup['copy']}")
+        lines.append(msg.UNREADABLE_DECODES(path=str(backup["copy"])))
     if backup.get("note"):
         lines.append(str(backup["note"]))
     return "\n".join(line for line in lines if line)
@@ -121,7 +157,8 @@ def left_out(items: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
         if item.get("status") == "ready":
             continue
         reason = str(item.get("reason"))
-        found.append(f"{name(str(item['path']))}: {REASONS.get(reason, reason)}")
+        label = _REASONS.get(reason)
+        found.append(f"{name(str(item['path']))}: {label() if label else reason}")
     return tuple(found)
 
 
@@ -133,26 +170,19 @@ def removal_confirmation(preview: Mapping[str, Any]) -> WriteConfirmationSpec:
     ready = [item for item in items if item.get("status") == "ready"]
     count = len(ready)
     carries = sum(1 for item in ready if item.get("user_data_authority"))
-    title = f"Remove {plural(count, 'unreadable file', 'unreadable files')}"
+    title = msg.UNREADABLE_REMOVE_TITLE(n=count, count=count)
     destinations = removal_destination_summary(preview)
-    summary = (
-        (f"This moves {destinations}. " if destinations else "")
-        + "Each file's Plex playlist entries go to its readable copy"
-        + (
-            f", and {plural(carries, 'file gives', 'files give')} its Plex rating, plays, "
-            "collections and labels to its copy"
-            if carries
-            else ""
-        )
-        + "."
+    summary = msg.UNREADABLE_MOVES(destinations=destinations) if destinations else ""
+    summary += (
+        msg.UNREADABLE_CARRY(n=carries, count=carries) if carries else msg.UNREADABLE_PLAYLIST()
     )
+
     rows = [
         ChangeRow(
             name(str(item["path"])),
-            kind_label(str(item.get("kind") or "")),
-            "In the Library",
-            f"{REMOVAL_DESTINATION_LABELS.get(str(item.get('destination')), 'Recovery folder')} · "
-            f"its copy {name(str(item['copy']))} stays",
+            _kind_label(item),
+            msg.UNREADABLE_IN_LIBRARY(),
+            msg.UNREADABLE_STAYS(destination=_destination(item), copy=name(str(item["copy"]))),
             str(item["path"]),
         )
         for item in ready
@@ -160,9 +190,9 @@ def removal_confirmation(preview: Mapping[str, Any]) -> WriteConfirmationSpec:
     rows.extend(
         ChangeRow(
             name(str(item["path"])),
-            "Companion file",
+            msg.UNREADABLE_COMPANION(),
             str(item["path"]),
-            "Verified companion recovery",
+            msg.UNREADABLE_VERIFIED(),
         )
         for item in preview.get("companions") or []
     )
@@ -171,19 +201,14 @@ def removal_confirmation(preview: Mapping[str, Any]) -> WriteConfirmationSpec:
         summary=summary,
         rows=(*rows, *playlist_removal_rows(preview)),
         steps=(
-            "Check each file and its readable copy are exactly as they were in the preview.",
-            "Give each file's Plex rating, plays, collections and labels to its readable copy, "
-            "and record it.",
-            "Move each file to the Recycle Bin or the recovery folder (never deleted) and point "
-            "its Plex playlist entries at its copy.",
-            "Ask Plex to rescan the folders and check it no longer lists the removed files.",
+            msg.UNREADABLE_VERIFY_COPY(),
+            msg.UNREADABLE_GIVE(),
+            msg.UNREADABLE_MOVE(),
+            msg.UNREADABLE_RESCAN(),
         ),
         **playlist_removal_dialog_fields(preview, left_out(items)),
-        unchanged=("the readable copies' audio and tags", "your backup copies"),
-        reversibility=(
-            "Undo in Activity brings the files back from the recovery folder and takes back what "
-            "moved in Plex. Restore files in the Recycle Bin in Windows."
-        ),
+        unchanged=(msg.UNREADABLE_AUDIO_TAGS(), msg.UNREADABLE_BACKUPS()),
+        reversibility=msg.UNREADABLE_REVERSIBILITY(),
         kind="remove",
         confirm_label=title,
     )
@@ -195,20 +220,22 @@ def outcome_text(result: Mapping[str, Any]) -> str:
     removed = int(result.get("removed_count") or 0)
     kept = len(result.get("kept") or [])
     failed = len(result.get("failed") or [])
-    text = f"Removed {plural(removed, 'unreadable file', 'unreadable files')}"
+    parts = [msg.UNREADABLE_REMOVED_COUNT(n=removed, count=removed)]
     if kept:
-        text += f" · {plural(kept, 'file', 'files')} kept (Plex data not carried)"
+        parts.append(msg.UNREADABLE_KEPT(n=kept, count=kept))
     if failed:
-        text += f" · {plural(failed, 'file', 'files')} not moved"
-    companions = result.get("companion_completed") or []
-    if companions:
-        text += f" · {plural(len(companions), 'companion', 'companions')} in recovery"
-    if companion_failed := result.get("companion_failed"):
-        text += f" · {plural(len(companion_failed), 'companion', 'companions')} not moved"
+        parts.append(msg.UNREADABLE_NOT_MOVED(n=failed, count=failed))
+    if count := len(result.get("companion_completed") or []):
+        parts.append(msg.UNREADABLE_IN_RECOVERY(n=count, count=count))
+    if count := len(result.get("companion_failed") or []):
+        parts.append(msg.UNREADABLE_COMPANION_FAILED(n=count, count=count))
+
     if result.get("stopped"):
         # 0.8.61: the removal's Cancel (no Stop): the files moved so far stay, with Restore.
-        text += " · cancelled"
-    return text + (" · Restore is in Activity" if removed else "")
+        parts.append(msg.UNREADABLE_STOPPED())
+    if removed:
+        parts.append(msg.UNREADABLE_RESTORE())
+    return " · ".join(parts)
 
 
 def completion(result: Mapping[str, Any]) -> tuple[str, str]:
@@ -217,20 +244,24 @@ def completion(result: Mapping[str, Any]) -> tuple[str, str]:
     removed = int(result.get("removed_count") or 0)
     if not removed:
         return "", ""
-    detail = (
-        "Their readable copies keep their place in Plex playlists. Restore in Activity brings "
-        "them back."
-    )
+    detail = msg.UNREADABLE_DETAIL()
+
     if companions := result.get("companion_completed"):
-        detail += " These companion files entered recovery.\n" + "\n".join(
-            str(item["path"]) for item in companions
+        detail += (
+            " "
+            + msg.UNREADABLE_ENTERED()
+            + "\n"
+            + "\n".join(str(item["path"]) for item in companions)
         )
     if failures := result.get("companion_failed"):
-        detail += "\nSome companion files could not enter recovery.\n" + "\n".join(
-            f"{item['path']} · {item['message']}" for item in failures
+        detail += (
+            "\n"
+            + msg.UNREADABLE_FAILED_COMPANIONS()
+            + "\n"
+            + "\n".join(f"{item['path']} · {item['message']}" for item in failures)
         )
     return (
-        f"Removed {plural(removed, 'unreadable file', 'unreadable files')}.",
+        msg.UNREADABLE_REMOVED_COUNT(n=removed, count=removed) + ".",
         detail,
     )
 

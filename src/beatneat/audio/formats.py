@@ -21,6 +21,8 @@ from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, BinaryIO, Final, Literal
 
 if TYPE_CHECKING:
+    from beatneat.audio.ape_tagged_media import ApeTaggedBackend
+    from beatneat.audio.embedded_id3_media import EmbeddedID3Backend
     from beatneat.audio.id3_reader import EmbeddedArtworkPreview, InspectionResult
     from beatneat.audio.id3_writer import EmbeddedArtwork, ManagedID3Values
 
@@ -124,6 +126,8 @@ class MediaBackend:
     # ``CodecMismatchError`` for another codec and ``ID3WriteError`` for a damaged structure.
     require_writable: Callable[[Path], None] | None = None
     read_embedded_id3_tag: Callable[[Path], bytes] | None = None
+    embedded_id3: EmbeddedID3Backend | None = None
+    ape_tagged: ApeTaggedBackend | None = None
 
 
 MP3: Final = MediaFormat(

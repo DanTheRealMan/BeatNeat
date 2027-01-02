@@ -1,0 +1,634 @@
+{
+  "cover_facts": {
+    "page": "CoverFactsPage",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": false,
+    "requires_plex": false,
+    "settings": [
+      "cover_facts_at_scan",
+      "cover_facts_at_write",
+      "cover_facts_read_workers"
+    ],
+    "help": "cover-facts",
+    "finding": true,
+    "file_menu": true
+  },
+  "folder_art": {
+    "page": "ToolRunPage",
+    "adapter": "folder_art",
+    "filters": [
+      "folder",
+      "recursive",
+      "state"
+    ],
+    "options": [
+      "folder_original",
+      "plex"
+    ],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "tool_folder_depth",
+      "artwork_folder_image_format",
+      "folder_art_find_album_folders_outside_audit"
+    ],
+    "help": "plex",
+    "finding": true,
+    "file_menu": false
+  },
+  "cover_only": {
+    "page": "ToolRunPage",
+    "adapter": "cover_only",
+    "filters": [
+      "path",
+      "whole_album"
+    ],
+    "options": [
+      "folder_original",
+      "all_albums"
+    ],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "embed_artwork",
+      "artwork_scope",
+      "artwork_replacement",
+      "artwork_max_dimension"
+    ],
+    "help": "cover-only",
+    "finding": true,
+    "file_menu": true
+  },
+  "artist_names": {
+    "page": "ToolRunPage",
+    "adapter": "artist_names",
+    "filters": [
+      "query",
+      "artist_class",
+      "show"
+    ],
+    "options": [
+      "include_review",
+      "plex"
+    ],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "artist_name_canonical_source",
+      "artist_name_preferred_spellings"
+    ],
+    "help": "tool-artist-names",
+    "finding": true,
+    "file_menu": false
+  },
+  "genres": {
+    "page": "GenresPage",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "genre_spelling",
+      "genre_values",
+      "genre_multi_value_format"
+    ],
+    "help": "tool-genres",
+    "finding": true,
+    "file_menu": true
+  },
+  "release_ids": {
+    "page": "ToolRunPage",
+    "adapter": "release_ids",
+    "filters": [
+      "folder",
+      "show"
+    ],
+    "options": [
+      "include_unverified"
+    ],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [],
+    "help": "tool-release-ids",
+    "finding": true,
+    "file_menu": true
+  },
+  "credits": {
+    "page": "ToolRunPage",
+    "adapter": "credits",
+    "filters": [
+      "folder",
+      "show"
+    ],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "credits_restore_genres",
+      "credits_restore_id3v1_comment"
+    ],
+    "help": "tool-credits",
+    "finding": true,
+    "file_menu": true
+  },
+  "comment_frames": {
+    "page": "ToolRunPage",
+    "adapter": "comment_frames",
+    "filters": [
+      "folder",
+      "show"
+    ],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "comment_frames_restore_trailer"
+    ],
+    "help": "tool-comment-frames",
+    "finding": true,
+    "file_menu": true
+  },
+  "research": {
+    "page": "ResearchPage",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": false,
+    "requires_plex": false,
+    "settings": [
+      "tool_deep_after",
+      "musicbrainz_enabled",
+      "deep_research_complete_deferred"
+    ],
+    "help": "deep-research",
+    "finding": true,
+    "file_menu": true
+  },
+  "missing_albums": {
+    "page": "ToolRunPage",
+    "adapter": "missing_albums",
+    "filters": [
+      "artist",
+      "years",
+      "types",
+      "releases",
+      "show"
+    ],
+    "options": [],
+    "aliases": {},
+    "writes": false,
+    "requires_plex": false,
+    "settings": [
+      "musicbrainz_enabled"
+    ],
+    "help": "tool-missing-albums",
+    "finding": false,
+    "file_menu": false
+  },
+  "musicbrainz_recheck": {
+    "page": "MusicBrainzRecheckPage",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": false,
+    "requires_plex": false,
+    "settings": [
+      "musicbrainz_recheck_age",
+      "musicbrainz_enabled"
+    ],
+    "help": "musicbrainz-recheck",
+    "finding": false,
+    "file_menu": true
+  },
+  "rolled_back_approvals": {
+    "page": "ToolRunPage",
+    "adapter": "rolled_back_approvals",
+    "filters": [
+      "show"
+    ],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [],
+    "help": "tool-rolled-back-approvals",
+    "finding": false,
+    "file_menu": true
+  },
+  "integrity": {
+    "page": "IntegrityCheckPage",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {
+      "integrity_recheck": {
+        "scope": "outdated"
+      }
+    },
+    "writes": false,
+    "requires_plex": false,
+    "settings": [
+      "damaged_source_container",
+      "zero_length_audio_report",
+      "decode_verify_sensitivity"
+    ],
+    "help": "audio-integrity",
+    "finding": true,
+    "file_menu": true
+  },
+  "changed_files": {
+    "page": "ChangedFilesPage",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": false,
+    "requires_plex": false,
+    "settings": [
+      "library_manifest_scope",
+      "library_manifest_check_depth",
+      "library_manifest_decoded_md5"
+    ],
+    "help": "audio-integrity",
+    "finding": false,
+    "file_menu": true
+  },
+  "decode_verify": {
+    "page": "DecodeVerifyPage",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "decode_verify_sensitivity",
+      "decode_verify_damaged_files",
+      "decode_verify_workers"
+    ],
+    "help": "audio-integrity",
+    "finding": true,
+    "file_menu": true
+  },
+  "backup_compare": {
+    "page": "ToolRunPage",
+    "adapter": "backup_compare",
+    "filters": [
+      "class"
+    ],
+    "options": [
+      "manifest_check"
+    ],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "backup_compare_mirror_roots",
+      "backup_compare_depth",
+      "recovery_restore_whole_albums"
+    ],
+    "help": "tool-backup-compare",
+    "finding": true,
+    "file_menu": true
+  },
+  "repair_files": {
+    "page": "ToolRunPage",
+    "adapter": "repair_files",
+    "filters": [
+      "scope",
+      "folder",
+      "show"
+    ],
+    "options": [
+      "final_frames",
+      "duration_header",
+      "flac_rebuild",
+      "mp4_container",
+      "hidden_songs"
+    ],
+    "aliases": {
+      "final_frames": {
+        "repairs": "final_frames"
+      },
+      "duration_header": {
+        "repairs": "duration_header"
+      },
+      "flac_rebuild": {
+        "repairs": "flac_rebuild"
+      },
+      "mp4_container": {
+        "repairs": "mp4_container"
+      }
+    },
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "tool_check_final_frames",
+      "tool_check_duration_header",
+      "tool_check_flac_rebuild",
+      "tool_check_mp4_container",
+      "tool_check_hidden_songs"
+    ],
+    "help": "audio-integrity",
+    "finding": true,
+    "file_menu": true
+  },
+  "content_mismatch": {
+    "page": "ToolRunPage",
+    "adapter": "content_mismatch",
+    "filters": [
+      "folder",
+      "show"
+    ],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "content_mismatch_files"
+    ],
+    "help": "audio-integrity",
+    "finding": true,
+    "file_menu": true
+  },
+  "lossless": {
+    "page": "SoundSteps",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [],
+    "help": "lossless-conversion",
+    "finding": true,
+    "file_menu": true
+  },
+  "look_alikes": {
+    "page": "LookAlikesPage",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "fingerprint_short_clip_containment",
+      "fingerprint_window_compare"
+    ],
+    "help": "duplicates",
+    "finding": true,
+    "file_menu": true
+  },
+  "audio_leveling": {
+    "page": "SoundLeveling",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "audio_leveling_method",
+      "audio_leveling_mode",
+      "audio_leveling_target_lufs",
+      "audio_leveling_missing_only",
+      "audio_leveling_allow_lossy_reencode"
+    ],
+    "help": "audio-integrity",
+    "finding": false,
+    "file_menu": true
+  },
+  "tempo_key": {
+    "page": "TempoKeyWorkbench",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "field_policy_bpm",
+      "field_policy_initial_key",
+      "ffmpeg_executable"
+    ],
+    "help": "audio-integrity",
+    "finding": false,
+    "file_menu": true
+  },
+  "mood": {
+    "page": "MoodPage",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "mood_review_low_confidence",
+      "mood_model_directory"
+    ],
+    "help": "audio-integrity",
+    "finding": false,
+    "file_menu": true
+  },
+  "audio_trim": {
+    "page": "SoundTrim",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [],
+    "help": "trim-songs",
+    "finding": false,
+    "file_menu": true
+  },
+  "sound_workshop": {
+    "page": "SoundTrim",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "conversion_location",
+      "conversion_export_by_album",
+      "flac_compression_level",
+      "conversion_cover_max_dimension",
+      "lossless_conversion_enabled",
+      "lossless_conversion_replace_originals",
+      "loudness_tags_reference_lufs",
+      "audio_leveling_method",
+      "audio_leveling_mode",
+      "audio_leveling_target_lufs",
+      "audio_leveling_missing_only",
+      "audio_leveling_allow_lossy_reencode",
+      "tool_trim_seconds",
+      "audio_trim_silence_seconds",
+      "audio_trim_keep_seconds",
+      "audio_trim_silence_level_db"
+    ],
+    "help": "audio-integrity",
+    "finding": false,
+    "file_menu": true
+  },
+  "plex_sync": {
+    "page": "PlexSyncForm",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": true,
+    "settings": [
+      "tool_sync_compare",
+      "plex_refresh_metadata",
+      "plex_empty_field_policy",
+      "plex_poster_upload"
+    ],
+    "help": "plex",
+    "finding": true,
+    "file_menu": true
+  },
+  "plex_artists": {
+    "page": "ToolRunPage",
+    "adapter": "plex_artists",
+    "filters": [
+      "artists",
+      "show",
+      "title"
+    ],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": true,
+    "settings": [
+      "plex_artist_repair_lock_titles",
+      "plex_artist_repair_refile_tracks",
+      "plex_artist_merge_require_canonical_tags",
+      "plex_artist_repair_joint_credits"
+    ],
+    "help": "plex",
+    "finding": true,
+    "file_menu": false
+  },
+  "album_duplicates": {
+    "page": "ToolRunPage",
+    "adapter": "album_duplicates",
+    "filters": [
+      "artists",
+      "show",
+      "find"
+    ],
+    "options": [
+      "splits"
+    ],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": true,
+    "settings": [
+      "plex_album_consolidation_mixed_groups",
+      "plex_merge_sync_album_splits"
+    ],
+    "help": "plex",
+    "finding": true,
+    "file_menu": false
+  },
+  "plex_sidecars": {
+    "page": "PlexSidecarsPage",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "plex_music_nfo_enabled"
+    ],
+    "help": "plex",
+    "finding": true,
+    "file_menu": true
+  },
+  "playlists": {
+    "page": "PlaylistsPage",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {
+      "plex_playlists": {
+        "view": "build"
+      },
+      "plex_playlist_repeats": {
+        "switch": "repeats"
+      }
+    },
+    "writes": true,
+    "requires_plex": false,
+    "settings": [
+      "tool_playlist_order",
+      "plex_playlist_repeat_keep",
+      "plex_playlist_repeat_write_enabled"
+    ],
+    "help": "plex",
+    "finding": false,
+    "file_menu": true
+  },
+  "media_servers": {
+    "page": "ToolRunPage",
+    "adapter": "media_servers",
+    "filters": [],
+    "options": [],
+    "aliases": {
+      "media_servers_refresh": {
+        "task": "refresh"
+      },
+      "kodi_library": {
+        "task": "kodi_clean"
+      },
+      "kodi_album_covers": {
+        "task": "kodi_covers"
+      },
+      "kodi_playlists": {
+        "task": "kodi_playlists"
+      },
+      "jriver_playlists": {
+        "task": "jriver_places"
+      }
+    },
+    "writes": true,
+    "requires_plex": false,
+    "settings": [],
+    "help": "media-servers",
+    "finding": true,
+    "file_menu": false
+  },
+  "duplicates": {
+    "page": "DuplicatesWorkspace",
+    "adapter": "",
+    "filters": [],
+    "options": [],
+    "aliases": {},
+    "writes": true,
+    "requires_plex": false,
+    "settings": [],
+    "help": "duplicates",
+    "finding": false,
+    "file_menu": false
+  }
+}

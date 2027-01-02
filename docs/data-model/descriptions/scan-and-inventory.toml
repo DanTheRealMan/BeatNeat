@@ -5,7 +5,7 @@ summary = "The library folders, the scans that read them, and one row per audio 
 introduction = """
 A scan walks the library folders saved in `scan_roots`, records its progress in `scan_jobs` and keeps one row per audio file in `inventory_records`. That row holds what the scan read from the file (tags, length, bit rate) and the states every later step adds: fingerprinting, identification, Review and the audio checks. Every other area refers to a track by this row's `id` or by its path.
 
-The other tables keep what a scan sees around the library: the paths a track left (`inventory_path_history`), the audio files BeatNeat cannot read (`unsupported_media_files`), the intake inbox's verdicts (`intake_entries`), custom tag text (`inventory_custom_tag_values`) and the statistics history (`library_statistics_snapshots`). Two small counter tables (`data_generations`, `saved_view_custom_generation`) let the app tell cheaply whether anything it remembered has changed.
+The other tables keep what a scan sees around the library: the paths a track left (`inventory_path_history`), music folders that moved (`music_folder_moves`), the audio files BeatNeat cannot read (`unsupported_media_files`), the intake inbox's verdicts (`intake_entries`), custom tag text (`inventory_custom_tag_values`) and the statistics history (`library_statistics_snapshots`). Two small counter tables (`data_generations`, `saved_view_custom_generation`) let the app tell cheaply whether anything it remembered has changed.
 
 The Review indexes require the application's spelling functions. A plain SQLite connection
 needs them for `integrity_check`, `VACUUM`, `REINDEX` and writes to the indexed inventory fields.
@@ -23,6 +23,11 @@ label = "folder holds"
 parent = "inventory_records"
 child = "inventory_path_history"
 label = "earlier paths"
+
+[[area.links]]
+parent = "inventory_records"
+child = "music_folder_move_songs"
+label = "old and new place"
 
 [[area.links]]
 parent = "inventory_records"
@@ -189,8 +194,8 @@ details = [
     "The table is append-only: triggers refuse updates and deletions.",
     "A path that another current file holds now always resolves to that file, not through this history.",
 ]
-written_by = ["apply", "renames", "artwork"]
-read_by = ["library-views", "history", "artist-names", "re-audit", "deep-research", "audio-checks"]
+written_by = ["apply", "renames", "artwork", "moved-folder"]
+read_by = ["library-views", "history", "artist-names", "re-audit", "deep-research", "audio-checks", "moved-folder"]
 retention = "Kept for good (append-only)."
 
 [tables.inventory_path_history.columns]
@@ -198,9 +203,74 @@ sequence = "Order of the entries; a higher number is newer."
 inventory_record_id = "The `inventory_records` row that left the path. There is no foreign key: the history outlives any change to the row."
 normalized_path = "The path it left, as a lookup key (case and separators folded)."
 path = "The path it left, as it was spelled."
-reason = "Why the row moved: `apply` (a tag write moved the file), `filename_rename` (a rename or move), `artwork` (a cover write changed its path spelling), `superseded_row` (another row took over the file, or a removed copy's row gave up the path) or `backfill` (rebuilt from earlier journals when this history was introduced)."
+reason = "Why the row moved: `apply` (a tag write moved the file), `filename_rename` (a rename or move), `artwork` (a cover write changed its path spelling), `superseded_row` (another row took over the file, or a removed copy's row gave up the path), `folder_moved` (the music folder moved, or its takeover was undone) or `backfill` (rebuilt from earlier journals when this history was introduced)."
 operation_id = "The write that moved it, when known (filled for the rebuilt entries). Empty otherwise."
 recorded_at = "When the path was left (UTC)."
+
+[tables.music_folder_moves]
+purpose = """
+One row per comparison of a music folder that moved with its new place, and per takeover of its songs. It says what was found, what changed besides the songs, and what an Undo puts back.
+"""
+details = [
+    "A comparison can be continued, made again or dropped. Once its songs were taken over, triggers allow only one more change: its Undo.",
+    "Readers of older journals ask here where a song is today.",
+]
+written_by = ["moved-folder"]
+read_by = ["moved-folder", "removals", "undo", "duplicates", "review"]
+retention = "A comparison stays until it is dropped. A takeover and its Undo are kept for good."
+
+[tables.music_folder_moves.columns]
+id = "Row number."
+move_id = "The comparison's public ID, 32 hexadecimal characters."
+old_root = "The folder where the songs were, as it was spelled."
+new_root = "The folder where they are now, as it was spelled."
+old_key = "The old folder as a lookup key (case and separators folded)."
+new_key = "The new folder as a lookup key."
+state = "`comparing`, `compared`, `taken` (the songs have their new place) or `undone`."
+created_at = "When the comparison began (UTC)."
+compared_at = "When every song was compared (UTC). Empty until then."
+taken_at = "When the songs were taken over (UTC)."
+undone_at = "When the takeover was undone (UTC)."
+document = "What was found and changed, as JSON."
+
+[tables.music_folder_moves.documents.document]
+depth = "How far the songs were compared: `names`, `sample` or `full`."
+old_place = "What is at the old place now: `gone`, `empty`, `same_folder`, `still_there`, `unsure` or `out_of_reach`."
+counts = "How many songs have each `outcome`."
+saved_folders = "The library folders before and after the takeover."
+settings = "The settings that name the folder, before and after."
+backup = "The verified copy of the library database: path, size and SHA-256."
+
+[tables.music_folder_move_songs]
+purpose = """
+One row per song of a music folder that moved: where it was, the file found for it at the new place, and how it was shown to be the same.
+"""
+details = [
+    "Only a song that is shown to be `same` by its contents or its sound is taken over. A removed song (`record`) follows without a file.",
+    "Triggers refuse every change once the folder was taken over.",
+]
+written_by = ["moved-folder"]
+read_by = ["moved-folder", "removals", "undo", "duplicates", "review"]
+retention = "Kept with its comparison or takeover."
+
+[tables.music_folder_move_songs.columns]
+move = "The comparison or takeover: `music_folder_moves.id`."
+inventory_record_id = "The `inventory_records` row of the song. There is no foreign key: what was taken over outlives any change to the row."
+old_path = "The song's path at the old place."
+old_key = "The old path as a lookup key."
+old_size = "The file's size in bytes when BeatNeat last read it there."
+old_time = "The file's modification time in nanoseconds when BeatNeat last read it there."
+new_path = "The file found for it at the new place. Empty when there is none."
+new_key = "The new path as a lookup key."
+new_size = "The size in bytes of that file."
+new_time = "The modification time in nanoseconds of that file."
+sha256 = "The SHA-256 of the file's contents, when the comparison read them all."
+outcome = "`waiting`, `same`, `unproven`, `changed`, `missing`, `claimed` (other choices at the new place) or `record` (only a record, without a file)."
+proof = "How it was shown to be the same: `bytes` (the same contents) or `sound` (the same sound and tags)."
+reason = "Why the song was left out, in words."
+taken = "`1` when the song was taken over."
+occupant = "The `inventory_records` row that a scan had made at the new place, set aside for this song."
+before_document = "What an Undo puts back for this song, as JSON."
 
 [tables.unsupported_media_files]
 purpose = """
@@ -379,3 +449,59 @@ read_by = ["review"]
 [tables.review_spelling_rules.columns]
 id = "Fixed value 1 for the single stamp."
 rules_stamp = "The spelling-rule version and the Unicode data version, joined with a colon."
+
+[tables.inbox_folders]
+purpose = """
+One row per Inbox folder that has choices of its own. A choice that isn't named here is as for all folders. The row stays when the folder is taken off the list, so its history keeps its folder.
+"""
+written_by = ["intake"]
+read_by = ["intake"]
+retention = "Kept with its songs and permissions."
+
+[tables.inbox_folders.columns]
+id = "The folder's number. A permission and each arriving song name it."
+path_key = "The folder's full path in the spelling used to compare paths."
+path = "The folder's path as it was chosen."
+own = "The choices this folder has for itself, as JSON by their names."
+asked = "Choices from the window that allow more than the permission does. They count after the person's answer."
+
+[tables.standing_permissions]
+purpose = """
+The permissions a person gave once in the window, so that an Inbox folder may work by itself. The newest row of an owner says how it stands. A permission also has to be named in the note beside the database, so a restored backup or a copied data folder can't bring one back.
+"""
+written_by = ["intake"]
+read_by = ["intake"]
+retention = "Kept permanently. Rows are only added; guards refuse every change and removal."
+
+[tables.standing_permissions.columns]
+id = "The order of the entries, and the number a run names while it writes."
+owner_kind = "Who holds the permission. Only `inbox folder` exists."
+owner_key = "Which one: the folder's number."
+action = "`given`, `withdrawn` by anybody, or `ended` because the folder was removed."
+confirmation_id = "The digest of what the person confirmed: the preview, or a later choice in the window that allows less. It works once. Empty for an entry that ends a permission."
+choices = "The exact choices and followed settings the permission was given for, and which folder lay in the place then, as JSON. Empty for an entry that ends one."
+reason = "A code that says why a permission ended."
+created = "When the entry was added, in seconds since 1970."
+
+[tables.inbox_arrivals]
+purpose = """
+The songs that arrived in the Inbox folders, how far each one came and where it went. It lets a run go on after a stop, and keeps a song that was undone from being picked up again.
+"""
+written_by = ["intake"]
+read_by = ["intake"]
+retention = "Kept permanently."
+
+[tables.inbox_arrivals.columns]
+id = "The song's number in this list, in the order of arrival."
+folder = "The Inbox folder it landed in."
+path_key = "The full path where it landed, in the spelling used to compare paths."
+path = "The path where it landed. It stays when the song has moved on."
+size_bytes = "The file's size when BeatNeat last looked at it or wrote it."
+modified_time_ns = "The file's time then. Another size or time means that another program changed it."
+step = "The name of the step it reached: landed, read, name, compare, repair, measure, write, file, tell or playlist. A later version may add more."
+state = "Arriving, working, waiting for the person, filed, removed as a copy, undone or left where it is."
+reason = "A code that says why it waits."
+run_id = "The run that worked on it last."
+library_path = "Where it is in the library, once it was filed."
+landed = "When it arrived, in seconds since 1970."
+changed = "When its step or state last changed, in seconds since 1970."

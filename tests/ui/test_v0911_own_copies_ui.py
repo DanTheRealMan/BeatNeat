@@ -54,8 +54,20 @@ def test_duplicates_shows_your_copies_with_a_box_you_can_tick(library: Library) 
     assert not copies[shelf.car].keep and copies[shelf.toned].keep and view.note == LISTEN
 
     # What the ticked box asks for.
-    controller = SimpleNamespace(
-        item=lambda _: group, _unchecked={}, _own={"g": {car}}, _choices={}, _recovery_revision=0
+    class Selection(SimpleNamespace):
+        _related = DuplicatesController._related
+        _shown_item = DuplicatesController._shown_item
+        _candidates = staticmethod(DuplicatesController._candidates)
+
+    controller = Selection(
+        item=lambda _: group,
+        _unchecked={},
+        _own={"g": {car}},
+        _choices={},
+        _recovery_revision=0,
+        _remember={},
+        _revisions={},
+        _items=[group],
     )
     plan = DuplicatesController._plan_for(controller, "g")
     assert plan is not None and plan.remove_own == (car,)

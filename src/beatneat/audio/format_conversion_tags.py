@@ -487,9 +487,24 @@ def _verify_tags(
     cover: EmbeddedArtworkPreview | None,
 ) -> None:
     observed = read_conversion_tags(stage, target)
+    tags = MutagenFile(stage).tags
+    # A split can explicitly plan song zero. The regular reader treats zero as unknown.
+    # Verify both raw Vorbis fields exactly without changing ordinary position handling.
+    track = planned.fields.get("track")
+    if target == ConversionTarget.FLAC and track and len(track) == 1 and track[0].startswith("0/"):
+        total = track[0][2:]
+        if (
+            len(total) <= 2
+            and total.isascii()
+            and total.isdigit()
+            and 0 < int(total) <= 99
+            and tags.get("tracknumber") == ["0"]
+            and tags.get("tracktotal") == [total]
+        ):
+            observed.fields["track"] = track
     if any(observed.fields.get(key) != values for key, values in planned.fields.items()):
         raise ValueError("The converted tags did not read back as planned.")
-    if not musicbrainz_values_written(MutagenFile(stage).tags, planned.musicbrainz):
+    if not musicbrainz_values_written(tags, planned.musicbrainz):
         raise ValueError("The converted MusicBrainz identifiers did not read back.")
     if not same_marks(observed.chapters, planned.chapters):
         raise ValueError("The converted chapters did not read back.")

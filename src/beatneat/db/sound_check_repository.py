@@ -15,6 +15,7 @@ from typing import Any, Final, NamedTuple
 from sqlalchemy import bindparam, text
 
 from beatneat.db.engine import SessionFactory
+from beatneat.db.moved_places import earlier_files
 
 _AT_ONCE: Final = 400
 
@@ -100,10 +101,26 @@ class SoundCheckStore:
         ).bindparams(bindparam("keys", expanding=True))
         with self._sessions() as session:
             for some in batched(keys, _AT_ONCE):
+                # Only readings can be reused. A row, work or claim still names the exact
+                # paths the person saw when the check ran.
+                old = earlier_files(session, list(some)) if part == "reading" else []
+                wanted = set(some).union(row.key for row in old)
                 rows = session.execute(
-                    query, {"part": f"$.{part}", "run": run_id, "keys": list(some)}
+                    query, {"part": f"$.{part}", "run": run_id, "keys": list(wanted)}
                 )
-                found.update((str(key), json.loads(value)) for key, value in rows if value)
+                saved = {str(key): json.loads(value) for key, value in rows if value}
+                found.update((key, saved[key]) for key in some if key in saved)
+                for row in old:
+                    reading = saved.get(row.key)
+                    if (
+                        isinstance(reading, dict)
+                        and reading.get("size_bytes") == row.size
+                        and reading.get("modified_time_ns") == row.modified
+                        and reading.get("sha256") == row.digest
+                    ):
+                        found.setdefault(
+                            row.current_key, {**reading, "modified_time_ns": row.current_time}
+                        )
         return found
 
     def writer(self, confirmation: str) -> str | None:

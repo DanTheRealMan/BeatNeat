@@ -50,6 +50,7 @@ from beatneat.application.settings_conversions import conversion_line, setting_l
 from beatneat.application.settings_presets import apply_preset, write_safety_changes
 from beatneat.application.settings_profile import (
     LASTFM_DESKTOP_CONFIRMATION,
+    NewerSettingsProfileError,
     SettingsProfileError,
     SettingsProfileService,
     turns_public_lookups_on,
@@ -75,6 +76,7 @@ from beatneat.ui.appearance import apply_window_appearance
 from beatneat.ui.charts import TABLE_ROW_HEIGHT_PROPERTY
 from beatneat.ui.curation_rule_0790_settings import PREFERRED_SPELLINGS_FIELD
 from beatneat.ui.messages_pages import PROFILE_EXPORT_SIZE, PROFILE_MIRROR
+from beatneat.ui.messages_settings import NEWER_PROFILE, SAVED_NOW
 from beatneat.ui.motion import apply_reduced_motion
 from beatneat.ui.naming_errors import naming_error_text
 from beatneat.ui.navigation_map import Workspace
@@ -222,6 +224,9 @@ class SettingsForm(WindowController):
                 draft,
                 mirror_unread=self._window.settings_workspace.mirror_unread,
             )
+        except NewerSettingsProfileError:
+            controls.settings_profile_status.setText(NEWER_PROFILE())
+            return
         except (OSError, SettingsProfileError):
             controls.settings_profile_status.setText(
                 "Profile import refused · the file is invalid, indirect, or incompatible"
@@ -453,8 +458,13 @@ class SettingsForm(WindowController):
 
         self._clear_invalid_settings()
         self._window.named_profiles.discard()
+        panel = self._window.settings_workspace.inbox_panel
+        if panel is not None:
+            panel.discard()
         self._window.settings_workspace.confirmed_choices.clear()
         self._set_settings_controls(self._window._user_settings)
+        if panel is not None:
+            panel.reload()
         self._window.settings_change_tracker.refresh()
         self.set_settings_save_status(
             "Changes discarded", tone="neutral", detail="Every setting shows its saved value."
@@ -700,12 +710,16 @@ class SettingsForm(WindowController):
         """Save one setting chosen outside Settings (Library, a tool's page), keeping unsaved
         edits in Settings. None once it is saved, else why it is not (0.9.9)."""
 
+        return self.save_choices({field: value})
+
+    def save_choices(self, changes: Mapping[str, object]) -> str | None:
+        """Save one dialog's edits together, preserving any draft in Settings."""
         window = self._window
         previous = window._user_settings
         if window._safe_mode:
             return msg.MATCHES_SAFE_MODE()
         try:
-            merge = self.save_setting_changes({field: value})
+            merge = self.save_setting_changes(changes)
         except (WriterLeaseUnavailableError, SQLAlchemyError, ValueError) as error:
             return safe_status_error(str(error))
         if merge is None:
@@ -960,6 +974,11 @@ class SettingsForm(WindowController):
                 tone="neutral",
                 detail="Settings are read-only in Safe Mode.",
             )
+            return
+        panel = self._window.settings_workspace.inbox_panel
+        if panel is not None and not panel.ready():
+            self._window.settings_change_tracker.refresh()
+            self.set_settings_save_status(panel.problem, tone="danger")
             return
         previous_cache_ttl = self._window._user_settings.cache_ttl_days
         try:
@@ -1260,9 +1279,36 @@ class SettingsForm(WindowController):
         if self.persist_and_activate_settings(
             settings,
             previous_cache_ttl=previous_cache_ttl,
-            status="Saved just now",
+            status=SAVED_NOW(),
             from_controls=True,
         ):
+            from beatneat.application.inbox_rules import InboxRules
+            from beatneat.ui.inbox_permission import PermissionDialog
+            from beatneat.ui.messages_inbox import INBOX_NO_SAVE
+
+            window = self._window
+            panel = window.settings_workspace.inbox_panel
+            if panel is not None:
+                if not panel.saved():
+                    self.set_settings_save_status(INBOX_NO_SAVE(), tone="warning")
+                window.settings_change_tracker.refresh()
+            elif settings.intake_folders and window.database_writer_state == "ready":
+                rules = InboxRules(window._session_factory)
+                for folder in rules.folders():
+                    if folder.asks:
+                        preview = rules.preview_permission(folder.path)
+                        if preview.new == folder.asks:
+                            PermissionDialog(
+                                rules,
+                                folder.path,
+                                preview,
+                                window,
+                                settings=True,
+                                writable=lambda: (
+                                    not window._safe_mode
+                                    and window.database_writer_state == "ready"
+                                ),
+                            ).exec()
             self._window.scan_controller.refresh_library_coverage()
 
     def _refuse_rules_without_winner(self, check: rule_conflicts.UpdateCheck) -> None:
@@ -1611,6 +1657,7 @@ class SettingsForm(WindowController):
             controls.content_preferences.refresh(settings)
         if self._window.lazy_pages.is_built(Workspace.TOOLS):
             self._window.tools_wiring.tool_defaults_changed(settings, changed)
+            self._window.tools_workspace.repair_defaults_changed(settings, changed)
         if "artwork_selection" in changed:
             self._window.artwork_lookup_controller.cover_selection_changed()
         if {"online_lookup_enabled", "acoustid_enabled"}.intersection(changed) or any(
@@ -1747,6 +1794,8 @@ class SettingsForm(WindowController):
             self._window.duplicates_workspace.comparison.set_compact_threshold(
                 settings.duplicate_copies_compact_threshold
             )
+        if "main_menu_form" in changed:
+            self._window.main_menu.set_choice(settings.main_menu_form)
         if "duplicates_menu_visibility" in changed:
             self._window.tools_wiring.refresh_duplicates_menu()
         self._window.navigation_controller.refresh_environment_card()

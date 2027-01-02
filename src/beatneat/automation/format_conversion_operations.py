@@ -66,6 +66,7 @@ from beatneat.application.playlists_left import (
 )
 from beatneat.application.recovery_capacity import RecoveryCapacityAssessment
 from beatneat.application.song_turns import SONG_IN_USE, SongTurns, song_turn
+from beatneat.application.split_activity import is_split
 from beatneat.audio.fingerprint import ChromaprintAdapter
 from beatneat.audio.format_conversion_codec import FormatConversionCodec
 from beatneat.audio.format_conversion_tags import read_conversion_tags, write_conversion_tags
@@ -683,6 +684,8 @@ class FormatConversionOperations:
         original = transaction.journal.entry(operation_id)
         if original is None:
             raise ValueError("Unknown format conversion.")
+        if is_split(original.started):
+            raise ValueError("This song is from an album that was split. Undo the whole split.")
         source, target = Path(original.scope), Path(original.started["target"])
         replace_original = original.started["retire_source"] is True
         with song_turn(source, target):

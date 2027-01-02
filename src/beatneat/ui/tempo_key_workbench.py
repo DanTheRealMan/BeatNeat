@@ -164,6 +164,7 @@ class TempoKeyWorkbench(FillsPage):
         *,
         confirm: Callable[[QWidget, WriteConfirmationSpec], bool] = confirm_write,
         session_factory: SessionFactory | None = None,
+        parent: QWidget | None = None,
     ) -> None:
         self._readings: _Readings | None = None
         # What this page wrote, and what it restored (path: the reading).
@@ -181,6 +182,7 @@ class TempoKeyWorkbench(FillsPage):
             description=labels.TOOL_TEMPO_DESCRIPTION(),
             confirm=confirm,
             session_factory=session_factory,
+            parent=parent,
         )
 
     # The settings -----------------------------------------------------------------------------

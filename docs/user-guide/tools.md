@@ -2,7 +2,7 @@
 
 **[User guide](../user-guide.md)** · Previous: [Activity, Undo and recovery](activity-undo-and-recovery.md) · Next: [Plex](plex.md)
 
-**Tools** (`Ctrl+5`) is one list of every maintenance tool, with what needs you first. Every tool
+**Tools** (`Ctrl+5`) groups tools by what you want to do. Every tool
 checks first and writes nothing until you apply. Most tools have [the new tool
 page](#the-new-tool-page). A few have a page of their own:
 [which page each tool has](#which-steps-each-tool-uses).
@@ -20,14 +20,25 @@ readings or plans. In a read-only window their start buttons stay off. If offere
 The check-up reads what BeatNeat already knows about your tracks and lists what the tools would
 fix. It opens no music file and changes nothing.
 
-The panel at the top of **Tools** shows when it last ran and what it found. **Review findings**
-opens its page. **Check again** runs it again.
+Choose **Show findings** above the tools to see the results. Choose **Hide findings** to
+close them. The date and song count belong to the last completed library check. A single
+tool can have a result even before that first check.
+
+Use **Check again** to check **What changed**, check **Everything**, start a **Deep check**
+or **See all checks**. The last choice opens the full check-up page.
 
 ### The findings
 
-The list is ranked: the largest number is first. Damaged audio files are always in sight, also
-when a longer list folds. Each line shows how many, what they are, the tool that found them and
-when. **Review** opens that tool, and Back there returns to the check-up.
+Damaged or missing music comes first. Home, **Need you** and **Show findings** count the
+same results. Two checks that open the same tool share one line. A group of duplicate
+copies counts as one group, even if you have more than two copies. Past removals are history.
+With six or more results, choose **Show all** to see the ones after the first four.
+
+Open a result to see what you can do. During a check the earlier results stay in place.
+Follow the progress above them or on the activity line. A check that missed files cannot
+tell you everything is fine.
+
+On the full check-up page, **Review** opens a tool and Back returns to that page.
 
 - **out of date**: files changed after that check, or the tool did its work since. **Check this
   again** opens the tool and checks again. A tool that waits for you before it checks has **Open**
@@ -106,29 +117,36 @@ can submit `library.checkup.run` as a job and pass `deep: true` for the deep che
 
 ## The tool list
 
-Choose a heading to fold or unfold a group. The first group with something to do opens
-when you arrive. **Collapse all groups** folds them all.
+The four groups hold 14 tools. Filters count each tool once, even when several choices
+match on separate lines. The shortcut to **Duplicates** opens its own page and does not
+add to the count. All four groups start open. Choose a heading to fold or unfold that group.
+**Show** also lets you fold all groups, show descriptions or filter by status and impact.
+In **Activity**, choose **Repair earlier changes** and then **Restoration settings**
+to see how BeatNeat restores genres and comments. Each link takes you to its setting.
+BeatNeat remembers open findings and folded groups. A window that only reads remembers
+your choices until you close it.
 
 | Group | Tools |
 |---|---|
-| **Covers and art** | Read cover facts, Folder artwork, Write a cover |
-| **Tags and names** | Artist names, Genres, Release IDs, Credits, Copied comments |
-| **Research and Review** | Research, Missing albums, Check matched tracks against MusicBrainz, Give back lost approvals |
-| **File health and recovery** | [Integrity check](#integrity-check), Files that changed by themselves, Full decode check, Compare with backup copies, [Repair files](#repair-files), Files named as another format, Format conversion |
-| **Duplicates and audio** | Duplicates, Fingerprint look-alikes, Audio leveling, BPM and key, Mood, Trim song starts and ends, [Sound workshop](#sound-workshop) |
-| **Plex and media servers** | Sync to Plex, Plex artist items, Duplicate albums, Plex music sidecars, [Playlists](plex.md#the-playlists-page), [Media servers](media-servers.md#the-media-servers-tool) |
+| **Covers, names and genres** | Folder artwork, Write a cover, Artist names, Genres |
+| **Files and sound** | [Integrity check](#integrity-check), Full decode check, Files that changed by themselves, [Repair files](#repair-files), Files named as another format, Compare with backup copies, [Sound workshop](#sound-workshop), BPM and key, Mood |
+| **Songs and albums** | Research, Missing albums, [Duplicates](duplicates.md), [Split albums into songs](#split-albums-into-songs) |
+| **Plex and players** | Sync to Plex, Plex artist items, Duplicate albums, [Playlists](plex.md#the-playlists-page), [Media servers](media-servers.md#the-media-servers-tool) |
 
-The tool count includes Sound workshop and counts Playlists once for both tasks.
-**Impact** tells you what could change. **Status** shows the last known result.
-**Show descriptions** hides or shows the short explanations. Search for **Build or update**
+Try **Where is my tool?** or search for an earlier name. For example, search for
+**Format conversion** or choose **Convert** under Sound workshop. Search for **Build or update**
 or **Check Plex repeats** to open that task in Playlists. With Plex off, you can still export
-playlist files. **Restoration settings** under **Repair previous tag writes** links to
-the saved genre and comment choices. Each repair has its own preview and approval.
+playlist files. Each repair has its own preview and approval.
 
 Click a row to open the tool. The up and down arrow keys go through the list and Enter opens.
 
-**Give back lost approvals** stays in the list after Undo. Its badge shows how many
-approvals are waiting. In **Release IDs**, **Credits** and **Copied comments**, check
+In **Review**, open **Other lists** and choose **Give back lost approvals**.
+You can also search for it in Tools, even after Undo.
+
+In **Activity**, choose **Repair earlier changes**. The **Release IDs**, **Credits**
+and **Copied comments** tabs each keep their own choices. You can still open them
+from **Library > More > Tags and names**. Open **Restoration settings** in Activity to
+choose what to restore. To work on selected songs, choose them in Library first. Check
 the folder name and drive if BeatNeat cannot open the folder you chose.
 BeatNeat first checks its earlier writes to find which files to compare. If none of the
 selected files has an earlier write, the tool lists up to 200 names without offering a repair.
@@ -138,9 +156,9 @@ belong to now and after the repair. Open the details to compare the IDs and othe
 ### Filter the list
 
 Combine an impact, a status and search words. **Clear filters** restores your open groups.
-Back returns to your results. The counts here are tools, separate from check-up findings and alerts.
+Back returns to your results. **All** counts the tools in the four groups.
 
-- **Needs attention**: the last check found something, or files are damaged.
+- **Need you** shows tools with results to look at, including tools you can find by an older name.
 - **Never run** means there is evidence of no run. **No history** means the result is unknown.
 - **Read only** tools may record findings in BeatNeat.
 - **Recently used**: the last eight tools you opened.
@@ -190,7 +208,7 @@ behind. Check again to see what went through.
 |---|---|
 | **Never run** | No check of everything is saved. The check of a folder, one artist or chosen tracks does not count here. |
 | **4 to fix**, **4 to review** | The last check found something. |
-| **OK · 1 week ago** | The last check read everything and found nothing. |
+| **Fine · 1 week ago** | The last check read everything and found nothing. |
 | **2 not checked** | The last check got no answer for two of them, for example because a drive was away. Check again when it is back. |
 | **2 never checked** | The check found nothing, but two tracks were never checked, for example because they are new. |
 | **Check again** | An earlier version of BeatNeat saved this result without saying whether it covered the whole library. |
@@ -203,9 +221,7 @@ behind. Check again to see what went through.
 
 A tool without a badge keeps no result to show.
 
-The badge of a group's heading sums up its tools. **Nothing to fix** needs a clear result of every
-tool in the group that checks the whole library. **3 of 5 tools up to date** means that nothing was
-found so far; point at it to see which tools are left.
+Fold a group to see how many tools need you or have never run.
 
 ### Before Plex is set up
 
@@ -236,7 +252,9 @@ still open their original workflows.
 in playlist files. **Build** on the same page makes a playlist from rules, selected tracks or an M3U
 file. See [The Playlists page](plex.md#the-playlists-page).
 
-**Plex music sidecars** checks the selected track's album or artist folder when it opens and shows
+In Library, right-click one song or one album and choose **Plex music sidecars**.
+For an album spread across folders, choose a song in the folder you want.
+BeatNeat checks the song's album or artist folder when it opens and shows
 each field in the file now and after. A sidecar that is there already is replaced only with its
 tick. Undo is available in the tool and Activity. See [Plex music
 sidecars](plex.md#plex-music-sidecars).
@@ -248,8 +266,15 @@ and cleans the library. **JRiver** repairs the playlist places of removed copies
 nothing, and music files stay as they are. See [The Media servers
 tool](media-servers.md#the-media-servers-tool).
 
-**Duplicates > More > Fingerprint look-alikes** opens the tool's page with **Back to Duplicates**.
-Click **Duplicates** in Tools, or use the Library's **More** menu, to see the groups and patterns.
+In **Duplicates**, choose **Songs that sound alike** to compare fingerprints. **Same song twice**
+takes you back to the duplicate groups. **More > Fingerprint look-alikes** still opens the same
+page with **Back to Duplicates**.
+Choose **Duplicates** in the left menu, or use the Library's **More** menu, to see the groups and patterns.
+
+You can switch between the two parts of **Duplicates** or **Research** without losing your
+place. **Convert**, **Level the volume** and **Trim** also keep separate choices in **Sound
+workshop**. While BeatNeat counts songs, you can choose what to work on. **Counting…** means
+the number is still unknown.
 
 Right-click a result whose row is a file (Release IDs, Credits, Copied comments) to play it, open
 its folder, show it in Library or Review or copy its path; a duplicate group's row offers its
@@ -264,7 +289,7 @@ key**, **Operation runs** shows how far a run is.
 
 ## Genres
 
-**Genres** (Tools > Tags and names) repairs genres that are junk, missing or spelled in more than
+**Genres** (Tools > Covers, names and genres) repairs genres that are junk, missing or spelled in more than
 one way, following the genre settings (Settings > Tags and names > Genres).
 
 - **What counts.** A junk genre (Settings > Tags and names > Genres > **Junk genres**: BadMusic,
@@ -433,22 +458,13 @@ track tagged Rock and Blues that was written for its title came out with Rock al
 
 ## The new tool page
 
-The tool page shows what a check found and asks before making changes. Look for these examples
-in the six groups.
+Check the results before making a change. The [tool list](#the-tool-list) groups related
+choices together. For example, open [Sound workshop](#sound-workshop) for Convert,
+Level the volume or Trim.
 
-- **Covers and art** includes [Folder artwork](#folder-artwork) and Write a cover.
-- **Tags and names** includes [Artist names](plex.md#one-spelling-per-artist),
-  [Genres](#genres) and Release IDs.
-- **Research and Review** includes Research and Give back lost approvals.
-- **File health and recovery** includes [Repair files](#repair-files), [Compare with backup
-  copies](#compare-with-backup-copies), Full decode check and Files named as another format.
-- **Duplicates and audio** includes [Sound workshop](#sound-workshop),
-  [Audio leveling](#audio-leveling), [BPM and key](#tempo-and-initial-key-estimates),
-  [Mood](#mood) and [Fingerprint look-alikes](duplicates.md#fingerprint-look-alikes).
-- **Plex and media servers** includes [Sync to Plex](#sync-to-plex),
-  [Playlists](plex.md#the-playlists-page), Plex music sidecars,
-  [Plex artist items](plex.md#plex-artist-items), [Duplicate albums](plex.md#duplicate-albums-under-one-artist)
-  and [Media servers](media-servers.md#the-media-servers-tool).
+For [songs that sound alike](duplicates.md#fingerprint-look-alikes), open **Duplicates**.
+For a lost approval, open **Review > Other lists**. For a repair to an earlier write,
+open **Activity > Repair earlier changes**.
 
 **Apply…** shows the proposed changes and asks for confirmation.
 
@@ -591,6 +607,7 @@ your songs before they can suggest anything:
 | Format conversion, Audio leveling | The [Sound workshop](#sound-workshop) with that step chosen. |
 | Mood | [The new tool page](#the-new-tool-page), as a [list or a map](#list-or-map). |
 | Trim song starts and ends | The [Sound workshop](#sound-workshop) with **Cut silence** chosen: [look, listen to one song after the other, trim](#trim-song-starts-and-ends), with a confirmation and Undo. |
+| Split albums into songs | [The new tool page](#the-new-tool-page): [the albums, then the songs of one](#split-albums-into-songs), with a confirmation and Undo. |
 | Playlists | [The new tool page](#the-new-tool-page) with [Arrange, Build and History](plex.md#the-playlists-page). |
 | Plex music sidecars | [The new tool page](#the-new-tool-page), for the selected track's [folder](plex.md#plex-music-sidecars). |
 | Media servers | [The new tool page](#the-new-tool-page) with [a tab per server](media-servers.md#the-media-servers-tool). |
@@ -610,8 +627,7 @@ takes. If the writer changes, choose **Repair** again.
 Use Tab to move through the controls, Enter to activate a focused workflow button, and Escape
 to return to the tool list or the workspace you opened the tool from.
 
-**Duplicates > More** opens Broken albums, Repair playlists and the shortcut to **Tools > Audio
-files > Fingerprint look-alikes**. **Back to Duplicates** returns to the copy comparison.
+**Duplicates > More** opens Broken albums, Repair playlists and the shortcut to **Duplicates > Songs that sound alike**. **Back to Duplicates** returns to the copy comparison.
 If tracks have no fingerprints yet, select them in Library and choose **Fingerprint selected
 files**. Then check again. A check that compared no tracks cannot rule out copies.
 
@@ -750,7 +766,7 @@ Good to know:
 
 ## Folder artwork
 
-Open **Tools > Covers and art > Folder artwork**. Type a folder in **Look in**, or leave it empty
+Open **Tools > Covers, names and genres > Folder artwork**. Type a folder in **Look in**, or leave it empty
 to check every library folder. Opened from an album, the tool checks that album's folder at once.
 
 **Check** reads the image in each folder and the covers in its tracks. Nothing is written. A check
@@ -814,7 +830,7 @@ by hand is left as it is.
 
 ## Tempo and initial key estimates
 
-Open **Tools > Duplicates and audio > BPM and key**. For selected tracks, start from **Library > More >
+Open **Tools > Files and sound > BPM and key**. For selected tracks, start from **Library > More > Check and repair files >
 BPM and key** or the track context menu. The tool estimates tempo and musical key locally for
 playlists and DJ use. Tracks 45 seconds or longer use three 15-second windows at the start and
 near the one-third and two-thirds points. Tracks from 30 seconds use two non-overlapping windows.
@@ -939,7 +955,7 @@ each written file.
 
 ## Mood
 
-Open **Tools > Duplicates and audio > Mood**. BeatNeat measures how each track feels, on your computer. You
+Open **Tools > Files and sound > Mood**. BeatNeat measures how each track feels, on your computer. You
 can then:
 
 - fill the empty mood tags of many tracks at once, with one question and one Undo;
@@ -1214,8 +1230,10 @@ usually in minutes.
 
 ## Sound workshop
 
-Open **Tools > Duplicates and audio > Sound workshop** to change how songs sound, or to save them in another
-format. You choose the steps, BeatNeat checks each song, and nothing is written before you say yes.
+Open **Tools > Files and sound > Sound workshop** to change how songs sound or save them in
+another format. **Convert**, **Level the volume** and **Trim** open just that step. Each keeps
+its own songs. To use several steps on the same songs, choose **Add a step** in the workshop.
+BeatNeat checks each song and writes only after you say yes.
 
 ### Choose what you want to do
 
@@ -1267,8 +1285,8 @@ Two steps have a page of their own when they are alone and in place of the origi
 - **Cut silence** cuts MP3, FLAC, WAV and AIFF files without saving them anew. You listen to each
   end first. See [Trim song starts and ends](#trim-song-starts-and-ends).
 
-**Format conversion**, **Audio leveling** and **Trim song starts and ends** in the list of tools open
-the workshop with their step chosen.
+Search for **Format conversion**, **Audio leveling** or **Trim song starts and ends** to open
+the workshop at **Convert**, **Level the volume** or **Trim**.
 
 ### Check, review and save
 
@@ -1348,10 +1366,10 @@ After applying changes, open **Written** to check the songs that changed.
 Audio leveling, BPM and key, and Mood keep the count on screen while getting the tracks
 ready. As tracks are read, the page shows progress and estimates how long the rest will take.
 
-Open **Tools > Duplicates and audio > Audio leveling** to measure tracks and choose how their playback
+Open **Tools > Files and sound > Sound workshop > Level the volume** to measure tracks and choose how their playback
 loudness changes. It is the [Sound workshop](#sound-workshop) with the step **Same loudness**.
 If just one row is highlighted in the Library, opening the tool from **Tools** starts with
-the whole Library. To work on that song alone, use **Library > More > Audio leveling…**
+the whole Library. To work on that song alone, use **Library > More > Check and repair files > Audio leveling…**
 or choose **Audio leveling…** from the song's menu.
 The tool measures audio locally with FFmpeg. Plex manages its own sonic analysis. Set a recovery
 folder in **Settings > Backups and recovery** before previewing changes. When the verified
@@ -1595,7 +1613,7 @@ guide](../automation.md).
 
 ## Integrity check
 
-Open **Tools > File health and recovery > Integrity check** to find files whose structure is damaged. It reads
+Open **Tools > Files and sound > Integrity check** to find files whose structure is damaged. It reads
 parts of each file and saves a verdict. Nothing in your files changes. Damage inside the sound
 needs the [Full decode check](#full-decode-check). Open it from a damaged result to check
 that recording from start to finish. Both checks point to **Repair files** when a repair fits.
@@ -1661,7 +1679,7 @@ The same job is `library.integrity_recheck.run` in the [automation guide](../aut
 
 ## Files that changed by themselves
 
-Open **Tools > File health and recovery > Files that changed by themselves** to check whether a file's contents
+Open **Tools > Files and sound > Files that changed by themselves** to check whether a file's contents
 changed even though its size and date stayed the same. Opening the page only reads saved records.
 Your music stays untouched.
 
@@ -1823,7 +1841,7 @@ check, filters, agreement and run controls.
 
 ## Trim song starts and ends
 
-**Tools > Duplicates and audio > Trim song starts and ends** finds songs with:
+**Tools > Files and sound > Sound workshop > Trim** finds songs with:
 
 - a long silence before the music starts or after it ends;
 - a piece of the previous or next song, on a recording made from the radio.
@@ -1976,12 +1994,81 @@ without it only silence is found, and the page says so.
 A file that the last scan could not read is counted and named, and nothing is said about its sound. Repair
 it, then scan its folder.
 
+## Split albums into songs
+
+An album can be one long FLAC or WAV file. A cue sheet, a small text file beside it or inside the
+FLAC, says where each song begins. **Tools > Songs and albums > Split albums into songs** makes one
+FLAC file for each song, without any loss.
+
+1. **Look.** **Look for albums** goes through the files of ten minutes and longer in your Library, or
+   in one folder. **Choose a file…** opens one file, also a shorter one. In Library, select one long
+   file and choose the tool there. Looking changes no file.
+2. **Check.** Choose an album. The page shows its songs with number, title, artist, length and new file
+   name, and the space they need. Double-click a title, an artist or a file name to change it. Album,
+   album artist, year, genre and the folder can be changed above the songs.
+3. **Split.** **Split into N songs…** shows every new file and asks once. What you saw is what is
+   written. After the split, BeatNeat checks the new songs against the copies it wrote.
+   A different file with the same name still gives a warning.
+4. **Undo.** **Undo the split** moves the new songs to the recovery folder. If the big file was moved
+   away, it comes back first. **Undo** in Activity does the same.
+
+**Where the values come from:**
+
+- Album, year, genre and cover come from the big file, and from the cue sheet where the big file has
+  nothing. Where the two disagree, the page shows both.
+- Titles and artists come from the cue sheet. A missing title becomes *Song 3*, for example.
+  A missing artist falls back to the album's artist. Song numbers can begin at 02 or higher.
+- File names follow [your own naming rules](settings.md). Song 0 gets `00 - ` before its title so it
+  sorts first. You can change its file name too.
+- Lyrics, a rating, loudness values and MusicBrainz numbers belong to the whole file. The songs don't
+  get them, and the page names what stays behind.
+
+**If the last song is unusually long,** check whether the list ends too soon. Several songs may
+still be together. The note shows both lengths and leaves your choices alone.
+
+**The letters of an old cue sheet** are often not written down. BeatNeat takes the ones that fit the
+sheet, the file's name and its tags. When BeatNeat guesses, it asks you to check the letters.
+If a name looks wrong, choose others under **Letters**. You can see the changes before you write.
+
+**Sound before song 1** stays at the start of the first song. The preview shows how long it is.
+Choose **Make it a song of its own** to save it as song 0, *Before song 1*, for this album only.
+The sheet may also mark silence outside the file. BeatNeat adds none.
+
+**If a cue sheet doesn't fit,** the page points to the line and says why. It may name several
+different files, contain a data track or run past the end of the file. BeatNeat also stops if a
+song would begin between two samples or has a mark that a cut file can't keep.
+
+**How the songs are written:**
+
+- BeatNeat cuts at the exact sample. A pause before a song stays at the end of the song before it, as
+  on the disc.
+- Before the first song gets its place, all new files are read again. Joined together they must be the
+  big file's sound, sample for sample.
+- All songs are written, or none. After **Cancel**, a failure or a power cut the big file is as it was.
+  BeatNeat clears what was begun at its next start.
+- An existing file is never replaced.
+
+**Afterwards:**
+
+- The new songs are in the Library at once, without another scan.
+- [Duplicates](duplicates.md) doesn't offer the songs because of the big file, nor the big file because
+  of the songs.
+- The big file and its cue sheet stay. **Move the big file and its cue sheet to the recovery folder
+  afterwards** starts off. With the tick, they go once every song is written and checked. A big file
+  that is in a playlist stays, and the page says so.
+- A song you changed or a local playlist file uses stays when you undo. If BeatNeat has a record of
+  songs in Plex playlists, it warns you how many would lose their places. It doesn't ask Plex.
+- If you stop Undo, BeatNeat tells you how many songs still wait. You can choose Undo again.
+
+The tool needs FFmpeg to write FLAC files, and a
+[recovery folder](activity-undo-and-recovery.md) for Undo. Set both in Settings.
+
 <a id="repair-mp4-containers"></a>
 <a id="all-audio-repairs-in-one-step"></a>
 
 ## Repair files
 
-Open **Tools > File health and recovery > Repair files**. The first four checks look for audio
+Open **Tools > Files and sound > Repair files**. The first four checks look for audio
 damage. **Hidden songs** is off until you choose it.
 
 | Repair | What was wrong | What changes |
@@ -2050,7 +2137,7 @@ before the repair marks each of these files again.
 - When another program has a song open at the wrong moment, the song can keep a hidden name for a
   while. The message names it. Don't delete it: **Undo**, or the next start of BeatNeat, gives the
   song its own name back.
-- **Library > More > Repair MP4 containers…** and the track menu open the same page for the
+- **Library > More > Check and repair files > Repair MP4 containers…** and the track menu open the same page for the
   selected files, with that repair ticked.
 - An approved file is repaired at Apply under **When an approved file is damaged: Repair it first**.
 
@@ -2127,7 +2214,7 @@ The operations are in the [automation guide](../automation/library.md#trimming-t
 ## Files named as another format
 
 Some files hold AAC (MP4) or another format under an .mp3 name. BeatNeat reads their tags, but
-cannot write them. **Tools > File health and recovery > Files named as another format** gives each file the
+cannot write them. **Tools > Files and sound > Files named as another format** gives each file the
 extension of what it holds.
 
 1. **Look in.** Choose a folder, or leave it empty for the whole Library.
@@ -2175,7 +2262,7 @@ A missing or unreadable copy leaves that song unchecked. A difference can be an 
 This check skips the Library history and manifest. It cannot restore files.
 Choose **Every backup copy** and start a new comparison to investigate moves or preview a restore.
 
-**Compare with backup copies** (Tools > File health and recovery) answers one question: **is any music missing
+**Compare with backup copies** (Tools > Files and sound) answers one question: **is any music missing
 since a backup copy was made?** A backup copy is another drive or a share with the same folders as
 your library. In Settings, search for **mirror folders**. Under **Compare with backup copies**,
 enter the full paths in pairs, one `Library folder=backup folder` per line. The check only
@@ -2355,7 +2442,7 @@ page names the file and the reason:
 
 ## Missing albums
 
-**Missing albums** (Tools > Research and Review) lists the albums MusicBrainz knows for an artist that
+**Missing albums** (Tools > Songs and albums) lists the albums MusicBrainz knows for an artist that
 your library lacks. It only reads: it never downloads music and never changes a file, a tag or a
 Library record.
 
@@ -2431,7 +2518,7 @@ Before 0.8.62, a Bulk Apply that stopped part-way put every file it had written 
 verified backup, but left each file's approval marked as used. Review then showed the file as
 applied and no longer offered it to write, though its tags were never written.
 
-**Tools > Research and Review > Give back lost approvals** gives those approvals back. Until 0.9.8 the
+**Review > Other lists > Give back lost approvals** gives those approvals back. Until 0.9.8 the
 tool was named Approvals put back by a failed Apply; the search in Tools still finds that name.
 
 1. **Check** reads BeatNeat's record of its own writes and then each file it finds there.
@@ -2486,8 +2573,9 @@ The HTTP API, MCP and the command line have the same preview, give-back and Undo
 ## Check matched tracks against MusicBrainz
 
 MusicBrainz's editors keep correcting titles, artist credits, albums and release dates. Open
-**Tools > Research and Review > Check matched tracks against MusicBrainz** to bring those corrections
-to tracks that were matched and written earlier.
+**Tools > Songs and albums > Research > Check your matches again** to bring those corrections
+to tracks that were matched and written earlier. Choose **Look up songs** to return to Research.
+Switching between the two keeps their lists separate.
 
 **Choose how old a match must be.** The page says how many tracks are matched to MusicBrainz, how
 many are due, where the requests go (your MusicBrainz mirror, or musicbrainz.org at one request
@@ -2546,8 +2634,13 @@ from its approval or from its last check.
 
 Albums can flag an album whose cover is small, or whose tracks embed different pictures, once it
 knows what each track's picture is: its size, its type and a fingerprint of the image (the
-**cover facts**). **Read cover facts** reads them. Open it from **Tools > Covers and art > Read
-cover facts**, or from the offer Albums shows while the facts are missing.
+**cover facts**). After a scan, BeatNeat reads the missing or changed covers when it is idle.
+It waits on battery power or during a full-screen game. If either starts during the automatic
+read, the read pauses. Choose **Continue** in Activity when you are ready.
+
+For an immediate read across the library, choose **Tools > Covers, names and genres > Folder
+artwork > Read the rest now**. To see the details first, search for **Read cover facts** in
+Tools or use the offer in Albums. Activity shows progress, the estimated time left and Stop.
 
 - The card at the top says how far your library is covered: **81% of your tracks have cover
   facts**, with how many tracks are read, how many are still to read, how many changed since they

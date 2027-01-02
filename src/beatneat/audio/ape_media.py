@@ -240,6 +240,26 @@ def stage_ape_metadata_copy(source: Path, destination: Path, values: ManagedID3V
     return destination
 
 
+def apply_front_cover(audio: Any, artwork: EmbeddedArtwork) -> None:
+    # 0.7.54: only the front cover items ("Cover Art (Front)" and "Cover Art (Other)") are
+    # replaced; "Cover Art (Back)" and the other pictures are kept.
+    for key, _value in _front_cover_items(audio.tags):
+        del audio.tags[key]
+    extension = "png" if artwork.mime_type == "image/png" else "jpg"
+    payload = f"{artwork.description}.{extension}".encode() + b"\x00" + artwork.data
+    audio.tags[_FRONT_COVER] = cast(Any, APEValue)(payload, BINARY)
+
+
+def verify_front_cover(audio: Any, artwork: EmbeddedArtwork) -> None:
+    covers = _front_cover_items(audio.tags)
+    if (
+        len(covers) != 1
+        or covers[0][0].casefold() != _FRONT_COVER.casefold()
+        or _split_cover(covers[0][1])[1] != artwork.data
+    ):
+        raise ID3WriteError("The staged APE copy failed embedded-artwork verification.")
+
+
 def replace_ape_artwork_in_staged_copy(staged: Path, artwork: EmbeddedArtwork) -> Path:
     """Make one ``Cover Art (Front)`` item the only cover of a staged APE copy and verify it."""
 
@@ -255,22 +275,10 @@ def replace_ape_artwork_in_staged_copy(staged: Path, artwork: EmbeddedArtwork) -
         audio = _load(staged)
         if audio.tags is None:
             audio.add_tags()
-        # 0.7.54: only the front cover items ("Cover Art (Front)" and "Cover Art (Other)") are
-        # replaced; "Cover Art (Back)" and the other pictures are kept.
-        for key, _value in _front_cover_items(audio.tags):
-            del audio.tags[key]
-        extension = "png" if artwork.mime_type == "image/png" else "jpg"
-        payload = f"{artwork.description}.{extension}".encode() + b"\x00" + artwork.data
-        audio.tags[_FRONT_COVER] = cast(Any, APEValue)(payload, BINARY)
+        apply_front_cover(audio, artwork)
         _save_keeping_id3v1(audio, staged)
         _verify_audio(staged, before, id3v1)
-        covers = _front_cover_items(_load(staged).tags)
-        if (
-            len(covers) != 1
-            or covers[0][0].casefold() != _FRONT_COVER.casefold()
-            or _split_cover(covers[0][1])[1] != artwork.data
-        ):
-            raise ID3WriteError("The staged APE copy failed embedded-artwork verification.")
+        verify_front_cover(_load(staged), artwork)
         preservation.finish(staged, _LABEL)
     except Exception as exc:
         if isinstance(exc, ID3WriteError):

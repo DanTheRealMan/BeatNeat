@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtCore import QEventLoop, QThread, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLineEdit
 from sqlalchemy import event, text
@@ -35,7 +35,7 @@ from beatneat.db.engine import create_database, create_session_factory
 from beatneat.domain.library import InventoryFilter
 from beatneat.domain.scope import ScanRoot
 from beatneat.domain.sound_chain import from_document, to_document
-from beatneat.ui import local_lookups, local_suggestions
+from beatneat.ui import local_lookups, local_suggestions, thread_lifetime
 from beatneat.ui.app import GUI_SWITCH_INTERVAL_SECONDS
 from beatneat.ui.gui_thread_priority import collections_in_the_event_loop
 from beatneat.ui.main_window import MainWindow
@@ -408,6 +408,24 @@ def test_the_suggestions_of_a_large_library_leave_the_window_its_turns(
 
 
 # ---- the window --------------------------------------------------------------------------------
+def _loaded_ahead(window: MainWindow) -> None:
+    """Wait until the window has loaded the code of its pages, which it does in short turns right
+    after the start. A fixed wait measured another state on a slow computer: the rest of that work
+    came on top of the first opening."""
+
+    pages = window.lazy_pages
+    until = time.monotonic() + 60
+    while pages._load_timer is None or pages._load_timer.isActive():
+        assert time.monotonic() < until, pages._to_load
+        _turns(50)
+
+
+def _reads_ended(window: MainWindow) -> bool:
+    return not thread_lifetime.running_detached_threads() and not any(
+        thread.isRunning() for thread in window.findChildren(QThread)
+    )
+
+
 @pytest.fixture
 def window(base: Path, qtbot: Any) -> Iterator[MainWindow]:
     engine = create_database(AppPaths.from_base(base).database_path)
@@ -418,10 +436,13 @@ def window(base: Path, qtbot: Any) -> Iterator[MainWindow]:
     made.show()
     qtbot.waitExposed(made)
     _turns(1_000)
+    _loaded_ahead(made)
     try:
         yield made
     finally:
         made.close()
+        # A page can still read on a thread of its own. Python's end with such a thread is a crash.
+        qtbot.waitUntil(lambda: _reads_ended(made), timeout=60_000)
         made.deleteLater()
         _turns(200)
         engine.dispose()
@@ -482,6 +503,9 @@ PAGES = {
 }
 
 
+# Without the coverage recorder: nobody's window runs with it, and it took up to four fifths of the
+# measured time. Other tests open the same pages with it.
+@pytest.mark.no_cover
 @pytest.mark.parametrize("name", PAGES)
 def test_a_new_page_opens_without_a_freeze(
     window: MainWindow, slow_reads: list[tuple[float, str]], name: str

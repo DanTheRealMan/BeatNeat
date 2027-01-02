@@ -72,7 +72,8 @@ DETAILS = {
     ),
     "sound_new_songs_recipe": SettingDetails(
         decides=(
-            "Save the steps you want in Tools > Sound workshop, then choose that recipe here. "
+            "Save the steps you want in Tools > Files and sound > Sound workshop, then choose "
+            "that recipe here. "
             "Leave this blank to skip those steps."
         ),
         options=(

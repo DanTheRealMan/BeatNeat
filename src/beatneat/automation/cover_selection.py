@@ -12,8 +12,8 @@ from beatneat.automation.reviewed_cover_evidence import (
     REENCODED_PIN_TOLERANCE,
     cover_fingerprint,
     grey_difference,
-    hash_distance,
 )
+from beatneat.domain.cover_facts import matching_hashes
 
 
 def exact_front(discovery: ArtworkDiscovery, release_id: str) -> ArtworkCandidate | None:
@@ -63,7 +63,9 @@ def same_picture(left: bytes, right: bytes) -> bool:
         a is None
         or b is None
         or abs(a.width * b.height - b.width * a.height) > a.width * b.height * 0.01
-        or hash_distance(a.perceptual_hash, b.perceptual_hash) > REENCODED_PIN_TOLERANCE
+        or not matching_hashes(
+            a.perceptual_hash, b.perceptual_hash, distance=REENCODED_PIN_TOLERANCE
+        )
         or grey_difference(a, b) > 2 * REENCODED_GREY_TOLERANCE
         or max(a.grey) - min(a.grey) < 16
     ):

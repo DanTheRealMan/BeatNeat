@@ -10,6 +10,7 @@ from beatneat.application.settings_profile import (
     PROFILE_SCHEMA,
     V0911_PROFILE_FIELDS,
     V0911_SOUND_MACHINE_LOCAL_FIELDS,
+    V0913_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -38,7 +39,7 @@ def test_the_choices_about_files_travel_with_a_profile() -> None:
     assert set(_CHOSEN) <= V0911_PROFILE_FIELDS
     chosen = UserSettings.model_validate(_CHOSEN)
     document = service.portable_document(chosen)
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v118"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v119"
     preview = service.preview_document(document, UserSettings())
     assert preview.settings == chosen
     assert {change.field for change in preview.changes} == set(_CHOSEN)
@@ -63,7 +64,7 @@ def test_an_older_profile_keeps_this_computers_values() -> None:
     service = SettingsProfileService()
     document = service.portable_document(UserSettings())
     document["schema"] = "mp3-cleaner-settings-profile-v117"
-    for field in V0911_PROFILE_FIELDS:
+    for field in V0911_PROFILE_FIELDS | V0913_PROFILE_FIELDS:
         del document["settings"][field]
     assert set(document["settings"]) == set(settings_profile._V117_PORTABLE_FIELDS)
     current = UserSettings.model_validate(_CHOSEN)
@@ -81,3 +82,29 @@ def test_an_older_profile_keeps_this_computers_values() -> None:
 def test_other_values_are_refused(field: str, value: object) -> None:
     with pytest.raises(ValidationError):
         UserSettings.model_validate({field: value})
+
+
+def test_menu_form_round_trips_but_an_older_profile_preserves_the_local_menu() -> None:
+    service = SettingsProfileService()
+    here = UserSettings(main_menu_form="narrow", intake_run_songs=25)
+    away = UserSettings(main_menu_form="wide")
+    document = service.portable_document(away)
+    assert document["schema"] == "mp3-cleaner-settings-profile-v119"
+    assert service.preview_document(document, here).settings == away
+    assert "main_menu_form" not in V0911_PROFILE_FIELDS
+    assert {
+        "main_menu_form",
+        "intake_run_songs",
+        "intake_daily_limit",
+        "intake_settle_minutes",
+        "intake_source_retry_days",
+        "intake_playlist_wait_hours",
+        "intake_remove_empty",
+        "intake_pause_full_screen",
+    } == V0913_PROFILE_FIELDS
+    document["schema"] = "mp3-cleaner-settings-profile-v118"
+    with pytest.raises(SettingsProfileError):
+        service.preview_document(document, here)
+    for field in V0913_PROFILE_FIELDS:
+        del document["settings"][field]
+    assert service.preview_document(document, here).settings == here

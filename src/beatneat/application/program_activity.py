@@ -2,8 +2,8 @@
 
 Kodi's Clean library and Cached pictures, JRiver's playlist repair, the playlists copied to JRiver
 (0.9.12), the Plex playlists page (Plex playlists, imported M3U files and playlist files), Plex
-playlist repeats, the playlist repair of Duplicate copies and Give back lost approvals each keep a
-journal of their own.
+playlist repeats, the playlist repair of Duplicate copies, the songs added to playlists (0.9.13) and
+Give back lost approvals each keep a journal of their own.
 ``read_program_changes`` folds the newest changes of each into one ``ProgramChange``: when it was,
 how many, how it ended and which Undo there is.
 
@@ -49,6 +49,7 @@ type ProgramSource = Literal[
     "playlist_file",
     "plex_repeats",
     "plex_removed_copies",
+    "playlist_addition",
     "approval_restore",
 ]
 # ``open``: it stopped before its end. ``undo_open``: its Undo did. ``kept`` and ``gone``: a change
@@ -78,9 +79,13 @@ PROGRAM_UNDO_OPERATIONS: Final[dict[str, str]] = {
     "playlist_file": "plex.playlists.recipes.undo",
     "plex_repeats": "plex.playlists.repeats.undo",
     "plex_removed_copies": "plex.playlists.duplicate_removals.repair.undo",
+    # 0.9.13: songs added to playlists. The preview gives what its ``.execute`` takes back.
+    "playlist_addition": "playlists.songs.add.undo.preview",
     "approval_restore": "review.rolled_back_approvals.undo",
 }
 PROGRAM_SOURCES: Final = frozenset({"kodi_clean", "kodi_pictures", *PROGRAM_UNDO_OPERATIONS})
+# These programs read a playlist file.
+FILE_PROGRAMS: Final = frozenset({"file", "kodi", "navidrome"})
 # How many files of one change are named.
 NAMED_ITEMS: Final = 50
 
@@ -105,6 +110,28 @@ _LINE_CHANGED: Final = frozenset(
 )
 _LINE_BACK: Final = ("ENTRY_UNDONE", "ENTRY_UNDO_SKIPPED")
 _ENDED: Final = frozenset({"COMPLETED", "CANCELLED", "UNDONE"})
+
+
+@dataclass(frozen=True, slots=True)
+class AddedSongs:
+    """The songs that BeatNeat added to one playlist. ``count``: how many arrived, ``already``: how
+    many were there before, ``unknown``: how many the program doesn't know, ``short``: how many did
+    not arrive."""
+
+    addition_id: str
+    program: str
+    playlist: str
+    state: ProgramState
+    first_at: datetime
+    at: datetime
+    count: int
+    already: int = 0
+    unknown: int = 0
+    short: int = 0
+
+    @property
+    def undoable(self) -> bool:
+        return self.state in {"done", "undo_open"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +164,10 @@ class ProgramChange:
     late: Mapping[str, Any] | None = field(default=None, hash=False)
     look: Mapping[str, Any] | None = field(default=None, hash=False)
     recovery_copy: tuple[Path, int] | None = field(default=None, repr=False)
+    # Of songs added to playlists: each playlist of one click, in the order of the click.
+    additions: tuple[AddedSongs, ...] = ()
+    # Playlist times are whole seconds. Break ties by the last addition of the click.
+    addition_order: int = 0
 
     @property
     def copy_unavailable(self) -> bool:
@@ -198,9 +229,10 @@ def read_program_changes(factory: sessionmaker[Session], *, limit: int) -> list[
     look at a file waiting for many seconds.
     """
     answers: dict[Path, bool] = {}
+    root_of = volume_reachability.volume_root_finder()
 
     def there(path: Path, size: int) -> bool:
-        root = volume_reachability.volume_root(path)
+        root = root_of(path)
         if root not in answers:
             answers[root] = volume_reachability.volume_answers(
                 root, timeout=START_SECONDS, refusal=True
@@ -234,6 +266,7 @@ def _journal_changes(factory: sessionmaker[Session], limit: int) -> list[Program
             *_removed_copies(session, limit),
             *_approvals(session, limit),
             *_playlists_left(session, limit),
+            *_additions(session, limit),
         ]
     found.extend(_playlist_files(factory, limit))
     with _CACHE_LOCK:
@@ -242,9 +275,17 @@ def _journal_changes(factory: sessionmaker[Session], limit: int) -> list[Program
 
 
 def _newest(session: Session) -> tuple[Any, ...]:
-    return tuple(
-        session.execute(text(f"SELECT max(sequence) FROM {table}")).scalar()  # nosec B608
-        for table in _JOURNALS
+    return (
+        *(
+            session.execute(text(f"SELECT max(sequence) FROM {table}")).scalar()  # nosec B608
+            for table in _JOURNALS
+        ),
+        *session.execute(
+            text(
+                "SELECT (SELECT max(rowid) FROM playlist_additions), "
+                "(SELECT count(*) FROM playlist_addition_results)"
+            )
+        ).one(),
     )
 
 
@@ -680,7 +721,10 @@ def _removed_copies(session: Session, limit: int) -> Iterable[ProgramChange]:
 
 def _playlist_files(factory: sessionmaker[Session], limit: int) -> Iterable[ProgramChange]:
     store = PlexNfoEventStore(factory, model=PlaylistFileEventModel, label="playlist file")
-    for event in store.recent_receipts(limit=limit, include_interrupted=True):
+    # The file of an addition belongs to the row of its click.
+    for event in store.recent_receipts(
+        limit=limit, include_interrupted=True, without_additions=True
+    ):
         other = event.details.get(OTHER_VERSION) is True
         if event.phase == "ABORTED" and not other:
             continue
@@ -736,6 +780,147 @@ def _playlists_left(session: Session, limit: int) -> Iterable[ProgramChange]:
             undoable=False,
             kept=change.playlists,
         )
+
+
+# Songs added to playlists ------------------------------------------------------------------------
+
+
+_ADDITIONS: Final = (
+    "SELECT a.rowid AS place, a.operation_id AS id, coalesce(a.run_id, a.operation_id) AS click, "
+    "a.program, a.playlist, a.songs, a.already, a.unknown, a.started, r.outcome, r.finished, "
+    "EXISTS (SELECT 1 FROM playlist_addition_targets AS t "
+    "WHERE t.operation_id = a.operation_id) AS reached, "
+    "coalesce((SELECT max(position) + 1 FROM playlist_addition_songs AS s "
+    "WHERE s.operation_id = a.operation_id), 0) AS added FROM playlist_additions AS a "
+    "LEFT JOIN playlist_addition_results AS r USING (operation_id) WHERE a.undo_of IS NULL AND "
+)
+
+
+def _additions(session: Session, limit: int) -> Iterable[ProgramChange]:
+    """One row for each click, also one for several playlists: they have the same run."""
+
+    clicks: dict[str, None] = {}
+    below = None
+    while len(clicks) < limit:
+        rows = session.execute(
+            text(
+                _ADDITIONS + "(:below IS NULL OR a.rowid < :below) ORDER BY a.rowid DESC LIMIT 500"
+            ),
+            {"below": below},
+        ).all()
+        if not rows:
+            break
+        below = rows[-1].place
+        clicks.update(dict.fromkeys(str(row.click) for row in rows if _changed_a_playlist(row)))
+    # Some lists of the oldest click can stand before the part that was read.
+    found: dict[str, list[Any]] = {click: [] for click in list(clicks)[:limit]}
+    for chunk in _chunks(list(found)):
+        for column in ("operation_id", "run_id"):
+            query = text(_ADDITIONS + f"a.{column} IN :clicks").bindparams(  # nosec B608
+                bindparam("clicks", expanding=True)
+            )
+            for row in session.execute(query, {"clicks": chunk}):
+                if _changed_a_playlist(row) and row.click in found:
+                    found[row.click].append(row)
+    members = {row.id: row for rows in found.values() for row in rows}
+    undos = _addition_undos(session, list(members))
+    files = _undone_files(
+        session, [row.id for row in members.values() if row.program in FILE_PROGRAMS]
+    )
+    for click, rows in found.items():
+        lists = tuple(
+            _added_songs(row, undos.get(row.id), row.id in files)
+            for row in sorted({row.id: row for row in rows}.values(), key=lambda row: row.place)
+        )
+        states = {songs.state for songs in lists}
+        yield ProgramChange(
+            "playlist_addition",
+            click,
+            next(iter(states))
+            if len(states) == 1
+            else next(
+                (state for state in ("open", "undo_open", "uncertain") if state in states),
+                "undo_open",  # one of several playlists has its songs no more
+            ),
+            min(songs.first_at for songs in lists),
+            max(songs.at for songs in lists),
+            name=", ".join(dict.fromkeys(songs.playlist for songs in lists)),
+            count=sum(songs.count for songs in lists),
+            failed=sum(songs.short for songs in lists),
+            undoable=any(songs.undoable for songs in lists),
+            additions=lists,
+            addition_order=max(row.place for row in rows),
+        )
+
+
+def _chunks(values: Sequence[str]) -> Iterable[Sequence[str]]:
+    return (values[start : start + 500] for start in range(0, len(values), 500))
+
+
+def _changed_a_playlist(row: Any) -> bool:
+    """Not one that found another playlist than its preview before the first song."""
+
+    return row.outcome in {None, "added"} or (row.outcome == "changed" and bool(row.reached))
+
+
+def _addition_undos(session: Session, additions: Sequence[str]) -> dict[str, Any]:
+    """The newest Undo of each."""
+
+    found: dict[str, Any] = {}
+    for chunk in _chunks(additions):
+        rows = session.execute(
+            text(
+                "SELECT a.undo_of, a.started, r.outcome, r.finished FROM playlist_additions AS a "
+                "LEFT JOIN playlist_addition_results AS r USING (operation_id) "
+                "WHERE a.undo_of IN :additions ORDER BY a.rowid"
+            ).bindparams(bindparam("additions", expanding=True)),
+            {"additions": chunk},
+        )
+        found.update((row.undo_of, row) for row in rows)
+    return found
+
+
+def _undone_files(session: Session, additions: Sequence[str]) -> set[str]:
+    """The Playlists page can undo the change of such a file, too."""
+
+    found: set[str] = set()
+    for chunk in _chunks(additions):
+        found.update(
+            session.execute(
+                text(
+                    "SELECT operation_id FROM playlist_file_events "
+                    "WHERE operation_id IN :additions AND phase = 'UNDONE'"
+                ).bindparams(bindparam("additions", expanding=True)),
+                {"additions": chunk},
+            ).scalars()
+        )
+    return found
+
+
+def _added_songs(row: Any, undo: Any | None, file_undone: bool) -> AddedSongs:
+    state: ProgramState = "open"
+    if row.outcome == "changed":
+        state = "uncertain"
+    elif row.outcome == "added":
+        if file_undone or (undo is not None and undo.outcome == "undone"):
+            state = "undone"
+        elif undo is None or undo.outcome == "unchanged":
+            state = "done"
+        else:  # stopped in the middle, or somebody changed the playlist meanwhile
+            state = "undo_open"
+    last = undo if undo is not None else row
+    return AddedSongs(
+        str(row.id),
+        str(row.program),
+        str(row.playlist),
+        state,
+        datetime.fromtimestamp(row.started, UTC),
+        datetime.fromtimestamp(last.finished or last.started, UTC),
+        row.added,
+        row.already,
+        row.unknown,
+        row.songs - row.added if row.outcome == "added" else 0,
+    )
 
 
 # Approvals ---------------------------------------------------------------------------------------

@@ -305,7 +305,9 @@ def test_only_when_i_check_never_checks_on_its_own(qtbot: Any, tmp_path: Path) -
 
     assert checker.calls == 0
     assert window._update_scheduler.next_decision_ms is None
-    assert "only when you check" in window.settings_controls.update_check_status.text()
+    assert window.settings_controls.update_check_status.text() == (
+        "Checks GitHub when you ask. No library data is sent."
+    )
 
 
 def test_no_check_in_safe_mode(qtbot: Any, tmp_path: Path) -> None:

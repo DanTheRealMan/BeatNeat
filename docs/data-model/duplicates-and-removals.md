@@ -98,10 +98,10 @@ The journal of every recoverable removal and restore of a library file: a duplic
 
 ## `duplicate_exclusions`
 
-The pairs of copies you marked **Not duplicates**. A comparison never groups the two again while both are unchanged.
+The pairs of copies you chose to keep apart. One saved choice can include several pairs. A comparison never groups the two again while both are unchanged.
 
-- The two copies are stored in a fixed order (the first's normalized path sorts before the second's), so a pair is stored once whichever way it was marked.
-- The `id` is a digest of both copies' identities, so marking the same pair again changes nothing.
+- The two copies are stored in a fixed order (the first's normalized path sorts before the second's), so the order in which you named the files does not matter.
+- The `entry_id` groups all pairs saved together. Decisions may overlap and can be forgotten separately.
 
 | | |
 |---|---|
@@ -113,7 +113,7 @@ The pairs of copies you marked **Not duplicates**. A comparison never groups the
 
 | Column | Type | Required | Meaning |
 |---|---|---|---|
-| `id` | `VARCHAR(64)` | yes | The pair's identity: a SHA-256 of both copies' identities, as 64 lowercase hexadecimal characters. *Primary key.* |
+| `id` | `VARCHAR(64)` | yes | The pair's identity, a SHA-256 of the copies' identities and, for grouped choices, their entry. *Primary key.* |
 | `first_key` | `TEXT` | yes | The first copy's normalized path (the comparison form of its path). |
 | `second_key` | `TEXT` | yes | The second copy's normalized path; always sorts after the first. |
 | `first_path` | `TEXT` | yes | The first copy's full path as it was shown when the pair was marked. |
@@ -125,10 +125,13 @@ The pairs of copies you marked **Not duplicates**. A comparison never groups the
 | `first_record_id` | `INTEGER` | no | The first copy's Library track when the pair is kept by its audio; empty when the pair names this exact file. |
 | `second_record_id` | `INTEGER` | no | The second copy's Library track, or empty, as for the first. |
 | `remembered_at` | `VARCHAR(40)` | yes | When the pair was marked, as UTC text. |
+| `entry_id` | `VARCHAR(64)` | no | One identifier for all pairs saved together. Empty for an original two-file decision, whose id stands alone. |
+| `kept_mask` | `INTEGER` | yes | Which copies stay apart from the rest of the group. 1 means the first, 2 the second and 3 both. *Default: `3`.* |
 
 **Keys, indexes and triggers**
 
 - Primary key: `id`.
+- Index `ix_duplicate_entry` on `entry_id`.
 
 ## `duplicate_swap_proposals`
 

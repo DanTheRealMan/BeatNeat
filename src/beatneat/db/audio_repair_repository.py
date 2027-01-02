@@ -93,6 +93,10 @@ class AudioRepairRepository:
         state: ReceiptState = DONE,
         before_modified_time_ns: int | None = None,
     ) -> None:
+        if state == "pending":
+            from beatneat.application.inbox_rules import check_running_permission
+
+            check_running_permission(self._session, (path,))
         self._session.execute(
             text(
                 "INSERT INTO audio_repair_receipts (operation_id, inventory_record_id, path, "

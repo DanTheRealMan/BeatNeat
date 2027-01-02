@@ -2,26 +2,22 @@
 
 # <img src="../../../src/beatneat/assets/icons/settings-library.svg" width="36" alt=""> Library and scanning settings
 
-**[Settings in detail](../../business-logic.md#settings-in-detail)** · Next: [Identification and research](identification.md)
+**[Settings in detail](../../business-logic.md#settings-in-detail)** · Next: [Inbox](inbox.md)
 
-Your music folders, scanning, disk space and cache. This page explains the 30 settings of **Settings > Library and scanning**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+Your music folders, scanning, disk space and cache. This page explains the 26 settings of **Settings > Library and scanning**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 30 Library and scanning settings at a glance</summary>
+<summary>The 26 Library and scanning settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
 | `default_library_location` | [Library and scanning → Folders and scanning → Default location](#setting-default-library-location) | None | Empty · A folder path | Set the starting folder for desktop file and folder pickers. | machine-local |
 | `default_recursive` | [Library and scanning → Folders and scanning → Default recursion](#setting-default-recursive) | On | On · Off | Start with Include subfolders checked when adding library folders. | yes |
 | `trusted_tag_folders` | [Library and scanning → Folders and scanning → Trust tags by folder](#setting-trusted-tag-folders) | Empty | Folder path · Empty | Prefer the tags and cover in each file during research and Sync to Plex. | machine-local |
-| `intake_folders` | [Library and scanning → Folders and scanning → Intake folders](#setting-intake-folders) | Empty | Absolute paths · Empty | Choose the folders the server checks for audio to prepare for Review. | machine-local |
-| `intake_check_schedule` | [Library and scanning → Folders and scanning → Intake check schedule](#setting-intake-check-schedule) | Daily | `daily` · `hourly` · `at_start` · `off` | Choose how often the running server checks intake folders. | yes |
 | `library_track_details_open` | [Library and scanning → Folders and scanning → Track details pane](#setting-library-track-details-open) | On | On · Off | Start the Library with the Track details pane open. | machine-local |
 | `cache_ttl_days` | [Library and scanning → Disk space and cache → Cache retention](#setting-cache-ttl-days) | 30 days | 1, 7 or 14 days · 30 days · Recommended · 60, 90 or 180 days, or 1 year · Unlimited (no automatic expiry) · Another number of days | Choose how long to reuse saved answers from online providers. | yes |
 | `scan_hidden_folders` | [Library and scanning → Folders and scanning → Advanced → Scan hidden folders](#setting-scan-hidden-folders) | Off | On · Off | Include folders with a leading dot in recursive scans and coverage checks. | yes |
 | `library_container_folders` | [Library and scanning → Folders and scanning → Advanced → Library container folders](#setting-library-container-folders) | Music, My Music, Unsorted, Downloads, Backups | Music, My Music, Unsorted, Downloads, Backups (default) · One folder name per line · Empty | Folder names that hold part of a library and never name an artist or an album. | yes |
-| `intake_check_time` | [Library and scanning → Folders and scanning → Advanced → Intake check time](#setting-intake-check-time) | 03:00 | 00:00-05:59 · 06:00-23:59 | Set the local time for daily intake or the minute of each hour for hourly intake. | yes |
-| `intake_full_auto` | [Library and scanning → Folders and scanning → Advanced → Full Auto for intake files](#setting-intake-full-auto) | Off | On · Off | Allow intake files in a separately previewed and confirmed Full Auto run. | yes |
 | `scan_batch_size` | [Library and scanning → Folders and scanning → Advanced → Database batch size](#setting-scan-batch-size) | 500 | 1-99 · 100-10,000 | Choose how many files a scan records per database batch. | yes |
 | `library_rescan_after_rule_change` | [Library and scanning → Folders and scanning → Advanced → Rescan after a rule change](#setting-library-rescan-after-rule-change) | Propose | `propose` · `automatic` | Suggest a rescan or start one when idle after changes to what scans find. | yes |
 | `library_coverage_check_days` | [Library and scanning → Folders and scanning → Advanced → Coverage check](#setting-library-coverage-check-days) | Off | 0 · 1-365 days | Suggest a coverage check when a library root goes this long without a full scan. | yes |
@@ -119,58 +115,6 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 </details>
 
-<a id="setting-intake-folders"></a>
-<details>
-<summary><b>Intake folders</b> · <code>intake_folders</code> · default: Empty</summary>
-
-**What it decides.** Which folders to check for Review and treat as folders you manage by hand.
-
-**Choices and their effect**
-
-- **Absolute paths**: One folder per line, up to 32 folders, including their subfolders.
-- **Empty**: No folder is held back for hand management.
-
-**Default.** Empty. Machine-local: never in a settings profile; each computer keeps its own.
-
-**Example.** Add your Incoming folder to see new local files in Review \> Inbox.
-
-**Works with other settings.** With an empty list, scheduled intake checks are off and no folder is managed by hand. Only the listed paths and their subfolders count as intake folders. The check follows the hidden-folder setting and skips recently changed files. Folder Artwork also respects additional exclusions chosen for the audit or quarantine.
-
-**When to change it.** Add a folder where you put files before reviewing them.
-
-**What never changes.** Intake scanning and research leave the files as they are. Folders you manage by hand keep their shared images during Folder Artwork quarantine, including after compilation moves, and during Apply, Rename, conversion, and Library Delete. They are excluded from Plex NFO and artist image writes and from artist-spelling counts.
-
-*Settings → Library and scanning → Folders and scanning → Intake folders · machine-local: settings profiles do not export it.*
-
-</details>
-
-<a id="setting-intake-check-schedule"></a>
-<details>
-<summary><b>Intake check schedule</b> · <code>intake_check_schedule</code> · default: Daily</summary>
-
-**What it decides.** Each scheduled check prepares proposals through your enabled research providers, daily at 03:00 by default, so an evening arrival is ready to review after the overnight run.
-
-**Choices and their effect**
-
-- **Daily** (`daily`): At the local time you choose.
-- **Hourly** (`hourly`): On the chosen minute of every hour.
-- **At server start** (`at_start`): Once each time the server starts.
-- **Off** (`off`): Only when you submit an intake check.
-
-**Default.** Daily at 03:00 when intake folders are configured.
-
-**Example.** An evening arrival is ready to review after the overnight check.
-
-**Works with other settings.** A missed daily or hourly check uses the first scheduled slot after startup.
-
-**When to change it.** Pick Hourly if files arrive throughout the day.
-
-**What never changes.** The scheduled check prepares proposals through your enabled research providers.
-
-*Settings → Library and scanning → Folders and scanning → Intake check schedule · exported and imported with settings profiles.*
-
-</details>
-
 <a id="setting-library-track-details-open"></a>
 <details>
 <summary><b>Track details pane</b> · <code>library_track_details_open</code> · default: On</summary>
@@ -186,7 +130,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 **Example.** Collapse the pane by default to give the track table more room.
 
-**Works with other settings.** The Library's Details button or Enter can open the pane during a session. Select a track to see its file facts and saved evidence, or select several to see the selection summary.
+**Works with other settings.** The Library's Details button or Enter can open the pane during a session. Select a track to see its cover, pending changes and issues. Use Show full path for its location and All details for more facts. Select several tracks for a summary.
 
 **When to change it.** Change it to suit your window size and how you review tracks.
 
@@ -272,56 +216,6 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 **What never changes.** Read-only: it only decides which folders are compared with tags. Nothing is retagged, moved or uploaded, and research still proposes and a reviewer approves.
 
 *Settings → Library and scanning → Folders and scanning → Advanced → Library container folders · exported and imported with settings profiles.*
-
-</details>
-
-<a id="setting-intake-check-time"></a>
-<details>
-<summary><b>Intake check time</b> · <code>intake_check_time</code> · default: 03:00</summary>
-
-**What it decides.** When the scheduled check starts in local 24-hour time.
-
-**Choices and their effect**
-
-- **00:00-05:59**: Check overnight or in the early morning.
-- **06:00-23:59**: Check during the day or in the evening.
-
-**Default.** 03:00 puts the daily check in the early morning.
-
-**Example.** With 04:30, Daily uses 04:30 and Hourly uses minute 30.
-
-**Works with other settings.** Daily and Hourly use this time. At server start checks once regardless of the clock.
-
-**When to change it.** Pick a time when copying new files is usually finished.
-
-**What never changes.** A file needs five minutes to settle before a check includes it.
-
-*Settings → Library and scanning → Folders and scanning → Advanced → Intake check time · exported and imported with settings profiles.*
-
-</details>
-
-<a id="setting-intake-full-auto"></a>
-<details>
-<summary><b>Full Auto for intake files</b> · <code>intake_full_auto</code> · default: Off</summary>
-
-**What it decides.** Whether you can include an inbox file in an explicit Full Auto run.
-
-**Choices and their effect**
-
-- **On**: Allow separately previewed and confirmed Full Auto.
-- **Off**: Keep intake files in the ordinary Review approval workflow.
-
-**Default.** Off gives you time to review an arrival before it can run through Full Auto.
-
-**Example.** Leave it off to read proposals and compare copies first.
-
-**Works with other settings.** The scheduled intake check always stops at proposal preparation.
-
-**When to change it.** Enable it to use the ordinary Full Auto workflow on selected arrivals.
-
-**What never changes.** Full Auto still needs its confirmation, source checks, backup and Undo.
-
-*Settings → Library and scanning → Folders and scanning → Advanced → Full Auto for intake files · exported and imported with settings profiles.*
 
 </details>
 
@@ -571,6 +465,8 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 **Works with other settings.** Either way, the selected marks of one chart open together: the Library lists the tracks of any of them, and each mark becomes a chip there that you can remove on its own. A right-click, the Menu key, Shift+F10 or a long press opens the chart's menu. In the Genre explorer a click always selects, so that its analysis shows; a double-click, Enter or Show tracks opens the Library.
 
+The count beside the filters shows how many tracks match. Whole library marks figures that ignore the filters.
+
 **When to change it.** Choose Selects it if you often open several bars together.
 
 **What never changes.** Presentation only. Analytics never changes files.
@@ -809,4 +705,4 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 </details>
 
-**[Settings in detail](../../business-logic.md#settings-in-detail)** · Next: [Identification and research](identification.md)
+**[Settings in detail](../../business-logic.md#settings-in-detail)** · Next: [Inbox](inbox.md)

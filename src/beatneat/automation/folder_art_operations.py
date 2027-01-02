@@ -51,6 +51,7 @@ from beatneat.application.home_overview import plural
 from beatneat.application.intake_inbox import is_manual_lane, saved_intake_folders
 from beatneat.application.interrupted_restores import finish_waiting_restore_of
 from beatneat.application.library_boundaries import available_mutation_roots, away_library_roots
+from beatneat.application.moved_restores import moved_note
 from beatneat.application.plex_integration import PlexClient, PlexIntegrationError
 from beatneat.application.recovery_reservation import (
     BatchReservation,
@@ -63,6 +64,7 @@ from beatneat.automation.serialization import document
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import RootRepository, normalize_path
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
+from beatneat.domain.cover_facts import hash_distance, matching_hashes
 from beatneat.domain.folder_art import (
     compilations_left,
 )
@@ -152,10 +154,6 @@ def _quarantine_id(batch_id: str, folder: Path, index: int) -> str:
     """One journal operation per chunk, fixed before confirmation."""
     chunk = index // MAX_FILES_PER_OPERATION
     return hashlib.sha256(f"{batch_id}:{chunk}:{folder}".encode()).hexdigest()[:32]
-
-
-def _hash_distance(left: str, right: str) -> int:
-    return int(_service_helpers()._perceptual_hash_distance(left, right))
 
 
 def _image_fingerprint(data: bytes) -> str | None:
@@ -814,8 +812,11 @@ class FolderArtOperations:
             try:
                 result = FolderArtQuarantine.restore(receipt, operation_id=restore_id)
             except (FolderArtError, OSError) as exc:
+                path, message = str(receipt.get("path")), str(exc) or type(exc).__name__
+                # 0.9.13: its music folder may be at another place now.
+                moved = moved_note(self._service.session_factory, path)
                 blocked.append(
-                    {"path": str(receipt.get("path")), "message": str(exc) or type(exc).__name__}
+                    {"path": path, "message": f"{message} {moved}" if moved else message}
                 )
             else:
                 restored.append(str(receipt.get("path")))
@@ -1024,7 +1025,7 @@ class FolderArtOperations:
                 }
             )
         consistent = bool(covers) and all(
-            _hash_distance(covers[0]["fingerprint"], cover["fingerprint"]) <= MATCH_DISTANCE
+            matching_hashes(covers[0]["fingerprint"], cover["fingerprint"], distance=MATCH_DISTANCE)
             for cover in covers
         )
         cover = (
@@ -1039,7 +1040,7 @@ class FolderArtOperations:
                 (
                     image
                     for image in images
-                    if _hash_distance(image["fingerprint"], poster) <= MATCH_DISTANCE
+                    if matching_hashes(image["fingerprint"], poster, distance=MATCH_DISTANCE)
                 ),
                 None,
             )
@@ -1050,7 +1051,9 @@ class FolderArtOperations:
             poster_state = "missing"
         elif poster is None:
             poster_state = "unknown"
-        elif cover is not None and _hash_distance(cover["fingerprint"], poster) <= MATCH_DISTANCE:
+        elif cover is not None and matching_hashes(
+            cover["fingerprint"], poster, distance=MATCH_DISTANCE
+        ):
             poster_state = "embedded_cover"
         elif matched_image is not None:
             poster_state = "folder_art"
@@ -1290,14 +1293,14 @@ class FolderArtOperations:
         )
         folder_prints = cast(list[str], album.get("folder_image_fingerprints") or [])
         on_folder_art = poster is not None and any(
-            _hash_distance(poster, value) <= MATCH_DISTANCE for value in folder_prints
+            matching_hashes(poster, value, distance=MATCH_DISTANCE) for value in folder_prints
         )
         if album["action"] == "upload_embedded_cover":
             cover_print = album.get("cover_fingerprint")
             if (
                 poster is not None
                 and isinstance(cover_print, str)
-                and _hash_distance(poster, cover_print) <= MATCH_DISTANCE
+                and matching_hashes(poster, cover_print, distance=MATCH_DISTANCE)
             ):
                 state.update(outcome="uploaded_verified", poster_state="embedded_cover")
                 return True
@@ -1378,7 +1381,7 @@ class FolderArtOperations:
                     continue
                 match = min(
                     (
-                        (_hash_distance(poster, images[str(art.path)][0]), art)
+                        (hash_distance(poster, images[str(art.path)][0]), art)
                         for art in analysis.art_files
                         if str(art.path) in images
                     ),
@@ -1470,7 +1473,8 @@ class FolderArtOperations:
                         kept.append({"name": art.name, "reason": "unreadable"})
                         continue
                     if any(
-                        _hash_distance(fingerprint[0], cover) <= MATCH_DISTANCE for cover in covers
+                        matching_hashes(fingerprint[0], cover, distance=MATCH_DISTANCE)
+                        for cover in covers
                     ):
                         kept.append({"name": art.name, "reason": "an_album_of_the_folder"})
                         continue

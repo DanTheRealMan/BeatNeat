@@ -16,9 +16,8 @@ anything changes. BeatNeat verifies a backup before changing file contents. When
 your whole library, you choose whether to keep a copy of every song that moves. Use the
 desktop app, or just ask your AI agent.
 
-[New in 0.9.12](CHANGELOG.md#0912-2027-01-01) · Copy a playlist to JRiver and let your copies renew
-themselves every night. Chapter marks stay when you convert or cut a song, and Repair files finds
-songs hidden from Windows Explorer.
+[New in 0.9.13](CHANGELOG.md#0913-2027-01-01) · Add an Inbox folder for new music, compare covers
+in Review and keep the copies you want. Reconnect a moved music folder or split an album into songs.
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
@@ -53,10 +52,13 @@ five spellings of one artist, missing covers, file names that disagree with thei
 same song in three folders. BeatNeat cleans that up, carefully, and it is built from the ground
 up to work with AI.
 
-- 🤖 **It's AI-forward.** All 656 of its operations are open to AI agents through an MCP server,
-  the command line and a local HTTP API, with the same previews, confirmations and Undo as the
-  app. Connect Claude, Codex or ChatGPT in one step and look after your library from a chat,
-  without opening the window. [See how](#run-it-from-your-ai-agent).
+- **New music.** Add an [Inbox folder](docs/user-guide/review-and-apply.md#inbox-folders) in
+  Settings. It starts in **Prepare only**. You can give each folder permission to tag new songs,
+  compare copies, file songs and add them to a playlist. Uncertain songs wait in Review.
+  In Activity you can undo a song or a whole run.
+- 🤖 **It's AI-forward.** The MCP server, command line and local HTTP API share a catalog of
+  688 operations. Connect Claude, Codex or ChatGPT and look after your library from a chat.
+  [See how](#run-it-from-your-ai-agent).
 - 🧠 **AI inside, on your terms.** The built-in Assistant answers questions about your library with
   Claude, an OpenAI-compatible service or a local Ollama model, and only ever proposes. Optional
   add-ons measure each song's mood and transcribe untitled spoken clips on your own computer.
@@ -80,10 +82,10 @@ up to work with AI.
 - 🎚️ **It reads almost anything.** MP3, M4A (AAC and ALAC), FLAC, Ogg Vorbis, Opus, APE, MP2, WMA,
   AIFF, WAV, WavPack, Musepack, DSF, DSDIFF, Matroska and WebM audio, with lossless WAV and SHN
   to FLAC conversion.
-- 📊 **It shows you your collection.** Thirteen views of analytics and a Genre explorer, and
+- 📊 **It shows you your collection.** Thirteen views in Analytics including Genre explorer, and
   every chart opens exactly the tracks it counts, ready for a playlist or a fix.
 - ⚖️ **Your rules, explained.** Which album a song belongs on, who the album artist is and how
-  compilations are filed are settings. All 875 settings come with a plain explanation, and the
+  compilations are filed are settings. All 884 settings come with a plain explanation, and the
   rules come with a real example.
 
 [See every feature](#features) or [how BeatNeat compares](#how-it-compares).
@@ -121,8 +123,8 @@ Any other MCP client can start `beatneat automation mcp`.
 **Safe by design.**
 
 - Reading is free: audits, reports and plans never change a file.
-- Every change starts as a preview with its own confirmation ID. You decide whether a connected
-  app may confirm changes itself.
+- You decide whether a connected app can confirm a preview. Only you can grant Inbox permission
+  in the desktop app. A connected app can start a check under that permission or withdraw it.
 - Writes go through the same backup, verification, journal and Undo as the desktop app.
 - Long jobs run on BeatNeat's local server, so you can pause, continue or cancel them from any
   interface.
@@ -188,9 +190,12 @@ changes a file: it shows you where to look.
   <img src="docs/images/analytics-daylight.png" alt="The Analytics overview: headline numbers for tracks, albums, artists, size and playing time, with charts of tracks by decade, albums by genre, song lengths, files by format, artists by first decade and changes per month." width="900">
 </picture>
 
-- **Thirteen views of your library:** an overview, collection growth, formats and quality, lengths,
-  time, genres, the Genre explorer, artists and albums, health, changes, Plex, providers, and an
-  accuracy report with error bars.
+- **Thirteen views of your library** fit under five tabs. Open **Collection** for growth and
+  storage, formats, lengths, years, genres, artists and albums. **Quality** has Health and
+  Accuracy. **Genre explorer** sits beside it, between Quality and **Changes and services**.
+  **Overview** brings the main charts together.
+- **Filters** show how many tracks match. Charts and numbers that ignore them say
+  **Whole library**. Accuracy pauses the filters and keeps your choices.
 - **The Genre explorer** shows how your genres rose and fell over the years, how genre names roll up
   into ten families, how an artist's genres changed album by album, mood and tempo, and what you
   own against what you actually play in Plex, JRiver Media Center or Kodi.
@@ -381,7 +386,7 @@ and in the app's full guide (**Help**, `F1`, then **Open the full guide**).
   BeatNeat track ID, a library path or a Plex rating key. The ID still works after Rename.
   Use the built-in player with an optional 1-600 s preview or the Windows registered player.
   `plex.track.links` returns links that open tracks in Plex Web, never with the token.
-- **Analytics.** Eleven tabs of charts with a filter row (folders, genres, years): files by
+- **Analytics.** Filter the charts by folder, genre and year. See files by
   format, bit and sample rates, the lossless share, song lengths, tracks and albums by decade and
   year, the share of albums by genre and of artists by decade, complete albums and compilations,
   missing tags, covers and identification, duplicates and storage by folder, how the library and
@@ -645,9 +650,9 @@ See [Data safety](docs/data-safety.md).
 - **Size.** The largest version of a picture is always preferred; a cover smaller than the
   preferred minimum is written only when nothing larger exists.
 - **Folder artwork.** Plex shows a folder's `Folder.jpg` (and Windows Media Player's `AlbumArt`
-  images) as the poster of every album in that folder. **Tools > Tags and names > Folder artwork**
+  images) as the poster of every album in that folder. **Tools > Covers, names and genres > Folder artwork**
   audits folders read-only, moves the images of mixed-album folders to verified recovery after a
-  preview (never a single-album folder or one of your Intake folders; Undo restores them), and gives
+  preview (except single-album folders and Inbox folders). Undo restores them. The tool gives
   each album its embedded cover in Plex.
 
 </details>
@@ -759,17 +764,17 @@ or play history on either server.
   containers. `plex.check.resync.*` re-synchronizes the differing ones in paced batches,
   `plex.misfiled.audit` checks any artist, and `plex.check.folder` diagnoses a folder Plex never
   adds back.
-- **Albums.** **Tools > Plex > Duplicate albums** merges one album Plex shows several times under an
+- **Albums.** **Tools > Plex and players > Duplicate albums** merges one album Plex shows several times under an
   artist, through Plex's merge command, with a journal and verification (there is no automatic Undo,
   and media files never change). A compilation tagged Various Artists is filed under Various Artists
   by every sync instead of once per track artist, and `plex.various_artists_splits` repairs earlier
   splits. Plex's several Various Artists items merge into one. One-track album containers Plex keeps
   after a tag write are merged into the album the tags name (journaled and undoable).
-- **Artists.** **Tools > Tags and names > Artist names** unifies the spellings of one artist
+- **Artists.** **Tools > Covers, names and genres > Artist names** unifies the spellings of one artist
   ("AC/DC" and a look-alike, "Blink‐182" and "blink‐182"), choosing your pick, then your
   preferred spellings, then your alphabet when enabled, then Plex's
   matched artist, else MusicBrainz's, else the spelling most files use; aliases and typos go to a
-  review list. Your local playlists follow when files get new names. **Tools > Plex > Plex artist
+  review list. Your local playlists follow when files get new names. **Tools > Plex and players > Plex artist
   items** repairs artist items Plex's online agent renamed or filled with another act's songs, and
   merges duplicate items. An artist matched to another act of the same name is found from its files'
   MusicBrainz ids and fixed, and a joint credit whose ids name one member is offered a preview of
@@ -965,8 +970,9 @@ assistant for each goal and gives command-line recipes.
 
 > [!IMPORTANT]
 > Scanning, inspection, auditing, fingerprinting, research, Review decisions, duplicate analysis
-> and Activity never change a media file. A file's contents change only through a confirmed
-> transaction with a verified backup and a durable journal. A whole-library Rename records
+> and viewing Activity leave media files alone. Writing a song requires a verified backup and
+> a durable record. You confirm the preview yourself or give an Inbox folder permission in
+> advance for specific steps on new songs. A whole-library Rename records
 > moves even when you choose to move songs without copies. Removed songs go to the
 > recovery folder or the Recycle Bin.
 
@@ -1000,7 +1006,7 @@ See [Data safety](docs/data-safety.md),
 Settings are validated, stored in the application database and edited in the Settings workspace.
 Nothing is saved until you press **Save**.
 
-- **Fourteen categories:** Library and scanning, Identification and research, Albums and
+- **Fifteen categories** cover Library and scanning, Inbox, Identification and research, Albums and
   releases, Tags and names, Covers and art, Duplicates, Audio and formats, Plex and media servers,
   AI providers, Automation, Plugins, Backups and recovery, Appearance, and Updates and diagnostics.
   Each shows its essential settings first and the rest under **Advanced**.
@@ -1079,7 +1085,7 @@ uv run mypy --strict src
 
 The coverage gate requires at least 85.0 % statements, 67.0 % branches and 81.5 % combined. Tests
 use synthetic media and offline provider doubles, so no credentials or network access are needed.
-CI runs the suite in 15 groups on public repositories and 12 on private repositories.
+CI runs the suite in 19 groups on public repositories and 12 on private repositories.
 The remaining checks include Ruff, mypy, dependency and Bandit security scans,
 and release-artifact verification. See
 [Testing, CI and release](docs/testing-ci-release.md)

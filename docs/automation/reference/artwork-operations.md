@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [History operations](history-operations.md) · Next: [Duplicate operations](duplicate-operations.md)
 
-The 32 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 33 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -15,6 +15,7 @@ The 32 operations of this area, generated from the code like the rest of the [op
 | [`library.cover_facts.summary`](#op-library-cover_facts-summary) | read-only |  | — | Compare each Library album's embedded pictures from the cover facts: an album's covered tracks are grouped by picture (the same SHA-256, or difference hashes within 8 bits, so re-encodes count as one); `mixed` is more than one picture; `short_side` is the shorter side of the picture most tracks carry; `small` is a short side under `min_pixels`. |
 | [`library.cover_reading.run`](#op-library-cover_reading-run) | writes database | yes | — | Ask the vision model chosen in `ai_cover_reading_provider` what each hard track's embedded front cover says, or each named track's: the album title and the artist printed on it, other printed text, catalogue marks, disc or side labels, whether it is a generic sleeve and whether it is cover art at all. |
 | [`library.cover_reading.list`](#op-library-cover_reading-list) | read-only |  | — | The stored cover readings of the named tracks' embedded front covers, newest first: provider, model, status, when, the cost and what was read. |
+| [`artwork.album_covers`](#op-artwork-album_covers) | read-only |  | — | Read the embedded pictures of one Library album by its exact album key (key from library.albums.list). |
 | [`artwork.discover`](#op-artwork-discover) | read-only | yes | — | Discover ranked artwork for a Review candidate and recommend the best approved high-resolution front cover of the album's own edition. |
 | [`artwork.discover_many`](#op-artwork-discover_many) | read-only | yes | — | Run `artwork.discover` for up to 128 exact (`path`, `candidate_id`) pairs through four bounded parallel lanes under the process-wide provider rate limits. |
 | [`artwork.embed.preview`](#op-artwork-embed-preview) | preview | yes | — | Prepare a safe decoded artwork replacement preview for a Review candidate and bind the files it would write. |
@@ -172,6 +173,22 @@ the free local setting.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_cover_reading_list` · HTTP `POST /v1/library/cover-reading/list` ·
   terminal `automation call library.cover_reading.list`.
+
+</details>
+
+<a id="op-artwork-album_covers"></a>
+<details>
+<summary><code>artwork.album_covers</code>: Read the embedded pictures of one Library album by its exact album key (key from library.albums.list).</summary>
+
+Groups include the largest size and SHA-256, the songs with each rendition, their sizes and whether
+the reviewer kept each cover. without_picture distinguishes missing, unreadable and unchecked songs.
+complete is false if any song lacks usable facts.
+
+- **Arguments:** `key`.
+- **Safety:** read-only. No files or provider lookups.
+- **Effect:** read-only.
+- **Interfaces:** MCP `artwork_album_covers` · HTTP `POST /v1/artwork/album-covers` · terminal
+  `automation call artwork.album_covers`.
 
 </details>
 

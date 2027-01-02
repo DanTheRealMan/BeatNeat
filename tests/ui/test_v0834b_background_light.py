@@ -568,7 +568,7 @@ def test_adding_a_row_to_a_long_activity_list_does_not_measure_every_row_again(
 def test_tools_opens_first_and_builds_its_groups_and_steps_later(
     qtbot: Any, session_factory: SessionFactory
 ) -> None:
-    from beatneat.ui.tool_catalog import TOOL_GROUPS, TOOLS_BY_KEY
+    from beatneat.ui.tool_catalog import TOOL_GROUPS
 
     tools = _tools(qtbot, session_factory)
     built: list[object] = []
@@ -581,32 +581,32 @@ def test_tools_opens_first_and_builds_its_groups_and_steps_later(
         tools.show()
         QApplication.processEvents()
         assert not built
-        # The groups' headings follow the first frame (with the Plex group's note); a group's
-        # rows are built when it unfolds.
+        # The heading and rows of each open group follow the first frame, one group per turn.
         qtbot.waitUntil(lambda: not page.waiting_groups, timeout=5_000)
-        assert built == [*tools.groups.values(), page.plex_note] and not page._rows
+        for group in tools.groups.values():
+            assert group.open and built.index(group) < built.index(group.body)
+        assert built[-1] is page.plex_note
+        assert not tools.run_page_built
         tools.refresh_states()
-        qtbot.waitUntil(lambda: tools.groups[TOOL_GROUPS[0].key].open, timeout=5_000)
-        assert built[-1] is tools.groups[TOOL_GROUPS[0].key].body
-        assert page._rows and "artist_names" not in page._rows
-        assert set(tools.rows) == set(TOOLS_BY_KEY)
+        qtbot.waitUntil(lambda: not page._reading, timeout=5_000)
+        assert {"folder_art", "integrity"} <= set(page._rows)
+        assert set(tools.rows) == set(tool.key for group in TOOL_GROUPS for tool in group.tools)
         assert len(built) == 2 * len(TOOL_GROUPS) + 1
         assert tools.groups["plex"].isVisibleTo(tools)
-        assert tools.rows["cover_facts"].isVisibleTo(tools)
+        assert tools.rows["folder_art"].isVisibleTo(tools)
         assert all(
             not row.isVisibleTo(tools) for row in tools.rows.values() if row.entry.requires_plex
         )
-        # The check-up leads, the filters and the groups follow.
+        # The filters stay in the title row above the card and both columns.
         QApplication.processEvents()
-        tops = [
-            widget.mapTo(page, widget.rect().topLeft()).y()
-            for widget in (
-                page.checkup_panel,
-                page.chips,
-                *(tools.groups[group.key] for group in TOOL_GROUPS),
-            )
-        ]
-        assert tops == sorted(set(tops)), tops
+
+        def top(widget: Any) -> int:
+            return widget.mapTo(page, widget.rect().topLeft()).y()
+
+        assert top(page.chips) < top(page.checkup_panel)
+        covers, audio, songs, players = tools.groups.values()
+        assert top(page.checkup_panel) < top(covers) < top(audio)
+        assert top(page.checkup_panel) < top(songs) < top(players)
         # The five-step page is built when asked for, and handed to the window.
         run_page = tools.run_page
         assert tools.run_page_built and built[-1] is run_page
@@ -617,11 +617,11 @@ def test_tools_opens_first_and_builds_its_groups_and_steps_later(
 def test_asking_for_the_rows_builds_every_group_at_once(
     qtbot: Any, session_factory: SessionFactory
 ) -> None:
-    from beatneat.ui.tool_catalog import TOOLS_BY_KEY
+    from beatneat.ui.tool_catalog import TOOL_GROUPS
 
     tools = _tools(qtbot, session_factory)
     try:
-        assert set(tools.rows) == set(TOOLS_BY_KEY)
+        assert set(tools.rows) == set(tool.key for group in TOOL_GROUPS for tool in group.tools)
         assert not tools.list_page.waiting_groups
         assert tools.rows["artist_names"].open_button.objectName() == "toolOpen_artist_names"
     finally:
@@ -637,10 +637,10 @@ def test_the_search_reaches_any_tool_before_the_groups_are_built(
         assert tools.list_page.waiting_groups
         tools._finder.setText("Loudness tags")
         results = tools.list_page.results
-        assert tools.rows["audio_leveling"].isVisibleTo(tools)
+        assert tools.rows["sound_workshop"].isVisibleTo(tools)
         # The directory shows the matching row once, with its specific shortcut.
         assert [match.action for match in results.matches] == ["audio_leveling_tags"]
-        assert {match.key for match in results.matches} == {"audio_leveling"}
+        assert {match.key for match in results.matches} == {"sound_workshop"}
     finally:
         tools.shutdown()
 

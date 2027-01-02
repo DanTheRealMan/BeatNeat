@@ -120,9 +120,13 @@ _OTHER_RUNS: Final = text(
     "ORDER BY 1 DESC LIMIT :limit) ORDER BY sequence DESC"
 ).bindparams(bindparam("known", expanding=True))
 # The songs that a run began more than once, with every event of them in its order.
+# 0.9.13: a big file that was split was begun once for each of its songs, and that is not again.
 _RUN_SONGS_AGAIN: Final = text(
-    "SELECT conversion_id, source_path, event_type FROM format_conversion_events "
+    "SELECT conversion_id, source_path, event_type FROM format_conversion_events AS event "
     "WHERE run_id = :run AND source_path IN (SELECT value FROM json_each(:again)) "
+    "AND NOT EXISTS (SELECT 1 FROM format_conversion_events AS first "
+    "WHERE first.conversion_id = event.conversion_id AND first.event_index = 1 "
+    "AND json_type(first.payload_document, '$.details.split') = 'object') "
     "ORDER BY sequence"
 )
 # How a song's entry ends that left its original at its place.
@@ -141,6 +145,15 @@ _PLANNED_PLAYLISTS: Final = text(
     "SELECT DISTINCT json_extract(edit.value, '$.original.identity.path') "
     "FROM format_conversion_plans AS plan, json_each(plan.plan_document, '$.playlist_edits') "
     "AS edit WHERE plan.claimed_run = :run"
+)
+# 0.9.13: the big files that were split into songs, with their runs, oldest first.
+_SPLITS: Final = text(
+    "SELECT DISTINCT source_path, run_id FROM format_conversion_events "
+    "WHERE event_index = 1 "
+    # Reading every document doubles the time after many conversions: the length sorts most out.
+    "AND (:length IS NULL OR length(source_path) = :length) "
+    "AND instr(payload_document, '\"split\"') > 0 "
+    "AND json_type(payload_document, '$.details.split') = 'object' ORDER BY sequence"
 )
 _NEWEST_ENTRIES: Final = text(
     "SELECT conversion_id FROM format_conversion_events ORDER BY sequence DESC LIMIT :limit"
@@ -289,17 +302,22 @@ def journals_at_work(
 
 def without_replaced(entries: Iterable[JournalEntry]) -> list[JournalEntry]:
     """0.9.10: the entries without those of a song that was taken back, and that the same run wrote
-    again: a run that goes on after a stop gives the song an entry of its own."""
+    again: a run that goes on after a stop gives the song an entry of its own.
+
+    0.9.13: the songs that are cut out of one big file are each a song of their own."""
+
+    def song(entry: JournalEntry) -> tuple[str, str, str]:
+        part = entry.started["target"] if entry.started.get("split") is not None else ""
+        return entry.run_id, entry.scope, str(part)
 
     found = list(entries)
-    newest: dict[tuple[str, str], int] = {}
+    newest: dict[tuple[str, str, str], int] = {}
     for entry in found:
-        song = (entry.run_id, entry.scope)
-        newest[song] = max(entry.sequence, newest.get(song, 0))
+        newest[song(entry)] = max(entry.sequence, newest.get(song(entry), 0))
     return [
         entry
         for entry in found
-        if entry.state not in _TAKEN_BACK or entry.sequence == newest[entry.run_id, entry.scope]
+        if entry.state not in _TAKEN_BACK or entry.sequence == newest[song(entry)]
     ]
 
 
@@ -329,6 +347,20 @@ def planned_playlists(factory: SessionFactory, run_id: str) -> tuple[Path, ...]:
 
     with factory() as session:
         return tuple(Path(path) for path in session.scalars(_PLANNED_PLAYLISTS, {"run": run_id}))
+
+
+def split_runs(factory: SessionFactory, source: Path | None = None) -> list[tuple[str, str]]:
+    """0.9.13: the albums in one file that a run split, only of ``source`` if given."""
+
+    with factory() as session:
+        # SQLite's NOCASE only covers ASCII. Use the same key as the Windows inventory.
+        wanted = normalize_path(source) if source is not None else None
+        length = None if wanted is None else len(wanted)
+        return [
+            (str(path), str(run_id))
+            for path, run_id in session.execute(_SPLITS, {"length": length})
+            if wanted is None or normalize_path(path) == wanted
+        ]
 
 
 def newest_entries(factory: SessionFactory, events: int) -> list[str]:

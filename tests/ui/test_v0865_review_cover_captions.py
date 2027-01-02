@@ -1,4 +1,4 @@
-"""0.8.65: the proposed cover's caption states its size in kB, like the current cover's.
+"""0.8.65: the proposed cover's caption states its size in KB, like the current cover's.
 
 Before, the proposed cover's caption gave dimensions only, and for a cover whose full picture
 was not downloaded yet they were the preview's. Both captions now use one formatter; a cover
@@ -51,16 +51,16 @@ def _bytes(data: bytes, side: int) -> ArtworkImageBytes:
 
 
 def test_the_size_is_whole_kb_of_1024_bytes_and_never_zero() -> None:
-    assert cover_size_text(205_824) == "201 kB"
-    assert cover_size_text(1_536_000) == "1,500 kB"
-    assert cover_size_text(1_535) == "1 kB"
-    assert cover_size_text(68) == "1 kB"  # a tiny picture is not "0 kB"
+    assert cover_size_text(205_824) == "201 KB"
+    assert cover_size_text(1_536_000) == "1,500 KB"
+    assert cover_size_text(1_535) == "1 KB"
+    assert cover_size_text(68) == "1 KB"  # a tiny picture is not "0 KB"
 
 
 def test_the_proposed_cover_states_its_size_only_from_the_full_picture() -> None:
     full, preview = _bytes(_FULL, 1200), _bytes(_ONE_PIXEL_PNG, 250)
 
-    assert proposed_cover_measure_text(full, preview) == "1200 x 1200 px · 201 kB"
+    assert proposed_cover_measure_text(full, preview) == "1200 x 1200 px · 201 KB"
     # The preview is smaller than the cover: its dimensions are named as the preview's.
     assert proposed_cover_measure_text(None, preview) == (
         "250 x 250 px preview · full size after download"
@@ -93,7 +93,9 @@ def _window(qtbot: Any, tmp_path: Path) -> MainWindow:
     window = MainWindow(
         session_factory,
         user_settings=UserSettings(
-            path_update_mode="keep_current", backup_directory=str(tmp_path / "backups")
+            path_update_mode="keep_current",
+            backup_directory=str(tmp_path / "backups"),
+            embed_artwork=True,
         ),
     )
     qtbot.addWidget(window)
@@ -108,7 +110,7 @@ def test_both_cover_captions_in_review_give_the_size_in_kb(qtbot: Any, tmp_path:
     candidate_id = window.review_selection.candidate_id
     assert candidate_id is not None
     # The current cover: the embedded picture's own size.
-    assert page.current_cover_art_status.text() == "1 x 1 · 201 kB"
+    assert page.current_cover_art_status.text() == "1 x 1 px\n201 KB · in the file"
 
     chosen = ArtworkCandidate(image=_IMAGE, thumbnail=_bytes(_ONE_PIXEL_PNG, 250))
     window._artwork_discovery = ArtworkDiscovery(
@@ -119,15 +121,16 @@ def test_both_cover_captions_in_review_give_the_size_in_kb(qtbot: Any, tmp_path:
 
     lookup.render_proposed_cover_art(chosen, approved=False)  # only its preview is loaded
     assert page.proposed_cover_art_status.text() == (
-        "250 x 250 px preview · full size after download · Selected; approve to include with Apply"
+        "250 x 250 px preview · full size after download · Cover Art Archive · "
+        "Selected; approve to include with Apply"
     )
 
     lookup.render_proposed_cover_art(chosen, approved=False, payload=_bytes(_FULL, 1200))
     assert page.proposed_cover_art_status.text() == (
-        "1200 x 1200 px · 201 kB · Selected; approve to include with Apply"
+        "1200 x 1200 px · 201 KB · Cover Art Archive · Selected; approve to include with Apply"
     )
 
     lookup.render_proposed_cover_art(chosen, approved=True, payload=_bytes(_FULL, 1200))
     assert page.proposed_cover_art_status.text() == (
-        "1200 x 1200 px · 201 kB · Approved; included with Apply"
+        "1200 x 1200 px · 201 KB · Cover Art Archive · Approved; included with Apply"
     )

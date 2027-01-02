@@ -194,7 +194,12 @@ class OperationRunJob(QObject):
     def on_server(self) -> bool:
         return isinstance(self._service, ServerRuns)
 
-    def start(self, arguments: Mapping[str, Any] | None = None) -> bool:
+    def start(
+        self,
+        arguments: Mapping[str, Any] | None = None,
+        *,
+        local_start: Callable[[AutomationService], dict[str, Any]] | None = None,
+    ) -> bool:
         if self.active:
             return False
         values = dict(arguments or {})
@@ -205,6 +210,10 @@ class OperationRunJob(QObject):
         factory, server_factory = self._factory, self._server_factory
 
         def work(_progress: Any) -> tuple[Backend, dict[str, Any]]:
+            if local_start is not None:
+                local = factory()
+                run = local_start(local) if local.derived_writes_allowed() else {}
+                return local, _settled(local, run)
             service = _backend(factory, server_factory)
             return service, _settled(service, start_run(service, operation, values))
 

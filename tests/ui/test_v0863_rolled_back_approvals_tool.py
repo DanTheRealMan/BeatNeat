@@ -130,7 +130,10 @@ class _Service:
         return {"undone_count": 1, "results": [{"path": "x", "state": "undone"}]}
 
 
-def test_the_tool_is_listed_with_its_help_and_routes() -> None:
+def test_the_tool_keeps_its_help_and_routes_in_review() -> None:
+    from beatneat.ui.tool_places import TOOL_PLACES
+
+    assert TOOL_PLACES["rolled_back_approvals"].page == "review"
     entry = TOOLS_BY_KEY["rolled_back_approvals"]
     assert (entry.name, entry.group, entry.opens) == (TOOL_NAME, "tags", "run")
     assert entry.name == "Give back lost approvals"
@@ -297,6 +300,8 @@ def test_the_notice_offers_the_tool_and_goes_with_nothing_to_give_back(
         assert banner is not None and banner.tone == "info"
         button = banner.findChild(QPushButton, "rolledBackApprovalsShowButton")
         assert button is not None and button.text() == "Show the files…"
+        button.click()
+        assert window.tools_workspace.place()[0] == "tool:rolled_back_approvals"
 
         # An empty database has none: the startup read takes the notice away.
         window.check_rolled_back_approvals()
@@ -306,8 +311,8 @@ def test_the_notice_offers_the_tool_and_goes_with_nothing_to_give_back(
         )
 
         window.open_rolled_back_approvals()
-        assert window.navigation.currentRow() == Workspace.TOOLS
-        page = window.tools_workspace.run_page
+        assert window.navigation.currentRow() == Workspace.REVIEW
+        page = window.tools_workspace.current_moved_page()
         assert page.adapter is not None and page.adapter.key == "rolled_back_approvals"
     finally:
         window.close()

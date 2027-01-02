@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.messages import viewing_draft
+from beatneat.ui import messages_home as home_words
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON, set_action_icon
 from beatneat.ui.deferred_layout import deferred_layout_timer
@@ -880,7 +881,7 @@ class QualityLines(QWidget):
         """Build the headings and each check's widgets in separate steps."""
 
         self.needs_heading, needs_layout, self.needs_count, _ = _group_heading(
-            "homeNeedsYouHeading", msg.HOME_NEEDS_LABEL().upper(), msg.HOME_NEEDS_LABEL()
+            "homeNeedsYouHeading", home_words.LIBRARY_ISSUES().upper(), home_words.LIBRARY_ISSUES()
         )
         self.snapshot_label = QLabel(self.needs_heading)
         self.snapshot_label.setObjectName("homeQualitySnapshot")
@@ -1055,7 +1056,7 @@ class QualityLines(QWidget):
         self.needs_count.setText(msg.HOME_NUMBER(value=needs))
         _restyle(self.needs_count, "tone", "needs" if needs else "none")
         self.needs_heading.setAccessibleName(
-            f"{msg.HOME_NEEDS_LABEL()}: {msg.HOME_NUMBER(value=needs)}"
+            f"{home_words.LIBRARY_ISSUES()}: {msg.HOME_NUMBER(value=needs)}"
             + (f". {self._snapshot}" if self._snapshot else "")
         )
         self.snapshot_label.setText(self._snapshot)

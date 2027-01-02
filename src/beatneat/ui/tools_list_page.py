@@ -19,28 +19,32 @@ from datetime import datetime
 from typing import Final, Literal
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QHideEvent, QPaintEvent, QShowEvent
+from PySide6.QtGui import QHideEvent, QKeyEvent, QPaintEvent, QShowEvent
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from beatneat.application.tool_states import ToolState
+from beatneat.ui import messages_tools_directory as words
 from beatneat.ui import review_messages as m
-from beatneat.ui.action_availability import ask_at_click, set_action_blocker
+from beatneat.ui.action_availability import ask_at_click
+from beatneat.ui.action_icons import add_line_edit_icon
 from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.tool_catalog import TOOL_GROUPS, TOOLS_BY_KEY, ToolEntry, ToolGroup
 from beatneat.ui.tool_chips import CountChip, CountChips
+from beatneat.ui.tool_places import TOOL_PLACES, row_key
 from beatneat.ui.tool_read_only import ReadOnlyNotice
 from beatneat.ui.tool_texts import tool_text
 from beatneat.ui.tool_words import tool_name
 from beatneat.ui.tools_checkup import LibraryCheckup
+from beatneat.ui.tools_findings_card import ToolsFindingsCard
 from beatneat.ui.tools_list import (
     ALL,
     ATTENTION,
@@ -49,7 +53,6 @@ from beatneat.ui.tools_list import (
     NEVER,
     READS,
     RECENT,
-    CheckupPanel,
     ListBanner,
     RowBadge,
     RowFacts,
@@ -60,7 +63,6 @@ from beatneat.ui.tools_list import (
     action_button,
     group_badge,
     list_words,
-    moment_words,
     row_facts,
     row_touches,
 )
@@ -98,6 +100,7 @@ class ListActions:
     search_help: Callable[[str], None] | None = None
     add_folder: Callable[[], None] | None = None
     write_blocker: Callable[[str, Callable[[], None]], str | None] | None = None
+    save_view_allowed: Callable[[], bool] = lambda: False
 
 
 class ToolsListPage(QWidget):
@@ -131,13 +134,13 @@ class ToolsListPage(QWidget):
         self._rows: dict[str, ToolListRow] = {}
         self._groups: dict[str, ToolGroupPanel] = {}
         self._to_build = list(TOOL_GROUPS)
-        # The groups the person (or the first result) unfolded, and those folded in a filter.
-        self._open: set[str] = set()
+        self._open = {group.key for group in TOOL_GROUPS}
         self._folded_here: set[str] = set()
-        self._opened = False
         self._query = ""
         # How many approvals wait to be given back; None: they could not be counted.
-        self._approvals: int | None = 0
+        self._approvals: int | None = None
+        checkup.set_approvals(None)
+        checkup.set_duplicates(None)
         self._banner: ListBanner | None = None
         self._notice: ReadOnlyNotice | None = None
         self._results: ToolSearchResults | None = None
@@ -150,8 +153,8 @@ class ToolsListPage(QWidget):
         self._running_timer = QTimer(self)
         self._running_timer.setInterval(_RUNNING_REFRESH_MS)
         self._running_timer.timeout.connect(self.refresh_running)
-        checkup.changed.connect(self.show_checkup)
-        self.show_checkup()
+        self._last_badges = self.checkup_panel.badges
+        checkup.changed.connect(self._refresh_findings)
         if not progressive:
             self.finish()
 
@@ -162,30 +165,52 @@ class ToolsListPage(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(12)
         head = QHBoxLayout()
-        head.setSpacing(16)
+        # CountChips shows itself while it is populated. Parent the row first so
+        # the strip can never appear as a separate top-level window.
+        outer.addLayout(head)
+        head.setSpacing(10)
         title = QLabel(m.NAV_TOOLS())
         title.setObjectName("toolsTitle")
         title.setAccessibleName(m.TOOLS_HUB_WORKSPACE())
         head.addWidget(title)
         head.addStretch(1)
+        self.chips = CountChips(lines=1)
+        self.chips.setObjectName("toolsFilters")
+        self.chips.chosen.connect(self._filter_chosen)
+        frame = QFrame()
+        frame.setObjectName("toolsFilterFrame")
+        line = QHBoxLayout(frame)
+        line.setContentsMargins(3, 3, 3, 3)
+        line.addWidget(self.chips)
+        head.addWidget(frame)
+        self.chips.set_chips(
+            (
+                CountChip(ALL, m.TOOLS_LIST_ALL()),
+                CountChip(ATTENTION, words.DIRECTORY_NEED(), m.TOOLS_LIST_ATTENTION_TIP()),
+                CountChip(NEVER, m.TOOLS_LIST_NEVER(), m.TOOLS_LIST_NEVER_TIP()),
+                CountChip(READS, m.TOOLS_LIST_READS(), m.TOOLS_LIST_READS_TIP()),
+                CountChip(RECENT, m.TOOLS_LIST_RECENT(), m.TOOLS_LIST_RECENT_TIP()),
+            )
+        )
+        self.show_menu = QPushButton(words.DIRECTORY_SHOW())
+        self.show_menu.setObjectName("toolsShow")
+        self.show_menu.setMinimumWidth(101)
+        head.addWidget(self.show_menu)
         self.finder = ToolFinder()
         self.finder.setObjectName("toolsFinder")
         self.finder.setAccessibleName(m.TOOLS_HUB_FIND())
         self.finder.setPlaceholderText(m.TOOLS_LIST_PLACEHOLDER())
         enable_search_clear(self.finder)
-        self.finder.setMinimumWidth(200)
-        self.finder.setMaximumWidth(400)
-        head.addWidget(self.finder, 2)
-        keys = QLabel(m.TOOLS_LIST_KEYS())
-        keys.setObjectName("toolsFinderKeys")
-        keys.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        head.addWidget(keys, 0, Qt.AlignmentFlag.AlignVCenter)
-        outer.addLayout(head)
+        add_line_edit_icon(self.finder, "search")
+        self.finder.setMinimumWidth(140)
+        self.finder.setMaximumWidth(330)
+        head.addWidget(self.finder, 1)
 
         self.scroll_area = QScrollArea()
         self.scroll_area.setObjectName("toolsScroll")
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         content = QWidget()
         content.setObjectName("toolsHubContent")
@@ -198,41 +223,34 @@ class ToolsListPage(QWidget):
         rest = QVBoxLayout(self.everything)
         rest.setContentsMargins(0, 0, 0, 0)
         rest.setSpacing(12)
-        self.checkup_panel = CheckupPanel(
-            check=self._checkup.check_again,
-            review=self._actions.show_checkup,
+        self.checkup_panel = ToolsFindingsCard(
+            self._checkup,
+            show_checks=self._actions.show_checkup,
+            open_duplicates=self._actions.open_duplicates,
             add_folder=self._actions.add_folder,
+            search=self.finder,
+            scope=self,
+            writable=self._actions.save_view_allowed,
         )
+        self.checkup_panel.folded_changed.connect(self._restore_folds)
         rest.addWidget(self.checkup_panel)
-        filters = QWidget()
-        filters.setObjectName("toolsFilters")
-        line = WordsFirstLayout(filters, letters=60)
-        line.setContentsMargins(0, 0, 0, 0)
-        self.chips = CountChips()
-        self.chips.chosen.connect(self._filter_chosen)
-        line.addWidget(self.chips)
-        # Filled in its place: chips show themselves, and without a parent that is a window.
-        self.chips.set_chips(
-            (
-                CountChip(ALL, m.TOOLS_LIST_ALL()),
-                CountChip(ATTENTION, m.TOOLS_LIST_ATTENTION(), m.TOOLS_LIST_ATTENTION_TIP()),
-                CountChip(NEVER, m.TOOLS_LIST_NEVER(), m.TOOLS_LIST_NEVER_TIP()),
-                CountChip(READS, m.TOOLS_LIST_READS(), m.TOOLS_LIST_READS_TIP()),
-                CountChip(RECENT, m.TOOLS_LIST_RECENT(), m.TOOLS_LIST_RECENT_TIP()),
-            )
-        )
         self.fold_button = action_button("toolsFoldAll", m.TOOLS_LIST_EXPAND(), "quiet")
         self.fold_button.clicked.connect(self._fold_or_unfold_all)
-        line.addWidget(self.fold_button)
-        rest.addWidget(filters)
+        self.fold_button.setParent(self)
+        self.fold_button.hide()
         self.none_here = QLabel(m.TOOLS_LIST_NONE_HERE())
         self.none_here.setObjectName("toolsNoneHere")
         self.none_here.setWordWrap(True)
         self.none_here.hide()
         rest.addWidget(self.none_here)
-        self._group_column = QVBoxLayout()
-        self._group_column.setSpacing(12)
-        rest.addLayout(self._group_column)
+        self._columns = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self._columns.setSpacing(14)
+        self._sides = (QVBoxLayout(), QVBoxLayout())
+        for side in self._sides:
+            side.setSpacing(14)
+            side.setAlignment(Qt.AlignmentFlag.AlignTop)
+            self._columns.addLayout(side, 1)
+        rest.addLayout(self._columns)
         column.addWidget(self.everything)
         column.addStretch(1)
         self.scroll_area.setWidget(content)
@@ -242,6 +260,35 @@ class ToolsListPage(QWidget):
         self.finder.textChanged.connect(self._search)
         self.finder.moved.connect(self._move_result)
         self.finder.chosen.connect(lambda: self.results.open_current())
+
+    def _restore_folds(self, groups: tuple[str, ...]) -> None:
+        self._open = {group.key for group in TOOL_GROUPS} - set(groups)
+        self._refresh()
+
+    def _save_folds(self) -> None:
+        self.checkup_panel.set_folded(tuple(g.key for g in TOOL_GROUPS if g.key not in self._open))
+
+    def _refresh_findings(self) -> None:
+        # The card projects badges before this slot runs. Progress alone needs no row layout.
+        if not self._closed and self.checkup_panel.badges != self._last_badges:
+            self._last_badges = self.checkup_panel.badges
+            self._refresh()
+
+    def _escape(self) -> bool:
+        if self._query:
+            self.finder.clear()
+            self.focus_finder()
+            return True
+        if self.checkup_panel.view.open:
+            self.checkup_panel.escape()
+            return True
+        return False
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Escape and self._escape():
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     @property
     def running_banner(self) -> ListBanner:
@@ -326,17 +373,21 @@ class ToolsListPage(QWidget):
 
     @property
     def rows(self) -> dict[str, ToolListRow]:
-        """Every tool's row (those still missing are built)."""
+        """The listed catalog rows. The Duplicates workspace has its own accessor."""
 
         self.finish()
         for group in TOOL_GROUPS:
             self._build_rows(group)
-        return {key: row for key, row in self._rows.items() if key != DUPLICATES}
+        return {
+            key: row
+            for key, row in self._rows.items()
+            if key != DUPLICATES and TOOL_PLACES[key].page == "tools"
+        }
 
     @property
     def groups(self) -> dict[str, ToolGroupPanel]:
         self.finish()
-        return self._groups
+        return {group.key: self._groups[group.key] for group in TOOL_GROUPS}
 
     @property
     def waiting_groups(self) -> int:
@@ -347,7 +398,9 @@ class ToolsListPage(QWidget):
     @property
     def duplicates_row(self) -> ToolListRow | None:
         self.finish()
-        self._build_rows(next(group for group in TOOL_GROUPS if group.key == "audio"))
+        self._build_rows(
+            next(group for group in TOOL_GROUPS if group.key == TOOL_PLACES[DUPLICATES].group)
+        )
         return self._rows.get(DUPLICATES)
 
     def finish(self) -> None:
@@ -361,32 +414,50 @@ class ToolsListPage(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
-        # The groups' headings follow the first frame, their rows when they unfold.
+        # Reserve the first frame for the title and check-up.
         if self._to_build and not self._closed and not self._timer.isActive():
             self._timer.start()
 
     def _build_next(self) -> None:
-        if not self._closed and self._to_build:
-            self.finish()
+        if self._closed or not self._to_build or not self.isVisible():
+            return
+        self._build_group()
+        self._refresh()
+        if self._to_build:
+            self._timer.start()
 
     def _build_group(self) -> None:
-        group = self._to_build.pop(0)
+        # In a wide window paint the top panel of both columns first.
+        next_group = TOOL_GROUPS[2]
+        if (
+            len(self._groups) == 1
+            and self._columns.direction() == QBoxLayout.Direction.LeftToRight
+            and next_group in self._to_build
+        ):
+            self._to_build.remove(next_group)
+            group = next_group
+        else:
+            group = self._to_build.pop(0)
         panel = ToolGroupPanel(group.key, tool_name(group.key, group.name))
         panel.fold_asked.connect(self._fold_asked)
         panel.header.stepped.connect(self._step)
         self._groups[group.key] = panel
-        self._group_column.addWidget(panel)
+        index = TOOL_GROUPS.index(group)
+        self._sides[index // 2].insertWidget(index % 2, panel)
         self.built.emit(panel)
 
     def _entries(self, group: ToolGroup) -> tuple[ToolEntry, ...]:
-        """The group's tools as the list shows them: Duplicates leads the audio files."""
+        """Include the separate Duplicates workspace only when it can be opened."""
 
-        if group.key == "audio" and self._actions.open_duplicates is not None:
-            return (DUPLICATES_ENTRY, *group.tools)
+        if group.key == TOOL_PLACES[DUPLICATES].group and self._actions.open_duplicates is not None:
+            return (*group.tools, DUPLICATES_ENTRY)
         return group.tools
 
     def _all_entries(self) -> tuple[ToolEntry, ...]:
         return tuple(entry for group in TOOL_GROUPS for entry in self._entries(group))
+
+    def _panel_entries(self, group: ToolGroup) -> tuple[ToolEntry, ...]:
+        return self._entries(group)
 
     def _build_rows(self, group: ToolGroup) -> None:
         entries = self._entries(group)
@@ -415,7 +486,7 @@ class ToolsListPage(QWidget):
     def _row_facts(self, key: str) -> RowFacts:
         if key == DUPLICATES:
             badge = self._duplicate_badge
-            return RowFacts(badge, attention=badge is not None, checked=badge is not None)
+            return RowFacts(badge, checked=badge is not None)
         if key == APPROVALS and self._approvals:
             badge = RowBadge("ready", m.TOOLS_BADGE_TO_FIX(count=self._approvals))
             return RowFacts(badge, attention=True, checked=True)
@@ -439,7 +510,6 @@ class ToolsListPage(QWidget):
         self._facts = facts
         for key, row in self._rows.items():
             row.set_facts(self._row_facts(key))
-        self._open_first()
         self._refresh()
 
     def show_approvals(self, waiting: int | None) -> None:
@@ -448,6 +518,7 @@ class ToolsListPage(QWidget):
         if waiting == self._approvals:
             return
         self._approvals = waiting
+        self._checkup.set_approvals(waiting)
         if (row := self._rows.get(APPROVALS)) is not None:
             row.set_facts(self._row_facts(APPROVALS))
         self._refresh()
@@ -465,7 +536,8 @@ class ToolsListPage(QWidget):
             words = m.TOOLS_LIST_REMOVALS(n=past_removals)
         else:
             words = ""
-        self._duplicate_badge = RowBadge("ready", words) if words else None
+        self._duplicate_badge = RowBadge("fact", words) if words else None
+        self._checkup.set_duplicates(groups)
         row = self._rows.get(DUPLICATES)
         if row is not None:
             row.set_facts(self._row_facts(DUPLICATES))
@@ -475,46 +547,6 @@ class ToolsListPage(QWidget):
         if recent != self._recent:
             self._recent = recent
             self._refresh()
-
-    def show_checkup(self) -> None:
-        """The check-up's panel: its state in a line, from the check-up's page."""
-
-        page, panel = self._checkup, self.checkup_panel
-        set_action_blocker(panel.check_button, page.start_blocker)
-        progress = page.progress_words()
-        last = page.last_checked
-        if page.tracks == 0 and not progress and (last is None or not page.needs):
-            # Also after a check-up: there was nothing to check.
-            panel.show_empty()
-            return
-        title = m.TOOLS_CHECK_TITLE()
-        if last is not None:
-            title = m.TOOLS_LIST_CHECKUP(when=moment_words(last))
-        if progress:
-            line = progress
-        elif page.unreadable:
-            line = m.CHECKUP_UNREADABLE()
-        elif page.tracks is None and last is None:
-            line = m.TOOLS_CHECK_READING()
-        elif last is None:
-            line = m.TOOLS_CHECK_EMPTY()
-        else:
-            found = page.found_tools
-            if found:
-                parts = [m.TOOLS_LIST_FOUND(n=found)]
-            elif page.all_good:
-                parts = [m.TOOLS_LIST_FOUND_NOTHING()]
-            else:
-                checked, tools = page.coverage
-                parts = [
-                    m.TOOLS_LIST_FOUND_SO_FAR(),
-                    m.TOOLS_LIST_COVERED(checked=checked, total=tools),
-                ]
-            if page.files_changed:
-                parts.append(m.TOOLS_LIST_FILES_CHANGED(n=page.files_changed))
-            parts.append(m.TOOLS_LIST_SAVED_FACTS())
-            line = " · ".join(parts)
-        panel.show_result(title, line, page.needs)
 
     # Which rows show -------------------------------------------------------------------------
 
@@ -528,7 +560,7 @@ class ToolsListPage(QWidget):
         if chip == READS:
             return row_touches(entry) == ("reads",)
         if chip == RECENT:
-            return entry.key in self._recent
+            return any(row_key(key) == entry.key for key in self._recent)
         return True
 
     def refresh(self) -> None:
@@ -540,21 +572,6 @@ class ToolsListPage(QWidget):
         self._refresh()
         if self._query:
             self._search(self._query)
-
-    def _open_first(self) -> None:
-        """Once, when the states arrive: unfold the first group with something to do, else the
-        first group. It never folds what the person opened."""
-
-        if self._opened:
-            return
-        self._opened = True
-        if self._open:
-            return
-        for group in TOOL_GROUPS:
-            if any(self._matches(ATTENTION, entry) for entry in self._entries(group)):
-                self._open.add(group.key)
-                return
-        self._open.add(TOOL_GROUPS[0].key)
 
     def _refresh(self) -> None:
         """Show the rows of the chosen filter. One layout pass at the end answers for all of
@@ -662,7 +679,9 @@ class ToolsListPage(QWidget):
             return
         self.results.show()
         plex = bool(self._plex_enabled())
-        entries = [entry for entry in self._all_entries() if plex or not entry.requires_plex]
+        entries = [entry for entry in TOOLS_BY_KEY.values() if plex or not entry.requires_plex]
+        if self._actions.open_duplicates is not None:
+            entries.append(DUPLICATES_ENTRY)
         matches = find_tools(text, entries)
         self.results.show_matches(text, matches, () if matches else closest_tools(text, entries))
 
@@ -706,7 +725,7 @@ class ToolsListPage(QWidget):
                 continue
             stops.append(panel.header)
             if panel.open:
-                rows = (self._rows.get(entry.key) for entry in self._entries(group))
+                rows = (self._rows.get(entry.key) for entry in self._panel_entries(group))
                 stops.extend(row for row in rows if row is not None and not row.isHidden())
         current = self.focusWidget()
         position = next((index for index, stop in enumerate(stops) if stop is current), None)
@@ -784,6 +803,7 @@ class ToolsListPage(QWidget):
         """The window closes: nothing more is built or refreshed."""
 
         self._closed = True
+        self.checkup_panel.shutdown()
         self._timer.stop()
         self._running_timer.stop()
 

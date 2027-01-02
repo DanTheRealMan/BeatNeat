@@ -245,6 +245,7 @@ def candidate_choice_presentations(
     settings: UserSettings | None = None,
     *,
     current_title: str | None = None,
+    show_score: bool = True,
 ) -> tuple[tuple[str, str], ...]:
     """Describe only release fields that distinguish otherwise similar candidates."""
 
@@ -307,7 +308,7 @@ def candidate_choice_presentations(
             date = candidate.original_release_date or candidate.release_date
             if date and date[:4].isdigit():
                 release = f"{release} ({date[:4]})"
-            label = f"{release} · {meter.value}"
+            label = f"{release} · {meter.value}" if show_score else release
 
         tooltip = "\n".join(
             (
@@ -755,7 +756,7 @@ def cover_size_provider(
     if type(width) is int and type(height) is int and width > 0 and height > 0:
         details.append(f"{width:,} x {height:,} px")
     if byte_count is not None and byte_count > 0:
-        details.append(f"{byte_count / 1000:,.2f} kB")
+        details.append(f"{byte_count / 1000:,.2f} KB")
     details.append(provider or "Saved cover")
     return " · ".join(details)
 

@@ -122,7 +122,7 @@ def test_main_window_saves_and_reloads_the_conversion_settings(
     window.findChild(QSpinBox, "flacCompressionLevelSpinBox").setValue(6)
     window.findChild(QLineEdit, "ffmpegExecutableEdit").setText(r"D:\ffmpeg\bin\ffmpeg.exe")
     window.findChild(QPushButton, "saveSettingsButton").click()
-    assert window.findChild(QLabel, "settingsSaveStatus").text() == "Saved just now"
+    assert window.findChild(QLabel, "settingsSaveStatus").text() == "Settings saved just now"
 
     reopened = MainWindow(session_factory)
     qtbot.addWidget(reopened)

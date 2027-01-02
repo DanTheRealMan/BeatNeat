@@ -11,7 +11,7 @@ from time import time
 from typing import Final, Literal, cast
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, column, func, select, table
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
@@ -98,7 +98,7 @@ def pending_playlist_target(factory: SessionFactory, paths: Iterable[Path]) -> P
 
 
 def abandoned_playlist_stages(factory: SessionFactory) -> tuple[PlexNfoEvent, ...]:
-    """Only preparations whose next event proves the change ended without publication.
+    """Only recorded stages whose change ended without publication.
 
     A successful publication moved the staged file onto the destination. Its old
     name can no longer be assumed to belong to BeatNeat.
@@ -119,8 +119,26 @@ def abandoned_playlist_stages(factory: SessionFactory) -> tuple[PlexNfoEvent, ..
             func.json_type(end.details_document, "$.kept_stage").is_(None),
         )
     )
+    # A failed write can close directly from intent. Its receipt binds the exclusive
+    # writer's file number and the exact bytes it verified, including a short write.
+    unfinished = (
+        select(end)
+        .join(
+            prepared,
+            (end.operation_id == prepared.operation_id)
+            & (end.event_index == prepared.event_index + 1),
+        )
+        .where(
+            prepared.phase == "INTENT_RECORDED",
+            end.phase == "ABORTED",
+            func.json_type(end.details_document, "$.unfinished_stage") == "object",
+            func.json_type(end.details_document, "$.kept_stage").is_(None),
+        )
+    )
     with factory() as session:
-        return tuple(_event(row) for row in session.scalars(query))
+        return tuple(
+            _event(row) for statement in (query, unfinished) for row in session.scalars(statement)
+        )
 
 
 def playlist_file_heads(
@@ -308,7 +326,12 @@ class PlexNfoEventStore:
             )
 
     def recent_receipts(
-        self, *, limit: int, include_interrupted: bool = False, separate_album_groups: bool = False
+        self,
+        *,
+        limit: int,
+        include_interrupted: bool = False,
+        separate_album_groups: bool = False,
+        without_additions: bool = False,
     ) -> tuple[PlexNfoEvent, ...]:
         if not 1 <= limit <= 1000:
             raise ValueError(f"Retrieve between 1 and 1,000 {self._label} receipts.")
@@ -317,7 +340,7 @@ class PlexNfoEventStore:
         phases: tuple[str, ...] = ("COMMITTED", "UNDO_ABORTED", "UNDONE", "RECOVERY_REQUIRED")
         if include_interrupted:
             phases = (*phases, *_PENDING, "ABORTED")
-        visible = []
+        visible: list[ColumnElement[bool]] = []
         if separate_album_groups:
             from beatneat.db.models import AlbumCoverGroupMemberModel as Member
 
@@ -326,6 +349,14 @@ class PlexNfoEventStore:
                 (model.phase == "RECOVERY_REQUIRED")
                 | (func.json_type(model.details_document, "$.kept_stage") == "text")
                 | ~select(Member.position).where(Member.operation_id == model.operation_id).exists()
+            )
+        if without_additions:
+            # 0.9.13: the file of songs added to a playlist, which have a journal of their own.
+            added = table("playlist_additions", column("operation_id"))
+            visible.append(
+                ~select(added.c.operation_id)
+                .where(added.c.operation_id == model.operation_id)
+                .exists()
             )
         with self._sessions() as session:
             rows = session.scalars(

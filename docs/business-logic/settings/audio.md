@@ -389,7 +389,7 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 <details>
 <summary><b>Allow loudness tag writes</b> · <code>loudness_tags_enabled</code> · default: Off</summary>
 
-**What it decides.** Whether Tools \> Loudness tags can prepare and apply ReplayGain tag changes.
+**What it decides.** Whether Tools \> Files and sound \> Sound workshop \> Level the volume can prepare and apply ReplayGain tag changes.
 
 **Choices and their effect**
 
@@ -568,7 +568,7 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 <details>
 <summary><b>Shortest silence to report</b> · <code>audio_trim_silence_seconds</code> · default: 3 s</summary>
 
-**What it decides.** Discs often leave a second or two of quiet after the music. Only a longer gap makes Tools \> Trim song starts and ends propose a cut.
+**What it decides.** Discs often leave a second or two of quiet after the music. Only a longer gap makes Tools \> Files and sound \> Sound workshop \> Trim propose a cut.
 
 **Choices and their effect**
 
@@ -1009,7 +1009,7 @@ Covers are attachments and are not affected; WebM never holds one. The field wri
 
 **What it decides.** Whether each .webm file and each audio-only .mkv file in the Library is proposed the .mka name in its folder (same name, .mka extension). Plex, Jellyfin, Emby and Navidrome were checked with test files: none of them adds a .webm file or an audio-only .mkv file to a music library, and each adds the same file named .mka with every tag. Lidarr takes no Matroska file at all, under any name.
 
-WebM is Matroska, so the new name is enough: no byte of the file changes. Tools \> Audio files \> Files named as another format lists the proposals, also for automation, and renames the files you choose after a preview of every old and new path. This setting covers only .webm and .mkv names: a Matroska file named .mp3 (or another format's name) holds the wrong container for its name, so it is renamed to .mka by Files named as another format, whatever this setting says, and only when every track is audio.
+WebM is Matroska, so the new name is enough: no byte of the file changes. Tools \> Files and sound \> Files named as another format lists the proposals, also for automation, and renames the files you choose after a preview of every old and new path. This setting covers only .webm and .mkv names: a Matroska file named .mp3 (or another format's name) holds the wrong container for its name, so it is renamed to .mka by Files named as another format, whatever this setting says, and only when every track is audio.
 
 **Choices and their effect**
 
@@ -1090,7 +1090,7 @@ A file with a video track stays out of Duplicates either way. Backups go to the 
 <details>
 <summary><b>Files named as another format</b> · <code>content_mismatch_files</code> · default: Rename to its content's extension</summary>
 
-**What it decides.** Whether a file whose bytes are another format than its extension names (MP4/AAC under an .mp3 name, FLAC, Ogg, WMA or APE likewise) is renamed to its content's extension in the same folder. No writer writes such a file under its wrong name, so its tags cannot be written until it is renamed. Finding files named as another format lists them; rename to match the format and Tools \> Audio files \> Files named as another format rename them. A Matroska file named .mp3 is renamed to .mka here, whatever Matroska: rename audio-only WebM and MKV to .mka says, and only when every track is audio: a Matroska video keeps its name.
+**What it decides.** Whether a file whose bytes are another format than its extension names (MP4/AAC under an .mp3 name, FLAC, Ogg, WMA or APE likewise) is renamed to its content's extension in the same folder. No writer writes such a file under its wrong name, so its tags cannot be written until it is renamed. Finding files named as another format lists them; rename to match the format and Tools \> Files and sound \> Files named as another format rename them. A Matroska file named .mp3 is renamed to .mka here, whatever Matroska: rename audio-only WebM and MKV to .mka says, and only when every track is audio: a Matroska video keeps its name.
 
 **Choices and their effect**
 
@@ -1141,7 +1141,7 @@ A file with a video track stays out of Duplicates either way. Backups go to the 
 <details>
 <summary><b>Recipe for new songs</b> · <code>sound_new_songs_recipe</code> · default: None</summary>
 
-**What it decides.** Save the steps you want in Tools \> Sound workshop, then choose that recipe here. Leave this blank to skip those steps.
+**What it decides.** Save the steps you want in Tools \> Files and sound \> Sound workshop, then choose that recipe here. Leave this blank to skip those steps.
 
 **Choices and their effect**
 

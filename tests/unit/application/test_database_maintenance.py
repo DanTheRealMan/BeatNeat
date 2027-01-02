@@ -342,3 +342,55 @@ def test_backup_history_records_each_published_backup_without_exposing_paths(
     assert latest is not None
     assert latest.size_bytes == second.size_bytes
     assert latest.schema_revision == second.schema_revision
+
+
+def test_a_restore_forgets_which_permissions_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The backup can name permissions that were taken back since. The note is gone first, so a
+    stop at any moment leaves folders that ask."""
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    database = data_dir / "inventory.sqlite3"
+    create_database(database).dispose()
+    service = DatabaseMaintenanceService(database, data_dir)
+    service.schedule_restore(service.create_backup(tmp_path / "approved.sqlite3").path)
+    note = data_dir / "inventory.sqlite3-permissions.json"
+    note.write_text("{}", encoding="utf-8")
+    before = database.read_bytes()
+
+    # A note that can't go keeps the database as it is.
+    unlink = Path.unlink
+
+    def held(path: Path, missing_ok: bool = False) -> None:
+        if path == note:
+            raise PermissionError("held")
+        unlink(path, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", held)
+        with pytest.raises(DatabaseMaintenanceError, match="permissions"):
+            service.apply_pending_restore()
+    assert note.is_file() and database.read_bytes() == before
+
+    def next_start() -> None:
+        # The name of a rescue copy tells the second. The tries here follow one another faster.
+        for rescue in data_dir.glob("inventory-before-restore-*"):
+            rescue.unlink()
+
+    next_start()
+    replace = maintenance.os.replace
+
+    def stopped(source: Path, target: Path) -> None:
+        if Path(target) == database:
+            raise OSError("stopped")
+        replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(maintenance.os, "replace", stopped)
+        with pytest.raises(OSError, match="stopped"):
+            service.apply_pending_restore()
+    assert not note.exists()
+    next_start()
+    assert service.apply_pending_restore() is not None

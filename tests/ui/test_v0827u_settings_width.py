@@ -220,17 +220,23 @@ def test_the_narrow_layout_puts_the_profile_and_a_group_choice_above_the_group(
     assert card.mapTo(settings, QPoint(0, 0)).y() < stack.mapTo(settings, QPoint(0, 0)).y()
     assert choice.mapTo(settings, QPoint(0, 0)).y() < stack.mapTo(settings, QPoint(0, 0)).y()
     assert stack.width() > settings.width() - 80
-    # The profile card in two short rows: Profile beside its choice, then the count beside
-    # Reset; the search on its own row under the title.
-    combo_y = settings.profile_combo.mapTo(card, QPoint(0, 0)).y()
-    reset = settings.profile_reset_button.mapTo(card, QPoint(0, 0))
-    count = settings.profile_change_count.mapTo(card, QPoint(0, 0))
-    assert reset.y() > combo_y and count.x() < reset.x()
-    assert reset.y() < count.y() + settings.profile_change_count.height()
-    # The three links share one line.
-    links = (settings.saved_profiles_button, settings.pins_button, settings.try_rules_link)
-    assert len({link.mapTo(card, QPoint(0, 0)).y() for link in links}) == 1
-    assert settings.profile_reset_button.width() >= settings.profile_reset_button.sizeHint().width()
+    # The menu leaves the category and the current setting in view.
+    assert card.height() <= 48
+    assert settings.profile_combo.isVisible()
+    settings.profile_combo.setFocus()
+    settings.profile_combo.showPopup()
+    qtbot.waitUntil(settings.profile_menu.isVisible)
+    actions = settings.profile_menu.actions()
+    assert [a.text() for a in actions if a.isChecked()] == ["Recommended"]
+    assert any(a.text() == "Pinned settings" for a in actions)
+    assert any(a.text() == "Export portable profile…" for a in actions)
+    assert any(a.text() == "Import profile…" for a in actions)
+    qtbot.keyClick(settings.profile_menu, Qt.Key.Key_Escape)
+    assert not settings.profile_menu.isVisible()
+    # The offscreen platform cannot grab the keyboard for a native popup.
+    window.activateWindow()
+    _settle(qtbot)
+    assert settings.profile_combo.hasFocus()
     search = settings.search_box.mapTo(settings, QPoint(0, 0))
     title = settings.findChild(QWidget, "settingsTitle")
     assert title is not None and search.y() > title.mapTo(settings, QPoint(0, 0)).y()
@@ -247,12 +253,9 @@ def test_the_narrow_layout_puts_the_profile_and_a_group_choice_above_the_group(
     choice.setFocus()
     qtbot.keyClick(choice, Qt.Key.Key_Down)
     assert settings.current_group() == GROUP_KEYS[GROUP_KEYS.index("covers") + 1]
-    settings.profile_reset_button.setEnabled(True)
-    assert settings.profile_change_count.nextInFocusChain() is settings.profile_reset_button
-    assert settings.profile_reset_button.nextInFocusChain() is settings.saved_profiles_button
-    assert settings.saved_profiles_button.nextInFocusChain() is settings.pins_button
-    assert settings.pins_button.nextInFocusChain() is settings.try_rules_link
-    assert settings.try_rules_link.nextInFocusChain() is choice
+    settings.profile_combo.setFocus()
+    qtbot.keyClick(settings.profile_combo, Qt.Key.Key_Tab)
+    assert choice.hasFocus()
     # A search result in another group opens that group in the choice box.
     settings.search_box.setText("Retain full albums")
     _settle(qtbot)

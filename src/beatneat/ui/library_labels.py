@@ -4,6 +4,7 @@ from typing import Final
 
 from beatneat.domain.pipeline import FingerprintState
 from beatneat.messages import Message
+from beatneat.ui import messages_library as library
 from beatneat.ui import messages_pages as msg
 from beatneat.ui import review_messages as words
 from beatneat.ui.window_text import friendly_pipeline_label
@@ -50,6 +51,7 @@ _BADGES: Final[dict[str, tuple[Message, Message]]] = {
     "unresolved": (words.LIBRARY_BADGE_UNRESOLVED, words.LIBRARY_BADGE_UNRESOLVED_TIP),
     "up_to_date": (words.LIBRARY_BADGE_UP_TO_DATE, words.LIBRARY_BADGE_UP_TO_DATE_TIP),
     "ready": (words.LIBRARY_BADGE_READY, words.LIBRARY_BADGE_READY_TIP),
+    "review_check": (library.BADGE_CHECK, words.LIBRARY_BADGE_READY_TIP),
     "approved": (words.LIBRARY_BADGE_APPROVED, words.LIBRARY_BADGE_APPROVED_TIP),
     "applied": (words.LIBRARY_BADGE_APPLIED, words.LIBRARY_BADGE_APPLIED_TIP),
     "undone": (words.LIBRARY_BADGE_UNDONE, words.LIBRARY_BADGE_UNDONE_TIP),

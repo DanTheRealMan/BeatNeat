@@ -6,7 +6,11 @@ import pytest
 from tests.ui.test_main_window import _bind_execution_snapshot
 from tests.ui.test_v0865_review_saved_covers import _library
 
-from beatneat.application.settings_profile import V0911_PROFILE_FIELDS, SettingsProfileService
+from beatneat.application.settings_profile import (
+    V0911_PROFILE_FIELDS,
+    V0913_PROFILE_FIELDS,
+    SettingsProfileService,
+)
 from beatneat.config import UserSettings
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.messages import load_catalog, using_catalog
@@ -51,7 +55,7 @@ def test_questions_keep_the_old_switches_and_travel_in_v118(qapp):
     doc = profiles.portable_document(new)
     assert profiles.preview_document(doc, local).settings == new
     doc["schema"] = "mp3-cleaner-settings-profile-v117"
-    for key in V0911_PROFILE_FIELDS:
+    for key in V0911_PROFILE_FIELDS | V0913_PROFILE_FIELDS:
         del doc["settings"][key]
     assert profiles.preview_document(doc, local).settings == local
 

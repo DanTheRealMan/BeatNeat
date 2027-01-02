@@ -168,6 +168,11 @@ _WRITE_SELECTORS = (
     'QLabel#toolPageStepMark[step="now"][writes="true"]',
     'QFrame#toolPageRunLine[writes="true"]',
     'QProgressBar#toolPageProgress[writes="true"]',
+    # 0.9.13: on the Inbox pages the bar with the answer that changes files, the sentence before
+    # a permission that says what it writes, and the Undo of a run.
+    'QFrame[inboxBar="write"]',
+    'QFrame[inboxCard="amber"]',
+    'QFrame[inboxCard="write"]',
 )
 
 

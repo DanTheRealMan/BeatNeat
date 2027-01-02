@@ -102,6 +102,25 @@ wording. The table displays local dates and numbers. The CSV keeps the
 source period, column names and numbers. In an artist comparison, a year
 that would lose digits is available on the album tooltip.
 
+At 1280 × 720, try the tray, the writing controls and the setup and recovery
+windows with the expanded test language. Check the prompts before confirming
+anything. Before **Check now**, Health explains how to check the folders and
+recovery drive. Afterward, an unreadable recovery drive must be named and
+prevent an all clear. A low space warning or an empty folder list should never
+leave someone waiting for a check to finish. Log entries and unfamiliar server
+replies keep their original wording.
+
+In French, look for **Annuler la modification** when a message explains Undo.
+**Annuler** cancels a request. Check that **Start** and **Copy** describe actions
+in the panel and the log window. On a slow connection, try Undo in Activity
+and Review. Both should say when to try again.
+
+In Columns, compare a built-in column with a custom tag of the same name.
+Only the built-in caption changes language. Check the labels in the windows
+for unreadable files, artist images, tag import and linking an AcoustID account.
+Use the examples in `tests/ui/test_language_desktop_dialogs.py` to check these
+windows without contacting a service.
+
 Most Settings pages, setting details and Help remain in English. Recorded activity,
 service responses, diagnostics and some dialogs can still contain English.
 Support copies keep the recorded evidence.
@@ -233,6 +252,7 @@ work on tools without sharing a file:
 - [messages_tools_plex.py](../../src/beatneat/ui/messages_tools_plex.py): Plex and media servers.
 - [messages_tools_tags.py](../../src/beatneat/ui/messages_tools_tags.py): tags, names and covers.
 - [messages_tools_audio.py](../../src/beatneat/ui/messages_tools_audio.py): audio files.
+- [messages_tools_split.py](../../src/beatneat/ui/messages_tools_split.py): albums in one file.
 - [messages_tools_shared.py](../../src/beatneat/ui/messages_tools_shared.py): the steps, chips and
   buttons every tool page uses.
 

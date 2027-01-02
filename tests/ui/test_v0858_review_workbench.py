@@ -167,7 +167,7 @@ def test_the_state_segment_filters_and_shows_every_state_when_chosen_again(
     assert len(_shown_titles(window)) == 5
     # The amber bar: one bar with Review the N and Apply N changes….
     bar = window.review_workspace.apply_bar
-    assert bar.summary_label.text() == "1 approved and ready to write"
+    assert bar.summary_label.text() == "Approved files: 1 ready to write"
     assert bar.show_button.text() == "Review the 1"
     assert bar.apply_button.text() == "Apply 1 change…"
     assert "Ctrl+Enter" in bar.apply_button.toolTip()

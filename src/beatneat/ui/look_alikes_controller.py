@@ -275,6 +275,8 @@ class LookAlikesController(JobController):
         self._copies_restored_before_open = False
         # The page, once the tool was opened.
         self.page: LookAlikesPage | None = None
+        self._closed = False
+        self._coverage_revision: int | None = None
         # 0.8.22: the jobs on the job base. 0.8.62: the byte check stays one step: it reads
         # one group's files once. Measured: the largest group of a large library (two
         # copies, 231 MB) in 0.19 s from a local disk (about 2 s over a 1 Gb network share),
@@ -363,6 +365,7 @@ class LookAlikesController(JobController):
         self._copies_coverage.failed.connect(self._waiting_failed)
         self._coverage = TaskRunner(window, asked=False)
         self._coverage.succeeded.connect(self._on_coverage)
+        self._coverage.failed.connect(self._coverage_failed)
         self._waiting = TaskRunner(window, asked=False)
         self._waiting.succeeded.connect(self._make_fingerprints)
         self._waiting.failed.connect(self._waiting_failed)
@@ -374,6 +377,7 @@ class LookAlikesController(JobController):
         """The window closes: a check ends, and a removal that is still planned asks nothing. A
         paused removal stays on disk for Continue."""
 
+        self._closed = True
         if self._check_run is not None:
             self._check_run.stop = "cancel"
         self._check_run = self._plan_run = None
@@ -408,7 +412,7 @@ class LookAlikesController(JobController):
         workspace.comparison.set_compact_threshold(
             self._window._user_settings.duplicate_copies_compact_threshold
         )
-        workspace.look_alikes_requested.connect(self.open_tool)
+        workspace.look_alikes_requested.connect(self._show_alike_part)
         workspace.print_button.clicked.connect(self._copies_waiting)
         workspace.past_removals_requested.connect(self._show_past_removals_tab)
         # 0.8.61: the files left out because they hold a video track, in Library.
@@ -639,6 +643,9 @@ class LookAlikesController(JobController):
             page.shown.connect(self._follow_selection)
             page.scope_chosen.connect(self._read_coverage)
             page.fingerprint_missing.clicked.connect(self._find_waiting)
+            page.duplicates_requested.connect(
+                lambda: window.navigation_controller.switch_duplicate_part(Workspace.DUPLICATES)
+            )
             page.check_asked.connect(self.check)
             page.remove_asked.connect(self.remove_marked)
             page.undo_asked.connect(self.undo_last_duplicate_recovery)
@@ -665,6 +672,21 @@ class LookAlikesController(JobController):
         return reason
 
     @Slot()
+    def _show_alike_part(self) -> None:
+        """Return to the same comparison, including an explicit list or a single track."""
+        window = self._window
+        page = self.page
+        if page is None:
+            self.open_tool()
+            return
+        tools = window.tools_workspace
+        tools.show_tool_form(page, window.tools_wiring.tool_origin())
+        page.resume_part(
+            lambda: window.navigation_controller.switch_duplicate_part(Workspace.TOOLS)
+        )
+        if self._coverage_revision != window.inventory_model.inventory_revision:
+            self._read_coverage()
+
     def open_tool(
         self, source: DuplicateCandidateMember | None = None, *, named: tuple[Path, ...] = ()
     ) -> None:
@@ -687,11 +709,13 @@ class LookAlikesController(JobController):
             page.show_track("" if source is None else source.path.name)
         self._window.tools_wiring.show_tool_form(page)
         self._follow_selection()
+        changed_to_named = bool(named) and page.scope_value != "selected"
         if named:
             page.cards.set_value("selected")
         self.refresh_page()
         if source is None:
-            self._read_coverage()
+            if not changed_to_named:
+                self._read_coverage()
         elif removing:
             self._say(msg.LOOK_ALIKES_RUNNING(), "danger")
         else:
@@ -709,9 +733,9 @@ class LookAlikesController(JobController):
         self, runner: TaskRunner, phase: str, work: Callable[[Callable[..., None]], object]
     ) -> None:
         """Run ``work`` off the GUI thread, in place of what ``runner`` still reads. Tests and
-        embedders read at once."""
+        embedders read small scopes at once."""
 
-        if self._window._defer_startup_work:
+        if self._window._defer_startup_work or self._window.inventory_model.total_rows > 500:
 
             def start() -> None:
                 runner.start(phase, work)
@@ -753,8 +777,12 @@ class LookAlikesController(JobController):
 
         page = self._tool_page()
         key = page.scope_key()
+        self._coverage_revision = self._window.inventory_model.inventory_revision
         if key[0] == "folder" or self._track is not None or page.answered:
+            self._coverage.discard()
+            page.counting_coverage(False)
             return
+        page.counting_coverage(True)
         service, scope = self._service(), self._scope()
         self._read(
             self._coverage, "coverage", lambda _step: (key, service.fingerprint_coverage(scope))
@@ -762,14 +790,27 @@ class LookAlikesController(JobController):
 
     @Slot(str, object)
     def _on_coverage(self, _phase: str, result: object) -> None:
-        if self.page is not None:
-            self.page.show_coverage(*cast("tuple[ScopeKey, LookAlikeCoverage]", result))
+        if self._closed or self.page is None:
+            return
+        key, coverage = cast("tuple[ScopeKey, LookAlikeCoverage]", result)
+        if self.page.scope_key() == key and not self.page.answered and self._track is None:
+            self.page.show_coverage(key, coverage)
+
+    def _coverage_failed(self, _phase: str, _detail: str) -> None:
+        if not self._closed and self.page is not None:
+            self._coverage_revision = None
+            self.page.counting_coverage(False)
 
     def _count_missing(self, _count: int = 0) -> None:
+        if self._closed:
+            return
+        self._window.duplicates_workspace.set_missing_prints(None, None)
         service = self._service()
         self._read(self._copies_coverage, "copies", lambda _step: service.fingerprint_coverage())
 
     def _copies_counted(self, _phase: str, result: object) -> None:
+        if self._closed:
+            return
         waiting = cast("LookAlikeCoverage", result).gaps.get("waiting", 0)
         self._window.duplicates_workspace.set_missing_prints(
             waiting,
@@ -800,7 +841,10 @@ class LookAlikesController(JobController):
         )
 
     def _waiting_failed(self, phase: str, detail: str) -> None:
+        if self._closed:
+            return
         if phase == "copies":
+            self._window.duplicates_workspace.set_missing_prints(0, None)
             self._window.duplicates_workspace.set_status(msg.DUP_MISSING_FAILED())
         elif self.page is not None:
             self.page.outcome.show_outcome(msg.DUP_MISSING_FAILED(), "danger")
@@ -973,6 +1017,7 @@ class LookAlikesController(JobController):
         again anyway, so nothing that changed is ever moved."""
 
         self._writes += 1
+        self._coverage_revision = None
         if self.page is not None:
             self.page.set_stale()
 

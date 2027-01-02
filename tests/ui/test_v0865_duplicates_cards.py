@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image
-from PySide6.QtWidgets import QLabel, QProgressBar
+from PySide6.QtWidgets import QLabel
 from tests.ui.lazy_pages import build_page
 from tests.ui.test_v08xl_duplicates_refresh import _member, _settle
 from tests.ui.test_v0864_duplicates_panes import SavedComparison, _two_copies
@@ -147,29 +147,14 @@ def test_cover_led_cards_show_the_comparison_facts(
         assert [path for path, _thread in decode_threads] == [flac]
         comparison.copy_table.setCurrentCell(1, 0)
     best_mp3 = comparison.cards[1]
-    assert best_mp3.findChild(QLabel, "duplicateCopyDecides").text() == "Decides"
-    flac_bar = comparison.cards[0].findChild(QProgressBar, "duplicateCopyQualityBar")
-    best_bar = best_mp3.findChild(QProgressBar, "duplicateCopyQualityBar")
-    if not comparison.copy_table.isHidden():
-        comparison.copy_table.setCurrentCell(2, 0)
+    assert best_mp3.copy.deciding_field
+    comparison.copy_table.setCurrentCell(2, 0)
     weaker = comparison.cards[2]
-    weaker_bar = weaker.findChild(QProgressBar, "duplicateCopyQualityBar")
-    assert best_bar.maximum() == weaker_bar.maximum() == flac_bar.maximum()
-    assert 0 < weaker_bar.value() < best_bar.value() <= flac_bar.value()
-
-    notes = {label.text() for label in weaker.findChildren(QLabel, "duplicateCopyDifference")}
-    assert "1.5 s shorter" in notes
-    assert "4 plays carry to the kept copy" in notes
-    _settle(
-        qtbot,
-        lambda: (
-            "compilation cover"
-            in {
-                label.text()
-                for label in comparison.cards[2].findChildren(QLabel, "duplicateCopyDifference")
-            }
-        ),
-    )
+    assert 0 < weaker.copy.bitrate < best_mp3.copy.bitrate
+    assert weaker.copy.duration_difference == "1.5 s shorter"
+    assert weaker.copy.plex_difference == "4 plays carry to the kept copy"
+    _settle(qtbot, lambda: weaker.copy.compilation and not weaker.artwork.pixmap().isNull())
+    assert comparison.grid.values("Cover") == [weaker.cover_words.partition(" · ")[0]]
     if not comparison.copy_table.isHidden():
         comparison.copy_table.setCurrentCell(3, 0)
     missing = comparison.cards[3].findChild(QLabel, "duplicateCopyArtwork")

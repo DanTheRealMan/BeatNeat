@@ -22,6 +22,8 @@ type LeftCode = Literal[
     "playlist_missing",
     "playlist_copy_missing",
     "playlist_out_of_reach",
+    # 0.9.13: its lines and the saved version name the folder that moved.
+    "playlist_folder_moved",
     # It has the song's line again, but nobody can tell whether at its former place.
     "playlist_placed",
     # Another program saved it since. It has this change's lines again, and nothing else changed.
@@ -42,6 +44,9 @@ LEFT_REASONS: Final[Mapping[LeftCode, str]] = {
     ),
     "playlist_out_of_reach": (
         "The playlist's folder is not in the Library now. It was left as it is."
+    ),
+    "playlist_folder_moved": (
+        "The music folder moved since. The playlist was left as it is. Add the song to it again."
     ),
     "playlist_placed": (
         "The playlist was changed by something else since. The song is back beside its former "

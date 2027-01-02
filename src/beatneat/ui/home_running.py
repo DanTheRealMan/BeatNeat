@@ -10,7 +10,7 @@ Three lanes side by side, each with its own heading and count:
   the time left and the local finish time ("Estimating…" at first), the current file in a small
   monospace line, and its own **Pause**, **Continue** and **Cancel** (0.8.61: no Stop, never
   Restart; Cancel asks first and discards the job's progress). With nothing started it says so
-  for this computer and the server, and gives the next scheduled check with a countdown.
+  for this computer and the server, and gives the local time of the next scheduled check.
   **Done today** lists the runs that finished today.
 * **Next** holds the server runs waiting in the queue and, in a new library, its first step
   with its own button (0.9.11: ``home_workspace.first_step_for``).
@@ -1438,6 +1438,8 @@ _SCHEDULE_LABELS = {
 
 
 def _schedule_text(source: str) -> str:
+    if source == "Intake check":
+        return msg.HOME_INTAKE_CHECK()
     item = _SCHEDULE_LABELS.get(source)
     return item() if item is not None else source
 
@@ -1617,13 +1619,8 @@ class RunningPanel(QFrame):
         soon.setSpacing(10)
         soon_icon = IconLabel("", "clock", name="homeRunSoonIcon")
         soon.addWidget(soon_icon, 0, Qt.AlignmentFlag.AlignTop)
-        soon_words = QVBoxLayout()
-        soon_words.setSpacing(1)
         self.soon_title = ElidedLabel("homeRunSoonTitle")
-        soon_words.addWidget(self.soon_title)
-        self.soon_detail = ElidedLabel("homeRunSoonDetail", style="caption")
-        soon_words.addWidget(self.soon_detail)
-        soon.addLayout(soon_words, 1)
+        soon.addWidget(self.soon_title, 1)
 
         # Next's quiet state: a new library's first step as a card, and nothing queued.
         # A child from the start (0.9.11), so its button keeps its place in the tab order.
@@ -2213,9 +2210,9 @@ class RunningPanel(QFrame):
                 if where == "this computer"
                 else msg.HOME_WAITS_AUTOMATION()
             )
-            self.soon_detail.set_full_text(
-                " · ".join(p for p in (countdown(first.at, now), on, first.note) if p)
-            )
+            detail = " · ".join(p for p in (on, first.note) if p)
+            self.soon_title.setToolTip(f"{self.soon_title.full_text()} · {detail}")
+            self.soon_title.setAccessibleDescription(detail)
 
     def _show_step(self, step: Any, *, highlighted: bool) -> None:
         from beatneat.ui.home_workspace import next_step_icon

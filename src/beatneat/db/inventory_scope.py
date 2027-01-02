@@ -113,6 +113,13 @@ def scope_expressions(
     table or an alias of it)."""
 
     expressions: list[ColumnElement[bool]] = []
+    if inventory_filter.folder is not None:
+        chosen = inventory_filter.folder
+        # Keep the normalized path index available even with overlapping scan roots.
+        selected = SavedFolder.of(chosen.path, recursive=chosen.recursive)
+        expressions.append(selected.rows(model))
+        if not inventory_filter.include_unavailable:
+            expressions.append(selected.visible(model))
     if inventory_filter.scope_required:
         scope: list[ColumnElement[bool]] = []
         for root in inventory_filter.scope_roots:

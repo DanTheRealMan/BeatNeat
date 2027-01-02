@@ -203,8 +203,10 @@ def test_setup_controls_match_the_draft_windows_they_open(qtbot, tmp_path: Path,
         panel.ensure_built()
         link = panel.findChild(QPushButton, "helpSetupLink")
         assert addons is not None and get is not None and link is not None
-        assert (addons.text(), addons.accessibleName()) == (
-            "Erweiterungen hinzufügen oder entfernen…",
+        heading = addons.parentWidget().findChild(QLabel, "maintenanceTaskName")
+        assert (heading.text(), addons.text(), addons.accessibleName()) == (
+            "Erweiterungen",
+            "Hinzufügen oder entfernen…",
             "Erweiterungen hinzufügen oder entfernen",
         )
         assert get.text() == get.accessibleName() == "Chromaprint holen"

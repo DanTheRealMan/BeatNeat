@@ -383,6 +383,9 @@ class WriterReadiness:
             )
         if self._recovery_state == "running":
             raise WriterRecoveringError(self._recovering_message(operation))
+        # 0.9.13: one long change to the library is being made now.
+        if isinstance(lease, WriterLease) and (refusal := lease.long_write_refusal()) is not None:
+            raise refusal
         self.check_recovery(operation)
 
     def check_recovery(self, operation: str) -> None:

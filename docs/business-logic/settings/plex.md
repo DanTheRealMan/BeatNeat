@@ -447,7 +447,7 @@ Removals are not renames: the duplicate-copies removal carries a removed copy's 
 **Choices and their effect**
 
 - **On**: Preview the exact XML and choose whether to write it beside the music.
-- **Off**: Hide sidecar export and refuse new writes. Undo remains available.
+- **Off**: Explain why sidecar export is unavailable. Undo remains available.
 
 **Default.** Off. Choose On when preparing a library for Plex's music NFO agent.
 
@@ -895,11 +895,11 @@ A playlist that holds an entry with a password in its address is never changed o
 <details>
 <summary><b>Kodi: Clean the library</b> · <code>kodi_clean</code> · default: On request</summary>
 
-**What it decides.** Kodi's Clean drops every song whose file Kodi can't find, with its history; this decides whether Tools \> Media servers offers it.
+**What it decides.** Kodi's Clean drops every song whose file Kodi can't find, with its history; this decides whether Tools \> Plex and players \> Media servers offers it.
 
 **Choices and their effect**
 
-- **On request** (`on_request`): Tools \> Media servers \> Kodi \> Clean library lists the songs it would remove and runs it when you confirm. It is refused while a mapped folder or a Kodi music source is not reachable, or while Kodi lists songs outside your mapped folders.
+- **On request** (`on_request`): Tools \> Plex and players \> Media servers \> Kodi \> Clean library lists the songs it would remove and runs it when you confirm. It is refused while a mapped folder or a Kodi music source is not reachable, or while Kodi lists songs outside your mapped folders.
 - **Never** (`never`): Clean is refused, even from Tools.
 
 **Default.** On request. Clean never runs on its own.
@@ -1062,7 +1062,7 @@ When off, each split is only reported, for the duplicate-album consolidation or 
 
 **When to change it.** Turn it off when you merge albums by hand in Plex Web or want to inspect every split first.
 
-**What never changes.** A sync that does not ask never merges two albums across folders: it holds them, and Activity names each one with the way to merge it (Tools \> Plex \> Duplicate albums). A sync that you confirm merges no album that its comparison did not list: one that Plex splits after the comparison is reported. Every merge is journaled and verified, and Activity names each merged album. Plex merges have no automatic Undo (Split Apart in Plex Web).
+**What never changes.** A sync that does not ask never merges two albums across folders: it holds them, and Activity names each one with the way to merge it (Tools \> Plex and players \> Duplicate albums). A sync that you confirm merges no album that its comparison did not list: one that Plex splits after the comparison is reported. Every merge is journaled and verified, and Activity names each merged album. Plex merges have no automatic Undo (Split Apart in Plex Web).
 
 *Settings → Plex and media servers → Sync → Advanced → Album containers a sync split · exported and imported with settings profiles.*
 
@@ -1258,7 +1258,7 @@ When off, each split is only reported, for the duplicate-album consolidation or 
 
 **Example.** After you replace a front cover, a refresh lets Kodi show that replacement.
 
-**Works with other settings.** Used when a Kodi device is on, for every enabled device, a device sharing a library included. Refresh replacements in Tools \> Media servers \> Kodi \> Cached pictures. For new pictures use More \> Scan saved folders in Kodi after saving in Album covers there.
+**Works with other settings.** Used when a Kodi device is on, for every enabled device, a device sharing a library included. Refresh replacements in Tools \> Plex and players \> Media servers \> Kodi \> Cached pictures. For new pictures use More \> Scan saved folders in Kodi after saving in Album covers there.
 
 **When to change it.** Turn it off if Kodi does not show your covers.
 
@@ -2037,7 +2037,7 @@ An album-artist tag that names an act (a composer's soundtrack under the one-com
 **Choices and their effect**
 
 - **Merge them automatically · Recommended** (`automatic`): Such albums are merged into one through Duplicate albums' merge (only that folder's albums; each merge recorded and verified: one album remains, holding every track, with its artist and title unchanged).
-- **List them for me to merge** (`ask`): Nothing is merged by itself: the run's result and Home's Library health list them; Duplicate albums (Tools \> Plex) merges them when you choose.
+- **List them for me to merge** (`ask`): Nothing is merged by itself: the run's result and Home's Library health list them; Duplicate albums (Tools \> Plex and players) merges them when you choose.
 - **Leave them** (`off`): The written folders are not checked; Duplicate albums still finds the splits.
 
 **Default.** Merge them automatically: on one library 304 folders were split into 2-4 albums (48 of them since late October, right after batched writes), and merging one folder's albums of one artist and title only undoes Plex's mistake.

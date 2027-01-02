@@ -103,6 +103,16 @@ def _with_picture(path: Path, *pictures: tuple[int, str, bytes]) -> Path:
     return path
 
 
+def test_repeated_artist_values_are_read_once_in_first_seen_order() -> None:
+    from mutagen.asf import ASFTags
+
+    from beatneat.audio.asf_media import metadata_from_asf_tags
+
+    tags = ASFTags()
+    tags["Author"] = ["The Alders", " The Alders ", "Oak", "The Alders", "OAK"]
+    assert metadata_from_asf_tags(tags).artists == ("The Alders", "Oak", "OAK")
+
+
 def test_registry_maps_wma() -> None:
     assert media_format_for_path("Song.WMA") is WMA
     assert WMA.tag_system == "asf"

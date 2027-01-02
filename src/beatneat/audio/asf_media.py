@@ -260,6 +260,35 @@ def stage_asf_metadata_copy(source: Path, destination: Path, values: ManagedID3V
     return destination
 
 
+def apply_front_cover(audio: Any, artwork: EmbeddedArtwork) -> None:
+    # 0.7.54: only front-cover pictures (type 3 and the "other" type 0) are replaced; every
+    # other WM/Picture (back cover, artist ...) is kept after the new front cover.
+    kept = [
+        value
+        for value in _values(audio.tags, _PICTURE)
+        if (picture := parse_picture(_raw(value))) is None
+        or picture[0] not in _FRONT_COVER_PICTURE_TYPES
+    ]
+    audio.tags[_PICTURE] = [
+        cast(Any, ASFByteArrayAttribute)(
+            build_picture(FRONT_COVER, artwork.mime_type, artwork.description, artwork.data)
+        ),
+        *kept,
+    ]
+
+
+def verify_front_cover(audio: Any, artwork: EmbeddedArtwork) -> None:
+    written = [parse_picture(_raw(value)) for value in _values(audio.tags, _PICTURE)]
+    fronts = [
+        picture
+        for picture in written
+        if picture is not None and picture[0] in _FRONT_COVER_PICTURE_TYPES
+    ]
+    expected = (FRONT_COVER, artwork.mime_type, artwork.description, artwork.data)
+    if fronts != [expected] or written[0] != expected:
+        raise ID3WriteError("The staged WMA copy failed embedded-artwork verification.")
+
+
 def replace_asf_artwork_in_staged_copy(staged: Path, artwork: EmbeddedArtwork) -> Path:
     """Make one front-cover WM/Picture the only cover of a staged WMA copy and verify it."""
 
@@ -272,32 +301,11 @@ def replace_asf_artwork_in_staged_copy(staged: Path, artwork: EmbeddedArtwork) -
             staged, ".wma", tag_preservation.cover_scope()
         )
         audio = _load(staged)
-        # 0.7.54: only front-cover pictures (type 3 and the "other" type 0) are replaced; every
-        # other WM/Picture (back cover, artist ...) is kept after the new front cover.
-        kept = [
-            value
-            for value in _values(audio.tags, _PICTURE)
-            if (picture := parse_picture(_raw(value))) is None
-            or picture[0] not in _FRONT_COVER_PICTURE_TYPES
-        ]
-        audio.tags[_PICTURE] = [
-            cast(Any, ASFByteArrayAttribute)(
-                build_picture(FRONT_COVER, artwork.mime_type, artwork.description, artwork.data)
-            ),
-            *kept,
-        ]
+        apply_front_cover(audio, artwork)
         audio.save()
         if asf_audio_payload_digest(staged) != before:
             raise ID3WriteError("The staged WMA artwork copy changed the audio packets.")
-        written = [parse_picture(_raw(value)) for value in _values(_load(staged).tags, _PICTURE)]
-        fronts = [
-            picture
-            for picture in written
-            if picture is not None and picture[0] in _FRONT_COVER_PICTURE_TYPES
-        ]
-        expected = (FRONT_COVER, artwork.mime_type, artwork.description, artwork.data)
-        if fronts != [expected] or written[0] != expected:
-            raise ID3WriteError("The staged WMA copy failed embedded-artwork verification.")
+        verify_front_cover(_load(staged), artwork)
         preservation.finish(staged, _LABEL)
     except Exception as exc:
         if isinstance(exc, ID3WriteError):

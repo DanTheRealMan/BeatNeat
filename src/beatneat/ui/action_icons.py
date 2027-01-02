@@ -713,6 +713,7 @@ _DRAWN_KEYS: frozenset[str] = frozenset(
         "artwork",
         "shield",
         "duplicate",
+        "panels",
         "cohort",
         "album_recheck",
         "conflict",
@@ -870,6 +871,9 @@ def _draw_icon(p: QPainter, key: str, s: float) -> None:
         p.drawRoundedRect(r(3, 5, 10, 11), 1, 1)
         p.setPen(QPen(ink, 1.7))
         p.drawRoundedRect(r(7, 2, 10, 11), 1, 1)
+    elif key == "panels":
+        for x in (2, 12):
+            p.drawRoundedRect(r(x, 4, 6, 12), 1, 1)
     elif key == "cohort":
         for x, y in ((5, 6), (15, 6), (10, 15)):
             p.drawEllipse(r(x - 2, y - 2, 4, 4))

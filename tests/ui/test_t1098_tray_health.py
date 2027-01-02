@@ -37,6 +37,54 @@ def _facts(**changes):
     )
 
 
+@pytest.mark.parametrize(
+    ("changes", "summary"),
+    [
+        ({"data_free": 20 * _GB}, "Disk space is getting low. "),
+        ({"folders": 0, "checked": 0, "reached": 0}, "No problems reported."),
+        ({"interrupted": None}, "Some checks have no result."),
+        ({}, "No problems reported."),
+    ],
+)
+def test_completed_checks_are_not_pending(qtbot, changes, summary):
+    from beatneat.ui.tray_health import HealthWindow
+
+    window = HealthWindow(lambda: None, lambda _: None)
+    qtbot.addWidget(window)
+    facts = _facts(folders=1, checked=1, reached=1, recovery_free=_GB, recovery_total=2 * _GB)
+    window.display(
+        replace(working(), health=replace(facts, **changes)), folders=True, mirror=None, now=_NOW
+    )
+    assert summary in window.summary.text()
+
+
+@pytest.mark.parametrize("free", [56, 20, 2])
+def test_a_missing_recovery_drive_result_is_named_even_when_data_space_is_low(qtbot, free):
+    from beatneat.ui.tray_health import HealthWindow
+
+    window = HealthWindow(lambda: None, lambda _: None)
+    qtbot.addWidget(window)
+    facts = _facts(folders=1, checked=1, reached=1, data_free=free * _GB, recovery_chosen=1)
+    window.display(replace(working(), health=facts), folders=True, mirror=None, now=_NOW)
+    assert "No problems reported." not in window.summary.text()
+    labels = [label.text() for label in window.checks_area.findChildren(QLabel)]
+    assert "Could not check free space on the recovery drive." in labels
+    if free == 2:
+        assert any("Less than 5 % free" in text for text in labels)
+
+
+def test_nobody_is_told_about_a_recovery_drive_they_never_chose(qtbot):
+    from beatneat.ui.tray_health import HealthWindow
+
+    window = HealthWindow(lambda: None, lambda _: None)
+    qtbot.addWidget(window)
+    facts = _facts(folders=1, checked=1, reached=1)
+    window.display(replace(working(), health=facts), folders=True, mirror=None, now=_NOW)
+    assert "No problems reported." in window.summary.text()
+    labels = [label.text() for label in window.checks_area.findChildren(QLabel)]
+    assert "Could not check free space on the recovery drive." not in labels
+
+
 def words(widget):
     return "\n".join(label.text() for label in widget.findChildren(QLabel) if label.isVisible())
 

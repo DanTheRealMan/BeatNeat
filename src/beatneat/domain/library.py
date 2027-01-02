@@ -226,6 +226,8 @@ class InventoryFilter:
     # 0.8.10: only files with one of these extensions (lower case, no dot); () all.
     formats: tuple[str, ...] = ()
     browse: LibraryBrowse = field(default_factory=LibraryBrowse)
+    # A display choice intersects the scan scope. It never replaces the saved roots.
+    folder: ScanRoot | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.text, str):
@@ -249,6 +251,8 @@ class InventoryFilter:
             raise TypeError("Inventory scope flags must be boolean values.")
         if self.analytics is not None and not isinstance(self.analytics, AnalyticsSlice):
             raise TypeError("An inventory analytics filter must be an AnalyticsSlice.")
+        if self.folder is not None and not isinstance(self.folder, ScanRoot):
+            raise TypeError("A folder filter requires a scan root.")
         if not isinstance(self.browse, LibraryBrowse):
             raise TypeError("Library views require a LibraryBrowse filter.")
         if not isinstance(self.formats, tuple) or len(self.formats) > MAX_FORMAT_FILTERS:

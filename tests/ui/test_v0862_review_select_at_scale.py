@@ -218,8 +218,13 @@ def test_a_shift_click_over_10000_rows_does_the_work_of_a_few(
         assert calls["review_item_at_row"] <= 40, (count, calls)
         assert calls["record"] <= 60, (count, calls)
         assert calls["album_recheck"] + calls["identity_recheck"] <= 8, (count, calls)
-    # Five times the rows, the same work.
-    assert spent[10_000] == spent[2_000]
+    # Repainting the edge of the viewport can read one more record. Five times
+    # as many selected rows must still cost the same number of other calls.
+    small, large = spent[2_000], spent[10_000]
+    assert abs(large["record"] - small["record"]) <= 1, spent
+    assert {key: n for key, n in large.items() if key != "record"} == {
+        key: n for key, n in small.items() if key != "record"
+    }
 
 
 @pytest.mark.timeout(600)

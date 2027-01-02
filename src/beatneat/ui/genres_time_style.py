@@ -243,6 +243,11 @@ _RULES: Final = Template(
         background: transparent;
         border: 0;
     }
+    QWidget#genresTimeCardBody QLabel#genresTimeReading {
+        background: $surface;
+        color: $text;
+        font-weight: 600;
+    }
     QLabel#genresSelectionSummary {
         color: $text;
         font-family: $family_text;
@@ -256,6 +261,24 @@ _RULES: Final = Template(
         border-radius: 0;
         padding: 3px 10px;
         min-height: $pointer_min;
+    }
+    QWidget#genresTimeSection QWidget#genresSegmented QPushButton {
+        padding: 3px 6px;
+        font-size: $font_label;
+        font-weight: 600;
+    }
+    QWidget#genresTimeSection QComboBox#genresTimeBasis,
+    QWidget#genresTimeSection QSpinBox,
+    QWidget#genresTimeSection QPushButton#genresYearAll {
+        font-size: $font_label;
+        padding-top: 2px;
+        padding-bottom: 2px;
+        min-height: $pointer_min;
+    }
+    QFrame#genresTimeSelectionPanel QPushButton {
+        padding-left: 8px;
+        padding-right: 8px;
+        font-size: $font_label;
     }
     QWidget#genresSegmented QPushButton[position="first"] {
         border-top-left-radius: $control_radius;
@@ -440,28 +463,6 @@ _RULES: Final = Template(
     QFrame#genresTimeSelectionBar QLabel {
         background: transparent;
         color: $text;
-    }
-    QTabBar#genresTimeViewBar::tab {
-        color: $text2;
-        background: transparent;
-        border: 1px solid $line;
-        border-radius: $control_radius;
-        padding: 4px 10px;
-        margin-right: 4px;
-        min-height: $pointer_min;
-    }
-    QTabBar#genresTimeViewBar::tab:hover {
-        color: $text;
-        border-color: $line_strong;
-    }
-    QTabBar#genresTimeViewBar::tab:selected {
-        color: $text;
-        background: $accent_bg;
-        border-color: $accent;
-        font-weight: 600;
-    }
-    QTabBar#genresTimeViewBar::tab:focus {
-        border: 2px solid $focus;
     }
     QListWidget#genresLifecyclePicker {
         background: $surface;

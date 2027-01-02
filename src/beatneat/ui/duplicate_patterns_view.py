@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from beatneat.messages import display_date, display_number, display_time, viewing_draft
 from beatneat.ui import messages_duplicates as words
 from beatneat.ui import review_messages as msg
-from beatneat.ui.action_icons import NO_ACTION_ICON, install_menu_painting
+from beatneat.ui.action_icons import NO_ACTION_ICON, install_menu_painting, set_action_icon
 from beatneat.ui.overflow_toolbar import KEEP, OverflowToolbar
 from beatneat.ui.search_clear import enable_search_clear
 
@@ -114,6 +114,7 @@ class DuplicatePatternsView(QFrame):
         self.samples.clicked.connect(self.samples_requested)
         self.step = QPushButton(msg.DUP_FILTER_STEP(), bar)
         self.step.setObjectName("duplicatePatternStep")
+        set_action_icon(self.step, "panels", size=16)
         self.step.clicked.connect(self.step_requested)
         self.subset_buttons: dict[str, QPushButton] = {}
         for key, label, name, priority in (

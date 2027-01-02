@@ -20,6 +20,7 @@ from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui.documentation_rendering import ICON_DIRECTORY
 from beatneat.ui.help_topics import EVERYWHERE_KEYS
 from beatneat.ui.main_window import MainWindow
+from beatneat.ui.menu_list import MENU_NAME_ROLE
 from beatneat.ui.navigation_map import (
     COUNT_NOUNS,
     NAV_ENTRIES,
@@ -181,21 +182,25 @@ def test_the_keyboard_reaches_it_with_the_arrow_keys_and_ctrl_9(window: MainWind
     assert any(spec.text == "Ctrl+9" and spec.action == "Documentation" for spec in EVERYWHERE_KEYS)
 
 
-def test_the_collapsed_menu_keeps_it_as_an_icon_with_its_name_in_the_tooltip(
+def test_the_narrow_menu_keeps_its_name_and_its_picture(
     window: MainWindow,
 ) -> None:
     navigation = _rail(window)
     collapse = window.findChild(QPushButton, "navigationCollapseButton")
     assert collapse is not None
+    window.main_menu.set_choice("wide")
     collapse.click()
     QApplication.processEvents()
     item = navigation.item(Workspace.DOCUMENTATION)
 
-    assert item.text() == ""
+    # 0.9.13: the narrow menu has the (short) names below the pictures.
+    assert window.main_menu.narrow
+    assert item.text() == "Documentation" and item.data(MENU_NAME_ROLE) == "Docs"
     assert item.toolTip().startswith("Documentation\n")
     assert item.data(Qt.ItemDataRole.AccessibleTextRole) == "Documentation"
     assert not item.icon().isNull()
-    assert navigation.iconSize() == QSize(22, 22)
+    sizes = window.main_menu.list.sizes  # 22 pixels at Medium text
+    assert navigation.iconSize() == QSize(sizes.icon, sizes.icon)
     rect = navigation.visualItemRect(item)
     assert rect.height() >= _TARGET and rect.width() >= _TARGET
     settings_rect = navigation.visualItemRect(navigation.item(Workspace.SETTINGS))
@@ -206,5 +211,5 @@ def test_the_collapsed_menu_keeps_it_as_an_icon_with_its_name_in_the_tooltip(
 
     collapse.click()
     QApplication.processEvents()
-    assert item.text() == "Documentation"
+    assert item.data(MENU_NAME_ROLE) == "Documentation"
     assert not item.toolTip().startswith("Documentation\n")

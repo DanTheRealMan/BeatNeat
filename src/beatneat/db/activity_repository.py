@@ -548,13 +548,18 @@ class ActivityRepository:
             )
         if not waiting:
             return frozenset()
+        from beatneat.domain.identification import TRANSACTION_ONLY_PROVIDERS
+
         model = ReviewDecisionModel
         newest: dict[int, str] = {}
         for chunk in _chunks(str(record) for record in waiting):
             identifiers = [int(value) for value in chunk]
             latest = (
                 select(model.inventory_record_id, func.max(model.sequence).label("sequence"))
-                .where(model.inventory_record_id.in_(identifiers))
+                .where(
+                    model.inventory_record_id.in_(identifiers),
+                    model.provider.not_in(TRANSACTION_ONLY_PROVIDERS),
+                )
                 .group_by(model.inventory_record_id)
                 .subquery()
             )

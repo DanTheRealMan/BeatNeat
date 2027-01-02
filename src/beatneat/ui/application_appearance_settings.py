@@ -76,6 +76,22 @@ class ApplicationAppearanceSettingsGroup(ScalarSettingsEditors):
             ),
         ),
         ScalarSettingRow(
+            "main_menu_form",
+            "Main menu",
+            "mainMenuFormComboBox",
+            "Main menu",
+            "choice",
+            (
+                ("Fit the window", "fit_window"),
+                ("Always wide", "wide"),
+                ("Always narrow", "narrow"),
+            ),
+            tooltip=(
+                "Fit the window: names beside the pictures, and the narrow menu in a small window. "
+                "The button at the bottom of the menu changes the same choice."
+            ),
+        ),
+        ScalarSettingRow(
             "duplicates_menu_visibility",
             "Show Duplicates in the menu",
             "duplicatesMenuVisibilityComboBox",

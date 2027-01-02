@@ -1065,6 +1065,49 @@ says that nothing plays before a song. Without it Range could jump at the seam.
 </details>
 
 <details>
+<summary><strong>Splitting an album in one file (0.9.13)</strong></summary>
+
+`library.split_album.*` turns one long FLAC or WAV and its cue sheet into one FLAC for each song. It has no
+write engine of its own: `FormatConversionTransactions` writes each song, with its journal, hidden stages,
+recovery and Undo. No table and no setting were added.
+
+| Module | What it does |
+|---|---|
+| `application/cue_segments.py` | The sample range of every song, or the reason why the sheet doesn't fit |
+| `application/split_album.py` | Which sheets are for the file (`sheets_for`), and which letters they use (`decode_sheet`) |
+| `application/split_album_find.py` | The Library's files of ten minutes and longer, folder by folder |
+| `application/split_album_plan.py` | Tags, name and place of each song, and every problem by song |
+| `audio/album_split.py` | `cut_song` cuts by sample numbers; `JoinedSongs` proves all pieces together |
+| `application/split_album_writer.py` | The order: read the big file, write all stages, prove, then publish |
+| `application/split_activity.py` | One row in Activity for all songs of a split |
+| `automation/split_album_operations.py` | The four operations, the plan of one confirmation, and the optional move |
+
+- **Letters.** Automatic decoding is certain only for valid UTF-8 or marked text. Name and tag matches
+  rank guesses. A manual selection overrides the guess.
+- **Cue sheets.** Only INDEX 01 starts a song. Later indexes stay inside it. Equal INDEX 00 and 01
+  mean no pause. PREGAP and POSTGAP set `gaps` without adding samples. Repeated FILE names must match.
+  `separate_intro` defaults to false. A positive `intro_samples` can become a separate song 0.
+  Its raw FLAC number and total must read back exactly, even though normal tag reads treat zero as unknown.
+- **Undo.** The preview and Activity count songs in the last local Plex snapshot for this configuration
+  by inventory ID, path, size and modification time. Partial coverage never establishes a zero count.
+- **Samples.** A WAV is read by BeatNeat itself. A FLAC is decoded by FFmpeg and must agree with the
+  checksum in its header. Cutting starts a little before a song, and once more from the beginning of the
+  file when that doesn't give the planned samples.
+- **Plan.** The preview stores a `format_conversion_plans` row of its own kind. It is used once and holds
+  the size and date of the big file, the sheet's bytes, the folders and every shown value.
+  When all targets match a previous split, the preview checks each committed file's identity,
+  size and SHA-256 before clearing its name warning. It issues no new confirmation for those paths.
+- **Duplicates.** `audio_origin_repository` knows a song's big file by the journal, so neither is offered
+  because of the other.
+- **At a start** the conversion's recovery takes back a split that stopped half-way. Continue on a split
+  whose songs all have their places only registers them and does the optional move.
+
+The page is `ui/split_album_page.py`, with `split_album_editor.py` for the songs of one album and
+`messages_tools_split.py` for its texts.
+
+</details>
+
+<details>
 <summary><strong>What proves a lossy file</strong></summary>
 
 <a id="what-proves-a-lossy-file"></a>

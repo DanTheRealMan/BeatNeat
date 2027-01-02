@@ -168,7 +168,11 @@ def test_settings_stands_on_the_count_an_apply_started(
     qtbot.waitUntil(walks.started.is_set, timeout=_WAIT_MS)
     # Settings opens while the Apply's count runs: it waits for that count ...
     window.settings_controls.backup_directory_setting.setText(str(root))
+    panel = window.settings_controls.recovery_space
+    assert panel.meters.isHidden()
     window.backup_controls.refresh_backup_usage()
+    assert "Counting…" in panel.heading.text()
+    assert panel.meters.isHidden()
     qtbot.waitUntil(lambda: window.backup_controls._backup_usage_runner.busy, timeout=_WAIT_MS)
     walks.hold.set()
     checking.join(_WAIT)

@@ -234,7 +234,9 @@ def test_a_long_status_line_wraps_beside_the_title_and_a_narrow_home_stacks(
     assert not home.header_stacked
     widgets = (title, home.status_label, home.header_controls)
     _assert_fits(home, content, widgets)
-    # Narrow: the controls go under the title; still nothing clipped or overlapping.
+    # Narrow: the controls go under the title; still nothing clipped or overlapping. (0.9.13:
+    # a small window's menu gets narrow by itself, which leaves Home enough room for one row.)
+    window.main_menu.set_choice("wide")
     window.resize(820, 768)
     qtbot.waitUntil(lambda: home.header_stacked, timeout=3000)
     _flush(qtbot, 150)

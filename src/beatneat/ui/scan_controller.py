@@ -19,7 +19,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QStandardItem
@@ -62,9 +62,13 @@ from beatneat.ui.window_widgets import set_counted_progress
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
+    from beatneat.ui.moved_folder_dialog import MovedFolderDialog
 
 _SCOPE_PATH = Qt.ItemDataRole.UserRole + 1
 _SCOPE_SORT = Qt.ItemDataRole.UserRole + 2
+_MISSING: Final = "missing_folders"
+# How long the window has for itself between two pages that read anew (``_places_changed``).
+_NEXT_PAGE_MS: Final = 20
 
 
 def _result_was_cancelled(result: object) -> bool:
@@ -175,6 +179,13 @@ class ScanController(JobController):
             shown=lambda saved: (None, _files_seen(saved)),
         )
         self._library_coverage_status: dict[str, Any] | None = None
+        # 0.9.13: the library folders without their songs (``library.moved_folder.find``).
+        self.missing_folders: list[dict[str, Any]] = []
+        self._moved_folder: MovedFolderDialog | None = None
+        self._to_read_anew: list[Callable[[], object]] = []
+        self._read_anew_timer = QTimer(self)
+        self._read_anew_timer.setInterval(_NEXT_PAGE_MS)
+        self._read_anew_timer.timeout.connect(self._read_next_anew)
         self.library_coverage_display = LibraryCoverageDisplay()
         self.coverage_durable.restore()
 
@@ -214,6 +225,55 @@ class ScanController(JobController):
         self._scan_eta_timer.stop()
         self._stop_count()
         self._counter.close()
+        self._read_anew_timer.stop()
+        if self._moved_folder is not None:
+            self._moved_folder.shutdown()
+
+    def open_moved_folder(self, folder: str = "") -> None:
+        """Music folder moved (0.9.13): compare both places and take the songs over."""
+
+        from beatneat.ui.moved_folder_dialog import MovedFolderDialog
+
+        window, dialog = self._window, self._moved_folder
+        if dialog is None:
+            lease = window.writer_lease_controller
+            dialog = MovedFolderDialog(
+                window._create_ui_automation_service,
+                server_factory=lease.connect_tool_server,
+                parent=window,
+            )
+            window.register_tool_job(dialog.job.job)
+            dialog.places_changed.connect(self._places_changed)
+            self._moved_folder = dialog
+        with window._session_factory() as session:
+            roots = [str(root.path) for root in RootRepository(session).list_roots()]
+        dialog.open_for(roots, folder)
+
+    @Slot()
+    def _places_changed(self) -> None:
+        """The songs of a folder are at another place now, or back: show the Library anew. One
+        page after the other: each starts reads, and all in one turn the window stood still for
+        half a second with 300,000 songs."""
+
+        window = self._window
+        self.missing_folders = []
+        self._to_read_anew = [
+            window.settings_form.refresh_from_database,
+            self.load_roots,
+            window.inventory_model.reload,
+            window.review_queue_controller.reload_review_queue,
+            window.library_actions_controller.update_scope_actions,
+            window.library_page.refresh_summary,
+            self.refresh_library_coverage,
+        ]
+        self._read_anew_timer.start()
+
+    @Slot()
+    def _read_next_anew(self) -> None:
+        if self._to_read_anew:
+            self._to_read_anew.pop(0)()
+        if not self._to_read_anew:
+            self._read_anew_timer.stop()
 
     def add_scope_root(self, path: Path, *, recursive: bool) -> None:
         """Persist a folder selection with its explicit recursion setting."""
@@ -456,6 +516,8 @@ class ScanController(JobController):
             )
             self._window.status_label.setText(warning or "Scan complete")
             self._window.tools_wiring.queue_checkup_refresh()
+            if isinstance(result, ScanResult) and not empty and not away:
+                self._window.queue_cover_read()
             if (
                 self._window._user_settings.duplicate_copies_compare_after_scan
                 and self._window._cache_dir is not None
@@ -713,6 +775,13 @@ class ScanController(JobController):
                     coverage_check_days=settings.library_coverage_check_days,
                 )
 
+        def with_missing(progress: object) -> dict[str, Any]:
+            # The notice checks saved folders only. The dialog looks for new places.
+            from beatneat.application.moved_folder_finder import missing_folders
+
+            found = missing_folders(session_factory, settings, find_places=False)
+            return {**work(progress), _MISSING: [folder.document() for folder in found]}
+
         if not self._window._defer_startup_work:
             try:
                 status = work(None)
@@ -722,7 +791,7 @@ class ScanController(JobController):
             return
         if self._library_coverage_runner.busy:
             return
-        self._library_coverage_runner.start("status", work)
+        self._library_coverage_runner.start("status", with_missing)
 
     @Slot(str, object)
     def _on_library_coverage_result(self, phase: str, result: object) -> None:
@@ -755,6 +824,7 @@ class ScanController(JobController):
         self._window.settings_controls.render_library_coverage(self.library_coverage_display)
 
     def show_library_coverage_status(self, status: dict[str, Any]) -> None:
+        self.missing_folders = status.pop(_MISSING, [])
         self._library_coverage_status = status
         # 0.8.61: Home lists the needs (the Library page no longer shows a notice).
         self.coverage_status_changed.emit()

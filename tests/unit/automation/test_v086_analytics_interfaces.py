@@ -244,6 +244,12 @@ def test_http_returns_the_desktops_figures_and_refuses_bad_requests(
             "/v1/analytics/catalog", json={"filter_options": True}, headers=HEADERS
         ).json()
         assert [item["tab"] for item in catalog["tabs"]] == list(TAB_IDS)
+        assert [item["group"] for item in catalog["tabs"]] == [
+            "overview",
+            *(["collection"] * 6),
+            "quality",
+            *(["changes_and_services"] * 3),
+        ]
         assert catalog["left_out"] and catalog["filter_options"]["folders"]
         assert (
             client.post("/v1/analytics/catalog", json={}, headers=HEADERS).json()["filter_options"]
@@ -287,6 +293,8 @@ def test_mcp_and_the_generic_call_return_the_same_figures(service: AutomationSer
     by_call = service.invoke("analytics.metrics", {"tab": "health"})
     assert _without_times(by_mcp) == _without_times(by_call)
     catalog = _payload(_mcp(server, "analytics_catalog", {}))
+    assert catalog["tabs"][1]["group"] == "collection"
+    assert catalog["tabs"][1]["title"] == "Growth and storage"
     assert {item["metric"] for item in catalog["metrics"]} == set(METRICS)
     tracks = _payload(
         _mcp(server, "analytics_tracks", {"facet": {"dimension": "format", "value": "mp3"}})
@@ -339,7 +347,9 @@ def test_the_terminal_calls_each_operation(
         "longest_tracks",
     ]
     assert cli.main(["automation", "call", "analytics.catalog"]) == 0
-    assert json.loads(capsys.readouterr().out)["tabs"][0]["tab"] == "overview"
+    tabs = json.loads(capsys.readouterr().out)["tabs"]
+    assert tabs[0]["tab"] == tabs[0]["group"] == "overview"
+    assert tabs[-1]["group"] == "changes_and_services"
     assert cli.main(["automation", "call", "analytics.tracks", "--input", '{"limit": 2}']) == 0
     assert json.loads(capsys.readouterr().out)["limit"] == 2
     assert cli.main(["automation", "call", "analytics.metrics", "--input", '{"tab": "x"}']) == 2

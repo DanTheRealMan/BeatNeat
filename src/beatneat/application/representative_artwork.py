@@ -55,6 +55,7 @@ from beatneat.application.show_poster_evidence import (
     commons_poster_license_url,
     eligible_show_posters,
 )
+from beatneat.domain.cover_facts import matching_hashes
 from beatneat.domain.cover_keywords import (
     CoverKeywords,
     cover_keywords,
@@ -548,7 +549,7 @@ class RepresentativeArtworkService:
                     not item.extras.get("tie_in")
                     and fingerprint is not None
                     and any(
-                        _hash_distance(fingerprint, seen) <= _SAME_PICTURE_BITS
+                        matching_hashes(fingerprint, seen, distance=_SAME_PICTURE_BITS)
                         for seen in tie_in_pictures
                     )
                 ):
@@ -571,7 +572,8 @@ class RepresentativeArtworkService:
                     break
                 fingerprint = None if item.preview is None else _preview_dhash(item.preview.data)
                 if fingerprint is not None and any(
-                    _hash_distance(fingerprint, seen) <= _SAME_PICTURE_BITS for seen in pictures
+                    matching_hashes(fingerprint, seen, distance=_SAME_PICTURE_BITS)
+                    for seen in pictures
                 ):
                     # The same picture at another source or kind (Deezer's artist picture is
                     # often an album's front): offered once, where it ranks first.
@@ -1390,10 +1392,6 @@ class _Affinity:
 
     def matches(self, title: str) -> bool:
         return self.shared(title) is not None
-
-
-def _hash_distance(left: str, right: str) -> int:
-    return (int(left, 16) ^ int(right, 16)).bit_count()
 
 
 def _title_key(value: object) -> str:

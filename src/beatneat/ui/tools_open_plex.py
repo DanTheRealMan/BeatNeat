@@ -230,18 +230,21 @@ def _playlists_page(wiring: ToolsWiring) -> PlaylistsPage:
     if wiring._playlists_page is not None:
         return wiring._playlists_page
     window = wiring._window
+    window.lazy_pages.ensure(Workspace.TOOLS)
+    pages = window.tools_workspace.pages
     page = wiring._playlists_page = PlaylistsPage(
         wiring._page_service,
         build=lambda: _recipe_builder(wiring, _BuilderScope()),
         session_factory=window._session_factory,
+        parent=pages,
     )
     page.settings_requested.connect(window.navigation_controller.setup_open_settings)
     page.recovery_changed.connect(lambda rows: show_playlist_recovery(window, rows))
 
     def made() -> None:
         # A page that shows already got the window's finishing touches before its builder came.
-        # Otherwise both get them together, and Tools may not even be built yet.
-        if page.parent() is not None:
+        # Otherwise both get them together.
+        if pages.indexOf(page) >= 0:
             window.tools_workspace.widgets_built.emit(page.builder)
 
     page.builder_made.connect(made)
@@ -357,6 +360,7 @@ def open_plex_sidecars(wiring: ToolsWiring) -> None:
     count = selection.inventory_selection_count()
     paths = selection.selected_inventory_paths() if count else ()
     page = _sidecars_page(wiring)
+    page.setProperty("fromLibrary", False)
     page.library_selection = lambda: (
         tuple(selection.selected_inventory_paths()) if selection.inventory_selection_count() else ()
     )
@@ -375,6 +379,10 @@ def open_plex_sidecars_for_track(
 
     window = wiring._window
     page = _sidecars_page(wiring)
+    page.setProperty(
+        "fromLibrary",
+        (origin if origin is not None else window.navigation.currentRow()) == Workspace.LIBRARY,
+    )
     page.library_selection = None
     page.open_for(path)
     if origin is not None:

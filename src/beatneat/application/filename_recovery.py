@@ -25,6 +25,7 @@ from beatneat.application.filename_rename import (
     _path_key,
     _publish_without_replace,
     _remove_verified_source,
+    plan_folders,
     recovery_places,
     rename_stage,
 )
@@ -40,6 +41,7 @@ from beatneat.application.metadata_mutation import (
     _assert_no_reparse_components,
     capture_file_identity,
 )
+from beatneat.application.move_folders import MoveFolders
 from beatneat.application.mutation_plan import CompanionMove, PathIdentity
 from beatneat.audio.media import inspect_media
 from beatneat.db.engine import SessionFactory
@@ -230,11 +232,13 @@ def _validate_chain(
             raise FilenameRenameError("The Rename events do not describe one ordered plan.")
     for member in plan.members:
         root = member.library_root
+        # 0.9.13: a song that leaves an Inbox folder comes from below that folder.
+        old_root = root if plan.inbox is None else plan.inbox.folder
         if (
             not root.is_absolute()
             or not plan.backup_root.is_absolute()
             or plan.backup_root.is_relative_to(root)
-            or not member.source.path.is_relative_to(root)
+            or not member.source.path.is_relative_to(old_root)
             or not member.target_path.is_relative_to(root)
             or any(".." in p.parts for p in (root, member.target_path, plan.backup_root))
         ):
@@ -347,11 +351,11 @@ def _action_paths(move: _Move, action: str) -> tuple[Path, Path]:
     raise FilenameRenameError("The recovery plan has an unknown move.")
 
 
-def _return_file(move: _Move, action: str, operation_id: str) -> None:
+def _return_file(move: _Move, action: str, operation_id: str, folders: MoveFolders) -> None:
     source, target = _action_paths(move, action)
     current = _verified(source, move.expected)
     _assert_no_reparse_components(target)
-    target.parent.mkdir(parents=True, exist_ok=True)
+    folders.make(target.parent)
     if move.export is not None:
         if action != "moved":
             raise FilenameRenameError(f"Check the exported lyrics at {source}.")
@@ -370,7 +374,7 @@ def _return_file(move: _Move, action: str, operation_id: str) -> None:
             )
     elif move.case_only and action == "moved":
         FilenameRenameService._move_member(
-            CompanionMove(current, target), operation_id=operation_id
+            CompanionMove(current, target), operation_id=operation_id, folders=folders
         )
     else:
         try:
@@ -381,6 +385,7 @@ def _return_file(move: _Move, action: str, operation_id: str) -> None:
             FilenameRenameService._move_member(
                 CompanionMove(current, target),
                 operation_id=operation_id,
+                folders=folders,
             )
     _verified(target, move.expected)
     if _at(source, exact_case=move.case_only) is not None:
@@ -498,6 +503,7 @@ def recover_filename_move(
 ) -> None:
     """Validate the entire group before touching a file, then replay only a recorded reversal."""
     completed = _validate_chain(plan, event, store)
+    folders = plan_folders(factory, plan)
     moves = _moves(plan, event)
     evidence = store.recovery_evidence(event.operation_id)
     preflight = evidence.get(-1, [])
@@ -602,7 +608,7 @@ def recover_filename_move(
             source, _ = _action_paths(move, state)
             if not _same_object(item, _object(source.lstat())):
                 raise FilenameRenameError(f"The file changed before rollback at {source}.")
-            _return_file(move, state, event.operation_id)
+            _return_file(move, state, event.operation_id, folders)
     elif commit:
         for move in moves:
             _discard_unfinished_return(move, event.operation_id)
@@ -659,10 +665,11 @@ def settle_stopped_songs(
     Each step stands alone, so one that is interrupted goes on at the next start."""
 
     moved = all(state == "moved" for _, state in songs)
+    folders = plan_folders(factory, plan)
     for move, state in songs:
         availability.stop_if_asked()
         if state != "original" and not moved:
-            _return_file(move, state, stopped.operation_id)
+            _return_file(move, state, stopped.operation_id, folders)
     preflight = store.recovery_evidence(stopped.operation_id).get(-1, [])
     try:
         with factory.begin() as session:

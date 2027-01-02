@@ -114,8 +114,11 @@ STARTUP_DELAY_MS: Final = 10_000
 def schedule_text(schedule: str) -> str:
     """The Maintenance line that says when checks run (the default status text)."""
 
+    from beatneat.ui import messages_settings as words
+
+    if schedule == "on_request":
+        return words.UPDATES_MANUAL()
     when = {
-        "on_request": "only when you check",
         "startup": "once at each start and when you check",
         "daily": "daily (at start when due) and when you check",
         "weekly": "weekly (at start when due) and when you check",

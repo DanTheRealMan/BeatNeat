@@ -44,7 +44,12 @@ def test_every_catalog_operation_has_the_lane_its_effect_gives() -> None:
         "system.drain",
     ):
         assert lanes[name] is None, name
-    assert all(effects[name] in {"writes media", "writes media and database"} for name in writes)
+    # A takeover and its Undo change the paths a media writer would use.
+    media_writes = {"writes media", "writes media and database"}
+    assert {name for name in writes if effects[name] not in media_writes} == {
+        "library.moved_folder.takeover.execute",
+        "library.moved_folder.undo.execute",
+    }
 
 
 @pytest.mark.parametrize(

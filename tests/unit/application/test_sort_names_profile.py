@@ -10,6 +10,7 @@ def test_sort_name_preference_is_off_and_older_profiles_preserve_it(tmp_path):
     from beatneat.application.settings_profile import (
         V09100_PROFILE_FIELDS,
         V0911_PROFILE_FIELDS,
+        V0913_PROFILE_FIELDS,
         V0940_PROFILE_FIELDS,
         V0950_PROFILE_FIELDS,
         V0960_PROFILE_FIELDS,
@@ -34,6 +35,7 @@ def test_sort_name_preference_is_off_and_older_profiles_preserve_it(tmp_path):
         | V0990_PROFILE_FIELDS
         | V09100_PROFILE_FIELDS
         | V0911_PROFILE_FIELDS
+        | V0913_PROFILE_FIELDS
     ):
         del saved["settings"][name]
     path.write_text(json.dumps(saved), encoding="utf-8")

@@ -1,13 +1,12 @@
 """The Analytics workspace (0.8.6): the Library from many sides, one tab at a time.
 
-Top to bottom: the title, the filter row (Folders, Genres, Years, Clear filters, Export), the
-tabs (``application/library_analytics.TABS``: Overview, Collection, Formats & quality, Lengths,
-Time, Genres, Artists & albums, Health, Changes, Plex, Providers) and the tab's figures: its
+Top to bottom: the title, the filter row, the five groups and the selected group's pages
+(``application/library_analytics.TABS`` plus Accuracy and Genre explorer), then the figures:
 headline numbers as stat tiles, then its charts as cards in as many columns as fit.
 
 Every figure is read off the GUI thread (``TaskRunner``) when its tab is shown, and kept until a
-write completes or the filters change; while the figures reload the cards keep their previous
-render at reduced opacity. The filter row's choices are read on their own after the first tab
+write completes or the filters change. A refresh dims the previous figures, and changing
+the selection hides them. The filter row's choices are read on their own after the first tab
 (0.8.8: before, they were part of the first tab's read and its time). A failed read shows a
 banner with Try again, never a completion message. Every bar, segment, point and tile opens its
 drill-down (``drill_requested``: the matching tracks in Library with the current filters,
@@ -15,12 +14,12 @@ Activity at a journal's newest row, or a workspace). Export saves
 the tab's figures as one CSV file or its visible charts as PNG images, and each card exports its
 own chart.
 
-0.8.58: an **Accuracy** tab after the Library's own (``ui/accuracy_report_panel``) shows the
+The **Accuracy** page under Quality (``ui/accuracy_report_panel``) shows the
 monthly accuracy report of the confident proposals and its history; the filters do not apply
 to it.
 
-0.8.62: **sections** (``AnalyticsSection``) are tabs that are widgets of their own, built the
-first time they are opened: "Genres over time" (``ui/genres_time_section``) after Genres. A
+Sections are tabs that are widgets of their own, built the first time they are opened.
+Genre explorer has its own upper tab and its own view controls. A
 section takes the filter row (``set_filters``), the "Clicking a chart" setting
 (``set_plain_click_selects``), ``shown``, ``mark_stale``, ``refresh`` and ``shutdown`` when it
 has them, opens tracks through its ``drill_requested(drill)`` and exports with its own
@@ -40,7 +39,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -77,9 +76,12 @@ from beatneat.ui import messages_settings
 from beatneat.ui import review_messages as words
 from beatneat.ui.accuracy_report_panel import ACCURACY_TAB
 from beatneat.ui.analytics_filter_text import year_range_text
+from beatneat.ui.analytics_labels import note as display_note
 from beatneat.ui.analytics_labels import tab_labels
-from beatneat.ui.charts import SELECT_MODIFIER, ChartCard, StatRow, csv_rows
+from beatneat.ui.analytics_tabs import Page, PageTabs
+from beatneat.ui.charts import SELECT_MODIFIER, WIDE_CHARTS_WIDTH, ChartCard, StatRow, csv_rows
 from beatneat.ui.deferred_layout import deferred_layout_timer
+from beatneat.ui.page_parts import show_part
 from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.wrapping_row import WrappingRowLayout
@@ -93,22 +95,20 @@ CARD_MIN_WIDTH: Final = 330
 # How long after Analytics first opens its sections are warmed (its first tab's reads go first).
 WARM_SECTIONS_MS: Final = 1500
 MAX_COLUMNS: Final = 3
-FILTER_SCOPE_NOTE: Final = words.ANALYTICS_SCOPE.text
 
 
 @dataclass(frozen=True, slots=True)
 class AnalyticsSection:
-    """A tab that is a widget of its own (0.8.62), built by ``build(parent)`` the first time it
-    is opened; ``after`` names the Library tab it follows (None: after the Library's tabs)."""
+    """An upper tab built by ``build(parent)`` the first time it is opened."""
 
     tab: str
     title: str
     description: str
     build: Callable[[QWidget], QWidget]
-    after: str | None = None
     # Called once, at idle after Analytics first opens (the tab need not be built): a section
     # starts its readers ahead of its first figure. It must return at once (no work here).
     warm: Callable[[], None] | None = None
+    read_scope: Callable[[AnalyticsFilters], AnalyticsResult] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,7 +171,8 @@ class ChartGrid(QWidget):
     def _wanted_columns(self) -> int:
         scale = max(0.8, self.fontMetrics().height() / 16.0)
         width = max(1, self._available or self.width())
-        columns = max(1, min(MAX_COLUMNS, int(width // (CARD_MIN_WIDTH * scale))))
+        limit = MAX_COLUMNS if width >= WIDE_CHARTS_WIDTH else 2
+        columns = max(1, min(limit, len(self._cards), int(width // (CARD_MIN_WIDTH * scale))))
         # Never more columns than the cards' own minimum widths fit (a larger text needs more).
         widest = max(
             (max(card.minimumWidth(), card.minimumSizeHint().width()) for card in self._cards),
@@ -213,6 +214,7 @@ class _TabPage(QScrollArea):
         self.setFrameShape(QFrame.Shape.NoFrame)
         content = QWidget()
         content.setObjectName("analyticsTabContent")
+        self._content = content
         self.setWidget(content)
         self._layout = QVBoxLayout(content)
         self._layout.setContentsMargins(0, 4, 4, 12)
@@ -228,6 +230,7 @@ class _TabPage(QScrollArea):
         self._pending: list[str] = []
         self._loading = False
         self._result: AnalyticsResult | None = None
+        self._filters = AnalyticsFilters()
         self._on_drill: Callable[[Drill, str], None] | None = None
         self._save_path: Callable[[str, str], Path | None] | None = None
         # 0.8.61: the "Clicking a chart" setting, for the cards built later too.
@@ -269,8 +272,10 @@ class _TabPage(QScrollArea):
         self._save_path = save_path
         for metric in metrics:
             spec = METRICS[metric]
-            if spec.form == "stats":
-                row = StatRow(metric)
+            # Leading totals span the page. Totals among the charts keep their
+            # place in the grid so the two Health histories stay together.
+            if spec.form == "stats" and not self._pending:
+                row = StatRow(metric, self._content)
                 row.drill_requested.connect(lambda drill, title=spec.title: on_drill(drill, title))
                 self.stat_rows[metric] = row
                 self._layout.addWidget(row)
@@ -315,7 +320,11 @@ class _TabPage(QScrollArea):
     def _build_card(self, metric: str) -> None:
         spec = METRICS[metric]
         on_drill, save_path = self._on_drill, self._save_path
-        card = ChartCard(metric, spec.title, save_path=save_path)
+        tiles = None
+        if spec.form == "stats":
+            tiles = StatRow(metric, self.grid, compact=True)
+            self.stat_rows[metric] = tiles
+        card = ChartCard(metric, spec.title, self.grid, save_path=save_path, tiles=tiles)
         card.set_plain_click_selects(self.plain_click_selects)
         if on_drill is not None:
             card.drill_requested.connect(lambda drill, title=spec.title: on_drill(drill, title))
@@ -328,7 +337,7 @@ class _TabPage(QScrollArea):
             else next((found for found in figures.metrics if found.metric == metric), None)
         )
         if item is not None:
-            card.set_result(item)
+            self._present(item)
         if self._loading:
             card.set_loading(True)
 
@@ -344,16 +353,38 @@ class _TabPage(QScrollArea):
         for card in self.cards.values():
             card.set_loading(loading)
 
+    def _whole_library(self, item: MetricResult) -> bool:
+        # A year played cannot restrict a Library track. Other filters still can.
+        return self._filters.active and not (item.filtered and self._filters.for_library().active)
+
+    def set_filters(self, filters: AnalyticsFilters) -> None:
+        self._filters = filters
+        if self._result is None:
+            return
+        # A delayed or failed read must not leave figures under another selection.
+        current = self._result.filters == filters.for_library()
+        show_part(self._content, current)
+        if current:
+            figures: list[ChartCard | StatRow] = [*self.cards.values(), *self.stat_rows.values()]
+            for widget in figures:
+                if widget.result is not None:
+                    widget.set_scope(self._whole_library(widget.result))
+
     def show_result(self, result: AnalyticsResult) -> None:
         self._result = result
-        prints = next((m for m in result.metrics if m.metric == "fingerprints"), None)
         for item in result.metrics:
-            if item.metric in self.stat_rows:
-                if item.metric == "duplicate_kpis" and prints is not None:
-                    item = _with_fingerprint_coverage(item, prints)
-                self.stat_rows[item.metric].set_result(item)
-            elif item.metric in self.cards:
-                self.cards[item.metric].set_result(item)
+            self._present(item)
+        show_part(self._content, True)
+
+    def _present(self, item: MetricResult) -> None:
+        if item.metric == "duplicate_kpis" and self._result is not None:
+            prints = self._result.by_id().get("fingerprints")
+            if prints is not None:
+                item = _with_fingerprint_coverage(item, prints)
+        widget = self.cards.get(item.metric) or self.stat_rows.get(item.metric)
+        if widget is not None:
+            widget.set_result(item)
+            widget.set_scope(self._whole_library(item))
 
 
 def _with_fingerprint_coverage(copies: MetricResult, prints: MetricResult) -> MetricResult:
@@ -370,7 +401,7 @@ def _with_fingerprint_coverage(copies: MetricResult, prints: MetricResult) -> Me
             replace(
                 row,
                 values=row.values if ready or any(row.values) else (None,),
-                detail=f"{note} {row.detail}".strip(),
+                detail=f"{note} {display_note(row.detail)}".strip(),
             )
             for row in copies.rows
         ),
@@ -435,6 +466,7 @@ class AnalyticsWorkspace(QWidget):
     # (drill, filters): the window opens Library, History or a workspace.
     drill_requested = Signal(object, object)
     audio_origin_requested = Signal()
+    place_changed = Signal()
     settings_requested = Signal()
 
     def __init__(
@@ -477,14 +509,15 @@ class AnalyticsWorkspace(QWidget):
         self._runner.failed.connect(self._on_failed)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 20, 24, 12)
+        outer.setContentsMargins(20, 14, 20, 12)
         outer.setSpacing(10)
         title_row = QHBoxLayout()
         title_row.setSpacing(16)
         title = QLabel(words.NAV_ANALYTICS())
         title.setObjectName("analyticsTitle")
         title_row.addWidget(title, 0, Qt.AlignmentFlag.AlignBaseline)
-        caption = QLabel(words.ANALYTICS_CAPTION(modifier=SELECT_MODIFIER))
+        self._long_caption = words.ANALYTICS_CAPTION(modifier=SELECT_MODIFIER)
+        self._caption = caption = QLabel(self._long_caption)
         caption.setObjectName("analyticsCaption")
         caption.setWordWrap(True)
         title_row.addWidget(caption, 1, Qt.AlignmentFlag.AlignBaseline)
@@ -504,6 +537,10 @@ class AnalyticsWorkspace(QWidget):
         self.years_button.setToolTip(words.ANALYTICS_YEAR_TIP())
         for button in (self.folders_button, self.genres_button, self.years_button):
             filters.addWidget(button)
+        self.track_count = QLabel(self)
+        self.track_count.setObjectName("analyticsTrackCount")
+        self.track_count.hide()
+        filters.addWidget(self.track_count)
         self.clear_filters_button = QPushButton(words.ANALYTICS_CLEAR_FILTERS())
         self.clear_filters_button.setObjectName("analyticsClearFiltersButton")
         self.clear_filters_button.setProperty("kind", "quiet")
@@ -548,36 +585,47 @@ class AnalyticsWorkspace(QWidget):
         outer.addLayout(filters)
         self._build_filter_menus()
 
-        self.tab_bar = QTabBar()
+        self._sections = {section.tab: section for section in sections}
+        self._section_widgets: dict[str, QWidget] = {}
+        self.accuracy_panel = accuracy_panel
+        self.tab_bar = QTabBar(self)
         self.tab_bar.setObjectName("analyticsTabBar")
         self.tab_bar.setAccessibleName(words.ANALYTICS_SECTIONS())
         self.tab_bar.setExpanding(False)
-        self.tab_bar.setUsesScrollButtons(True)
+        self.tab_bar.setUsesScrollButtons(False)
         self.tab_bar.setDrawBase(True)
-        # 0.8.62: the sections, each after the Library tab it names (or after them all).
-        self._sections = {section.tab: section for section in sections}
-        self._section_widgets: dict[str, QWidget] = {}
-        known = {item.tab for item in TABS}
+        self._groups: dict[str, list[Page]] = {}
         for item in TABS:
-            # "&&": a lone ampersand would underline the next letter as a mnemonic.
-            name, description = tab_labels(item)
-            index = self.tab_bar.addTab(name.replace("&", "&&"))
-            self.tab_bar.setTabToolTip(index, description)
-            self.tab_bar.setTabData(index, item.tab)
-            for section in sections:
-                if section.after == item.tab:
-                    self._add_section_tab(section)
-        for section in sections:
-            if section.after not in known:
-                self._add_section_tab(section)
-        # 0.8.58: the accuracy report, after the Library's tabs.
-        self.accuracy_panel = accuracy_panel
+            self._groups.setdefault(item.group, []).append((item.tab, *tab_labels(item)))
         if accuracy_panel is not None:
-            index = self.tab_bar.addTab(words.ANALYTICS_ACCURACY_TAB())
-            self.tab_bar.setTabToolTip(index, words.ANALYTICS_ACCURACY_DESCRIPTION())
-            self.tab_bar.setTabData(index, ACCURACY_TAB)
+            self._groups["quality"].append(
+                (
+                    ACCURACY_TAB,
+                    words.ANALYTICS_ACCURACY_TAB(),
+                    words.ANALYTICS_ACCURACY_DESCRIPTION(),
+                )
+            )
+        for section in sections:
+            self._groups[section.tab] = [(section.tab, section.title, section.description)]
+        self._order = ("overview", "collection", "quality", *self._sections, "changes_and_services")
+        self._last = dict.fromkeys(self._order, 0)
+        self._group = "overview"
+        parents = {
+            "collection": words.ANALYTICS_TAB_COLLECTION(),
+            "quality": words.ANALYTICS_QUALITY(),
+            "changes_and_services": words.ANALYTICS_SERVICES(),
+        }
+        for group in self._order:
+            _, title_text, tip = self._groups[group][0]
+            index = self.tab_bar.addTab(parents.get(group, title_text).replace("&", "&&"))
+            self.tab_bar.setTabData(index, group)
+            if group == "overview" or group in self._sections:
+                self.tab_bar.setTabToolTip(index, tip)
         outer.addWidget(self.tab_bar)
-        self.scope_note = QLabel(words.ANALYTICS_SCOPE())
+        self._page_tabs = PageTabs(self)
+        self.page_bar = self._page_tabs.first
+        outer.addWidget(self._page_tabs)
+        self.scope_note = QLabel(words.ANALYTICS_ACCURACY_SCOPE(), self)
         self.scope_note.setObjectName("analyticsScopeNote")
         self.scope_note.setWordWrap(True)
         self.scope_note.hide()
@@ -614,14 +662,33 @@ class AnalyticsWorkspace(QWidget):
             accuracy_panel.setParent(self.pages)
             self.pages.addWidget(accuracy_panel)
         outer.addWidget(self.pages, 1)
-        self.tab_bar.currentChanged.connect(self._tab_changed)
+        self.tab_bar.currentChanged.connect(self._group_changed)
+        self._page_tabs.picked.connect(self.show_tab)
         self._shown_once = False
 
-    # -- sections (0.8.62) --------------------------------------------------------------------
-    def _add_section_tab(self, section: AnalyticsSection) -> None:
-        index = self.tab_bar.addTab(section.title.replace("&", "&&"))
-        self.tab_bar.setTabToolTip(index, section.description)
-        self.tab_bar.setTabData(index, section.tab)
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        text = self._long_caption
+        if self.width() < 1000:
+            text = words.ANALYTICS_SHORT_CAPTION()
+        self._caption.setText(text)
+
+    def reading_status(self) -> str:
+        """The activity strip names the page being read, even after a switch."""
+        if self._runner.busy:
+            for pages in self._groups.values():
+                for key, label, _ in pages:
+                    if self._runner.phase.startswith(f"analytics:{key}:"):
+                        return words.ANALYTICS_READ_PAGE(page=label)
+            return words.ANALYTICS_READING()
+        for key, panel in self._section_widgets.items():
+            if getattr(panel, "reading", False):
+                return words.ANALYTICS_READ_PAGE(page=self._sections[key].title)
+        if getattr(self.accuracy_panel, "reading", False):
+            return words.ANALYTICS_READ_PAGE(page=words.ANALYTICS_ACCURACY_TAB())
+        return ""
+
+    # -- sections ------------------------------------------------------------------------------
 
     def section(self, tab_id: str) -> QWidget | None:
         """The section's widget, once built."""
@@ -639,6 +706,12 @@ class AnalyticsWorkspace(QWidget):
         widget.setParent(self.pages)
         self.pages.addWidget(widget)
         self._section_widgets[tab_id] = widget
+
+        def status(text: str) -> None:
+            if self.current_tab() == tab_id:
+                self.status_label.setText(text)
+
+        _call(widget, "show_status_in_header", status)
         _call(widget, "set_filters", self._filters.for_library())
         _call(widget, "set_plain_click_selects", self._plain_click_selects)
         signal = getattr(widget, "drill_requested", None)
@@ -826,66 +899,104 @@ class AnalyticsWorkspace(QWidget):
         )
         for button in (self.folders_button, self.genres_button, self.years_button):
             button.setAccessibleName(button.text())
-        self.clear_filters_button.setVisible(filters.active)
+        show_part(self.clear_filters_button, filters.active)
         self._update_scope_note()
         for widget in self._section_widgets.values():
             _call(widget, "set_filters", library)
         if not changed:
             return
-        if not self._section_shown():
+        if self._section_shown():
+            self._load_section_count()
+        elif not self._accuracy_shown():
             self.refresh()
         self._start_read()
 
     def _update_scope_note(self) -> None:
-        if self._section_shown():
-            # A section's every figure follows the filters.
-            self.scope_note.hide()
-            return
-        if self._accuracy_shown():
-            self.scope_note.setText(words.ANALYTICS_ACCURACY_SCOPE())
-            self.scope_note.setVisible(self._filters.active)
-            return
-        self.scope_note.setText(words.ANALYTICS_SCOPE())
-        metrics = self._current_tab_metrics()
-        unfiltered = any(not METRICS[metric].filtered for metric in metrics)
-        self.scope_note.setVisible(self._filters.active and unfiltered)
+        accuracy = self._accuracy_shown()
+        for control in (
+            self.folders_button,
+            self.genres_button,
+            self.years_button,
+            self.clear_filters_button,
+        ):
+            control.setEnabled(not accuracy)
+        show_part(self.scope_note, accuracy)
+        page = self._pages.get(self.current_tab())
+        if page is not None:
+            page.set_filters(self._filters)
+        self._show_count()
+
+    def _show_count(self) -> None:
+        filters = self._filters.for_library()
+        read = self._cache.get((self.current_tab(), filters))
+        if self._section_shown() and read is None:
+            # Genre explorer shares the same track selection as the chart pages.
+            read = next(iter(self._cache.values()), None)
+        count = read.result.filtered_tracks if read is not None else None
+        self.track_count.setText(
+            words.ANALYTICS_FILTERED_TRACKS(n=count) if count is not None else ""
+        )
+        show_part(self.track_count, count is not None and not self._accuracy_shown())
 
     def _accuracy_shown(self) -> bool:
         return self.accuracy_panel is not None and self.current_tab() == ACCURACY_TAB
 
     # -- tabs and reads -----------------------------------------------------------------------
     def current_tab(self) -> str:
-        data = self.tab_bar.tabData(self.tab_bar.currentIndex())
-        return str(data) if data else TABS[0].tab
+        return self._groups[self._group][self._last[self._group]][0]
 
-    def _current_tab_metrics(self) -> tuple[str, ...]:
-        return next((item.metrics for item in TABS if item.tab == self.current_tab()), ())
+    def current_title(self) -> str:
+        return self._groups[self._group][self._last[self._group]][1]
+
+    def _group_changed(self, index: int) -> None:
+        group = self._order[index]
+        self.show_tab(self._groups[group][self._last[group]][0])
 
     def show_tab(self, tab_id: str) -> None:
-        for index in range(self.tab_bar.count()):
-            if self.tab_bar.tabData(index) == tab_id:
-                self.tab_bar.setCurrentIndex(index)
+        if self.current_tab() == tab_id:
+            return
+        for group, pages in self._groups.items():
+            for index, (key, _, _) in enumerate(pages):
+                if tab_id != key:
+                    continue
+                # Commit both rows before notifying either readers or navigation history.
+                self._group = group
+                self._last[group] = index
+                upper = self._order.index(group)
+                with QSignalBlocker(self.tab_bar):
+                    self.tab_bar.setCurrentIndex(upper)
+                nested = group != "overview" and group not in self._sections
+                self._page_tabs.select(
+                    words.ANALYTICS_PAGES(group=self.tab_bar.tabText(upper)),
+                    pages if nested else (),
+                    index,
+                )
+                self._tab_changed()
+                self.place_changed.emit()
                 return
         raise ValueError(f"Unknown Analytics tab: {tab_id}")
 
     def page(self, tab_id: str) -> _TabPage:
         return self._pages[tab_id]
 
-    def _tab_changed(self, _index: int) -> None:
+    def _tab_changed(self) -> None:
         tab_id = self.current_tab()
-        self.audio_origin_button.setVisible(tab_id == "health")
-        accuracy = self._accuracy_shown()
+        self._wanted = None
+        show_part(self.audio_origin_button, tab_id == "health")
+        self.status_label.clear()
+        self.error_banner.hide()
+        widget: QWidget
         if tab_id in self._sections:
             widget = self._ensure_section(tab_id)
-            self.export_button.setVisible(callable(getattr(widget, "export_csv", None)))
-            self.pages.setCurrentWidget(widget)
-            self._update_scope_note()
-            self.load_current()
-            return
-        self.export_button.setVisible(not accuracy)
-        self.pages.setCurrentWidget(
-            self.accuracy_panel if accuracy and self.accuracy_panel else self._pages[tab_id]
-        )
+            export = callable(getattr(widget, "export_csv", None))
+        elif tab_id == ACCURACY_TAB and self.accuracy_panel is not None:
+            widget = self.accuracy_panel
+            export = False
+        else:
+            widget = self._pages[tab_id]
+            export = True
+        show_part(self.export_button, export)
+        self.pages.setCurrentWidget(widget)
         self._update_scope_note()
         self.load_current()
 
@@ -917,6 +1028,7 @@ class AnalyticsWorkspace(QWidget):
         # after the user has returned to the very same range.
         self._tab_generation += 1
         self._cache.clear()
+        self.track_count.hide()
         self._wanted = None
 
     def mark_stale(self) -> None:
@@ -945,6 +1057,7 @@ class AnalyticsWorkspace(QWidget):
 
         if self._section_shown():
             _call(self._ensure_section(self.current_tab()), "refresh")
+            self._load_section_count()
             return
         if self._accuracy_shown():
             refresh = getattr(self.accuracy_panel, "refresh", None)
@@ -954,12 +1067,25 @@ class AnalyticsWorkspace(QWidget):
         self._cache.pop((self.current_tab(), self._filters.for_library()), None)
         self.load_current()
 
+    def _load_section_count(self) -> None:
+        tab_id = self.current_tab()
+        filters = self._filters.for_library()
+        if (
+            filters.active
+            and not self._cache
+            and self._sections[tab_id].read_scope is not None
+            and self._runner.phase != f"analytics:{tab_id}:{self._tab_generation}"
+        ):
+            self._wanted = (tab_id, filters)
+            self._start_read()
+
     def load_current(self) -> None:
         if self._closed:
             return
         tab_id = self.current_tab()
         if tab_id in self._sections:
             _call(self._ensure_section(tab_id), "shown")
+            self._load_section_count()
             return
         if self._accuracy_shown():
             shown = getattr(self.accuracy_panel, "shown", None)
@@ -983,6 +1109,8 @@ class AnalyticsWorkspace(QWidget):
                 self._show_error(str(exc) or type(exc).__name__)
                 return
             self._accept(read)
+            return
+        if self._runner.phase == f"analytics:{tab_id}:{self._tab_generation}":
             return
         self._wanted = (tab_id, filters)
         self._start_read()
@@ -1031,7 +1159,11 @@ class AnalyticsWorkspace(QWidget):
 
     def _read(self, tab_id: str, filters: AnalyticsFilters, generation: int) -> _TabRead:
         started = time.perf_counter()
-        result = self._read_tab(tab_id, filters)
+        section = self._sections.get(tab_id)
+        if section is not None and section.read_scope is not None:
+            result = section.read_scope(filters)
+        else:
+            result = self._read_tab(tab_id, filters)
         return _TabRead(tab_id, filters, result, time.perf_counter() - started, generation)
 
     def _on_read(self, _phase: str, result: object) -> None:
@@ -1069,13 +1201,17 @@ class AnalyticsWorkspace(QWidget):
             return
         self.last_read_seconds[read.tab] = read.seconds
         self._cache[(read.tab, read.filters)] = read
-        if read.tab == self.current_tab():
+        if self._section_shown():
+            self.error_banner.hide()
+            self._show_count()
+        elif read.tab == self.current_tab():
             self._render(read)
 
     def _render(self, read: _TabRead) -> None:
         self.error_banner.hide()
         page = self._pages[read.tab]
         page.show_result(read.result)
+        self._show_count()
         self._drawn[read.tab] = read.filters
         page.set_loading(False)
         when = (
@@ -1188,7 +1324,6 @@ def _call(widget: QWidget, name: str, *args: object) -> None:
 
 __all__ = [
     "CARD_MIN_WIDTH",
-    "FILTER_SCOPE_NOTE",
     "AnalyticsSection",
     "AnalyticsWorkspace",
     "ChartGrid",

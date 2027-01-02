@@ -13,7 +13,7 @@ DETAILS = {
     "audio_trim_silence_seconds": SettingDetails(
         decides=(
             "Discs often leave a second or two of quiet after the music. Only a longer gap makes "
-            "Tools > Trim song starts and ends propose a cut."
+            "Tools > Files and sound > Sound workshop > Trim propose a cut."
         ),
         options=(
             level("1-2.9 s", "Also lists the short gaps that many discs have after each song."),

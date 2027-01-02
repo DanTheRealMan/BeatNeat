@@ -28,9 +28,11 @@ from beatneat.application.settings_presets import PROFILE_FIELDS, preset, preset
 from beatneat.application.settings_profile import _MACHINE_LOCAL_FIELDS
 from beatneat.config import UserSettings
 from beatneat.ui import messages_activity, messages_write_safety
+from beatneat.ui import messages_help_routes as routes
 from beatneat.ui import messages_settings_overviews as overview_words
 from beatneat.ui import review_messages as words
 from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD, SettingReference
+from beatneat.ui.guide_tasks import TASKS
 from beatneat.ui.setting_details.model import SettingDetails, SettingOption
 
 
@@ -148,7 +150,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         "BeatNeat keeps JRiver and Kodi up to date when it renames, moves or rewrites files.",
         (
             "JRiver's entries and Kodi's songs keep their ratings and plays.",
-            "Every change has an exact preview, a backup and Undo.",
+            routes.CHECK_UNDO.text,
             "Jellyfin, Emby and Navidrome are told which files changed.",
         ),
         "Keep JRiver, Kodi and other media servers up to date.",
@@ -210,6 +212,16 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         ),
         "Cut silence and other songs off a song's start and end.",
     ),
+    "split-albums": _card(
+        "Split albums into songs makes one FLAC file for each song of an album that is one long "
+        "file with a cue sheet.",
+        (
+            "Looking changes no file. You see every song, and can change its title and file name.",
+            "Split asks first. Then all songs are written, or none, without any loss.",
+            "The big file stays unless you tick to move it. Undo takes the songs away again.",
+        ),
+        "Get the songs out of an album in one file.",
+    ),
     "duplicates": _card(
         "Duplicates shows the copies of one recording side by side, the kept copy first.",
         (
@@ -229,12 +241,8 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         "Every change, newest first, with Undo when available.",
     ),
     "tools": _card(
-        "Tools holds the maintenance tools for your files and Plex.",
-        (
-            "An audit changes no files.",
-            "Review the results and preview the rows you checked before applying a repair.",
-            "Full file backup (the default) keeps the originals for Undo.",
-        ),
+        routes.TOOLS.text.partition(".")[0] + ".",
+        (routes.FINDINGS.text, routes.MOVED.text, routes.WORKSHOP.text),
         "Maintenance tools that audit first.",
     ),
     "tool-artist-names": _card(
@@ -499,11 +507,26 @@ def sentences(text: str) -> list[str]:
     return [part for part in parts if part]
 
 
+for _key, _task in TASKS.items():
+    _one, _two, _three = _task.points
+    TOPIC_CARDS[_key] = _card(
+        sentences(_task.summary.text)[0], (_one.text, _two.text, _three.text), _task.title.text
+    )
+
+
 def topic_card(topic_id: str, intro: str, *, display: bool = False) -> TopicCard:
     """The topic's card; a topic without one (a section added later) reads its intro: the
     first sentence answers and the next ones are the things to know."""
 
     # Never cache a viewer's draft translation in the shared English search index.
+    if display and topic_id in TASKS:
+        task = TASKS[topic_id]
+        one, two, three = task.points
+        return TopicCard(task.summary(), (one(), two(), three()), task.title())
+    if display and topic_id == "tools":
+        return TopicCard(
+            routes.TOOLS(), (routes.FINDINGS(), routes.MOVED(), routes.WORKSHOP()), routes.TOOLS()
+        )
     if display and topic_id == "settings":
         return TopicCard(
             words.HELP_SETTINGS_OVERVIEW(),

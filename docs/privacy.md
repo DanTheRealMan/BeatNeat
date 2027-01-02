@@ -426,7 +426,7 @@ these checks. You can change both settings under **Settings > Updates and diagno
 - **Update checks > Only when I check** stops scheduled checks for both BeatNeat and SQLite.
   It does not cancel a pending SQLite update.
 - **SQLite updates > Check and notify only** allows checks without downloading the package.
-  **Never check** turns off scheduled SQLite checks. You can still choose **Check SQLite Now**.
+  **Never check** turns off scheduled SQLite checks. You can still choose **Check now** in the **SQLite** row.
   With automatic updates enabled, a manual check can also download an update.
 
 ## Related documentation

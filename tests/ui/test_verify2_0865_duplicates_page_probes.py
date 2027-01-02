@@ -32,11 +32,15 @@ class _PlanLikeTheService(SavedComparison):
 def test_the_steps_stay_on_the_page_after_the_plan_arrives(qtbot: Any, tmp_path: Path) -> None:
     """With a plan shaped as the real service writes it, the right column loses "Ranking steps,
     in your order" and its highlighted step a quarter of a second after the group is selected,
-    and the kept card loses its "Decoded audio" line. A fix must guarantee: the ladder the owner
-    asked for stays on the page once the plan is read."""
+    and the kept copy loses what decoding found. A fix must guarantee: the ladder the owner
+    asked for stays on the page once the plan is read, and so does the Sound line of the kept copy
+    (0.9.13: the lines stand in one table, and its tooltip has the whole measurement)."""
 
     group = _ranked_pair("bitrate", "Bit rate", ("320 kbps", "192 kbps"))
     group["members"][1]["bitrate_kbps"] = 192
+    for member, cutoff in zip(group["members"], (19_500, 16_000), strict=True):
+        measured = {"cutoff_hz": cutoff, "decode_errors": 0, "loudness_lufs": -9.3}
+        member["quality"] = {"profile": {"decoded": measured}}
     window = MainWindow(
         create_session_factory(create_database(tmp_path / "inventory.sqlite3")),
         user_settings=UserSettings(backup_directory=str(tmp_path / "recovery")),
@@ -62,7 +66,12 @@ def test_the_steps_stay_on_the_page_after_the_plan_arrives(qtbot: Any, tmp_path:
         qtbot.wait(20)
     assert service is not real_shape
     assert comparison.why.steps_box.isVisible() and "Decides" in _steps(comparison)
-    assert "Decoded audio" in comparison.cards[0].values
+    grid = comparison.grid
+    sound = grid.columns[0][grid.labels.index("Sound")]  # the kept copy is on the left
+    assert comparison.cards[0].copy.keep and sound.isVisible()
+    assert sound.text() == "up to 19.5 kHz"
+    assert "No decoder errors" in grid.common.text() and grid.common.isVisible()
+    assert all(part in sound.toolTip() for part in ("19.5 kHz", "No decoder errors", "9.3 LUFS"))
     window.close()
 
 

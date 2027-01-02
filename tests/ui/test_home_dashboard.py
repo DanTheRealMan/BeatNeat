@@ -402,7 +402,7 @@ def test_hidden_home_defers_creating_figure_widgets(qtbot: Any) -> None:
     assert not figures.findChildren(FigureCard)
     stack.setCurrentWidget(figures)
     # 0.8.60: built from the deferred layout timer after the show event.
-    qtbot.waitUntil(lambda: len(figures.findChildren(FigureCard)) == 6)
+    qtbot.waitUntil(lambda: len(figures.findChildren(FigureCard)) == 4)
 
 
 def test_home_status_result_waits_until_home_is_visible(

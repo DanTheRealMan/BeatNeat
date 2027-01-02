@@ -104,7 +104,7 @@ from beatneat.application.album_index import (
     AlbumStates,
 )
 from beatneat.messages import Message, display_date, display_number, viewing_draft
-from beatneat.ui import library_labels
+from beatneat.ui import library_labels, messages_albums
 from beatneat.ui import messages_pages as msg
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import NO_ACTION_ICON, STATE_GLYPH_SHAPES, paint_state_glyph
@@ -1233,6 +1233,7 @@ class AlbumDetailsPanel(QFrame):
                 words.LIBRARY_ALBUM_PLAY(),
                 words.LIBRARY_ALBUM_PLAY_TIP(),
             ),
+            ("why_split", messages_albums.WHY_SPLIT_TITLE(), messages_albums.SPLIT_TIP()),
             ("add_to_musicbrainz", words.LIBRARY_MB_ADD(), words.LIBRARY_MB_RELEASE_TIP()),
         ):
             action = self.more_menu.addAction(text)
@@ -2128,6 +2129,9 @@ class AlbumsView(QWidget):
         self.tile_slider.setEnabled(layout == "grid")
         self._layout = layout
         self._show_page()
+        if layout == "list" and (fitter := fitter_for(self.table)) is not None:
+            # Use the revealed viewport immediately, before the first paint.
+            fitter.apply()
 
     @property
     def layout_choice(self) -> str:

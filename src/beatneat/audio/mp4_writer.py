@@ -211,6 +211,18 @@ def stage_mp4_metadata_copy(source: Path, destination: Path, values: ManagedID3V
     return destination
 
 
+def apply_front_cover(audio: Any, artwork: EmbeddedArtwork) -> None:
+    audio.tags["covr"] = [
+        cast(Any, MP4Cover)(artwork.data, imageformat=mp4_cover_format(artwork.mime_type))
+    ]
+
+
+def verify_front_cover(audio: Any, artwork: EmbeddedArtwork) -> None:
+    written = tuple((audio.tags or {}).get("covr", ()))
+    if len(written) != 1 or bytes(written[0]) != artwork.data:
+        raise ID3WriteError("The staged MP4 copy failed embedded-artwork verification.")
+
+
 def replace_mp4_artwork_in_staged_copy(staged: Path, artwork: EmbeddedArtwork) -> Path:
     """Replace MP4 ``covr`` metadata in a controlled staged copy and verify it."""
 
@@ -231,15 +243,11 @@ def replace_mp4_artwork_in_staged_copy(staged: Path, artwork: EmbeddedArtwork) -
         tags = audio.tags
         if tags is None:
             raise ID3WriteError("The staged MP4 copy could not create a metadata container.")
-        tags["covr"] = [
-            cast(Any, MP4Cover)(artwork.data, imageformat=mp4_cover_format(artwork.mime_type))
-        ]
+        apply_front_cover(audio, artwork)
         audio.save()
         if mp4_media_payload_digest(staged) != source_digest:
             raise ID3WriteError("The staged MP4 artwork copy changed the media payload.")
-        written = tuple((_load_writable_mp4(staged).tags or {}).get("covr", ()))
-        if len(written) != 1 or bytes(written[0]) != artwork.data:
-            raise ID3WriteError("The staged MP4 copy failed embedded-artwork verification.")
+        verify_front_cover(_load_writable_mp4(staged), artwork)
         preservation.finish(staged, "MP4")
     except Exception as exc:
         if isinstance(exc, ID3WriteError):

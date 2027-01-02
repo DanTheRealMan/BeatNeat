@@ -28,6 +28,7 @@ from beatneat.ui.home_running import (
     ElidedLabel,
     JobView,
     RunBar,
+    clock_text,
     count_line,
     day_words,
 )
@@ -343,9 +344,10 @@ def test_nothing_running_names_the_next_check_and_a_new_librarys_first_step(
 
     assert home.jobs_empty is panel.calm and panel.calm.isVisibleTo(home)
     assert "the background server is not running" in panel.calm_detail.full_text()
-    assert panel.soon_title.full_text().startswith("Next scheduled: Intake check")
-    assert panel.soon_detail.full_text().startswith("in 2 h")
-    assert "waits for the background server" in panel.soon_detail.full_text()
+    assert "Inbox check" in panel.soon_title.full_text()
+    assert clock_text(soon.at) in panel.soon_title.full_text()
+    assert "waits for the background server" in panel.soon_title.toolTip()
+    assert "2 intake folders" in panel.soon_title.toolTip()
     assert panel.badges["idle"].isVisibleTo(panel)
     assert panel.server_label.full_text().startswith("Background server not running")
     assert panel.step_card.isHidden()  # Your decisions has Start review
@@ -357,6 +359,14 @@ def test_nothing_running_names_the_next_check_and_a_new_librarys_first_step(
     home.next_step_requested.connect(asked.append)
     panel.step_button.click()
     assert asked == ["scan"]
+
+
+def test_scheduled_check_shows_one_clock_even_when_due_now(home: HomeWorkspace) -> None:
+    soon = ScheduledCheck("Application update check", datetime.now(UTC), "application_settings")
+    home.set_runtime(_runtime(scheduled=(soon,), writer=None))
+    panel = home.running_panel
+    assert panel.soon_title.full_text().count(clock_text(soon.at)) == 1
+    assert panel.soon.findChild(QLabel, "homeRunSoonDetail") is None
 
 
 def test_the_card_has_no_grey_band(home: HomeWorkspace) -> None:

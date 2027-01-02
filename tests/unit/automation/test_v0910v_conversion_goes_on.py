@@ -164,6 +164,8 @@ def test_a_killed_conversion_goes_on_and_undoes_whatever_step_it_was_at(tmp_path
             assert tapes.originals_are_back(), step
 
 
+# Each interruption has its own conversion, killed process and recovery (108 s together).
+@pytest.mark.timeout(300)
 def test_a_killed_undo_is_finished_by_the_next_start(tmp_path: Path) -> None:
     libraries = [_tapes(tmp_path / str(number), count=1) for number, _step in enumerate(BACKWARD)]
 

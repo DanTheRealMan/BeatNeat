@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import stat
+import sys
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
@@ -418,6 +419,11 @@ class FolderRestService:
         plan = _plan_of(events)
         texts = _playlist_texts(events)
         _remove_stages(operation, plan, texts)
+        inbox = self._inbox(events[0].parent_operation_id)
+        carrier = None if inbox is None else operation
+        carried = {} if carrier is None else {"carrier": carrier}
+        if carrier is not None:
+            _remove_unfinished_copies(carrier, plan)
         never_left = _never_left(events) if back else frozenset()
         moved = 0
         stayed: list[list[object]] = []
@@ -439,13 +445,16 @@ class FolderRestService:
                     if back and key in texts:
                         _put_playlist_back(old / file.name, new / file.name, texts[key], operation)
                     elif not back and file.playlist and plan.rewrite_playlists:
-                        self._carry_playlist(operation, events[0], folder, file, key, texts)
+                        self._carry_playlist(
+                            operation, events[0], folder, file, key, texts, carried
+                        )
                     else:
                         move_file(
                             old / file.name,
                             new / file.name,
                             None if file.playlist else (file.size_bytes, file.modified_time_ns),
                             changed=CHANGED_SINCE if back else CHANGED,
+                            **carried,
                         )
                 except _Stays as reason:
                     if not is_system_name(file.name):
@@ -460,8 +469,19 @@ class FolderRestService:
                 emptied.update(
                     place for file in folder.files for place in PurePosixPath(file.name).parents
                 )
+                if inbox is not None and inbox.get("keep_empty"):
+                    emptied.clear()
             removed.extend([index, name] for name in _remove_emptied(old, emptied))
         return {"moved": moved, "stayed": stayed, **({} if back else {"removed": removed})}
+
+    def _inbox(self, parent: str) -> dict[str, object] | None:
+        """0.9.13: what a move out of an Inbox folder recorded about it. None: any other write."""
+
+        events = FilenameRenameEventStore(self._factory).load_transaction(parent)
+        if not events:
+            return None
+        plan = json.loads(str(events[0].payload["plan_document"]))
+        return cast("dict[str, object] | None", plan.get("inbox"))
 
     def _require_settled(self, *places: Path) -> None:
         """A file that another change left half done stays until that one is settled."""
@@ -481,8 +501,10 @@ class FolderRestService:
         file: RestFile,
         key: str,
         texts: dict[str, _PlaylistText],
+        carried: dict[str, str],
     ) -> None:
-        """Move one playlist. Its entries get the way from the new folder to the same songs."""
+        """Move one playlist. Its entries get the way from the new folder to the same songs.
+        ``carried`` is for ``move_file``, and empty outside an Inbox folder."""
 
         source, target = folder.source / file.name, folder.target / file.name
         before = _read_playlist(source) if path_present(source) else None
@@ -505,7 +527,7 @@ class FolderRestService:
         except PlaylistFormatError as error:
             raise _Stays(PLAYLIST) from error
         if after == before:
-            move_file(source, target, None, changed=CHANGED)
+            move_file(source, target, None, changed=CHANGED, **carried)
             return
         _require_free(source)
         text = _PlaylistText(before, source.stat().st_mtime_ns, _sha256(after))
@@ -519,12 +541,20 @@ class FolderRestService:
 
 
 def move_file(
-    source: Path, target: Path, expected: tuple[int, int] | None, *, changed: str
+    source: Path,
+    target: Path,
+    expected: tuple[int, int] | None,
+    *,
+    changed: str,
+    carrier: str | None = None,
 ) -> None:
     """Give one file another place on its drive: never copied or put over another file.
 
     ``expected`` is its size and modification time. These are compared before and after. The
-    file's lasting number proves the move. Only a drive without one needs it read."""
+    file's lasting number proves the move. Only a drive without one needs it read.
+
+    ``carrier`` (0.9.13): the step that brings the files of an Inbox folder. Only then a file goes
+    to another drive too, the way a song does (``_carry``)."""
 
     try:
         if not path_present(source):
@@ -536,16 +566,28 @@ def move_file(
         if not stat.S_ISREG(before.st_mode):
             raise _Stays(LINK)
         facts = before.st_size, before.st_mtime_ns
-        if expected is not None and facts != expected:
+        if (
+            expected is not None
+            and facts != expected
+            and (carrier is None or not _same_but_rounded(facts, expected))
+        ):
             raise _Stays(changed)
         if path_present(target):
+            if carrier is not None and _clear_old_place(source, target, carrier):
+                return
             raise _Stays(TAKEN)
         target.parent.mkdir(parents=True, exist_ok=True)
         _assert_no_reparse_components(target)
-        if not exact_files.move_by_number(source, target, facts):
-            if before.st_size > MAX_READ:
-                raise _Stays(TOO_LARGE)
-            exact_files.move(source, target, None)
+        try:
+            if not exact_files.move_by_number(source, target, facts):
+                if before.st_size > MAX_READ:
+                    raise _Stays(TOO_LARGE)
+                exact_files.move(source, target, None)
+        except OSError as error:
+            if carrier is None or not _on_another_drive(error):
+                raise
+            _carry(source, target, carrier)
+            return
         after = target.lstat()
     except _Stays:
         raise
@@ -559,11 +601,87 @@ def move_file(
         raise _Stays(UNSURE)
 
 
+def _carry(source: Path, target: Path, operation: str) -> None:
+    """Bring one file to another drive, the way a song goes there: a copy beside the new place, a
+    name that nothing else has, and only then the old one goes."""
+
+    from beatneat.application.filename_rename import FilenameRenameError, FilenameRenameService
+    from beatneat.application.metadata_mutation import capture_file_identity
+    from beatneat.application.move_folders import MoveFolders
+    from beatneat.application.mutation_plan import CompanionMove
+
+    if sys.platform == "win32" and not source.lstat().st_mode & stat.S_IWRITE:
+        # Its old place could not be cleared, so it would be in both.
+        raise _Stays(REFUSED)
+    try:
+        FilenameRenameService._move_member(
+            CompanionMove(capture_file_identity(source), target),
+            operation_id=operation,
+            folders=MoveFolders([target.parent]),
+        )
+    except FilenameRenameError as error:
+        if isinstance(error.__cause__, OSError):
+            _refuse(error.__cause__, source)
+        both = path_present(source) and path_present(target)
+        raise _Stays(f"{REFUSED} {IN_BOTH}" if both else CHANGED) from error
+
+
+def _clear_old_place(source: Path, target: Path, operation: str) -> bool:
+    """Finish what a stop left between the copy on the other drive and its old place. False: the
+    file in the new place is another one."""
+
+    from beatneat.application.metadata_mutation import capture_file_identity
+
+    facts = source.lstat()
+    old, new = capture_file_identity(source), capture_file_identity(target)
+    content = new.size_bytes, new.sha256_hex
+    if (old.size_bytes, old.sha256_hex) != content:
+        return False
+    _remove_held(old, facts, operation, keep=target, kept=content)
+    return True
+
+
+def _remove_unfinished_copies(operation: str, plan: FolderRestPlan) -> None:
+    """Remove the copies for another drive that a stop left half done, in whichever direction the
+    files went then."""
+
+    from beatneat.application.file_recovery import _inspect_copy
+    from beatneat.application.filename_rename import rename_stage
+
+    for folder in plan.folders:
+        for file in folder.files:
+            old, new = folder.source / file.name, folder.target / file.name
+            for place, original in ((new, old), (old, new)):
+                stage = rename_stage(place, operation)
+                try:
+                    if (
+                        path_present(stage)
+                        and path_present(original)
+                        and _inspect_copy(
+                            stage, of=original, size=original.lstat().st_size, full=True
+                        )
+                    ):
+                        _assert_no_reparse_components(stage)
+                        stage.unlink()
+                except (MetadataMutationError, OSError):
+                    _LOG.warning("A copy of an album's file couldn't be removed.", exc_info=True)
+
+
+def _same_but_rounded(facts: tuple[int, int], expected: tuple[int, int]) -> bool:
+    """Whether only the time differs, by no more than a drive that keeps two-second steps does."""
+
+    return facts[0] == expected[0] and abs(facts[1] - expected[1]) <= 2_000_000_000
+
+
+def _on_another_drive(error: OSError) -> bool:
+    return error.errno == errno.EXDEV or getattr(error, "winerror", None) == 17
+
+
 def _refuse(error: OSError, source: Path) -> NoReturn:
     """Say why the file stays. A drive that went away stops the step: the next start goes on."""
 
     reason = REFUSED
-    if error.errno == errno.EXDEV or getattr(error, "winerror", None) == 17:
+    if _on_another_drive(error):
         reason = OTHER_DRIVE
     elif isinstance(error, FileExistsError):
         reason = TAKEN
@@ -708,12 +826,26 @@ def _swap_playlist(
 def _remove_playlist(path: Path, data: bytes, operation: str, *, keep: Path, kept: bytes) -> None:
     """Remove exactly the text the journal keeps, while the playlist that replaces it is held."""
 
-    from beatneat.application.filename_rename import FilenameRenameError, _remove_verified_source
-
     facts = path.lstat()
     identity = PathIdentity(path, len(data), facts.st_mtime_ns, _sha256(data))
+    _remove_held(identity, facts, operation, keep=keep, kept=(len(kept), _sha256(kept)))
+
+
+def _remove_held(
+    identity: PathIdentity,
+    facts: os.stat_result,
+    operation: str,
+    *,
+    keep: Path,
+    kept: tuple[int, str],
+) -> None:
+    """Remove exactly this file while the one that replaces it is held."""
+
+    from beatneat.application.filename_rename import FilenameRenameError, _remove_verified_source
+
+    path = identity.path
     try:
-        with exact_files.hold(keep, (len(kept), _sha256(kept))) as held:
+        with exact_files.hold(keep, kept) as held:
             _remove_verified_source(path, identity, facts, operation_id=operation, keep=held)
     except FilenameRenameError as error:
         why = error.__cause__

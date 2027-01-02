@@ -4,7 +4,8 @@ on:
   push:
     # Branch pushes only. A release tag points at a commit that already passed CI on its
     # branch, so its run was a duplicate that competed with the next run for the eight runners.
-    branches: ["**"]
+    # Dependabot's pull request runs the full suite on the proposed merge.
+    branches: ["**", "!dependabot/**"]
   pull_request:
   workflow_dispatch:
 
@@ -17,7 +18,8 @@ permissions:
 # one waiting run per group: a newer run replaces a run still waiting there, from any branch.
 # A job-level group would serialize every shard of one run, so the group is the
 # workflow's. In a public repository (GitHub-hosted runners) a newer run of the same branch or
-# pull request still cancels the superseded one.
+# pull request still cancels the superseded one. Dependency updates share one
+# group and wait for each other without competing with a release for all runners.
 concurrency:
   group: >-
     ${{ github.event.repository.visibility == 'private' &&
@@ -28,12 +30,14 @@ concurrency:
     endsWith(github.run_number, '2') || endsWith(github.run_number, '4') ||
     endsWith(github.run_number, '6') || endsWith(github.run_number, '8')) && 'docker' ||
     'docker-laptop') || vars.CI_RUNNER_POOL) ||
+    startsWith(github.head_ref || github.ref_name, 'dependabot/') && 'ci-dependabot' ||
     format('mp3-cleaner-ci-{0}-{1}', github.workflow, github.event.pull_request.number || github.ref) }}
   cancel-in-progress: >-
     ${{ !(github.event.repository.visibility == 'private' &&
     contains(fromJSON('["docker","docker-laptop","both"]'), vars.CI_RUNNER_POOL) &&
     toJSON(github.event.repository.fork) == 'false' &&
-    (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) }}
+    (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) &&
+    !startsWith(github.head_ref || github.ref_name, 'dependabot/') }}
 
 # GitHub-hosted Ubuntu is the default. A private, non-fork repository can opt into its own
 # runners for pushes, manual runs and same-repository pull requests. The Linux
@@ -54,6 +58,9 @@ env:
   # A runner without the volume falls back to an artifact.
   CI_EVIDENCE_ROOT: /ci-evidence
   CI_LAYOUT: ${{ github.event.repository.visibility == 'public' && 'public' || 'private' }}
+  CI_DURATIONS: >-
+    ${{ github.event.repository.visibility == 'public' &&
+    '.github/ci-public-durations.json' || '.github/ci-test-durations.json' }}
   # Explicit non-default private push only. No PR, fork, global pool or public opt-in.
   CI_DUAL_QT: >-
     ${{ github.event.repository.visibility == 'private' && toJSON(github.event.repository.fork) == 'false' &&
@@ -111,9 +118,10 @@ jobs:
             })
             if ($prior.Count -gt 0) {
               # A successful run can have skipped jobs or predate a visibility change.
-              $count = if ($env:CI_LAYOUT -eq "public") { 8 } else { 5 }
+              $count = if ($env:CI_LAYOUT -eq "public") { 11 } else { 5 }
               $names = @("unit", "unit-automation-1", "unit-automation-2", "unit-rest",
                          "integration", "stateful-1", "stateful-2")
+              if ($env:CI_LAYOUT -eq "public") { $names += "unit-automation-3" }
               $names += @(1..$count | ForEach-Object { "qt-$_" })
               $expected = @($names | ForEach-Object { "Tests ($_)" })
               $uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/runs/$($prior[0].id)" +
@@ -139,15 +147,14 @@ jobs:
   test-shards:
     name: Tests (${{ matrix.shard }})
     needs: already-tested
-    # Self-hosted runners: a pull request runs these jobs only when it comes from this
-    # repository, never from a fork (pushes and manual runs are unaffected). In a public
-    # repository the jobs run on GitHub-hosted runners, so a fork's pull request runs them too.
+    # The private matrices keep the shared machines' memory and timing constraints.
+    # Only test-public accepts pull requests from forks.
     # `!cancelled()` lets them run when already-tested is skipped (every push but the default
     # branch's).
     if: &run-shard >-
       !cancelled() && needs.already-tested.outputs.tested != 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository ||
-      github.event.repository.visibility == 'public')
+      github.event.repository.visibility != 'public' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: >-
       ${{ github.event.repository.visibility == 'private' && toJSON(github.event.repository.fork) == 'false' &&
       vars.CI_RUNNER_POOL == 'docker-laptop' && github.event_name == 'push' &&
@@ -183,8 +190,7 @@ jobs:
       fail-fast: false
       # The private pool shares a memory budget. Hosted jobs each have their own runner.
       max-parallel: >-
-        ${{ github.event.repository.visibility == 'public' && 9 ||
-        github.event.repository.visibility == 'private' && toJSON(github.event.repository.fork) == 'false' &&
+        ${{ github.event.repository.visibility == 'private' && toJSON(github.event.repository.fork) == 'false' &&
         vars.CI_RUNNER_POOL == 'docker-laptop' && github.event_name == 'push' &&
         github.ref != format('refs/heads/{0}', github.event.repository.default_branch) &&
         contains(github.event.head_commit.message, '[dual-qt]') && 6 ||
@@ -193,11 +199,7 @@ jobs:
         toJSON(github.event.repository.fork) == 'false' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 1 || 8 }}
       matrix:
-        # Only the shard names vary. The planner assigns their indices and counts.
-        shard: >-
-          ${{ fromJSON(github.event.repository.visibility == 'public' &&
-          '["integration","qt-1","qt-2","qt-3","qt-4","qt-5","qt-6","qt-7","qt-8"]' ||
-          '["integration","qt-1","qt-2","qt-3","qt-4","qt-5"]') }}
+        shard: [integration, qt-1, qt-2, qt-3, qt-4, qt-5]
         include:
           - lane: serial-qt
             workers: 0
@@ -364,7 +366,7 @@ jobs:
             "scripts.ci_shard_plugin",
             "--ci-shard-index=$($selection.shard_index)",
             "--ci-shard-count=$($selection.shard_count)",
-            "--ci-shard-durations=.github/ci-test-durations.json"
+            "--ci-shard-durations=$env:CI_DURATIONS"
           )
           # Raising a timeout inside a Qt callback can leave the coverage lock held on Linux.
           if ("${{ matrix.lane }}" -eq "serial-qt") {
@@ -534,6 +536,43 @@ jobs:
     env: *shard-env
     steps: *shard-steps
 
+  # Dedicated machines can run timing tests alongside unit workers. Pair the four
+  # short jobs in two queues, each with its own runner at a time. Neither order
+  # matters. Leave three places for CodeQL, setup and the macOS check.
+  test-public:
+    name: Tests (${{ matrix.shard }})
+    needs: already-tested
+    if: >-
+      !cancelled() && needs.already-tested.outputs.tested != 'true' &&
+      github.event.repository.visibility == 'public'
+    runs-on: ubuntu-22.04
+    timeout-minutes: *ci-shard-timeout
+    concurrency:
+      group: ${{ format('hosted-{0}-{1}', github.run_id, matrix.slot || matrix.shard) }}
+      queue: max
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ startsWith(github.head_ref || github.ref_name, 'dependabot/') && 2 || 17 }}
+      matrix:
+        shard: [qt-1, qt-2, qt-3, qt-4, qt-5, qt-6, qt-7, qt-8, qt-9, qt-10, qt-11,
+                unit-automation-1, unit-automation-2, unit-automation-3, unit,
+                stateful-1, stateful-2, integration, unit-rest]
+        include:
+          - lane: serial-qt
+            workers: 0
+            remote: false
+            second: false
+          - {shard: unit-automation-1, lane: parallel-unit, workers: 2}
+          - {shard: unit-automation-2, lane: parallel-unit, workers: 2}
+          - {shard: unit-automation-3, lane: parallel-unit, workers: 2}
+          - {shard: unit, lane: parallel-unit, workers: 2}
+          - {shard: stateful-1, lane: serial-stateful, slot: short-1}
+          - {shard: stateful-2, lane: serial-stateful, slot: short-2}
+          - {shard: integration, lane: parallel-integration, workers: 2, slot: short-1}
+          - {shard: unit-rest, lane: parallel-unit, workers: 3, slot: short-2}
+    env: *shard-env
+    steps: *shard-steps
+
   linux-desktop-smoke:
     name: Linux desktop and installer smoke (private runner pool only)
     needs: [test-shards, test-unit, test-stateful]
@@ -594,7 +633,7 @@ jobs:
 
   quality:
     name: Combined coverage, quality, security, and artifacts
-    needs: [test-shards, test-unit, test-stateful]
+    needs: [test-shards, test-unit, test-stateful, test-public]
     # Self-hosted runners: a pull request runs these jobs only when it comes from this
     # repository, never from a fork (pushes and manual runs are unaffected); in a public
     # repository (GitHub-hosted runners) a fork's pull request runs them too.
@@ -603,8 +642,11 @@ jobs:
     # check (0.8.15 to 0.8.17's first runs skipped this job so). It runs only when every shard
     # passed; on a default-branch push of a commit already tested, the shards and it are skipped.
     if: >-
-      !cancelled() && needs.test-shards.result == 'success' &&
-      needs.test-unit.result == 'success' && needs.test-stateful.result == 'success' &&
+      !cancelled() && ((github.event.repository.visibility == 'public' &&
+      needs.test-public.result == 'success') ||
+      (github.event.repository.visibility != 'public' &&
+      needs.test-shards.result == 'success' && needs.test-unit.result == 'success' &&
+      needs.test-stateful.result == 'success')) &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository ||
       github.event.repository.visibility == 'public')
     runs-on: *ci-runner
@@ -711,7 +753,7 @@ jobs:
           $source = "GitHub Actions run $env:GITHUB_RUN_ID"
           if ($env:CI_DUAL_QT -eq "true") { $source += " attempt $env:GITHUB_RUN_ATTEMPT $env:GITHUB_SHA" }
           uv run python scripts/ci_test_timings.py @junitFiles `
-            --previous .github/ci-test-durations.json `
+            --previous $env:CI_DURATIONS `
             --output $nextDurations `
             --source $source
       - name: Keep combined coverage and timing evidence on the runners' shared volume

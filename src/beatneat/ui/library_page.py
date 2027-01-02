@@ -115,9 +115,10 @@ from beatneat.messages import (
     inline_field,
     viewing_draft,
 )
+from beatneat.ui import messages_library as browse_words
 from beatneat.ui import messages_pages as msg
 from beatneat.ui import review_messages as words
-from beatneat.ui.action_availability import ask_at_click, set_action_blocker
+from beatneat.ui.action_availability import ask_at_click
 from beatneat.ui.albums_controller import AlbumsController, AlbumsHost, AlbumThumbnails
 from beatneat.ui.albums_view import AlbumsView
 from beatneat.ui.analytics_filter_text import year_range_text
@@ -138,6 +139,7 @@ from beatneat.ui.library_workspace import (
     INVENTORY_COVER_COLUMN,
     INVENTORY_FORMAT_COLUMN,
     INVENTORY_LENGTH_COLUMN,
+    INVENTORY_NEEDS_COLUMN,
     INVENTORY_SELECT_COLUMN,
     INVENTORY_STATE_COLUMN,
     INVENTORY_TITLE_COLUMN,
@@ -148,6 +150,7 @@ from beatneat.ui.library_workspace import (
     LibraryTrackTable,
     LibraryWorkspace,
     PipelineCounts,
+    TrackHeader,
     fitted_column_widths,
 )
 from beatneat.ui.mixed_covers_flow import window_host as mixed_covers_host  # 0.8.17
@@ -176,6 +179,7 @@ if TYPE_CHECKING:
     from beatneat.ui.operation_run_job import OperationRunJob
     from beatneat.ui.saved_view_export_job import SavedViewExportJob
     from beatneat.ui.whole_rename_dialog import WholeRenameDialog
+    from beatneat.ui.why_split import Suggestion
 
 # 0.8.34 (part SA): the desktop application reads the track table once typing in the filter box
 # pauses this long (each key read the table on the GUI thread, about 0.5 s a key on production).
@@ -411,6 +415,7 @@ class LibraryPage(WindowController):
     _track_evidence_request: TrackEvidenceRequest | None = None
     _track_evidence: TrackEvidence | None = None
     _track_base_fields: tuple[DetailField, ...] = ()
+    _track_more_fields: tuple[DetailField, ...] = ()
     _total_wanted: tuple[InventoryFilter, int] | None = None
     _total_key: tuple[InventoryFilter, int] | None = None
     _total: LibraryTrackViewCounts | None = None
@@ -439,6 +444,9 @@ class LibraryPage(WindowController):
         self._library_analytics_slice: AnalyticsSlice | None = None
         # 0.8.64: the last opening's sequence per chart (an older one never lands after it).
         self._drill_sequences: dict[str, int] = {}
+        self._folder_counts = TaskRunner(self)
+        self._folder_counts.succeeded.connect(self._show_folder_counts)
+        self._folders_wanted: tuple[InventoryFilter, int] | None = None
         self._custom_details_runner = TaskRunner(self)
         self._tag_undo_reader = TaskRunner(self)
         self._tag_undo_reader.succeeded.connect(self._undo_tag_entry)
@@ -490,6 +498,7 @@ class LibraryPage(WindowController):
                 open_tag_editor=self.open_tag_editor,
                 open_track_list=self.open_track_list,
                 open_album_details=self.open_album_details,
+                why_split=lambda: self.why_split(),
                 play_selected=self._window._play_selected_inventory_file,
                 stop_playback=self._window._stop_playback,
                 process_all=self._window.library_processing_controller.start_automatic_library_processing,
@@ -504,9 +513,13 @@ class LibraryPage(WindowController):
                 # 0.8.10: the tools Tools runs in five steps open there, as from Tools
                 # (each page keeps a link to today's full window).
                 open_artist_names=lambda: self._window.tools_wiring.open_tool("artist_names"),
-                open_release_ids=lambda: self._window.tools_wiring.open_tool("release_ids"),
-                open_credits=lambda: self._window.tools_wiring.open_tool("credits"),
-                open_comment_frames=lambda: self._window.tools_wiring.open_tool("comment_frames"),
+                open_release_ids=lambda: self._window.open_earlier_tool(
+                    "release_ids", library=True
+                ),
+                open_credits=lambda: self._window.open_earlier_tool("credits", library=True),
+                open_comment_frames=lambda: self._window.open_earlier_tool(
+                    "comment_frames", library=True
+                ),
                 open_content_mismatch=lambda: self._window.tools_wiring.open_tool(
                     "content_mismatch"
                 ),
@@ -530,9 +543,7 @@ class LibraryPage(WindowController):
                 index_custom_tags=self.index_custom_tags,
             ),
             inventory_table_factory=LibraryTrackTable,
-            inventory_header_factory=lambda table: CheckableHeaderView(
-                table, auto_toggle_parent=False
-            ),
+            inventory_header_factory=lambda table: TrackHeader(table, auto_toggle_parent=False),
         )
         self._window.library_workspace = workspace
         # 0.8.10: the header's pipeline counts (one line; each opens Library filtered).
@@ -671,15 +682,26 @@ class LibraryPage(WindowController):
         actions = self._window.library_actions_controller
         model = self._window.inventory_model
         model.set_row_selection(self.inventory_table.selectionModel())
+        model.review_warning = self._window.review_queue_controller.library_warning
         self._track_thumbnails = AlbumThumbnails(
             self,
             lambda: self._window._session_factory,
             self._window._cache_dir,
             lanes=1,
-            side=56,
+            side=88,
             exact_track=True,
         )
         self._track_thumbnails.ready.connect(self._track_thumbnail_ready)
+        multiple = workspace.track_details.multiple
+        multiple.change.clicked.connect(
+            lambda: self._window.navigation_controller.setup_open_settings("tag_editor_batch_size")
+        )
+        multiple.status = self._window.status_label
+        multiple.delegate.cover = lambda record: (
+            self._track_thumbnails.pixmap_for_track(record)
+            if self._window._user_settings.library_track_cover_thumbnails
+            else None
+        )
         self._track_evidence_runner = TaskRunner(self)
         self._track_evidence_runner.succeeded.connect(self._on_track_evidence)
         model.set_cover_provider(self._track_thumbnails.pixmap_for_track)
@@ -800,7 +822,11 @@ class LibraryPage(WindowController):
             self._window.scope_model.dataChanged,
         ):
             signal.connect(self.refresh_library_roots)
+        workspace.folder_chosen.connect(self._browse_folder)
         self.refresh_library_roots()
+        self.full_auto_decision_panel.review_requested.connect(
+            self._window.full_auto_controller.review_group
+        )
         self.full_auto_decision_panel.run_undo_button.clicked.connect(
             self._window.full_auto_controller.undo_run
         )
@@ -836,6 +862,26 @@ class LibraryPage(WindowController):
         self._window.albums_controller = AlbumsController(
             self._window.albums_view, self._albums_host(), self._window
         )
+        details = self._window.albums_view.details
+        sidecars = details.more_menu.addAction(words.LIBRARY_SIDECARS())
+        sidecars.setObjectName("albumMusicSidecars")
+        sidecars.setEnabled(False)
+        details.more_actions["plex_music_sidecars"] = sidecars
+
+        def prepare_sidecars() -> None:
+            entries = self._window.albums_controller.selected_entries()
+            item = self._window.track_menu_controller.album_sidecars(entries[:1])
+            sidecars.setEnabled(item.enabled)
+            sidecars.setToolTip(item.tooltip)
+            sidecars.setText(
+                item.text
+                if item.enabled
+                else words.LIBRARY_PLAYLISTS_BLOCKED(action=item.text, reason=item.tooltip)
+            )
+            sidecars.setData(item)
+
+        details.more_menu.aboutToShow.connect(prepare_sidecars)
+        sidecars.triggered.connect(lambda: sidecars.data().trigger())
         workspace.library_view_changed.connect(self._library_view_changed)
         workspace.library_view_chosen.connect(self._window.albums_controller.remember_view)
         self._window.cover_facts_changed.connect(self._window.albums_controller.cover_facts_changed)
@@ -845,6 +891,7 @@ class LibraryPage(WindowController):
 
     @Slot(str)
     def _track_thumbnail_ready(self, key: str) -> None:
+        self._window.library_workspace.track_details.multiple.songs.viewport().update()
         self.inventory_table.viewport().update()
         record = self._track_details_record
         if record is not None and key == str(record.id):
@@ -861,7 +908,9 @@ class LibraryPage(WindowController):
 
     def shutdown(self) -> None:
         self._table_chrome_timer.stop()
+        self._folder_counts.leave_read()
         self._window.inventory_model.set_cover_provider(None)
+        self._window.library_workspace.track_details.multiple.clear()
         self._track_thumbnails.shutdown()
         self._track_evidence_runner.discard()
         if self._recognition_evidence_runner is not None:
@@ -889,6 +938,7 @@ class LibraryPage(WindowController):
             show_in_review=self.show_paths_in_review,
             sync_plex=self._albums_sync_plex,
             add_to_musicbrainz=self._albums_add_to_musicbrainz,
+            why_split=self.why_split,
             play=self._albums_play,
             recycle=self._albums_recycle,
             folder_posters=self._open_folder_art_for,
@@ -1138,8 +1188,45 @@ class LibraryPage(WindowController):
         self.refresh_summary()
         self._window.history_controller.reload_all_history()
 
+    def why_split(self, title: str | None = None) -> None:
+        from beatneat.application.why_split import explain
+        from beatneat.automation.plex_sync_catalog import saved_albums
+        from beatneat.ui.why_split import WhySplitDialog
+
+        window = self._window
+        if title is None:
+            record = window.library_actions_controller.first_selected_inventory_record()
+            title = (record.album or "") if record else ""
+        factory, settings, cache = window._session_factory, window._user_settings, window._cache_dir
+
+        def compare(name: str, **kwargs: Any) -> dict[str, Any]:
+            return explain(
+                factory,
+                name,
+                settings=settings,
+                observed=lambda rows: saved_albums(
+                    cache, settings, {r.id: r.path for r in rows}, cancel=kwargs.get("cancel")
+                ),
+                **kwargs,
+            )
+
+        writable = window.track_menu_controller.server_change_blocker("files") is None
+        dialog = WhySplitDialog(title, compare, writable, window)
+        dialog.exec()
+        selection = dialog.selection
+        dialog.deleteLater()
+        if selection:
+            self._edit_tags(*selection)
+
     @Slot()
     def open_tag_editor(self) -> None:
+        self._edit_tags()
+
+    def _edit_tags(
+        self,
+        chosen: tuple[tuple[int, Path], ...] | None = None,
+        suggestion: Suggestion | None = None,
+    ) -> None:
         from threading import Event
 
         from beatneat.automation.tag_editor import MAX_TAG_BATCH
@@ -1148,9 +1235,14 @@ class LibraryPage(WindowController):
         from beatneat.ui.tag_form import Common, read_selection
 
         window = self._window
+        if window.inventory_model.reloading or self._filter_typing.isActive():
+            window.status_label.setText(msg.LIBRARY_READING())
+            return
         settings = window._user_settings
         if reason := window.track_menu_controller.server_change_blocker("files"):
             window.status_label.setText(reason)
+            if chosen is not None:
+                return
             window.writer_lease_controller.ask_to_write(
                 "edit tags",
                 retry=SameClick(
@@ -1161,7 +1253,7 @@ class LibraryPage(WindowController):
             )
             return
         actions = window.library_actions_controller
-        count = actions.inventory_selection_count()
+        count = len(chosen) if chosen is not None else actions.inventory_selection_count()
         if count == 0:
             window.status_label.setText(words.LIBRARY_EDITOR_PICK())
             return
@@ -1172,10 +1264,12 @@ class LibraryPage(WindowController):
         if not settings.tag_editor_enabled:
             if self._offer_tag_editor():
                 # Recheck the selection limit and permission against the merged settings.
-                self.open_tag_editor()
+                self._edit_tags(chosen, suggestion)
             return
         # 0.8.58: a large selection is listed by the dialog's worker, never here.
-        source = actions.tag_editor_track_source()
+        source: Callable[[], Sequence[tuple[int, Path]]] = (
+            (lambda: chosen or ()) if chosen is not None else actions.tag_editor_track_source()
+        )
         tracks: Sequence[tuple[int, Path]] | None = None
         if count <= MAX_TAG_BATCH:
             tracks = source()
@@ -1183,6 +1277,14 @@ class LibraryPage(WindowController):
                 window.status_label.setText(words.LIBRARY_TRACK_SELECTION_CHANGED())
                 return
         sessions = window._session_factory
+
+        expected = None
+        draft = None
+        if suggestion is not None:
+            field, before, value = suggestion
+            if isinstance(before, dict):
+                expected = (field, before)
+            draft = (field, None if isinstance(before, dict) else before, value)
 
         def records(ids: Sequence[int]) -> dict[int, InventoryRecord]:
             with sessions() as session:
@@ -1192,7 +1294,7 @@ class LibraryPage(WindowController):
             listed = tracks if tracks is not None else source()
             if len(listed) != count:
                 raise ValueError(msg.LIBRARY_EDIT_SELECTION())
-            return read_selection(listed, records, progress, cancel)
+            return read_selection(listed, records, progress, cancel, expected=expected)
 
         setup = None
         if not settings.backup_directory:
@@ -1205,6 +1307,7 @@ class LibraryPage(WindowController):
             tracks if tracks is not None else (),
             window.tools_wiring._tool_workflow_service,
             read_form=read,
+            suggestion=draft,
             rescan=window.scan_controller.start_scan,
             setup=setup,
             open_recovery=lambda control: window._open_documented_setting("safety", control),
@@ -1631,6 +1734,7 @@ class LibraryPage(WindowController):
             scope_files=scope_files,
             scope_required=bool(scope_roots or scope_files),
             include_unavailable=False,
+            folder=self._window.library_workspace.chosen_folder,
             analytics=self._library_analytics_slice,
             formats=self._inventory_formats(),
             browse=self._track_browse(),
@@ -1666,6 +1770,9 @@ class LibraryPage(WindowController):
 
         settings = self._window._user_settings
         workspace = self._window.library_workspace
+        if "tag_editor_batch_size" in changed:
+            self._window.library_actions_controller.update_library_actions()
+            self.show_inventory_track_details()
         if "library_track_details_open" in changed:
             workspace.track_details_toggle.setChecked(settings.library_track_details_open)
         if "library_track_cover_thumbnails" in changed:
@@ -1812,6 +1919,7 @@ class LibraryPage(WindowController):
         for combo in choices:
             combo.setCurrentIndex(0)
         workspace.set_track_view("all")
+        workspace.choose_folder_view(None)
         for control in (*choices, *text):
             control.blockSignals(False)
 
@@ -1821,6 +1929,7 @@ class LibraryPage(WindowController):
             or self.inventory_pipeline_filter.currentData() not in (None, "all")
             or bool(self._inventory_formats())
             or self._library_analytics_slice is not None
+            or self._window.library_workspace.chosen_folder is not None
             or self._track_browse().active
         )
 
@@ -1865,6 +1974,63 @@ class LibraryPage(WindowController):
             (unfiltered_scope,),
             rows=inventory_rows_estimate(factory),
         )
+
+    @Slot()
+    def _browse_folder(self) -> None:
+        workspace = self._window.library_workspace
+        folder = workspace.chosen_folder
+        text = browse_words.READING_FOLDER(
+            folder=str(folder.path) if folder else browse_words.ALL_FOLDERS()
+        )
+        status = self._window.status_label
+        status.setText(text)
+        revision = status.revision
+        self.apply_inventory_filters()
+
+        def finished() -> None:
+            if status.revision == revision:
+                status.setText(self.inventory_filter_count.text())
+
+        self._window.inventory_model.when_reloaded(finished)
+
+    def _count_folders(self, scope: InventoryFilter, total: LibraryTrackViewCounts | None) -> None:
+        view = self._window.library_workspace
+        view.all_folders.set_count(total.all if total else None)
+        key = (scope, self._window.inventory_model.inventory_revision)
+        if key == self._folders_wanted:
+            return
+        self._folders_wanted = key
+        factory = self._window._session_factory
+        for button in view.folder_buttons.values():
+            button.set_count(None)
+        if not scope.scope_roots:
+            self._folder_counts.discard()
+            return
+
+        def count() -> dict[Path, int]:
+            with factory() as session:
+                repository = InventoryRepository(session)
+                return {
+                    root.path.absolute(): repository.count(
+                        inventory_filter=InventoryFilter(folder=root, include_unavailable=False)
+                    )
+                    for root in scope.scope_roots
+                }
+
+        runner = self._folder_counts
+
+        def start() -> None:
+            runner.start("library_folder_counts", lambda _progress: (key, count()))
+
+        runner.replace_when_idle(start)
+
+    @Slot(str, object)
+    def _show_folder_counts(self, _phase: str, result: object) -> None:
+        key, counts = cast(tuple[tuple[InventoryFilter, int], dict[Path, int]], result)
+        if key != self._folders_wanted:
+            return
+        for path, button in self._window.library_workspace.folder_buttons.items():
+            button.set_count(counts.get(path))
 
     def _complete_total(self, unfiltered_scope: InventoryFilter) -> LibraryTrackViewCounts | None:
         """Read all track view counts once per shown scope on the desktop worker."""
@@ -2046,16 +2212,27 @@ class LibraryPage(WindowController):
         model = self._window.inventory_model
         typing = getattr(self, "_filter_typing", None)
         reading = model.reloading or (typing is not None and typing.isActive())
+        workspace = self._window.library_workspace
+        workspace.selection_bar.setEnabled(not reading)
+        workspace.track_details.setEnabled(not reading)
         self.inventory_table.setEnabled(not reading)
         self.inventory_filter_count.setEnabled(not reading)
         if reading:
-            text = msg.LIBRARY_READING() if model.rowCount() else words.LIBRARY_LOADING()
+            folder = workspace.chosen_folder
+            text = (
+                browse_words.READING_FOLDER(folder=folder.path.name or str(folder.path))
+                if folder
+                else msg.LIBRARY_READING()
+                if model.rowCount()
+                else words.LIBRARY_LOADING()
+            )
             self.inventory_filter_count.setText(text)
             self.inventory_filter_count.setAccessibleDescription(text)
             self._window.library_workspace.set_track_view_counts(None)
             self._window.library_workspace.inventory_paging_hint.clear()
             return
         counted = self._complete_total(unfiltered_scope)
+        self._count_folders(unfiltered_scope, counted)
         self._window.library_workspace.set_track_view_counts(
             self._view_counts(unfiltered_scope, counted)
         )
@@ -2199,6 +2376,7 @@ class LibraryPage(WindowController):
             ("genre", workspace.inventory_genre_filter.text()),
             ("year", workspace.inventory_year_filter.text()),
             ("track_view", workspace.current_track_view),
+            ("folder", workspace.chosen_folder),
             ("analytics", self._library_analytics_slice),
             ("paths", tuple(self._window._assistant_library_paths)),
             ("listed", self._albums_library_label),
@@ -2262,6 +2440,8 @@ class LibraryPage(WindowController):
                 combo.setCurrentIndex(found if found >= 0 else 0)
             for edit, text in texts:
                 edit.setText(text if isinstance(text, str) else "")
+            folder = state.get("folder")
+            workspace.choose_folder_view(folder if isinstance(folder, ScanRoot) else None)
             track_view = state.get("track_view")
             if isinstance(track_view, str) and track_view in workspace.track_view_buttons:
                 workspace.set_track_view(track_view)
@@ -2406,13 +2586,17 @@ class LibraryPage(WindowController):
         )
         self._window.inventory_model.set_library_roots(roots)
         self._window.library_workspace.set_library_roots(
-            roots, files=len(self._window.scan_controller._selected_scope_files)
+            roots,
+            files=len(self._window.scan_controller._selected_scope_files),
+            scan_roots=self._window.scan_controller.roots_from_model(),
         )
 
     @Slot(object)
     def _refresh_selected_details(self, paths: frozenset[Path]) -> None:
         record = self._track_details_record
-        if record is not None and record.path in paths:
+        if (record is not None and record.path in paths) or (
+            not self._window.library_workspace.track_details.multiple.isHidden()
+        ):
             self.show_inventory_track_details()
 
     @Slot()
@@ -2423,6 +2607,7 @@ class LibraryPage(WindowController):
             return
         workspace = self._window.library_workspace
         if not workspace.track_details_toggle.isChecked():
+            workspace.track_details.multiple.clear()
             self._clear_track_evidence()
             return
         pane = workspace.track_details
@@ -2443,14 +2628,13 @@ class LibraryPage(WindowController):
                     for record in records
                 }
                 one_album = len(album_keys) == 1 and bool(next(iter(album_keys))[1])
-            pane.show_selection(count, one_album)
-            research = workspace.research_button
-            reason = (
-                ""
-                if research.isEnabled()
-                else (research.toolTip() or words.LIBRARY_CHOOSE_RESEARCH())
+            pane.multiple.choose(
+                actions.details_selection(),
+                self._window._session_factory,
+                self._window._user_settings.tag_editor_batch_size,
             )
-            set_action_blocker(pane.research_button, reason)
+            pane.show_selection(count, one_album)
+            workspace._fit_details()
             return
 
         row = first_selected_row(selection)
@@ -2463,14 +2647,25 @@ class LibraryPage(WindowController):
         state = model.index(row, INVENTORY_STATE_COLUMN)
         pane.show_track(
             record.title or record.filename,
-            " · ".join(value for value in (record.artist, record.album) if value),
+            record.artist or words.LIBRARY_UNCREDITED(),
             str(state.data() or ""),
             str(state.data(Qt.ItemDataRole.ToolTipRole) or ""),
+            path=record.path,
+            album=" · ".join(
+                value
+                for value in (record.album, str(record.year or (record.date or "")[:4]))
+                if value
+            ),
+            issues=str(model.index(row, INVENTORY_NEEDS_COLUMN).data() or "")
+            if record.needs or record.recent_change == "outside"
+            else "",
+            facts=(
+                str(model.index(row, INVENTORY_LENGTH_COLUMN).data() or ""),
+                str(model.index(row, INVENTORY_FORMAT_COLUMN).data() or ""),
+                str(model.index(row, 3).data() or ""),
+            ),
         )
         self._update_details_cover(record)
-        pane.play_button.setEnabled(workspace.play_button.isEnabled() and count == 1)
-        pane.review_button.setEnabled(workspace.show_in_review_button.isEnabled() and count == 1)
-        pane.edit_button.setEnabled(workspace.tag_editor_button.isEnabled() and count == 1)
         pane.fix_button.setVisible(count == 1 and bool(record.needs))
         undo = (
             self._window.track_menu_controller.last_change_undo_item((record.path,))
@@ -2484,6 +2679,7 @@ class LibraryPage(WindowController):
         fields: list[tuple[str, str, str]] = [
             (words.LIBRARY_FULL_PATH(), str(record.path), str(record.path))
         ]
+        more: list[DetailField] = []
         for column in (
             INVENTORY_TITLE_COLUMN,
             INVENTORY_ARTIST_COLUMN,
@@ -2503,14 +2699,18 @@ class LibraryPage(WindowController):
                     tooltip if isinstance(tooltip, str) else "",
                 )
             )
+            if 2 <= column < DETAIL_COLUMN_COUNT and column != 3:
+                more.append(fields[-1])
         # 0.8.x (unreleased; part Y): why the audio cannot be read, in plain words, right after
         # the State row.
         unreadable = unreadable_audio_text(record)
         if unreadable:
             fields.insert(min(8, len(fields)), (words.LIBRARY_UNREADABLE(), unreadable, unreadable))
-        fields.append((words.LIBRARY_SIZE(), format_bytes(record.size_bytes), ""))
+            more.insert(0, (words.LIBRARY_UNREADABLE(), unreadable, unreadable))
+        extras: list[DetailField] = []
+        extras.append((words.LIBRARY_SIZE(), format_bytes(record.size_bytes), ""))
         if record.sample_rate:
-            fields.append(
+            extras.append(
                 (
                     words.LIBRARY_SAMPLE_RATE(),
                     f"{display_number(record.sample_rate / 1000)} kHz"
@@ -2521,8 +2721,9 @@ class LibraryPage(WindowController):
             )
         if custom := self._indexed_custom_details(record):
             tooltip = "<p>" + escape(custom).replace("\n", "<br>") + "</p>"
-            fields.append((words.LIBRARY_CUSTOM(), custom, tooltip))
-        self._track_base_fields = tuple(fields)
+            extras.append((words.LIBRARY_CUSTOM(), custom, tooltip))
+        self._track_base_fields = (*fields, *extras)
+        self._track_more_fields = (*more, *extras)
         self._request_track_evidence(record)
         self._show_track_evidence()
         self._load_recognition_evidence((record.path, record.size_bytes, record.modified_time_ns))
@@ -2544,14 +2745,26 @@ class LibraryPage(WindowController):
             return None
         menu = QMenu(self._window.library_workspace)
         menu.setObjectName("libraryNeedFixMenu")
+        selection = self.inventory_table.selectionModel()
+        original_selection = selection.selection()
+        generation = model.generation
+
+        def fix(need: LibraryNeed) -> None:
+            if (
+                model.reloading
+                or model.generation != generation
+                or selection.selection() != original_selection
+            ):
+                self._window.status_label.setText(words.LIBRARY_NEED_CHANGED())
+                return
+            self._run_need_fix(row, record, need)
+
         menu.aboutToHide.connect(menu.deleteLater)
         for need in record.needs:
             action = menu.addAction(
                 words.LIBRARY_FIX_NEED(need=inline_field(LIBRARY_NEED_NAMES[need]()))
             )
-            action.triggered.connect(
-                lambda _checked=False, choice=need: self._run_need_fix(row, record, choice)
-            )
+            action.triggered.connect(lambda _checked=False, choice=need: fix(choice))
         return menu
 
     @Slot(int, QPoint)
@@ -2671,9 +2884,18 @@ class LibraryPage(WindowController):
             else None
         )
         workspace.track_details.set_activity(activity)
-        workspace.set_track_details(
-            (*evidence.proposed, *self._track_base_fields, *evidence.plex, *recent)
-        )
+        pane = workspace.track_details
+        pane.show_proposals(evidence.changes)
+        pane.show_fields((*self._track_more_fields, *evidence.plex, *recent))
+        pane.fields = [
+            (label, value)
+            for label, value, _ in (
+                *evidence.proposed,
+                *self._track_base_fields,
+                *evidence.plex,
+                *recent,
+            )
+        ]
 
     @Slot()
     def refresh_recognition_evidence(self) -> None:
@@ -3263,7 +3485,7 @@ class LibraryPage(WindowController):
         self._window.home_workspace.set_pipeline_counts(
             replace(counts, approved=self._window.review_queue_controller.apply_count)
         )
-        # 0.8.5: a proposal waits until it is decided and, once approved, until it is written.
+        # The navigation badge matches Home. Apply has its own count.
         self._window.review_queue_controller.show_review_rail_count_for_scope(
             scope_roots, scope_files
         )

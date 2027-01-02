@@ -7,7 +7,8 @@ Start with [one album](#quick-start). Scan the folder, compare the suggestions i
 Review and decide which changes to write. Each chapter below covers a different
 part of the desktop app.
 
-In **Tools**, search by name or filter by what a tool can change. Open
+In **Tools**, choose **Show findings** for saved results. Search by an old name or filter
+by what a tool can change. Open
 **Settings for this tool** to see the saved choices. **This run** shows what
 you are using now. **Change default** sets the starting choice for future checks.
 After changing a setting, check the new preview. If a check needs a service
@@ -30,23 +31,28 @@ for the CLI, HTTP API and MCP server.
 <!-- help:start.contents -->
 
 - [Quick start](#quick-start)
+- [Home](user-guide/the-desktop-app.md#home)
+- [Library](user-guide/scanning-and-the-library.md) · [Full Auto Process](user-guide/full-auto.md)
+- [Review](user-guide/review-and-apply.md) · [Inbox](user-guide/review-and-apply.md#inbox-folders)
+- [Duplicates](user-guide/duplicates.md)
+- [Tools](user-guide/tools.md)
+  - [Covers, names and genres](user-guide/tools.md#folder-artwork) · [Genres](user-guide/tools.md#genres)
+  - [Files and sound](user-guide/tools.md#integrity-check) · [Sound workshop](user-guide/tools.md#sound-workshop)
+  - [Songs and albums](user-guide/identification-and-research.md) · [Split albums into songs](user-guide/tools.md#split-albums-into-songs)
+  - [Plex and players](user-guide/plex.md) · [Media servers](user-guide/media-servers.md)
+- [Activity](user-guide/activity-undo-and-recovery.md)
+- [Analytics](user-guide/the-desktop-app.md#analytics) · [The Genre explorer](user-guide/genre-explorer.md)
+- [Settings](user-guide/settings.md)
+- [Documentation](user-guide/the-desktop-app.md#in-app-documentation-and-hover-help)
+
+**Reference**
+
 - [The desktop app](user-guide/the-desktop-app.md)
-- [Scanning and the library](user-guide/scanning-and-the-library.md)
 - [Fingerprinting](user-guide/fingerprinting.md)
 - [Providers and accounts](user-guide/providers-and-accounts.md)
-- [Identification and research](user-guide/identification-and-research.md)
-- [Review and apply](user-guide/review-and-apply.md)
-- [Full Auto and batch processing](user-guide/full-auto.md)
-- [Duplicates](user-guide/duplicates.md)
-- [Activity, Undo and recovery](user-guide/activity-undo-and-recovery.md)
-- [Tools](user-guide/tools.md)
-- [The Genre explorer](user-guide/genre-explorer.md)
-- [Plex](user-guide/plex.md)
-- [Other media servers](user-guide/media-servers.md)
 - [Diagnostics and maintenance](user-guide/diagnostics-and-maintenance.md)
 - [Working with the automation server](user-guide/automation-server.md)
 - [The Assistant](user-guide/the-assistant.md)
-- [Settings](user-guide/settings.md)
 - [Testing in a synthetic sandbox](#testing-in-a-synthetic-sandbox)
 - [Current limitations](#current-limitations)
 
@@ -89,6 +95,7 @@ for the CLI, HTTP API and MCP server.
   - [Delete files](user-guide/scanning-and-the-library.md#delete-files)
   - [Export a report or playlist](user-guide/scanning-and-the-library.md#export-a-report-or-playlist)
   - [Supported formats](user-guide/scanning-and-the-library.md#supported-formats)
+  - [When the music folder moved](user-guide/scanning-and-the-library.md#when-the-music-folder-moved)
   - [The integrity check](user-guide/scanning-and-the-library.md#the-integrity-check)
   - [Repairing a truncated final frame](user-guide/scanning-and-the-library.md#repairing-a-truncated-final-frame)
   - [Files whose content does not match their name](user-guide/scanning-and-the-library.md#files-whose-content-does-not-match-their-name)

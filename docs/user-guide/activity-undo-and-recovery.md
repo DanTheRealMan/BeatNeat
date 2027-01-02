@@ -23,6 +23,9 @@ When Undo can't put a Rename back, it names every song or folder picture that st
 why. The album then stays as it is. If you renamed several albums at once, Undo puts back every
 album it can and names those that stay. Correct what it names, then undo again.
 
+Songs that you added to playlists with one click are one row. Undo takes only those songs out again.
+[Adding songs](plex.md) says which ones stay.
+
 Undo decides about each playlist file by itself:
 
 - If BeatNeat switched a song to a kept copy, Undo can switch it back when only BeatNeat
@@ -225,8 +228,16 @@ name, a link or an oversized picture needs attention in the folder before you tr
 ## Activity
 <!-- help:recovery.activity -->
 
+Search by song, artist or file name. A matching song appears first, with its file name
+and the size of the group. If different songs match different words, open the row to
+see the group. **Undo all** still covers the whole row, even during a search. Check
+the files in the preview before you confirm.
+
 After restoring a duplicate, search for either recorded song name. Expand the restored row
 to see which copy was removed, which one stayed and when the song came back.
+When only some copies came back, **Show the removal** and **Show the restore** take
+you between the two rows. The links appear when the records identify the other row.
+Following a link clears the search if needed. Undo covers the copies still away.
 
 **Activity** (`Ctrl+6`) lists one row per thing you did, newest first, under **Today**,
 **Yesterday** and then dates. Every time is your local time. A row has a kind glyph: a pencil for
@@ -385,6 +396,11 @@ such as *Trimmed 250 songs*:
 - **Search activity** finds the row by the name or the folder of any of its songs.
 - A trim that you paused and continued has a row for each part.
 
+**A split of an album** ([Split albums into songs](tools.md#split-albums-into-songs)) is one row, such as
+*Split an album into 12 songs*. It has one Undo for the whole split, never one for a single song. Undo
+brings the big file and its cue sheet back first, if the split moved them, and then moves the songs to the
+recovery folder. A song that changed since stays and is named.
+
 What a write replaced reads old → new, for example *Title: "afterglow" → "Afterglow"; Album: "Old
 Album" → "Copper Fields"*. It compares the title, artist, album, album artist, date, genre and
 composer the write set with the tags the file had before, which the write's journal keeps (Tag
@@ -462,7 +478,7 @@ after you opened another tool or started BeatNeat again:
 <!-- help:recovery.undo-album-pictures -->
 
 When you [save new covers together](media-servers.md#save-a-shared-album-cover) in
-**Tools > Media servers > Kodi > Album covers**, look for one row in **Activity**. To undo just one cover,
+**Tools > Plex and players > Media servers > Kodi > Album covers**, look for one row in **Activity**. To undo just one cover,
 open the row and choose **Undo this picture…** beside its file.
 
 The row's **Undo** button counts saved pictures you haven't undone yet. The confirmation
@@ -489,7 +505,7 @@ in recovery. If you cancel or the confirmation expires, open the row again to re
 the remaining pictures.
 
 Undo leaves the songs and Kodi's cached covers unchanged. To update what you see in Kodi,
-refresh the folder in **Tools > Media servers > Kodi > Cached pictures**. Scan the folder in Kodi to show an
+refresh the folder in **Tools > Plex and players > Media servers > Kodi > Cached pictures**. Scan the folder in Kodi to show an
 embedded picture again.
 
 ### Changes in other programs
@@ -778,7 +794,7 @@ an isolated transaction; the older recovery evidence stays available in Activity
 Backup retention is always manual. Pruning never runs on a timer or as a side effect of saving
 Settings.
 
-**Free recovery space…** (Settings > Backups and recovery, under **Current backup usage**) removes
+**Free recovery space…** (Settings > Backups and recovery, above **Backups for Undo**) removes
 the backups of older changes, a page at a time:
 
 1. Choose the age (**Changes older than**, Backup retention's value to start) and what to remove:
@@ -884,11 +900,16 @@ retention selects it).
 If a write would exceed a limit, **Open limit in Settings** shows the affected limit.
 **Open Recovery** shows current usage. Opening either view leaves your backups in place.
 
-**Current backup usage** (Settings > Backups and recovery) shows the total regular files, the total bytes and the
-free space on the backup disk.
+Open **Settings > Backups and recovery > Backups and Undo**. Above **Backups for Undo**,
+compare the number of files and space used with the active limits. Drive space has a warning
+level. The estimate uses the average size of the files counted. A large file can use more
+than the estimate. Every write still checks its own needs.
 
-- It is measured in the background ("Measuring backup usage in the background…" until the first
-  figure arrives; a large network folder can take a minute), and its tooltip says when it was
+The panel shows tag history separately and counts which old copies can go under the safe
+cleanup rules. Other files stay, including those needed for Undo. Choose **Free recovery space…**
+to check again, preview the list and decide whether to continue. The count alone removes nothing.
+
+- **Counting…** means the figures are still being read in the background. The tooltip says when they were
   measured. Since 0.8.34 the desktop walks the folder in a separate process, one walk at a time,
   so even a walk of a very large folder on a NAS never slows the window.
 - Since 0.8.63 the folder is counted two seconds after the window opens, eight folders at a
@@ -958,7 +979,7 @@ the file smaller at the next start:
 
 Before you start:
 
-- **Back up the database** (Settings > Updates and diagnostics > Diagnostics and maintenance > **Create Database Backup…**).
+- **Back up the database** (Settings > Updates and diagnostics > Diagnostics and maintenance > **Database backup** > **Back up…**).
   Compression is lossless and the old file is kept at the restart, but a backup elsewhere is the
   safe habit before any large change.
 - **Free space**: the drive that holds the database needs about as much free space as the smaller
@@ -970,6 +991,21 @@ Before you start:
 The setting **Database compression** (`database_compression`, On · Recommended by default) decides how new
 records are stored; with Off they are stored as plain text and Make the database smaller… is
 unavailable. Records already stored read correctly either way.
+
+### The copies BeatNeat made of its database
+<!-- help:recovery.database-copies -->
+
+BeatNeat copies its whole database before an update that changes it, before a restore, before it
+makes the database smaller and before it takes over a moved music folder. It never removes a copy
+by itself. **Settings > Backups and recovery > Database size** shows how many copies there are and
+how big they are together. **Review copies…** lists each one with its date, its size and what it was
+made before.
+
+- Choose the copies that you don't need any more and press **Move to the Recycle Bin**. The space
+  is free after you empty it.
+- While you can still undo the takeover of a moved folder, its copy says so. Without the copy, the
+  Undo makes a new one first.
+- A copy that something uses at that moment can't be chosen.
 
 ## Checking a backup with a library manifest
 <!-- help:recovery.checking-a-backup-with-a-library-manifest -->

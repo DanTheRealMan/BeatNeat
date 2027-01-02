@@ -443,16 +443,20 @@ def test_a_full_disk_cannot_retry_a_metadata_carry(
 
 
 def test_limit_travels_in_v118_and_an_older_profile_keeps_it() -> None:
-    from beatneat.application.settings_profile import V0911_PROFILE_FIELDS, SettingsProfileService
+    from beatneat.application.settings_profile import (
+        V0911_PROFILE_FIELDS,
+        V0913_PROFILE_FIELDS,
+        SettingsProfileService,
+    )
 
     profiles = SettingsProfileService()
     chosen = UserSettings(batch_failure_policy="pause", batch_failure_limit=7)
     document = profiles.portable_document(chosen)
-    assert document["schema"] == "mp3-cleaner-settings-profile-v118"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v119"
     assert profiles.preview_document(document, UserSettings()).settings == chosen
     previous = profiles.portable_document(UserSettings(batch_failure_policy="continue"))
     previous["schema"] = "mp3-cleaner-settings-profile-v117"
-    for key in V0911_PROFILE_FIELDS:
+    for key in V0911_PROFILE_FIELDS | V0913_PROFILE_FIELDS:
         del previous["settings"][key]
     imported = profiles.preview_document(previous, chosen).settings
     assert imported.batch_failure_limit == 7

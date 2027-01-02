@@ -536,6 +536,23 @@ def _refusal_helpers(trees: dict[Path, ast.Module]) -> tuple[set[tuple[Path, str
         for inner in ast.walk(function)
         if inner is not function and isinstance(inner, ast.FunctionDef)
     }
+    # A message takes finished words, never a function: a server's answer of the same name
+    # (``msg.WRITER_ACCESS_REFUSAL(reason=outcome.write_refusal)``) is no helper.
+    # Index the possible aliases once. New helper names can expose more aliases
+    # on each pass, but the source and the excluded message arguments never change.
+    aliases: list[tuple[str, str]] = []
+    for tree in trees.values():
+        words: set[ast.keyword] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and (_called(node) or "").isupper():
+                words.update(node.keywords)
+            elif isinstance(node, ast.keyword) and node.arg and node not in words:
+                if (source := _referred(node.value)) is not None:
+                    aliases.append((source, node.arg))
+            elif isinstance(node, ast.Assign) and (source := _referred(node.value)) is not None:
+                for target in node.targets:
+                    if (name := _referred(target)) is not None:
+                        aliases.append((source, name))
     while True:
         before = len(own) + len(names)
         for path, function in functions:
@@ -558,16 +575,40 @@ def _refusal_helpers(trees: dict[Path, ast.Module]) -> tuple[set[tuple[Path, str
                     if (path, function.name) not in nested:  # a closure stays its own
                         names.add(function.name)
                     break
-        for tree in trees.values():
-            for node in ast.walk(tree):
-                if isinstance(node, ast.keyword) and node.arg and _referred(node.value) in names:
-                    names.add(node.arg)
-                elif isinstance(node, ast.Assign) and _referred(node.value) in names:
-                    names.update(
-                        name for target in node.targets if (name := _referred(target)) is not None
-                    )
+        for source, name in aliases:
+            if source in names:
+                names.add(name)
         if len(own) + len(names) == before:
             return own, names
+
+
+def test_following_refusal_aliases_does_not_rescan_the_module(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tree = ast.parse(
+        "last = middle\n"
+        "middle = first\n"
+        "first = refuse\n"
+        "def refuse(ask): change_refused(ask=ask)\n"
+        "connect(callback=last)\n"
+        "MESSAGE(reason=last)\n"
+    )
+    scans = 0
+    walk = ast.walk
+
+    def counted(node: ast.AST) -> Any:
+        nonlocal scans
+        if node is tree:
+            scans += 1
+        return walk(node)
+
+    monkeypatch.setattr(ast, "walk", counted)
+    path = Path("sample.py")
+    monkeypatch.setitem(_DEFINED, path, set())
+    own, names = _refusal_helpers({path: tree})
+    assert own == {(path, "refuse")}
+    assert names == {"refuse", "first", "middle", "last", "callback"}
+    assert scans <= 2
 
 
 def test_every_click_refusal_in_the_source_says_whether_it_asks() -> None:
@@ -862,6 +903,8 @@ def _innermost(tree: ast.Module) -> dict[int, str]:
     return owner
 
 
+# This source audit reads the entire desktop tree under coverage (102 s on a hosted runner).
+@pytest.mark.timeout(240)
 def test_ask_false_is_said_only_where_nobody_clicked() -> None:
     """0.9.7 review: ``ask=False`` to a refusal helper means "no question"; at a click (a
     confirmation's too) it would hide the question again."""
@@ -872,7 +915,7 @@ def test_ask_false_is_said_only_where_nobody_clicked() -> None:
     own, names = _refusal_helpers(trees)
     found: list[str] = []
     for path, tree in trees.items():
-        owner = _innermost(tree)
+        owner = None
         for call in ast.walk(tree):
             if not (isinstance(call, ast.Call) and _is_helper(call, path, own, names)):
                 continue
@@ -881,9 +924,11 @@ def test_ask_false_is_said_only_where_nobody_clicked() -> None:
                     keyword.arg == "ask"
                     and isinstance(keyword.value, ast.Constant)
                     and keyword.value.value is False
-                    and (path.name, owner.get(id(call), "")) not in _ASK_FALSE_NOT_A_CLICK
                 ):
-                    found.append(f"{path.name}:{call.lineno} {owner.get(id(call))}")
+                    if owner is None:
+                        owner = _innermost(tree)
+                    if (path.name, owner.get(id(call), "")) not in _ASK_FALSE_NOT_A_CLICK:
+                        found.append(f"{path.name}:{call.lineno} {owner.get(id(call))}")
     assert found == []
 
 

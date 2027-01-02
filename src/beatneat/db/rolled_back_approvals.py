@@ -60,6 +60,7 @@ from beatneat.db.models import (
     ReviewDecisionModel,
     ReviewExecutionSnapshotModel,
 )
+from beatneat.db.moved_places import earlier_places
 from beatneat.db.plex_repair_journal import JournalSpec
 from beatneat.domain.identification import TRANSACTION_ONLY_PROVIDERS
 from beatneat.domain.pipeline import (
@@ -792,7 +793,8 @@ def approval_facts(session: Session, put_back: PutBack) -> ApprovalFacts | Block
         return Blocked(problem)
     if manifest is None or not confirmed:
         return Blocked("evidence_missing")
-    if normalize_path(manifest.source.path) != record.normalized_path:
+    places = earlier_places(session, {record.id: record.path})[record.id]
+    if normalize_path(manifest.source.path) not in {normalize_path(path) for path in places}:
         return Blocked("moved")
     if (
         put_back.before_size_bytes is None
@@ -809,7 +811,8 @@ def approval_facts(session: Session, put_back: PutBack) -> ApprovalFacts | Block
     if int(record.size_bytes) not in {item.size_bytes for item in accepted}:
         unproved = repaired is None and any(
             item.after_sha256 == manifest.source.sha256_hex
-            for item in _undone_repairs(session, record.id, record.path)
+            for path in places
+            for item in _undone_repairs(session, record.id, path)
         )
         return Blocked("repair_unproved" if unproved else "file_changed")
     row = row_digest(session, record.id, row_columns())

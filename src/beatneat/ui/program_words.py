@@ -10,6 +10,7 @@ from pathlib import PureWindowsPath
 from typing import Final
 
 from beatneat.application.activity_feed import short_folder
+from beatneat.application.playlist_addition_words import addition_words
 from beatneat.application.program_activity import PROGRAM_UNDO_OPERATIONS, ProgramChange
 from beatneat.db.playlist_versions import KeptPlaylist, kept_copies, kept_names
 from beatneat.messages import Message
@@ -28,6 +29,10 @@ _NAMED: Final = 3
 def program_words(change: ProgramChange) -> tuple[str, str]:
     """The title and the detail line of one row."""
 
+    if change.source == "playlist_addition":
+        title, detail = addition_words(change)
+        said = _STATES[change.state]() if change.state in _STATES and change.state != "open" else ""
+        return title, " · ".join(_plain(part) for part in (detail, said) if part)
     count, name = change.count, change.name
     finished = change.state not in {"open", "undo_open"}
     parts: list[str] = []

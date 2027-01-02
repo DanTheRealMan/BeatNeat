@@ -217,7 +217,8 @@ def test_the_journals_are_read_again_only_after_a_new_event(library: Factory) ->
     event.listen(engine, "before_cursor_execute", lambda *args: said.append(args[2]))
 
     assert read_program_changes(library, limit=200) == first
-    assert len(said) == 7 and all("max(sequence)" in text for text in said)
+    # Seven journals, and the songs added to playlists.
+    assert len(said) == 8 and all("SELECT max(" in text for text in said)
     said.clear()
     made.kodi_clean(library, device="Kitchen")
     said.clear()
@@ -227,4 +228,4 @@ def test_the_journals_are_read_again_only_after_a_new_event(library: Factory) ->
     said.clear()
     clear_fact_cache()
     read_program_changes(library, limit=200)
-    assert len(said) > 7
+    assert len(said) > 8

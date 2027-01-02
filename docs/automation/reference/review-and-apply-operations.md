@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Full Auto and tranche operations](full-auto-and-tranche-operations.md) · Next: [History operations](history-operations.md)
 
-The 91 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 95 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -41,6 +41,10 @@ The 91 operations of this area, generated from the code like the rest of the [op
 | [`library.playlists.export.targets`](#op-library-playlists-export-targets) | read-only |  | — | List where a playlist can go: `formats` of a file, and `targets` from Settings (`program`: `kodi`, `navidrome` or `jriver`, `device`, `folder`, and `blocked`: null, or what is missing). |
 | [`library.playlists.export.preview`](#op-library-playlists-export-preview) | writes database | yes | — | Preview a playlist as a file or a playlist for another program. |
 | [`library.playlists.export.execute`](#op-library-playlists-export-execute) | writes media and database | yes | `preview_id` | Write the previewed file or fill the playlist in JRiver, read it back and compare every song. |
+| [`playlists.songs.add.preview`](#op-playlists-songs-add-preview) | preview | yes | — | List playlists for a program or preview up to 10,000 song paths in order. |
+| [`playlists.songs.add.execute`](#op-playlists-songs-add-execute) | writes media and database | yes | `preview_id` | Append the songs from the confirmed preview and check the saved order. |
+| [`playlists.songs.add.undo.preview`](#op-playlists-songs-add-undo-preview) | preview | yes | — | Check which added entries can be removed. |
+| [`playlists.songs.add.undo.execute`](#op-playlists-songs-add-undo-execute) | writes media and database | yes | `preview_id` | Remove only the confirmed playlist entries and check the result. |
 | [`library.playlists.copies.list`](#op-library-playlists-copies-list) | read-only |  | — | List the copies of playlists that BeatNeat made for Kodi, Navidrome and JRiver, and which are renewed every night. |
 | [`library.playlists.copies.set`](#op-library-playlists-copies-set) | writes database |  | — | Choose whether a copy is renewed every night. |
 | [`library.playlists.copies.renew`](#op-library-playlists-copies-renew) | writes media and database | yes | — | Renew the copies with `every_night` now, one after the other, as BeatNeat does every night. |
@@ -759,6 +763,67 @@ Also restores Kodi saved playlist repairs.
 - **Interfaces:** MCP `library_playlists_export_execute` · HTTP `POST
   /v1/library/playlists/export/execute` · terminal `automation call
   library.playlists.export.execute`.
+
+</details>
+
+<a id="op-playlists-songs-add-preview"></a>
+<details>
+<summary><code>playlists.songs.add.preview</code>: List playlists for a program or preview up to 10,000 song paths in order.</summary>
+
+- **Arguments:** `program`, *`device`*, *`folder`*, *`name`*, *`paths`*, *`playlist_id`*,
+  *`run_id`*. `program`, optional `device` or `folder`, and for an addition `paths` and
+  `playlist_id` or a new `name`. The same `run_id` on several additions makes them one row in
+  Activity.
+- **Result:** `playlists`, or `new`, `already`, `unknown`, `unknown_paths` and a one-use
+  `confirmation_id` when there are songs to add.
+- **Safety:** reads the playlist without asking for the writing role.
+- **Effect:** preview; uses the network.
+- **Interfaces:** MCP `playlists_songs_add_preview` · HTTP `POST /v1/playlists/songs/add/preview` ·
+  terminal `automation call playlists.songs.add.preview`.
+
+</details>
+
+<a id="op-playlists-songs-add-execute"></a>
+<details>
+<summary><code>playlists.songs.add.execute</code>: Append the songs from the confirmed preview and check the saved order.</summary>
+
+- **Arguments:** `confirmation_id`. `confirmation_id`.
+- **Result:** `status`, `playlist_id`, `added` and `addition_id` for Undo.
+- **Safety:** saves the old list and checks the destination again.
+- **Effect:** writes media and database; uses the network; an execute echoes its preview's
+  `preview_id`.
+- **Interfaces:** MCP `playlists_songs_add_execute` · HTTP `POST /v1/playlists/songs/add/execute` ·
+  terminal `automation call playlists.songs.add.execute`.
+
+</details>
+
+<a id="op-playlists-songs-add-undo-preview"></a>
+<details>
+<summary><code>playlists.songs.add.undo.preview</code>: Check which added entries can be removed.</summary>
+
+- **Arguments:** `addition_id`. `addition_id`.
+- **Result:** `remove`, `moved_paths` and `gone_paths` for songs that somebody moved or took out
+  since, and a one-use `confirmation_id`.
+- **Safety:** checks entry identities without changing the playlist.
+- **Effect:** preview; uses the network.
+- **Interfaces:** MCP `playlists_songs_add_undo_preview` · HTTP `POST
+  /v1/playlists/songs/add/undo/preview` · terminal `automation call
+  playlists.songs.add.undo.preview`.
+
+</details>
+
+<a id="op-playlists-songs-add-undo-execute"></a>
+<details>
+<summary><code>playlists.songs.add.undo.execute</code>: Remove only the confirmed playlist entries and check the result.</summary>
+
+- **Arguments:** `confirmation_id`. `confirmation_id`.
+- **Result:** `status`, `taken_back`, `moved_paths`, `gone_paths` and `addition_id`.
+- **Safety:** refuses if the playlist has changed since the Undo preview.
+- **Effect:** writes media and database; uses the network; an execute echoes its preview's
+  `preview_id`.
+- **Interfaces:** MCP `playlists_songs_add_undo_execute` · HTTP `POST
+  /v1/playlists/songs/add/undo/execute` · terminal `automation call
+  playlists.songs.add.undo.execute`.
 
 </details>
 

@@ -56,6 +56,11 @@ occupe une seule ligne, par exemple *250 morceaux raccourcis*.
   quel morceau de la liste.
 - Si vous avez mis l’opération en pause puis l’avez reprise, chaque partie occupe une ligne.
 
+**Le découpage d’un album** ([Découper des albums en morceaux](tools.md#split-albums-into-songs)) occupe une
+seule ligne, par exemple *Album découpé en 12 morceaux*. L’annulation porte sur tout le découpage, jamais sur
+un seul morceau. Elle remet d’abord le grand fichier et sa feuille CUE, si le découpage les a déplacés, puis
+déplace les morceaux dans le dossier de récupération. Un morceau modifié depuis reste et son nom est indiqué.
+
 Les valeurs remplacées s’affichent dans l’ordre ancienne valeur → nouvelle valeur, par exemple
 *Titre : « afterglow » → « Afterglow » · Album : « Old Album » → « Copper Fields »*.
 BeatNeat compare le titre, l’artiste, l’album, l’artiste de l’album, la date, le genre et le

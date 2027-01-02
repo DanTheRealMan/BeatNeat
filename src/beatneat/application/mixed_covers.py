@@ -80,7 +80,7 @@ from beatneat.application.album_index import (
     read_album_index,
 )
 from beatneat.application.cover_facts import CurrentFact, current_facts
-from beatneat.domain.cover_facts import PictureRendition, picture_groups
+from beatneat.domain.cover_facts import PictureRendition, picture_groups, pixel_size
 
 type MainCoverRule = Literal["most_tracks", "album_folder"]
 type CompilationChoice = Literal["leave", "include"]
@@ -200,7 +200,7 @@ class PictureSize:
         return min(self.width, self.height)
 
     def text(self) -> str:
-        return f"{self.width:,} \u00d7 {self.height:,} px"
+        return pixel_size(f"{self.width:,}", f"{self.height:,}")
 
     def document(self) -> dict[str, Any]:
         return {
@@ -783,7 +783,7 @@ def plan_album(
 # -- reading ---------------------------------------------------------------------------------
 
 
-def _cover_decisions(session: Session, records: Sequence[int]) -> tuple[set[int], set[int]]:
+def cover_decisions(session: Session, records: Sequence[int]) -> tuple[set[int], set[int]]:
     """Records with an active reviewer cover decision: (reviewed covers, kept covers)."""
 
     reviewed: set[int] = set()
@@ -842,7 +842,7 @@ def plan_mixed_covers(
     tracks = {track.record_id: track for track in album_tracks(factory, records)}
     record_facts = ALBUM_CACHE.record_facts(factory)
     with factory() as session:
-        reviewed, kept = _cover_decisions(session, records)
+        reviewed, kept = cover_decisions(session, records)
     marks = _Marks(
         stand_in=frozenset(record for record in record_facts.stand_in if record in record_set),
         waiting=frozenset(record for record in record_facts.waiting if record in record_set),

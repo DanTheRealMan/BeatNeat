@@ -36,6 +36,149 @@ merges them into one `## 0.8.N (date)` entry. Past entries are history and are n
 
 <!-- changelog-archives:end -->
 
+## 0.9.13 (2027-01-01)
+
+**Give new music a place to arrive.** Choose what BeatNeat may do in each Inbox folder.
+Review the songs that need your help, compare album covers and keep the copies you want.
+If you moved your collection, reconnect it before you scan again.
+
+**Release facts.** Four migrations take the database from `0206_plex_field_locks` to
+`0213_duplicate_entries` (177 revisions). Settings profiles move from v118 to v119.
+The [operation list](docs/changelog/interface-changes.md#0913) grows from 656 to 688.
+Eight new settings bring the [directory](docs/business-logic.md#settings-in-detail) to 884.
+
+### New music and playlists
+
+- **Prepare only.** Add a folder in [Settings > Inbox](docs/user-guide/review-and-apply.md#inbox-folders).
+  New folders start with a check every 15 minutes. Existing folders keep their schedule.
+  Both start by preparing suggestions. Daily checks use local time. One check catches up
+  after sleep or time away.
+- **Your permission.** Read what the folder may do and confirm it in the desktop app.
+  You can allow tagging, covers, tempo, key, mood with an add-on, playback levels, filing,
+  copy decisions and playlist additions. Widening permission requires another preview.
+  BeatNeat checks the backup and records the changes. It never cuts the sound or deletes a
+  song for good. A copy set aside goes to recovery.
+- **Seven shared Inbox settings** control songs per run, the daily limit, how long a file
+  must stay unchanged, retries for online sources, the wait for a player, removal of empty
+  album folders and pausing for a full-screen app. The eighth new setting chooses the
+  width of the main menu. Older profiles leave all eight choices alone.
+- **Review > Inbox.** Open the folder from Home or **Other lists**. See which songs are
+  arriving, why a song stopped and where each one went. Compare covers and waveforms
+  and listen to the copies in turn. An uncertain song can wait while others continue.
+  Preview and confirm songs above the daily limit together without raising the limit.
+- **Compare….** Keep the new copy, the library copy or both. See where the files
+  will go and choose whose tags and cover to use before you confirm.
+  You can replace a single track on a complete album. Compare explains when
+  a choice would leave a song out.
+  Compare sound, tags, covers, ratings and plays side by side. **Better sound**
+  marks a clear winner under your Inbox rules.
+  When the new song needs the same name, BeatNeat checks the old copy in recovery
+  before using the name. Undo brings both songs back.
+- **The library's drive goes away.** BeatNeat never makes a missing library or Inbox folder
+  again. The song stays in the Inbox folder, and the next check goes on. Rename and Undo
+  stop with "The folder is not reachable."
+- **Undo in Activity.** Open an Inbox run to bring back one song or the whole run.
+  **Everything** groups recent Inbox changes by run. Songs added to a playlist together
+  may need to come back together. A song you changed keeps its entry. Undo names the
+  songs and playlists it left alone and explains why.
+- **Add songs to a playlist.** Preview selected songs in order. Undo removes only entries
+  BeatNeat can still identify. It leaves moved or ambiguous entries alone. Playlists
+  rebuilt each night cannot accept additions. Activity keeps the order of additions
+  made in the same second.
+
+### Find a tool, move a library or split an album
+
+- **[Tools](docs/user-guide/tools.md#the-tool-list)** brings 32 entries together in
+  **14 tools** under four headings. Search for an old name or choose **Where is my tool?**
+  **Show findings** opens saved results above the list. Sound workshop, Research and
+  Duplicates remember your place when you switch tasks.
+- **New homes for familiar tasks.** Open **Repair earlier changes** in Activity,
+  **Give back lost approvals** in Review and Plex music sidecars from the Library album
+  menu. After a scan, BeatNeat can read remaining covers while idle on mains power.
+  **Read the rest now** starts that work in Folder artwork.
+- **[Split albums into songs](docs/user-guide/tools.md#split-albums-into-songs).**
+  Check titles, file names, timing and sound before song one in a long FLAC or WAV
+  with a cue sheet. BeatNeat checks that the new FLAC songs together match the original
+  sample for sample. Keep the original or send it to recovery. Undo covers the whole split.
+- **One album listed twice.** See which details differ in Plex, Jellyfin, Navidrome or
+  Kodi. Check a suggestion in Edit tags. Conflicting release details or repeated song
+  numbers can block a suggestion.
+- **[Music folder moved](docs/user-guide/scanning-and-the-library.md#when-the-music-folder-moved).**
+  Compare the old and new places after changing a drive letter, renaming a folder or
+  moving to a new drive. Review unmatched songs and the changes that will lose Undo.
+  After confirmation BeatNeat verifies a database copy before updating its records.
+  Reviews, measurements, history and folder settings follow matched songs. The music
+  files stay where you put them.
+
+### 30 improvements across the main pages
+
+- **Home** separates library health, the music you own and recent activity. Routine sends
+  sit apart from problems. A failed backup stays visible with its reason, the last verified
+  copy and a retry. Home and Review agree on the number of proposals needing a decision.
+- **Library** puts the song and pending changes before the path. Browse folders without
+  changing the scan. Select several songs for shared tags, differences, totals and links
+  to Review. An arrow marks the sorted column and thin lines separate songs.
+- **Edit tags** groups Song, Release and Credits, accepts full dates and counts changes.
+  A repeated artist credit in the same file shows once.
+- **Review** shows changed tags first, with warnings beside the changes. Switching songs
+  during a click stops the decision. An empty queue offers **Add a folder…** or **Scan now**.
+  Selecting several songs shows a summary and group actions.
+- **Covers** appear side by side in colour. Enlarge them, see their sources and count
+  the songs using each picture. Save an album cover choice without approving tags.
+  Songs with a cover you kept stay out unless you include them.
+- **[Duplicates](docs/user-guide/duplicates.md)** compares copies side by side. Untick a
+  file to keep it. Totals update and the row stays in place. You can keep every copy
+  and ask BeatNeat to remember. Past removals show which recovery files it could verify.
+- **Full Auto** separates files written, songs held for Review and unsuccessful changes.
+  The activity strip gives one result per run. Messages above it leave controls clear.
+- **Activity** puts filters below search and makes warnings and paths easier to read.
+  Search finds a song inside an entry. Undo still covers the whole entry. Follow the
+  links between a removal and a partial restore to see which copy came back.
+- **Analytics** puts 13 views under five tabs. [Genre explorer](docs/user-guide/genre-explorer.md)
+  sits beside Quality. Follow artists across albums, explore genre families or compare
+  what you own with what you play. Charts show how many songs matched your filters.
+  **Whole library** marks exceptions.
+- **Settings** keeps the active choice in view, wraps descriptions at large text sizes
+  and reports when changes are saved. Maintenance groups related actions. Open the
+  profile row for profiles and pins. Backups and recovery shows available space.
+  **Database copies** lists sizes and lets you review which copies to send to the Recycle Bin.
+- **The left menu** groups pages in boxes and counts waiting work. Choose wide, narrow
+  or **Fit the window**. The guide follows the menu and groups related tools.
+  Help explains where to start, what changes and when Undo is available.
+
+### Before updating and known limitations
+
+- **Settings files and saved settings profiles** from earlier versions open again. Versions
+  0.9.11 and 0.9.12 refused most of them. The files themselves were never changed.
+- **[Keep a verified database backup](docs/beatneat-upgrade.md#going-back)** before updating.
+  A disconnected drive alone cannot prove a move. Earlier changes lose Undo at the new
+  location. Removed copies can still be restored there. Update your players separately.
+  Undoing the folder change requires the songs to be unchanged.
+- **Inbox** can miss a file still being copied. A comparison without a preview stays
+  read-only. A damaged playlist may stay unchanged even when its songs were filed.
+- **Albums.** A cover choice in Review covers up to 256 songs. Undo of a split can
+  leave changed songs or songs used by local playlists in place.
+- **Languages.** The app ships in English. German, French and Spanish are drafts.
+
+### For scripts, the HTTP API and MCP
+
+- **Update scripts that read `library.intake.run`.** It accepts an optional `folder` and
+  returns a run record with `run_id`, `status` and `result`. When it ends, read
+  `result.count`, `result.folders` and `result.cancelled`. The former `media_changed`,
+  `scope_count` and `verdicts` fields are gone. A run can change files under permission
+  granted in the desktop app. Scripts can preview or withdraw that permission.
+- **Inbox lists.** Use `library.intake.arrivals.list` for current songs and
+  `library.intake.status` for folders. The older `library.intake.list` reads saved comparisons.
+- **All previous operation names still work.** The 30 additions cover Inbox folders,
+  playlists, album covers, split albums in players, selection summaries, folder moves
+  and splitting one recording into songs. Undo a split as a whole.
+- **Kept copies.** Supply the same `kept_paths` for preview and execution. Check
+  `changed_groups` and `left_out_groups`. Activity adds `addition_id` and
+  `undo_unavailable_reason`. A restored copy reports its current path after a folder move.
+- **Maintenance.** Ctrl+C stops MCP during startup. Linux reads the drive table once per
+  pass. Public checks distribute tests by measured time and let recovery tests run
+  alongside other checks. Dependency updates run checks once per pull request.
+
 ## 0.9.12 (2027-01-01)
 
 **Copy a playlist to JRiver, let BeatNeat renew your copies every night, and keep chapter marks when

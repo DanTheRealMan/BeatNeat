@@ -28,6 +28,7 @@ from beatneat.automation.ai_app_limits import (
     NOT_JUST_LOOKING,
     PREPARES,
     REFUSED_CODE,
+    TAKES_BACK,
     THE_CHOICE,
     WRITES_WHERE_NAMED,
     allowed_while_off,
@@ -142,8 +143,10 @@ def test_every_tool_belongs_to_an_operation_and_its_hint_agrees_with_the_limit()
         if tool.annotations.read_only_hint:
             assert operation in allowed_while_off(), tool.name
         elif operation in allowed_while_off():
-            # Playing a song changes nothing in the library.
-            assert operation in PREPARES or operation.startswith("library.play"), tool.name
+            # Playing a song changes nothing in the library. Taking a permission back means less.
+            assert operation in PREPARES | TAKES_BACK or operation.startswith("library.play"), (
+                tool.name
+            )
 
 
 # -- what an app meets ----------------------------------------------------------------------------

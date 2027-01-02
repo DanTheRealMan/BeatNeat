@@ -96,6 +96,8 @@ def _check_history(server, items, personal, start, index, mode):
     assert branch.items == wanted, case
 
 
+# Enumerate every pair of outside edits at every interruption, up to 130 s under coverage.
+@pytest.mark.timeout(300)
 @pytest.mark.parametrize("mode", ["replace", "return", "insert", "reverse"])
 def test_two_listener_edits_at_every_write(mode, monkeypatch):
     # This in-memory server has no concurrent arrangement.

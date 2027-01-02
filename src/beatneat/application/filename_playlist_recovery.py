@@ -93,6 +93,11 @@ def require_filename_playlist_paths(plan: FilenameRenamePlan, settings: UserSett
         raise FilenameRenameError("A filename playlist recovery or staging path is too long.")
 
 
+def _require_playlist_roots(plan: FilenameRenamePlan, factory: SessionFactory) -> None:
+    inbox = None if plan.inbox is None else plan.inbox.folder
+    require_playlist_roots(plan.playlist_edits, factory, inbox=inbox)
+
+
 def returning_songs(plan: FilenameRenamePlan) -> Songs:
     """What an Undo of this Rename takes back: each file that goes, and the one that returns."""
 
@@ -105,7 +110,7 @@ def prepare_filename_playlists(
     store: FilenameRenameEventStore,
     factory: SessionFactory,
 ) -> PlaylistSwaps:
-    require_playlist_roots(plan.playlist_edits, factory)
+    _require_playlist_roots(plan, factory)
     operation_id = intent.operation_id
     owner = intent.parent_operation_id or operation_id
     undo = intent.transaction_kind == "filename_undo"
@@ -138,7 +143,7 @@ def publish_filename_playlists(
 ) -> PlaylistSwaps:
     """Returns them as they ended: an Undo leaves one that something else saved since (0.9.10)."""
 
-    require_playlist_roots(plan.playlist_edits, factory)
+    _require_playlist_roots(plan, factory)
     _require_backups(plan, checkpoint)
     left = _omitted_lyrics(store, checkpoint)
     undo = checkpoint.transaction_kind == "filename_undo"
@@ -301,7 +306,7 @@ def _recover_filename_playlists(
     plan = _deserialize_plan(str(checkpoint.payload["plan_document"]))
     operation_id = checkpoint.operation_id
     undo = checkpoint.transaction_kind == "filename_undo"
-    require_playlist_roots(plan.playlist_edits, factory)
+    _require_playlist_roots(plan, factory)
     prepared = store.playlist_checkpoint(operation_id, "PREPARED")
     ready = store.playlist_checkpoint(operation_id, "READY")
     owner = checkpoint.parent_operation_id or operation_id
@@ -439,7 +444,7 @@ def _close_with_saved_playlist(
     checkpoint = store.load_transaction(stopped.operation_id)[-2]
     operation_id, undo = stopped.operation_id, stopped.transaction_kind == "filename_undo"
     recovery = _recovery_path(plan, stopped.parent_operation_id or operation_id)
-    require_playlist_roots(plan.playlist_edits, factory)
+    _require_playlist_roots(plan, factory)
     prepared = store.playlist_checkpoint(operation_id, "PREPARED")
     if prepared is None:
         kept = _saved_before_publication(plan, checkpoint, store)

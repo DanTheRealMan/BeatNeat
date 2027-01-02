@@ -33,7 +33,11 @@ from beatneat.providers.media_server_http import (
     media_server_credential_reference,
     navidrome_password_reference,
 )
-from beatneat.providers.media_server_jellyfin_emby import MediaUpdateType, notify_library_changes
+from beatneat.providers.media_server_jellyfin_emby import (
+    MediaUpdateType,
+    PlaylistRequests,
+    notify_library_changes,
+)
 from beatneat.providers.media_server_lidarr import read_lidarr_tag_settings
 from beatneat.providers.media_server_navidrome import NavidromeClient
 
@@ -279,6 +283,12 @@ class MediaServerRefresh:
 
     def _credential(self, server: MediaServerKind, url: str) -> str | None:
         return self._credentials.resolve(media_server_credential_reference(server, url))
+
+    def _requester_for_playlists(
+        self, server: Literal["jellyfin", "emby"], url: str
+    ) -> PlaylistRequests | None:
+        credential = self._credential(server, url)
+        return PlaylistRequests(self._requester(url), server, credential) if credential else None
 
     def _refresh_files(
         self,

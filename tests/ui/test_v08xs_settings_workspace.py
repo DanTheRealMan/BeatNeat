@@ -1327,7 +1327,7 @@ def test_save_keeps_the_changes_and_ctrl_enter_saves(qtbot: Any, window: MainWin
     workspace.save_button.click()
     assert _saved(window).backup_retention_days == 75
     assert workspace.pending_changes == ()
-    assert workspace.save_status.text() == "Saved just now"
+    assert workspace.save_status.text() == "Settings saved just now"
 
     retention.setValue(76)
     qtbot.waitUntil(lambda: bool(workspace.pending_changes))
@@ -1405,6 +1405,33 @@ def test_change_profile_sets_its_values_as_unsaved_changes(window: MainWindow) -
     assert saved.settings_starting_profile == "careful"
     assert saved.backup_retention_days == 90
     assert saved.duplicate_copies_required_proof == "identical_audio"
+
+
+def test_profile_menu_and_category_links_keep_the_unsaved_draft(window: MainWindow) -> None:
+    workspace = window.settings_workspace
+    _open_settings(window)
+    workspace.open_group("safety")
+    controls = window.settings_controls
+    controls.backup_retention_setting.setValue(61)
+    window.settings_change_tracker.refresh()
+    assert workspace.profile_card.height() <= 48
+    assert "1 changed" in workspace.profile_button.text()
+    controls.recovery_database_link.click()
+    assert workspace.current_group() == "updates"
+    assert workspace.unsaved_summary.isVisible()
+    assert "1 unsaved change" in workspace.unsaved_summary.text()
+    controls.maintenance_recovery_link.click()
+    assert workspace.current_group() == "safety"
+    assert workspace.search_box.isVisible() and workspace.unsaved_summary.isVisible()
+    assert controls.backup_retention_setting.value() == 61
+    assert window._user_settings.backup_retention_days == 30
+    workspace._profile_actions()
+    careful = next(
+        action for action in workspace.profile_menu.actions() if action.text() == "Careful"
+    )
+    careful.trigger()
+    assert workspace.profile_combo.currentData() == "careful"
+    assert window._user_settings.settings_starting_profile == "recommended"
 
 
 def test_a_setting_changed_from_the_profile_is_marked_and_reset(window: MainWindow) -> None:

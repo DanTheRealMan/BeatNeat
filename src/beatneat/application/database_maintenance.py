@@ -25,8 +25,9 @@ from filelock import FileLock, Timeout
 from beatneat.application.diagnostics import inspect_application_database
 from beatneat.application.filesystem_safety import discard_created_file, discard_partial_copy
 from beatneat.application.write_space import drive_full, space_status
+from beatneat.data_folders import permission_note
 from beatneat.db import sqlite_library
-from beatneat.db.engine import register_sqlite_validation_functions
+from beatneat.db.engine import register_sqlite_validation_functions, resolved_database_path
 from beatneat.db.sqlite_uri import sqlite_file_uri
 from beatneat.filesystem.no_replace import move_posix
 
@@ -150,7 +151,7 @@ class DatabaseMaintenanceService:
     """Copy committed SQLite state and apply restores only before the app opens the DB."""
 
     def __init__(self, database_path: Path, data_dir: Path) -> None:
-        self.database_path = database_path.resolve()
+        self.database_path = resolved_database_path(database_path)
         self.data_dir = data_dir.resolve()
         self.pending_plan_path = self.data_dir / _PLAN_NAME
         self.staging_dir = self.data_dir / _STAGING_DIRECTORY
@@ -514,6 +515,13 @@ class DatabaseMaintenanceService:
                     sidecar.replace(
                         sidecar.with_name(sidecar.name.replace(self.database_path.name, "database"))
                     )
+        try:
+            permission_note(self.database_path).unlink(missing_ok=True)
+        except OSError as exc:
+            raise DatabaseMaintenanceError(
+                "BeatNeat could not remove its note about permissions beside the database. The "
+                "restore is tried again at the next start."
+            ) from exc
         os.replace(pending.staged_path, self.database_path)
         self.pending_plan_path.unlink(missing_ok=True)
         return DatabaseRestoreReceipt(
@@ -793,7 +801,7 @@ def _validate_database(
     _check_cancelled(cancelled)
     if progress is not None:
         progress("verifying", 0, None)
-    diagnostics = inspect_application_database(path)
+    diagnostics = inspect_application_database(path, cancelled=cancelled)
     _check_cancelled(cancelled)
     if diagnostics.status != "ok" or diagnostics.schema_revision is None:
         raise DatabaseMaintenanceError(

@@ -24,6 +24,7 @@ from beatneat.application.settings_profile import (
     PROFILE_SCHEMA,
     V09100_PROFILE_FIELDS,
     V0911_PROFILE_FIELDS,
+    V0913_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -345,7 +346,7 @@ def test_ask_deezer_is_on_and_travels_with_a_profile() -> None:
     assert "deezer_enabled" in V09100_PROFILE_FIELDS
     profiles = SettingsProfileService()
     document = profiles.portable_document(OFF)
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v118"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v119"
     preview = profiles.preview_document(document, SETTINGS)
     assert preview.settings == OFF
     assert [change.field for change in preview.changes] == ["deezer_enabled"]
@@ -356,7 +357,7 @@ def test_a_profile_from_099_keeps_the_local_choice(current: UserSettings) -> Non
     profiles = SettingsProfileService()
     document = profiles.portable_document(UserSettings(song_artists_id3v24=True))
     document["schema"] = "mp3-cleaner-settings-profile-v116"
-    for name in V09100_PROFILE_FIELDS | V0911_PROFILE_FIELDS:
+    for name in V09100_PROFILE_FIELDS | V0911_PROFILE_FIELDS | V0913_PROFILE_FIELDS:
         del document["settings"][name]
     imported = profiles.preview_document(document, current).settings
     assert imported.deezer_enabled is current.deezer_enabled

@@ -1467,16 +1467,16 @@ def test_the_comparison_reads_the_files_again(tmp_path: Path) -> None:
 def test_a_few_thousand_folders_stay_quick_and_draw_off_the_windows_thread(
     qtbot: Any, make: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from beatneat.ui import cover_pictures
+    from beatneat.ui import image_decode
 
     threads: set[int] = set()
-    decode = cover_pictures.decode_image
+    decode = image_decode.decode_image
 
     def decoded(*args: Any) -> Any:
         threads.add(threading.get_ident())
         return decode(*args)
 
-    monkeypatch.setattr(cover_pictures, "decode_image", decoded)
+    monkeypatch.setattr(image_decode, "decode_image", decoded)
     page, _service = make(
         [review(f"Album {index:04}", look=index % 9 + 1) for index in range(3000)]
     )

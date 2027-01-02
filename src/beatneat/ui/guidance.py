@@ -336,13 +336,16 @@ class GuidanceController(QObject):
         return WORKSPACE_TOPICS.get(page.objectName() if page is not None else "", "overview")
 
     def _topic_for(self, widget: QWidget | None) -> str:
+        from beatneat.ui.tool_run import ToolRunPage
+        from beatneat.ui.tool_shell import ToolShell
+
         node = widget
         while node is not None and node is not self._window:
             name = node.objectName()
+            if isinstance(node, (ToolShell, ToolRunPage)) and (topic := node.help_topic):
+                return str(topic)
             if name in CONTROL_TOPICS:
                 return CONTROL_TOPICS[name]
-            if name == "toolPage" and (topic := getattr(node, "help_topic", "")):
-                return str(topic)  # 0.9.9: a redesigned tool page names its own help
             if name in WORKSPACE_TOPICS and node.parentWidget() is self._stack:
                 return WORKSPACE_TOPICS[name]
             node = node.parentWidget()

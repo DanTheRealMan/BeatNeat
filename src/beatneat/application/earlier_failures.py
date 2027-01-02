@@ -22,7 +22,7 @@ from beatneat.application import format_conversion_transactions as conversion
 from beatneat.application import lossless_conversion as lossless
 from beatneat.application import recovery_availability as availability
 from beatneat.application.companion_files import (
-    TRACK_COMPANION_SUFFIXES,
+    REMOVABLE_COMPANION_SUFFIXES,
     CompanionFileError,
     path_present,
 )
@@ -39,6 +39,7 @@ from beatneat.application.sound_activity import (
     SOUND_REPLACED,
     sound_source,
 )
+from beatneat.application.split_activity import is_split
 from beatneat.db.artwork_transaction_repository import ArtworkTransactionEventStore
 from beatneat.db.companion_creation_repository import CompanionCreationEvent
 from beatneat.db.duplicate_recovery_repository import (
@@ -271,6 +272,7 @@ _SOUND_ACTIONS = {
 }
 _INTENT = {
     "Sound workshop copy": ("Make a copy of the song.", "Undo the copy."),
+    "Split album": ("Write one song of an album in one file.", "Undo the split."),
     "Sound workshop": ("Put the new file in place of the song.", "Bring the original back."),
     "Tags of a copy": ("Give a copy its original's new tags.", "Undo the copy's new tags."),
     "Audio leveling": ("Level the audio.", "Undo audio leveling."),
@@ -363,6 +365,8 @@ def _format(head: FailedHead, events: tuple[JournalEvent, ...]) -> _Plan | None:
     proof = next((event.details for event in events if event.event_type == "STAGED"), {})
     action = "Audio leveling" if start.get("write_kind") == "audio_leveling" else "Conversion"
     action = _SOUND_ACTIONS.get(sound_source(start) or "", action)
+    if is_split(start):
+        action = "Split album"
 
     # A single observation cannot establish a whole album, playlist or companion change.
     if (
@@ -603,7 +607,7 @@ def _removal(
         backup = _absolute(intent["backup_path"])
         if (
             first.transaction_kind != "library_delete"
-            or source.suffix.casefold() not in TRACK_COMPANION_SUFFIXES
+            or source.suffix.casefold() not in REMOVABLE_COMPANION_SUFFIXES
             or len(backup.parents) < 3
             or backup != companion_removal._backup_path(backup.parents[2], operation)
         ):

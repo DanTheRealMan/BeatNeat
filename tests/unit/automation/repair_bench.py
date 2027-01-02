@@ -3,7 +3,7 @@ lossless repairs, the MPEG Layer II conversion and the RIFF-wrapped MP3 remux.""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -126,8 +126,30 @@ class Bench:
                 self.repair()
 
 
+def sample_file(
+    path: Path,
+    kind: str,
+    generate: Callable[[Path], Path],
+    samples: dict[str, bytes] | None,
+) -> Path:
+    """Reuse only the fixed encoder output. Every repair still gets a new writable file."""
+    if samples is None:
+        return generate(path)
+    if kind not in samples:
+        song = generate(path)
+        samples[kind] = song.read_bytes()
+        return song
+    return dh.write(path, samples[kind])
+
+
 @contextmanager
-def opened(kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Bench]:
+def opened(
+    kind: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    samples: dict[str, bytes] | None = None,
+) -> Iterator[Bench]:
     if kind != "riff" and not dh.has_lame():
         pytest.skip("ffmpeg with libmp3lame is missing")
     music = tmp_path / "Music" / "Album"
@@ -138,13 +160,15 @@ def opened(kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterat
         song = dh.zero_frames_mp3(music / "Song.mp3")
         service = _repair_service(tmp_path)
     elif kind == "mp2":
-        song = _generated_mp2(music / "Song.mp3")
+        song = sample_file(music / "Song.mp3", kind, _generated_mp2, samples)
         service = _mp2_service(tmp_path, [song])
     elif kind == "flac":
-        song = dh.stray_padding_flac(music / "Song.flac")
+        song = sample_file(music / "Song.flac", kind, dh.stray_padding_flac, samples)
         service = _repair_service(tmp_path)
     elif kind == "mp4":
-        song = _aac_m4a(music / "Song.m4a", seconds=2.0)
+        song = sample_file(
+            music / "Song.m4a", kind, lambda path: _aac_m4a(path, seconds=2.0), samples
+        )
         _stale_media_size(song)
         service = _library_service(tmp_path)
     elif kind == "backup":

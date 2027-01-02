@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from html import escape
 from itertools import pairwise
 from typing import Any, Final
 
@@ -19,7 +20,6 @@ from PySide6.QtCore import (
     QLineF,
     QModelIndex,
     QPersistentModelIndex,
-    QPoint,
     QRect,
     QSize,
     QSortFilterProxyModel,
@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QBoxLayout,
     QCheckBox,
+    QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -72,18 +73,24 @@ from PySide6.QtWidgets import (
 
 from beatneat.db.engine import SessionFactory
 from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import messages_duplicates as ticks
+from beatneat.ui import messages_joined_tools as joined
 from beatneat.ui import review_messages as msg
-from beatneat.ui.action_icons import NO_ACTION_ICON
+from beatneat.ui.action_icons import NO_ACTION_ICON, set_action_icon
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.documentation_rendering import theme_tokens
 from beatneat.ui.documentation_workspace import DocumentationLinkButton
+from beatneat.ui.duplicate_grid import ComparisonGrid
 from beatneat.ui.duplicate_history_view import RemovalHistory
 from beatneat.ui.duplicate_patterns_view import DuplicatePatternsView
 from beatneat.ui.duplicate_step_keys import step_sequences
+from beatneat.ui.duplicate_ticks import KeepLabel, PlanDelegate, PlanTable, RemoveTick
 from beatneat.ui.duplicate_why_panel import DuplicateWhyPanel
 from beatneat.ui.duplicates_presenter import (
     CopyView,
     GroupView,
+    copy_heading,
+    file_name,
     group_sort_cells,
     group_table_cells,
     list_entry,
@@ -182,6 +189,12 @@ class _GroupListDelegate(QStyledItemDelegate):
         )
         rect.setTop(option.rect.top())
         rect.setHeight(option.rect.height())
+        if index.data(CHANGED_ROLE):
+            rect.setRight(
+                rect.right()
+                - QFontMetrics(option.font).horizontalAdvance(ticks.DUP_TICK_BADGE())
+                - 22
+            )
         return group_row_text(
             option.font,
             rect,
@@ -217,6 +230,28 @@ class _GroupListDelegate(QStyledItemDelegate):
             painter.setPen(group_artist_colour(widget))
             painter.setFont(option.font)
             painter.drawText(row.artist_rect, flags, f"{GROUP_ARTIST_SEPARATOR}{row.artist}")
+        if index.data(CHANGED_ROLE):
+            label = ticks.DUP_TICK_BADGE()
+            font = QFont(option.font)
+            font.setPointSizeF(max(8.0, font.pointSizeF() - 1))
+            painter.setFont(font)
+            metrics = painter.fontMetrics()
+            width = metrics.horizontalAdvance(label) + 14
+            start = row.title_rect.right() + 10
+            if row.artist:
+                start += QFontMetrics(option.font).horizontalAdvance(
+                    GROUP_ARTIST_SEPARATOR + row.artist
+                )
+            box = QRect(
+                min(start, option.rect.right() - width - 4),
+                option.rect.center().y() - 10,
+                width,
+                20,
+            )
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(group_artist_colour(widget))
+            painter.drawRoundedRect(box, 9, 9)
+            painter.drawText(box, int(Qt.AlignmentFlag.AlignCenter), label)
         painter.restore()
 
     def sizeHint(
@@ -234,6 +269,7 @@ def group_artist_colour(widget: QWidget | None) -> QColor:
 
 
 # The groups list's roles: the group id, its artist and its sort key.
+CHANGED_ROLE = int(Qt.ItemDataRole.UserRole) + 9
 GROUP_ID_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 GROUP_DETAIL_ROLE = int(Qt.ItemDataRole.UserRole) + 2
 GROUP_SORT_ROLE = int(Qt.ItemDataRole.UserRole) + 3
@@ -347,13 +383,16 @@ class CopyCard(QFrame):
         self.copy = copy
         self.built = False
         self._cover_led = cover_led
+        self.paired = False
+        self.cover_words = copy.cover
+        self.cover_area: int | None = None
         self._cover_loaded = False
         self._selected = False
         self._step = 0
         self.setObjectName("duplicateCopyCard")
         self.setProperty("keep", copy.keep)
         self.setAccessibleName(f"{copy.tag}: {copy.heading}, {copy.file}")
-        self.setMinimumWidth(220)
+        self.setMinimumWidth(180)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         if not deferred:
             self.build()
@@ -387,12 +426,22 @@ class CopyCard(QFrame):
         self._cover_difference: QLabel | None = None
         self.values: dict[str, QLabel] = {}
 
+        self.remove_check: RemoveTick | None = None
+        if copy.removable:
+            self.remove_check = RemoveTick(self)
+            self.remove_check.setObjectName("duplicateCopyRemoveCheck")
+            self.remove_check.show_file(copy.path, not copy.keep, msg.DUP_CARD_REMOVE_CHECK())
+            self.remove_check.changed.connect(self.remove_toggled)
+            layout.addWidget(self.remove_check)
         self.play_button = QPushButton(msg.DUP_CARD_PLAY(), self)
         self.play_button.setObjectName("duplicateCopyPlayButton")
         self.play_button.setAccessibleName(msg.DUP_CARD_PLAY_FILE(file=copy.file))
         self.play_button.setToolTip(msg.DUP_CARD_PLAY_TIP())
         self.play_button.clicked.connect(lambda: self.play_requested.emit(copy.path))
 
+        if self.paired:
+            self._build_header(layout)
+            return
         self.body = PaneScroll("duplicateCopyCardBody", self, minimum_height=_CARD_BODY_MINIMUM)
         self.body.setAccessibleName(msg.DUP_CARD_DETAILS(file=copy.file))
         content = QWidget(self.body.viewport())
@@ -464,20 +513,87 @@ class CopyCard(QFrame):
         if not cover_led:
             footer.addWidget(self.play_button)
         footer.addStretch(1)
-        self.remove_check: QCheckBox | None = None
-        if copy.removable:
-            self.remove_check = QCheckBox(msg.DUP_CARD_REMOVE_CHECK(), self)
-            self.remove_check.setObjectName("duplicateCopyRemoveCheck")
-            self.remove_check.setChecked(not copy.keep)
-            self.remove_check.setAccessibleName(msg.DUP_CARD_REMOVE_NAMED(file=copy.file))
-            self.remove_check.toggled.connect(
-                lambda checked: self.remove_toggled.emit(copy.path, checked)
-            )
-            footer.addWidget(self.remove_check)
         if footer.count() > 1:
             layout.addLayout(footer)
         self.mark_selected(self._selected)
         self.set_step(self._step)
+
+    cover_changed = Signal()
+    partner_picked = Signal(str)
+
+    def _build_header(self, layout: QVBoxLayout) -> None:
+        self.setObjectName("duplicateGridHeader")
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        layout.setContentsMargins(0, 0, 0, 6)
+        layout.setSpacing(6)
+        top = QHBoxLayout()
+        top.setSpacing(4)
+        layout.insertLayout(0, top)
+        self.tag_label.setText("✓  " + ticks.DUP_GRID_KEEP())
+        self.tag_label.setProperty("typeStyle", "caption")
+        self.tag_label.setToolTip(self.copy.tag)
+        self.tag_label.setVisible(not self.copy.removable)
+        top.addWidget(self.tag_label)
+        self.partners = QComboBox(self)
+        self.partners.setAccessibleName(ticks.DUP_GRID_CHOOSE())
+        self.partners.setMinimumHeight(26)
+        self.partners.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.partners.activated.connect(
+            lambda index: self.partner_picked.emit(str(self.partners.itemData(index)))
+        )
+        top.addWidget(self.partners, 1)
+        if self.remove_check is not None:
+            layout.removeWidget(self.remove_check)
+            self.remove_check.setMinimumWidth(0)
+            self.remove_check.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            top.addWidget(self.remove_check, 1)
+        self.artwork = QLabel(msg.DUP_CARD_COVER_BUSY(), self)
+        self.artwork.setObjectName("duplicateCopyArtwork")
+        self.artwork.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.artwork.setWordWrap(True)
+        self.album_box = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.album_box.setSpacing(6)
+        self.album_box.addWidget(self.artwork, 0, Qt.AlignmentFlag.AlignTop)
+        names = QVBoxLayout()
+        names.setSpacing(1)
+        for value, name, style in (
+            (self.copy.heading, "duplicateCopyHeading", "bodyStrong"),
+            (self.copy.file, "duplicateCopyFile", "caption"),
+        ):
+            label = self._detail(value, name, style)
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            label.setWordWrap(True)
+            label.setToolTip(self.copy.path)
+            names.addWidget(label)
+        self.album_box.addLayout(names, 1)
+        layout.addLayout(self.album_box)
+        controls = QHBoxLayout()
+        controls.addWidget(self.play_button)
+        set_action_icon(self.play_button, "play", size=14)
+        self.play_button.setMinimumHeight(28)
+        self.duration = self._detail(self.copy.length, "duplicateDuration", "caption")
+        controls.addWidget(self.duration)
+        if self.copy.waveform:
+            self._add_waveform(controls, cover_led=True)
+        else:
+            controls.addStretch(1)
+        layout.addLayout(controls)
+        self.format_label = self._detail(self.copy.format_line, "duplicateCopyFormat", "bodyStrong")
+        self.format_label.setContentsMargins(0, 0, 0, 6)
+        layout.addWidget(self.format_label)
+        layout.addStretch(1)
+        self.set_step(self._step)
+
+    def fit_header(self, wide: bool) -> None:
+        side = 76 if wide else 64
+        if self.artwork is not None:
+            self.artwork.setFixedSize(side, side)
+        self.album_box.setDirection(
+            QBoxLayout.Direction.TopToBottom if wide else QBoxLayout.Direction.LeftToRight
+        )
+        self.format_label.setVisible(not wide)
+        self.duration.setVisible(not wide)
 
     def set_step(self, number: int) -> None:
         """The copy's key in Step through (0: none), in the words of its Play button."""
@@ -523,13 +639,22 @@ class CopyCard(QFrame):
         self.artwork.setAccessibleName(msg.DUP_CARD_READING())
         self.artwork.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.artwork.setWordWrap(True)
-        self.artwork.setFixedSize(104, 104)
+        side = 76 if self.paired else 104
+        self.artwork.setFixedSize(side, side)
         header = QHBoxLayout()
         header.setSpacing(SPACE[3])
-        header.addWidget(self.artwork, 0, Qt.AlignmentFlag.AlignTop)
+        if self.paired:
+            if not self.copy.removable:
+                layout.addWidget(self.tag_label)
+            layout.addWidget(self.artwork, 0, Qt.AlignmentFlag.AlignLeft)
+        else:
+            header.addWidget(self.artwork, 0, Qt.AlignmentFlag.AlignTop)
         description = QVBoxLayout()
         description.setSpacing(SPACE[1])
-        description.addWidget(self.tag_label, 0, Qt.AlignmentFlag.AlignLeft)
+        if not self.paired:
+            description.addWidget(self.tag_label, 0, Qt.AlignmentFlag.AlignLeft)
+        elif self.copy.removable:
+            self.tag_label.hide()
         description.addWidget(heading)
         filename = self._detail(self.copy.file, "duplicateCopyFile", "caption")
         filename.setToolTip(self.copy.path)
@@ -583,7 +708,7 @@ class CopyCard(QFrame):
         bar.setToolTip(words)
         layout.addWidget(bar)
 
-    def set_cover(self, image: QImage | None, words: str) -> None:
+    def set_cover(self, image: QImage | None, words: str, area: int = 0) -> None:
         artwork = self.artwork
         if self._cover_loaded or artwork is None:
             return
@@ -604,6 +729,11 @@ class CopyCard(QFrame):
             artwork.setText(words)
             artwork.setAccessibleName(words)
         artwork.setToolTip(words)
+        self.cover_words = words
+        self.cover_area = area or None
+        if self.paired:
+            self.cover_changed.emit()
+            return
         fact = self.values["Cover"]
         fact.setText(words)
         fact.setAccessibleName(msg.DUP_CARD_ART_WORDS(words=words))
@@ -668,6 +798,8 @@ class DuplicateComparison(QFrame):
         self._step_mode = False
         self._compact_threshold = 6
         self._compact = False
+        self._paired = False
+        self._wide_pair = False
         self._scroll_after_fit: tuple[str | None, int | None] | None = None
         self._checking_bytes = False
         self._width_timer = deferred_layout_timer(self, self._fit_cards)
@@ -694,13 +826,34 @@ class DuplicateComparison(QFrame):
         self.title_label.setTextFormat(Qt.TextFormat.PlainText)
         self.title_label.setProperty("typeStyle", "heading")
         self.title_label.setWordWrap(True)
-        outer.addWidget(self.title_label)
+        heading = QHBoxLayout()
+        heading.setSpacing(5)
+        outer.addLayout(heading)
+        names = QVBoxLayout()
+        names.setSpacing(1)
+        heading.addLayout(names, 1)
+        names.addWidget(self.title_label)
         self.proof_label = QLabel(self)
         self.proof_label.setObjectName("duplicateComparisonProof")
         self.proof_label.setTextFormat(Qt.TextFormat.PlainText)
         self.proof_label.setProperty("typeStyle", "caption")
         self.proof_label.setWordWrap(True)
-        outer.addWidget(self.proof_label)
+        names.addWidget(self.proof_label)
+        self._partner = ""
+        self.previous_copy = QPushButton(self)
+        self.next_copy = QPushButton(self)
+        for button, label, icon, delta in (
+            (self.previous_copy, ticks.DUP_GRID_PREV(), "back", -1),
+            (self.next_copy, ticks.DUP_GRID_NEXT(), "forward", 1),
+        ):
+            button.setAccessibleName(label)
+            button.setToolTip(label)
+            button.setObjectName("duplicateCopyArrow")
+            button.setFixedSize(28, 28)
+            button.setProperty("actionIcon", icon)
+            set_action_icon(button, icon, size=14)
+            button.clicked.connect(lambda checked=False, d=delta: self._move_copy(d))
+            heading.addWidget(button)
 
         self.cards_scroll = _FitScrollArea(self)
         self.cards_scroll.setObjectName("duplicateCopiesScroll")
@@ -709,12 +862,48 @@ class DuplicateComparison(QFrame):
         self.cards_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.cards_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.copy_table = self._build_copy_table(table_parent or self)
+        self.remember = QCheckBox(table_parent or self)
+        self.remember.setMinimumHeight(24)
+        self.remember.hide()
+        self.hint = QLabel(table_parent or self)
+        self.hint.setWordWrap(True)
+        self.hint.setProperty("typeStyle", "caption")
+        self.hint.hide()
+        self.album_table = PlanTable(0, 3, self)
+        self.album_table.setAccessibleName(ticks.DUP_TICK_ALBUM())
+        self.album_table.setHorizontalHeaderLabels(
+            [msg.DUP_CARD_FILE(), msg.DUP_CARD_PLAN(), ticks.DUP_GRID_NUMBER()]
+        )
+        self.album_table.horizontalHeader().moveSection(2, 0)
+        self.album_table.horizontalHeader().setDefaultAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.album_table.verticalHeader().hide()
+        self.album_table.setColumnWidth(2, 44)
+        self.album_table.setItemDelegateForColumn(1, PlanDelegate(self.album_table))
+        album_header = self.album_table.horizontalHeader()
+        album_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        album_header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+        self.album_table.setSortingEnabled(True)
+        self._album_fitter = TableFitter(self.album_table, TableFit(elastic={0: 5}))
+        self.album_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.album_table.toggle_current.connect(self.toggle_current)
+        self.album_table.hide()
+        outer.addWidget(self.album_table, 1)
         self.cards_host = QWidget(self.cards_scroll.viewport())
         self.cards_host.setObjectName("duplicateCopiesHost")
         self.cards_host.setProperty("stacked", True)
         self.cards_layout = QVBoxLayout(self.cards_host)
         self.cards_layout.setContentsMargins(0, 0, 0, 0)
-        self.cards_layout.setSpacing(SPACE[3])
+        self.cards_layout.setSpacing(6)
+        self.grid = ComparisonGrid(self.cards_host)
+        self.cards_layout.addWidget(self.grid)
+        self.reason = QLabel(self.cards_host)
+        self.reason.setWordWrap(True)
+        self.reason.setTextFormat(Qt.TextFormat.PlainText)
+        self.reason.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.cards_layout.addWidget(self.reason)
+        self.cards_layout.addStretch(1)
         self.reasons_scroll = PaneScroll(
             "duplicatesReasonsScroll",
             reasons_parent or self,
@@ -735,6 +924,7 @@ class DuplicateComparison(QFrame):
         self.cards: list[CopyCard] = []
 
         self.why = DuplicateWhyPanel(reasons)
+        self.why.remove_toggled.connect(self.remove_toggled)
         self.why.settings_requested.connect(self.settings_requested)
         reasons_layout.addWidget(self.why)
         self.analyse_button = QPushButton(msg.DUP_CARD_ANALYSE(), reasons)
@@ -774,6 +964,7 @@ class DuplicateComparison(QFrame):
         actions.addWidget(self.keep_other_button)
         self.byte_check_button = QPushButton(msg.DUP_CARD_BYTES(), self.footer)
         self.byte_check_button.setObjectName("duplicatesByteCheckButton")
+        set_action_icon(self.byte_check_button, "duplicate", size=16)
         self.byte_check_button.setToolTip(msg.DUP_CARD_BYTES_TIP())
         self.byte_check_button.clicked.connect(self.byte_check_requested)
         actions.addWidget(self.byte_check_button)
@@ -788,6 +979,7 @@ class DuplicateComparison(QFrame):
         self.remove_button = QPushButton(msg.DUP_CARD_REMOVE(), self.footer)
         self.remove_button.setObjectName("duplicatesRemoveButton")
         self.remove_button.setProperty("kind", "remove")
+        set_action_icon(self.remove_button, "remove", size=16)
         self.remove_button.setToolTip(msg.DUP_CARD_REMOVE_TIP())
         self.remove_button.clicked.connect(self.remove_requested)
         actions.addWidget(self.remove_button)
@@ -818,8 +1010,97 @@ class DuplicateComparison(QFrame):
             msg.DUP_CARD_WAVES_NARROW(br="\n") if narrow else msg.DUP_CARD_WAVES()
         )
 
+    def _plan_width(self) -> int:
+        return max(
+            100,
+            42
+            + max(
+                self.fontMetrics().horizontalAdvance(label)
+                for label in (msg.DUP_WHY_KEEP(), msg.DUP_CARD_DROP())
+            ),
+        )
+
+    def _put_tick(
+        self, table: QTableWidget, row: int, path: str, keep: bool, selectable: bool
+    ) -> None:
+        cell = table.item(row, 1)
+        if cell is None:
+            return
+        if selectable:
+            tick = RemoveTick(table)
+            tick.show_file(path, not keep, msg.DUP_WHY_KEEP() if keep else msg.DUP_CARD_DROP())
+            tick.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+            tick.changed.connect(self.remove_toggled)
+            table.setCellWidget(row, 1, tick)
+            tick.setAutoFillBackground(False)
+            cell.setData(Qt.ItemDataRole.AccessibleTextRole, tick.accessibleName())
+        else:
+            keep_label = KeepLabel(table)
+            keep_label.setObjectName("duplicatePlanKeep")
+            table.setCellWidget(row, 1, keep_label)
+            keep_label.setAutoFillBackground(False)
+            keep_label.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+            cell.setData(Qt.ItemDataRole.AccessibleTextRole, msg.DUP_WHY_KEEP())
+
+    def toggle_current(self) -> None:
+        table = self.album_table if not self.album_table.isHidden() else self.copy_table
+        tick = table.cellWidget(table.currentRow(), 1)
+        if isinstance(tick, RemoveTick):
+            tick.click()
+
+    def _show_ticks(self, view: GroupView | None) -> None:
+        self.remember.hide()
+        self.hint.hide()
+        self.album_table.hide()
+        if view is None:
+            return
+        choices = [(index, copy) for index, copy in enumerate(view.copies, 1) if copy.removable]
+        cleared = [i for i, c in choices if c.keep and c.path in view.unticked]
+        if view.album_paths:
+            self.cards_scroll.hide()
+            self.album_table.setColumnWidth(1, self._plan_width())
+            # Finish every cell and its path-bound tick before restoring the user's order.
+            self.album_table.setSortingEnabled(False)
+            self.album_table.setRowCount(len(view.album_paths))
+            for row, path in enumerate(view.album_paths):
+                cell = QTableWidgetItem(file_name(path))
+                cell.setToolTip(path)
+                position_cell = QTableWidgetItem()
+                position_cell.setData(Qt.ItemDataRole.DisplayRole, row + 1)
+                self.album_table.setItem(row, 2, position_cell)
+                self.album_table.setItem(row, 0, cell)
+                self.album_table.setItem(row, 1, QTableWidgetItem())
+                self._put_tick(self.album_table, row, path, bool(cleared), True)
+            self.album_table.setSortingEnabled(True)
+            self.album_table.show()
+        if cleared:
+            number = len(view.copies) if view.keep_all else len(cleared)
+            label = (
+                ticks.DUP_TICK_AGAIN(number=cleared[0])
+                if not view.keep_all and len(cleared) == 1
+                else ticks.DUP_TICK_THESE(n=number)
+            )
+            self.remember.setText(label)
+            self.remember.setChecked(view.remember)
+            self.remember.show()
+        if choices:
+            self.hint.setText(
+                ticks.DUP_TICK_ALBUM()
+                if view.album_paths
+                else ticks.DUP_TICK_ONCE()
+                if view.keep_all
+                else ticks.DUP_TICK_SAVE()
+                if cleared
+                else ticks.DUP_TICK_HINT()
+            )
+            self.remember.setToolTip(self.hint.text())
+            self.remember.setAccessibleDescription(self.hint.text())
+            self.hint.setVisible(not (cleared and self.property("shortHints")))
+
     def _build_copy_table(self, parent: QWidget) -> QTableWidget:
-        table = QTableWidget(0, 6, parent)
+        table = PlanTable(0, 6, parent)
+        table.setItemDelegateForColumn(1, PlanDelegate(table))
+        table.toggle_current.connect(self.toggle_current)
         table.setObjectName("duplicateCompactCopyTable")
         table.setAccessibleName(msg.DUP_CARD_LIST())
         table.setHorizontalHeaderLabels(
@@ -839,19 +1120,22 @@ class DuplicateComparison(QFrame):
         table.verticalHeader().hide()
         header = table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
         for column, width in enumerate((64, 105, 117, 105, 180, 89)):
             table.setColumnWidth(column, width)
         header.setMinimumSectionSize(36)
         header.moveSection(header.visualIndex(4), 1)
         header.moveSection(header.visualIndex(2), 2)
-        table.setColumnWidth(0, header.sectionSizeHint(0))
-        table.setColumnWidth(1, 104)
-        table.setColumnWidth(2, 100)
+        table.setColumnWidth(
+            0, max(44, self.fontMetrics().horizontalAdvance(msg.DUP_CARD_COPY()) + 14)
+        )
+        table.setColumnWidth(1, self._plan_width())
+        table.setColumnWidth(2, max(112, self.fontMetrics().horizontalAdvance("MP3 320 kbps") + 22))
         table.setColumnHidden(3, True)
         table.setColumnHidden(5, True)
         table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        TableFitter(table, TableFit(elastic={4: 8}))
+        self._copy_fitter = TableFitter(table, TableFit(elastic={4: 5}))
         table.setSortingEnabled(True)
         table.currentCellChanged.connect(self._copy_row_changed)
         table.hide()
@@ -865,20 +1149,25 @@ class DuplicateComparison(QFrame):
     def _show_copy_table(
         self, selected_path: str | None = None, *, scroll_position: int | None = None
     ) -> None:
+        self._paired = bool(self.cards)
         self._compact = len(self.cards) >= self._compact_threshold
         table = self.copy_table
         table.blockSignals(True)
         table.setSortingEnabled(False)
         table.setRowCount(len(self.cards))
-        selected = 0
+        selected = (
+            0
+            if self._compact
+            else next((i for i, c in enumerate(self.cards) if c.copy.removable), 0)
+        )
         for row, card in enumerate(self.cards):
             copy = card.copy
             if copy.path == selected_path:
                 selected = row
             values = (
                 row + 1,
-                msg.DUP_CARD_DROP() if not copy.keep else copy.tag,
-                " · ".join(copy.quality.split(" · ")[:2]),
+                msg.DUP_CARD_DROP() if not copy.keep else msg.DUP_WHY_KEEP(),
+                (copy.quality_short or copy.quality).replace(" · ", " "),
                 copy.decoded,
                 copy.heading,
                 copy.plex,
@@ -890,15 +1179,15 @@ class DuplicateComparison(QFrame):
                 if column == 0:
                     cell.setData(Qt.ItemDataRole.UserRole, row)
                 table.setItem(row, column, cell)
+            self._put_tick(table, row, copy.path, copy.keep, copy.removable)
         selected_item = table.item(selected, 0)
         table.setSortingEnabled(True)
         if selected_item is not None:
             table.setCurrentItem(selected_item)
         table.blockSignals(False)
         table.setVisible(bool(self.cards))
-        self.title_label.setText(
-            msg.DUP_CARD_SELECTED() if self._compact else msg.DUP_PAGE_COMPARE()
-        )
+        table.horizontalScrollBar().setValue(0)
+        self.title_label.setText(msg.DUP_PAGE_COMPARE())
         self._display_selected_copy(selected)
         self._scroll_after_fit = (self._selected_path, scroll_position)
         self._width_timer.start()
@@ -913,47 +1202,76 @@ class DuplicateComparison(QFrame):
 
     def _scroll_to_selected(self) -> None:
         bar = self.cards_scroll.verticalScrollBar()
-        if (
-            not self._compact
-            and (index := self._copy_index(self.copy_table.currentRow())) is not None
-        ):
-            card = self.cards[index]
-            top = card.mapTo(self.cards_scroll.viewport(), QPoint(0, 0)).y()
-            bar.setValue(bar.value() + top)
-        else:
-            bar.setValue(0)
+        bar.setValue(0)
+
+    def _move_copy(self, delta: int) -> None:
+        row = self.copy_table.currentRow() + delta
+        if 0 <= row < len(self.cards):
+            self.copy_table.setCurrentCell(row, 0)
+
+    def _pick_partner(self, path: str) -> None:
+        self._partner = path
+        self._display_selected_copy(self._copy_index(self.copy_table.currentRow()) or 0)
 
     def _display_selected_copy(self, selected: int) -> None:
-        made = False
-        for row, card in enumerate(self.cards):
-            shown = not self._compact or row == selected
-            if shown and not card.built:
-                card.build()
-                made = True
-            card.setVisible(shown)
-            card.mark_selected(not self._compact and row == selected)
-        if made:
+        view = self.view
+        album = bool(view and view.album_paths)
+        for button in (self.previous_copy, self.next_copy):
+            button.setVisible(not album and len(self.cards) > 1)
+        if not self.cards or view is None:
+            return
+        self._wide_pair = self.width() >= 398
+        self.previous_copy.setEnabled(self.copy_table.currentRow() > 0)
+        self.next_copy.setEnabled(self.copy_table.currentRow() + 1 < len(self.cards))
+        right = self.cards[selected]
+        partners = [
+            c for c in self.cards if c is not right and c.copy.keep and not c.copy.removable
+        ]
+        left = None
+        if self._wide_pair and partners and not self._compact:
+            left = next((c for c in partners if c.copy.path == self._partner), None)
+            if left is None:
+                left = next(
+                    (c for c in partners if c.copy.lossless == right.copy.lossless), partners[0]
+                )
+        if not album:
+            for card in (left, right):
+                if card is not None:
+                    card.build()
+                    menu = card.partners
+                    menu.clear()
+                    menu.setVisible(card is left and len(partners) > 1)
+                    if card is left:
+                        for c in partners:
+                            menu.addItem(c.copy.quality.partition(" · ")[0], c.copy.path)
+                            menu.setItemData(
+                                menu.count() - 1, c.copy.path, Qt.ItemDataRole.ToolTipRole
+                            )
+                        menu.setCurrentIndex(partners.index(card))
+            self.grid.display(left, right)
+            self.reason.setText(right.copy.reason or right.copy.deciding_fact)
+            self.reason.setVisible(bool(self.reason.text()))
             self._order_copy_controls()
-        path = self.cards[selected].copy.path if self.cards else None
-        self._set_selected_path(path)
+        right.setAccessibleDescription(msg.DUP_CARD_SELECTED())
+        if left:
+            left.setAccessibleDescription(ticks.DUP_GRID_KEEP())
+        self._set_selected_path(right.copy.path)
         self._set_copy_summary(selected)
 
     def _set_copy_summary(self, index: int) -> None:
         view = self.view
-        if view is not None:
-            saving = (
-                " · " + msg.DUP_CARD_SAVING(size=megabytes(view.bytes_freed))
-                if view.removable
-                else ""
+        if view and view.album_paths:
+            self.title_label.setText(
+                ticks.DUP_GRID_ALBUM(n=len(view.album_paths))
+                if not view.keep_all
+                else ticks.DUP_KEPT_ALL()
             )
             self.proof_label.setText(
-                msg.DUP_CARD_SUMMARY(
-                    proof=view.proof,
-                    count=len(view.copies),
-                    total=len(view.copies),
-                    index=index + 1,
-                    saving=saving,
-                )
+                f"{copy_heading(view.album_paths[0])} · {megabytes(view.bytes_freed)}"
+            )
+        elif view:
+            self.proof_label.setText(
+                ticks.DUP_GRID_POSITION(proof=view.proof, index=index + 1, total=len(view.copies))
             )
         copy = view.copies[index] if view and view.copies else None
         self.why.set_encoding(copy.file if copy else "", copy.encoding_facts if copy else ())
@@ -987,8 +1305,13 @@ class DuplicateComparison(QFrame):
             new_order = tuple(copy.path for copy in view.copies)
             if old_order == new_order:
                 scroll_position = self.cards_scroll.verticalScrollBar().value()
+        for shown in self.grid.shown:
+            self.grid.cells.removeWidget(shown)
+        self.grid.shown.clear()
+        self.grid.left = self.grid.right = None
         self.view = view
         if changed_group:
+            self._partner = ""
             self._show_byte_result("")
         for card in self.cards:
             card.hide()
@@ -1007,7 +1330,13 @@ class DuplicateComparison(QFrame):
         self.remove_anyway_button.setVisible(override)
         self.remove_button.setVisible(not override)
         self.remove_anyway_button.setEnabled(not busy)
-        self.why.show_view(None if view is None else view.why, same_group=not changed_group)
+        self._show_ticks(view)
+        self.why.show_view(
+            None if view is None else view.why,
+            same_group=not changed_group,
+            choices={c.path: not c.keep for c in view.copies if c.removable} if view else {},
+            follows=view.follows if view else "",
+        )
         self.analyse_button.setVisible(
             view is not None and any(copy.needs_analysis for copy in view.copies)
         )
@@ -1026,19 +1355,31 @@ class DuplicateComparison(QFrame):
             self.remove_button.setText(msg.DUP_CARD_REMOVE())
             return
         for copy in view.copies:
-            card = CopyCard(copy, self.cards_host, cover_led=True, deferred=True)
+            card = CopyCard(copy, self.grid, cover_led=True, deferred=True)
+            card.paired = True
+            card.hide()
+            card.cover_changed.connect(self.grid.refresh)
+            card.partner_picked.connect(self._pick_partner)
             card.play_requested.connect(self.play_requested)
             card.remove_toggled.connect(self.remove_toggled)
             if self.card_menu_hook is not None:
                 # 0.8.21: the copy's right-click menu (ui/track_menu_controller.py).
                 self.card_menu_hook(card)
             # 0.8.64: no top alignment: each pane is as tall as the copies' row.
-            self.cards_layout.addWidget(card, 1)
             self.cards.append(card)
         self.set_step_mode(self._step_mode)
         self._show_copy_table(selected_path, scroll_position=scroll_position)
         self.cards_scroll.updateGeometry()
-        self.note_label.setText(view.note)
+        self.note_label.setTextFormat(
+            Qt.TextFormat.RichText if view.changed else Qt.TextFormat.PlainText
+        )
+        self.note_label.setProperty("changed", view.changed)
+        self.note_label.style().unpolish(self.note_label)
+        self.note_label.style().polish(self.note_label)
+        prefix = escape(ticks.DUP_GRID_CHANGED())
+        notice = f"<b>{prefix}</b> {escape(ticks.DUP_GRID_AFTER())}"
+        self.note_label.setText(notice if view.changed else view.note)
+        self.note_label.setVisible(bool(view.changed or view.note))
         self._fill_keep_menu(view)
         count = sum(1 for copy in view.copies if not copy.keep)
         # A whole-album decision can remove files outside this pair. Wait for its preview
@@ -1048,17 +1389,40 @@ class DuplicateComparison(QFrame):
         self.remove_button.setText(
             f"{removal_title(files_removed)}…" if files_removed else msg.DUP_CARD_REMOVE()
         )
-        self.remove_button.setEnabled(view.removable and count > 0 and not busy)
+        kind = "primary" if view.keep_all else "remove"
+        if self.remove_button.property("kind") != kind:
+            set_action_icon(self.remove_button, "check" if view.keep_all else "remove", size=16)
+            self.remove_button.setProperty("kind", kind)
+            self.remove_button.style().unpolish(self.remove_button)
+            self.remove_button.style().polish(self.remove_button)
+        self.remove_button.setToolTip(
+            ticks.DUP_KEPT_ALL() if view.keep_all else msg.DUP_CARD_REMOVE_TIP()
+        )
+        if view.keep_all:
+            self.remove_button.setText(
+                ticks.DUP_TICK_BOTH()
+                if len(view.copies) == 2
+                else ticks.DUP_TICK_ALL(n=len(view.copies))
+            )
+        self.remove_button.setEnabled(
+            (view.keep_all or (view.removable and count > 0)) and not busy
+        )
         self._update_byte_action(busy)
 
     def _order_copy_controls(self) -> None:
-        order: list[QWidget] = [self.copy_table, self.cards_scroll]
-        for card in self.cards:
+        order: list[QWidget] = [
+            self.copy_table,
+            self.previous_copy,
+            self.next_copy,
+            self.cards_scroll,
+        ]
+        for card in self.grid.shown:
             if not card.built:
                 continue
-            order.extend((card.play_button, card.body))
+            order.append(card.partners)
             if card.remove_check is not None:
                 order.append(card.remove_check)
+            order.append(card.play_button)
         order.extend(
             (
                 self.reasons_scroll,
@@ -1126,7 +1490,9 @@ class DuplicateComparison(QFrame):
         self.remove_anyway_button.setEnabled(not busy)
         if self.view is not None:
             count = sum(1 for copy in self.view.copies if not copy.keep)
-            self.remove_button.setEnabled(self.view.removable and count > 0 and not busy)
+            self.remove_button.setEnabled(
+                (self.view.keep_all or (self.view.removable and count > 0)) and not busy
+            )
         self._update_byte_action(busy)
 
     def _update_byte_action(self, busy: bool) -> None:
@@ -1148,11 +1514,8 @@ class DuplicateComparison(QFrame):
         self._width_timer.start()
 
     def _fit_cards(self) -> None:
-        height = self.cards_scroll.viewport().height()
-        for card in self.cards:
-            maximum = _UNBOUNDED if self._compact else max(height, card.minimumSizeHint().height())
-            if card.maximumHeight() != maximum:
-                card.setMaximumHeight(maximum)
+        if self._paired and self._wide_pair != (self.width() >= 398):
+            self._display_selected_copy(self._copy_index(self.copy_table.currentRow()) or 0)
         pending, self._scroll_after_fit = self._scroll_after_fit, None
         if pending is None:
             return
@@ -1281,6 +1644,7 @@ class DuplicatesWorkspace(QWidget):
         # Pause, Continue and Cancel are the shared bar under the progress bar (0.8.64).
         self.compare_again_button = QPushButton(msg.DUP_PAGE_COMPARE(), self)
         self.compare_again_button.setObjectName("duplicatesCompareAgainButton")
+        set_action_icon(self.compare_again_button, "duplicate", size=16)
         self.compare_again_button.setToolTip(msg.DUP_PAGE_READ_TIP())
         self.compare_again_button.clicked.connect(self.refresh_requested)
         header.addWidget(self.compare_again_button)
@@ -1288,6 +1652,9 @@ class DuplicatesWorkspace(QWidget):
         self.more_button = QPushButton(msg.DUP_PAGE_MORE(), self)
         self.more_button.setObjectName("duplicatesMoreButton")
         self.more_button.setProperty("menuButton", True)
+        self.more_button.setProperty("actionIcon", NO_ACTION_ICON)
+        self.more_button.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        set_action_icon(self.more_button, "caret-down", size=14)
         self.more_button.setAccessibleName(msg.DUP_PAGE_MORE_TOOLS())
         self.more_menu = QMenu(self.more_button)
         self.more_menu.setObjectName("duplicatesMoreMenu")
@@ -1301,6 +1668,10 @@ class DuplicatesWorkspace(QWidget):
         self._summary_row.setSpacing(SPACE[2])
         heading.addLayout(self._summary_row)
         layout.addLayout(heading)
+        from beatneat.ui.joined_tool_parts import duplicate_parts
+
+        self.parts = duplicate_parts(self, 0, self.look_alikes_requested.emit)
+        header.insertWidget(2, self.parts)
         self.print_row = QWidget(self)
         prints = QHBoxLayout(self.print_row)
         prints.setContentsMargins(0, 0, 0, 0)
@@ -1410,6 +1781,45 @@ class DuplicatesWorkspace(QWidget):
         room = row.contentsRect().width() - row.sizeHint().width()
         room += -row.spacing() if was_narrow else self.header_text.sizeHint().width()
         narrow = room < 36 * self.summary_label.fontMetrics().averageCharWidth()
+        if self.group_pager.property("singlePage"):
+            self.group_pager.hide()
+        compact = self.width() < 1040
+        if self.comparison.property("shortHints") != compact:
+            self.comparison.setProperty("shortHints", compact)
+            if not self.comparison.remember.isHidden():
+                self.comparison.hint.setVisible(not compact)
+        if not self._view_state.vertical:
+            # Leave the first three groups in view even at the larger text sizes.
+            height = self.group_splitter.height() - self.group_splitter.handleWidth()
+            groups = self.group_list
+            rows = 3 if compact else 6
+            top = (
+                groups.horizontalHeader().height()
+                + rows * groups.verticalHeader().defaultSectionSize()
+                + 6
+            )
+            if not self.group_pager.isHidden():
+                top += self.group_pager.sizeHint().height() + SPACE[2]
+            if not narrow:
+                top += (
+                    max(
+                        self._group_label.sizeHint().height(),
+                        self._columns_button.sizeHint().height(),
+                    )
+                    + SPACE[2]
+                    + 6
+                )
+            # Layout requests caused by dragging the divider must not move it back.
+            fit = (height, top)
+            if height > top and self.group_splitter.property("fittedSizes") != fit:
+                self.group_splitter.setProperty("fittedSizes", fit)
+                self.group_splitter.setSizes((top, height - top))
+        if (
+            not self._view_state.horizontal
+            and self.copies_splitter.property("compactFit") != compact
+        ):
+            self.copies_splitter.setProperty("compactFit", compact)
+            self.copies_splitter.setSizes((372, 260, 196) if compact else (440, 434, 286))
         if narrow != was_narrow:
             self.comparison.fit_reasons(narrow)
             size_label = self.group_pager.findChild(QLabel, "pageControlsSizeLabel")
@@ -1609,6 +2019,7 @@ class DuplicatesWorkspace(QWidget):
         self.group_list.verticalHeader().setDefaultSectionSize(table_row_height())
         heading = SortableHeaderView(self.group_list)
         self.group_list.setHorizontalHeader(heading)
+        heading.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         heading.setMinimumSectionSize(40)
         heading.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         heading.setSortIndicatorClearable(True)
@@ -1664,7 +2075,9 @@ class DuplicatesWorkspace(QWidget):
         self.copy_label = QLabel(msg.DUP_CARD_COPIES(), copy_panel)
         self.copy_label.setProperty("typeStyle", "heading")
         self.copy_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.copy_label.setWordWrap(True)
+        self.copy_label.setMinimumWidth(0)
+        self.copy_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.copy_label.setWordWrap(False)
         copies_header = QHBoxLayout()
         copies_header.addWidget(self.copy_label, 1)
         self.copy_count = QLabel(copy_panel)
@@ -1675,7 +2088,7 @@ class DuplicatesWorkspace(QWidget):
         self.group_splitter.addWidget(copy_panel)
         selected_panel = QWidget(self.copies_splitter)
         selected_layout = QVBoxLayout(selected_panel)
-        selected_layout.setContentsMargins(0, 0, 0, 0)
+        selected_layout.setContentsMargins(7, 0, 1, 0)
         selected_layout.setSpacing(SPACE[2])
         self.step_bar = QWidget(compared)
         steps = WrappingRowLayout(self.step_bar)
@@ -1732,6 +2145,8 @@ class DuplicatesWorkspace(QWidget):
         self.comparison.why.steps_toggled.connect(self._remember_steps)
         selected_layout.addWidget(self.comparison, 1)
         copy_layout.addWidget(self.comparison.copy_table, 1)
+        copy_layout.addWidget(self.comparison.remember)
+        copy_layout.addWidget(self.comparison.hint)
         self._step_shortcuts = []
         # 0.8.59: the same key does the same thing as in Review (ui/duplicate_step_keys.py).
         for key, action in step_sequences():
@@ -1740,14 +2155,14 @@ class DuplicatesWorkspace(QWidget):
             shortcut.setEnabled(False)
             shortcut.activated.connect(lambda step=action: self.step_action_requested.emit(step))
             self._step_shortcuts.append(shortcut)
-        self.group_splitter.setSizes(self._view_state.vertical or (360, 240))
+        self.group_splitter.setSizes(self._view_state.vertical or (215, 320))
         self.group_splitter.splitterMoved.connect(self._remember_vertical_split)
         self.copies_splitter.addWidget(self.group_splitter)
         self.copies_splitter.addWidget(selected_panel)
         self.copies_splitter.addWidget(self.comparison.reasons_scroll)
         # The middle pane starts at least as wide as the buttons under the panes need.
         selected_panel.setMinimumWidth(self.comparison.footer.minimumSizeHint().width())
-        self.copies_splitter.setSizes(self._view_state.horizontal or (390, 360, 310))
+        self.copies_splitter.setSizes(self._view_state.horizontal or (450, 410, 275))
         selected_panel.setMinimumWidth(0)
         self.copies_splitter.splitterMoved.connect(self._remember_horizontal_split)
         layout.addWidget(self.copies_splitter, 1)
@@ -1807,7 +2222,15 @@ class DuplicatesWorkspace(QWidget):
         self.copy_label.setText(
             msg.DUP_PAGE_COPIES(title=view.title) if view else msg.DUP_CARD_COPIES()
         )
-        self.copy_count.setText(msg.DUP_PAGE_FIRST(count=len(view.copies)) if view else "")
+        if view:
+            count = sum(not copy.keep for copy in view.copies)
+            self.copy_count.setText(
+                ticks.DUP_TICK_COUNTS(
+                    keep=len(view.copies) - count, remove=count, size=megabytes(view.bytes_freed)
+                )
+                if count
+                else ticks.DUP_TICK_ZERO(keep=len(view.copies))
+            )
         self.copy_count.setVisible(view is not None)
 
     def show_step(self, shown: bool) -> None:
@@ -1826,7 +2249,7 @@ class DuplicatesWorkspace(QWidget):
     def set_step_status(self, row: int, total: int, decisions: int, *, done: bool) -> None:
         status = msg.DUP_PAGE_DONE() if done else msg.DUP_PAGE_POSITION(row=row + 1, total=total)
         self.step_status.setText(status)
-        self.step_status.setToolTip(msg.DUP_PAGE_KEYS())
+        self.step_status.setToolTip(msg.DUP_PAGE_KEYS() + " " + ticks.DUP_TICK_STEP())
         self.step_keep.setEnabled(not done)
         self.step_skip.setEnabled(not done)
         self.step_exclude.setEnabled(not done)
@@ -1857,6 +2280,25 @@ class DuplicatesWorkspace(QWidget):
             if paused
             else msg.DUP_PAGE_COMPARE()
         )
+
+    def update_plan(self, row: int, item: Mapping[str, Any], changed: bool) -> None:
+        entry = self.group_model.item(row, 0)
+        if entry is None or entry.data(GROUP_ID_ROLE) != item["group_id"]:
+            return
+        title, artist = list_entry(item, artist_only=True)
+        detail = f"{artist} · {ticks.DUP_TICK_BADGE()}" if changed else artist
+        entry.setData(artist, GROUP_DETAIL_ROLE)
+        entry.setData(changed, CHANGED_ROLE)
+        entry.setData(f"{title}, {detail}", Qt.ItemDataRole.AccessibleTextRole)
+        cells = group_table_cells(item)
+        _, count, canonical = group_sort_cells(item, title, cells)
+        for column, (text, value) in enumerate(
+            zip(cells, (count, *canonical, item.get("bytes_freed", 0)), strict=True), 1
+        ):
+            cell = self.group_model.item(row, column)
+            cell.setText(text)
+            cell.setToolTip(text)
+            cell.setData(value, GROUP_SORT_ROLE)
 
     def set_groups(
         self,
@@ -1937,10 +2379,14 @@ class DuplicatesWorkspace(QWidget):
         self.error_banner.setText(error or "")
         self.error_banner.setVisible(bool(error))
 
-    def set_missing_prints(self, waiting: int, seconds: float | None) -> None:
+    def set_missing_prints(self, waiting: int | None, seconds: float | None) -> None:
         from beatneat.ui.review_handoff_card import time_text
 
-        self.print_row.setVisible(waiting > 0)
+        self.print_button.setVisible(waiting is not None)
+        self.print_row.setVisible(waiting != 0)
+        if waiting is None:
+            self.print_note.setText(joined.COUNTING())
+            return
         note = msg.DUP_PRINT_GAP(n=waiting) if waiting else ""
         if waiting and seconds:
             note += " " + msg.DUP_PRINT_TIME(time=time_text(seconds * waiting))

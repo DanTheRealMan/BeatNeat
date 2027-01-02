@@ -70,6 +70,7 @@ from beatneat.ui.table_widgets import fit_table_contents, remember_table_layout
 from beatneat.ui.tool_chips import CountChip, CountChips
 from beatneat.ui.tool_common import plural
 from beatneat.ui.tool_damage import repair_note
+from beatneat.ui.tool_header import PAGE_TOUCHES
 from beatneat.ui.tool_inspector import InspectorAction, WhyInspector
 from beatneat.ui.tool_model import Why
 from beatneat.ui.tool_scope import CoverageLine, ScopeCards, ScopeChoice
@@ -1017,7 +1018,7 @@ class DecodeVerifyPage(ToolShell):
             "audio-integrity",
             description=words.DECODE_SUBTITLE(),
             # The check changes no file. Its one repair asks by itself, below.
-            touches=("files", "undo"),
+            touches=PAGE_TOUCHES["decode_verify"],
             actions=True,
             writing=lambda: self._runner.phase in _WRITES,
             running=lambda: self._runner.busy,

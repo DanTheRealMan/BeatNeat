@@ -28,7 +28,7 @@ from beatneat.ui import activity_wiring as wiring
 from beatneat.ui.activity_labels import entry_words, track_words
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
-from beatneat.ui.program_undo import undo_answer
+from beatneat.ui.program_undo import ADDITION_UNDO, undo_answer
 from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 
 FILES = "file_transaction_events"
@@ -79,6 +79,7 @@ SEPARATE: dict[str, dict[str, str]] = {
         "plex.playlists.m3u.execute": "plex_playlist_recipe_events",
         # A page of its own until 0.9.11. Scripts still call it; earlier removals keep their row.
         "plex.playlists.repeats.execute": "plex_playlist_repeat_events",
+        "playlists.songs.add.execute": "playlist_additions",
     },
     "plex_sidecars": {"plex.nfo.execute": "plex_nfo_events"},
     "genres": {"library.genres.repair.execute": TAGS},
@@ -92,6 +93,10 @@ SEPARATE: dict[str, dict[str, str]] = {
     "sound_workshop": {
         "library.sound.execute": CONVERTED,
         "library.sound.copies.update": CONVERTED,
+    },
+    "split_album": {
+        "library.split_album.execute": CONVERTED,
+        "library.split_album.execute (the big file to recovery)": "duplicate_recovery_events",
     },
     "tempo_key": {"library.tempo_key.batch.execute": TAGS},
     "mood": {"library.mood.execute": TAGS},
@@ -212,6 +217,9 @@ def _seed(factory: made.Factory, folder: Path, server: _Server) -> dict[str, str
     copies, copies_undo = made.removed_copies(factory)
     approvals, approvals_undo = made.given_back(factory, ["M:\\Music\\Neon Atlas\\Rain.mp3"])
     file, file_undo = made.playlist_file(factory, folder)
+    [added], take_back = made.added_songs(factory)
+    # Two steps: what the playlist gives back, and after the question the Undo.
+    ready = {"status": "ready", "name": "Road Songs", "remove": 3, "confirmation_id": added}
     changes: dict[str, tuple[str, dict[str, Any], Callable[[], object]]] = {
         "jriver_playlists": (
             repair,
@@ -242,7 +250,12 @@ def _seed(factory: made.Factory, folder: Path, server: _Server) -> dict[str, str
             approvals_undo,
         ),
         "playlist_file": (file, {"status": "undone", "file_path": "Road Songs.m3u"}, file_undo),
+        "playlist_addition": (added, ready, lambda: None),
     }
+    server.answers[f"{ADDITION_UNDO}:{added}"] = (
+        {"status": "undone", "taken_back": 3, "moved_paths": [], "gone_paths": []},
+        lambda: take_back(added),
+    )
     for source, (change, answer, undo) in changes.items():
         server.answers[f"{PROGRAM_UNDO_OPERATIONS[source]}:{change}"] = answer, undo
     return {source: change for source, (change, _answer, _undo) in changes.items()}
@@ -287,19 +300,22 @@ def test_each_change_has_its_row_and_its_undo_says_so(
 
     for source, change in changes.items():
         row = _rows(window)[source]
-        title = row.title_label.text()
+        title, before = row.title_label.text(), len(server.runs)
         row.findChild(QPushButton, "activityUndoButton").click()
         qtbot.waitUntil(lambda source=source: undone(source), timeout=30_000)
         read()
-        operation, arguments = server.runs[-1]
-        assert operation == PROGRAM_UNDO_OPERATIONS[source]
-        assert list(arguments.values()) == [change]
+        ran = server.runs[before:]
+        assert [operation for operation, _arguments in ran] == [
+            PROGRAM_UNDO_OPERATIONS[source],
+            *([ADDITION_UNDO] if source == "playlist_addition" else []),
+        ]
+        assert all(list(arguments.values()) == [change] for _operation, arguments in ran)
         assert asked[-1].title and asked[-1].steps
         row = _rows(window)[source]
         assert "undone later" in row.detail_label.text()
         assert row.findChild(QPushButton, "activityUndoButton") is None
         assert title in page.status_label.text()
-    assert len(server.runs) == len(asked) == len(changes)
+    assert len(asked) == len(changes)
 
 
 @pytest.mark.parametrize(

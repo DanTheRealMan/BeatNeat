@@ -97,6 +97,7 @@ from beatneat.db.repositories import RootRepository
 from beatneat.filesystem.path_identity import absolute_path_spelling
 from beatneat.ui import messages_full_auto as auto
 from beatneat.ui import messages_pages as pages
+from beatneat.ui import messages_settings as capacity
 from beatneat.ui import review_messages as msg
 from beatneat.ui import thread_lifetime
 from beatneat.ui.background_workers import MaintenanceWorker, ScanCancellationToken
@@ -105,9 +106,11 @@ from beatneat.ui.home_health import age_words
 from beatneat.ui.home_running import _unit
 from beatneat.ui.job_choices import guard_start
 from beatneat.ui.notices import show_notice
+from beatneat.ui.page_parts import show_part
 from beatneat.ui.recovery_count import RecoveryCountStop, stopped_text
 from beatneat.ui.removal_recovery import choose_recovery_location, recovery_limit_text
 from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.storage_sizes import removal_size
 from beatneat.ui.window_jobs import JobController, JobControls, WindowJob
 from beatneat.ui.window_text import format_bytes, safe_status_error
 from beatneat.ui.write_dialog import WriteConfirmationDialog, WriteDialogSpec
@@ -314,7 +317,7 @@ def _keep_paused_status(
 
 
 def _history_size(size: int) -> str:
-    return " · " + pages.BACKUP_HISTORY_SIZE(size=format_bytes(size)) if size else ""
+    return " · " + pages.BACKUP_HISTORY_SIZE(size=removal_size(size)) if size else ""
 
 
 def _read_backup_plans(
@@ -441,6 +444,10 @@ class BackupControls(JobController):
         self._backup_usage_runner.busy_changed.connect(self._on_backup_usage_runner_busy)
         self._backup_usage_measurement: RecoveryUsageMeasurement | None = None
         self._history_bytes = 0
+        self._eligibility = TaskRunner(self._window)
+        self._eligibility.succeeded.connect(self._eligible_counted)
+        self._eligibility.failed.connect(lambda *_: self._eligible_counted("", None))
+        self._eligibility_request: tuple[RecoveryUsageMeasurement, int] | None = None
         self._backup_usage_measured_at: datetime | None = None
         self._backup_usage_requested: Path | None = None
         self._backup_usage_running_key: str | None = None
@@ -799,6 +806,7 @@ class BackupControls(JobController):
         ended), and none starts any more."""
 
         self.count_stop.stop()
+        self._eligibility.leave_read()
         self._count_status_timer.stop()
         if self._backup_plan_runner.busy and self._backup_plan_runner.phase == "clear":
             self._stop_clear()
@@ -1154,7 +1162,7 @@ class BackupControls(JobController):
                 msg.RECOVERY_BACKUP_ALL(
                     count=clear_plan.operation_count,
                     files=clear_plan.file_count,
-                    size=format_bytes(clear_plan.total_bytes)
+                    size=removal_size(clear_plan.total_bytes)
                     + _history_size(clear_plan.history_bytes),
                     protected=clear_plan.protected_operation_count,
                     totals=protected_totals,
@@ -1164,7 +1172,7 @@ class BackupControls(JobController):
             return
         summary = (
             f"{plan.operation_count} transaction directories · {plan.file_count} files · "
-            f"{format_bytes(plan.total_bytes)}"
+            f"{removal_size(plan.total_bytes)}"
         )
         spec = WriteDialogSpec(
             title="Prune old transaction backups?",
@@ -1301,6 +1309,76 @@ class BackupControls(JobController):
         return True
 
     @Slot()
+    def folder_edited(self) -> None:
+        controls = self._window.settings_controls
+        self._eligibility_request = None
+        self._eligibility.discard()
+        controls.recovery_space.counting(
+            "" if controls.backup_directory_setting.text().strip() else auto.USAGE()
+        )
+
+    def refresh_eligibility(self) -> None:
+        """The same dry run as Free recovery space. Discard its plan, keep only the count."""
+        controls = self._window.settings_controls
+        value = controls.backup_directory_setting.text().strip()
+        current = self._backup_usage_measurement
+        if (
+            not controls.recovery_space.isVisible()
+            or not value
+            or current is None
+            or not current.is_for(Path(value))
+            or self.count_stop.stopped
+        ):
+            return
+        days = controls.backup_retention_setting.value()
+        request = current, days
+        if request == self._eligibility_request:
+            return
+        self._eligibility_request = request
+        controls.recovery_space.eligible.setText(capacity.COUNTING_SPACE())
+        root = Path(value)
+        factory = self._window._session_factory
+        stop = self.count_stop
+
+        def count(_progress: object) -> int | None:
+            plan = BackupRetentionService(factory).preview(
+                backup_root=root, retention_days=days, should_stop=stop
+            )
+            if plan.paused or plan.remaining or stop():
+                return None
+            if current.journal_mark is None or current.journal_mark != recovery_journal_mark(
+                factory
+            ):
+                return None
+            return plan.file_count
+
+        def begin() -> None:
+            if not stop() and self._eligibility_request == request:
+                self._eligibility.start("eligible", count)
+
+        self._eligibility.replace_when_idle(begin)
+
+    def _eligible_counted(self, _phase: str, count: object) -> None:
+        request = self._eligibility_request
+        if request is None:
+            return
+        measurement, days = request
+        controls = self._window.settings_controls
+        value = controls.backup_directory_setting.text().strip()
+        if (
+            value
+            and measurement.is_for(Path(value))
+            and days == controls.backup_retention_setting.value()
+        ):
+            controls.recovery_space.eligibility(
+                days, count if isinstance(count, int) else None, measurement.file_count
+            )
+
+    @property
+    def counting_space(self) -> bool:
+        return self._backup_usage_runner.busy or self._eligibility.busy
+
+    @Slot()
     def refresh_backup_usage(self) -> None:
         """Settings > Safety > Current backup usage, measured off the GUI thread (0.7.74).
 
@@ -1318,6 +1396,7 @@ class BackupControls(JobController):
         if not root_value:
             self._backup_usage_requested = None
             self._backup_usage_runner.discard()
+            self.folder_edited()
             self._window.settings_controls.backup_usage_status.setText(auto.USAGE())
             self._window.settings_controls.backup_usage_status.setToolTip("")
             if hasattr(self._window.settings_controls, "recovery_limit_settings"):
@@ -1356,6 +1435,10 @@ class BackupControls(JobController):
     def _measure_backup_usage(self, root: Path) -> None:
         key = recovery_root_key(root)
         self._backup_usage_requested = root
+        if self._backup_usage_measurement is None or not self._backup_usage_measurement.is_for(
+            root
+        ):
+            self._window.settings_controls.recovery_space.counting()
         if not self._window._window_constructed:
             self._window.settings_controls.backup_usage_status.setText(
                 "Measuring backup usage in the background…"
@@ -1431,6 +1514,7 @@ class BackupControls(JobController):
         if counted is None or counted[1] is None:
             return
         folders, files = counted
+        show_part(self._window.settings_controls.backup_usage_status, True)
         self._window.settings_controls.backup_usage_status.setText(
             msg.RECOVERY_COUNT_ACTIVE(
                 files=msg.ACTIVITY_JOBS_SCOPE(n=files),
@@ -1555,9 +1639,10 @@ class BackupControls(JobController):
         if isinstance(result, _UsageStopped):
             self._backup_usage_requested = None
             # Keep earlier figures. The next Settings visit, Review visit or Apply counts again.
-            if self._backup_usage_measurement is None:
+            if self._window.settings_controls.recovery_space.meters.isHidden():
                 status = self._window.settings_controls.backup_usage_status
                 status.setText(stopped_text(result.reason))
+                self._window.settings_controls.recovery_space.counting(status.text())
                 status.setToolTip(
                     "The recovery folder's count stopped before it finished. It counts again "
                     "when you open these settings, Review or an Apply."
@@ -1590,7 +1675,8 @@ class BackupControls(JobController):
     def _on_backup_usage_failed(self, _phase: str, message: str) -> None:
         self._backup_usage_requested = None
         self._backup_usage_measurement = None
-        self._window.settings_controls.backup_usage_status.setText("Backup usage is unavailable")
+        self._window.settings_controls.recovery_space.counting(capacity.COUNTS_MISSING())
+        self._window.settings_controls.backup_usage_status.setText(capacity.COUNTS_MISSING())
         self._window.settings_controls.backup_usage_status.setToolTip(safe_status_error(message))
         if hasattr(self._window.settings_controls, "recovery_limit_settings"):
             # 0.7.88 (part A): a network or unreadable volume: no proposal, with the reason.
@@ -1716,13 +1802,20 @@ class BackupControls(JobController):
                 limit_sizing=sizing,
             )
         except ValueError as exc:
-            self._window.settings_controls.backup_usage_status.setText(
-                "Backup usage is unavailable"
-            )
+            self._window.settings_controls.recovery_space.counting(capacity.COUNTS_MISSING())
+            self._window.settings_controls.backup_usage_status.setText(capacity.COUNTS_MISSING())
             self._window.settings_controls.backup_usage_status.setToolTip(
                 safe_status_error(str(exc))
             )
             return
+        controls = self._window.settings_controls
+        controls.recovery_space.present(
+            assessment,
+            controls.recovery_limit_mode_setting.currentData(),
+            measurement.volume,
+            self._history_bytes,
+        )
+        self.refresh_eligibility()
         warning = (
             f" · WARNING below {assessment.minimum_free_percent}% threshold"
             if assessment.low_disk_warning
@@ -1738,6 +1831,9 @@ class BackupControls(JobController):
             f"{assessment.message} Measured in the background{self._backup_usage_as_of()}; "
             "every write measures the folder itself before it changes anything."
         )
+
+        controls.recovery_space.setToolTip(controls.backup_usage_status.toolTip())
+        controls.recovery_space.setAccessibleDescription(controls.backup_usage_status.text())
 
     @Slot()
     def _clear_all_backups(self) -> None:
@@ -1805,7 +1901,7 @@ class BackupControls(JobController):
             return
         summary = (
             f"{plan.operation_count} transaction directories · {plan.file_count} files · "
-            f"{format_bytes(plan.total_bytes)}"
+            f"{removal_size(plan.total_bytes)}"
         )
         summary += _history_size(plan.history_bytes)
         # 0.7.74: the totals come from the last background measurement of this folder (the

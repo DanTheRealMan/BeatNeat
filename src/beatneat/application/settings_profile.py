@@ -240,7 +240,8 @@ LASTFM_DESKTOP_CONFIRMATION = (
     "Turn on Last.fm covers once in desktop Settings to review and confirm the API terms."
 )
 
-PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v118"
+PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v119"
+_V118_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v118"
 _V117_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v117"
 _V116_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v116"
 _V115_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v115"
@@ -603,8 +604,12 @@ V0911_SOUND_MACHINE_LOCAL_FIELDS = frozenset(
 )
 V0911_FOLDER_TRUST_MACHINE_LOCAL_FIELDS = frozenset({"trusted_tag_folders"})
 V0911_RECOVERY_MACHINE_LOCAL_FIELDS = frozenset({"secondary_recovery_directory"})
+V0913_INBOX_MACHINE_LOCAL_FIELDS = frozenset(
+    {"intake_playlist", "intake_playlist_programs", "intake_playlist_folder"}
+)
 _MACHINE_LOCAL_FIELDS = (
-    V0911_RECOVERY_MACHINE_LOCAL_FIELDS
+    V0913_INBOX_MACHINE_LOCAL_FIELDS
+    | V0911_RECOVERY_MACHINE_LOCAL_FIELDS
     | _PROFILE_MACHINE_LOCAL_FIELDS
     | _LOCAL_DISPLAY_FIELDS
     | V0860_MACHINE_LOCAL_FIELDS
@@ -1930,7 +1935,30 @@ V0911_COVER_PROFILE_FIELDS = frozenset(
 V0911_REVIEW_PROFILE_FIELDS = frozenset({"full_auto_reviewed_metadata"})
 V0911_BATCH_PROFILE_FIELDS = frozenset({"batch_failure_limit"})
 V0911_EXTERNAL_EDIT_PROFILE_FIELDS = frozenset({"external_edit_response"})
+# 0.9.13 (v119): the form of the main menu travels with a profile.
+V0913_MENU_PROFILE_FIELDS = frozenset({"main_menu_form"})
+# 0.9.11: what a tool starts with when a person opens it. 0.9.12 added the hidden songs under the
+# same schema number, so a v118 file may lack them.
+V0912_TOOL_PROFILE_FIELDS = frozenset({"tool_check_hidden_songs"})
+V0911_TOOL_PROFILE_FIELDS = (
+    frozenset(
+        {
+            "tool_check_duration_header",
+            "tool_check_final_frames",
+            "tool_check_flac_rebuild",
+            "tool_check_mp4_container",
+            "tool_deep_after",
+            "tool_folder_depth",
+            "tool_playlist_order",
+            "tool_sync_compare",
+            "tool_trim_seconds",
+        }
+    )
+    | V0912_TOOL_PROFILE_FIELDS
+)
 V0911_PROFILE_FIELDS: frozenset[str] = frozenset().union(
+    V0911_TOOL_PROFILE_FIELDS,
+    {"notification_sounds"},
     V0911_SOUND_PROFILE_FIELDS,
     V0911_LIMITS_PROFILE_FIELDS,
     V0911_COVER_PROFILE_FIELDS,
@@ -1940,9 +1968,27 @@ V0911_PROFILE_FIELDS: frozenset[str] = frozenset().union(
     V0911_BATCH_PROFILE_FIELDS,
     V0911_EXTERNAL_EDIT_PROFILE_FIELDS,
 )
+V0913_INBOX_PROFILE_FIELDS = frozenset(
+    [
+        "intake_run_songs",
+        "intake_daily_limit",
+        "intake_settle_minutes",
+        "intake_source_retry_days",
+        "intake_playlist_wait_hours",
+        "intake_remove_empty",
+        "intake_pause_full_screen",
+    ]
+)
+V0913_PROFILE_FIELDS: frozenset[str] = frozenset().union(
+    V0913_MENU_PROFILE_FIELDS, V0913_INBOX_PROFILE_FIELDS
+)
+# Profiles from 0.9.11 and 0.9.12 leave the local menu and Inbox choices alone.
+_V118_PORTABLE_FIELDS = tuple(
+    field for field in _PORTABLE_FIELDS if field not in V0913_PROFILE_FIELDS
+)
 # The fields a v117 profile (0.9.10) holds: every v118 field but 0.9.11's.
 _V117_PORTABLE_FIELDS = tuple(
-    field for field in _PORTABLE_FIELDS if field not in V0911_PROFILE_FIELDS
+    field for field in _V118_PORTABLE_FIELDS if field not in V0911_PROFILE_FIELDS
 )
 # The fields a v116 profile (0.9.9) holds: every v117 field but 0.9.10's.
 _V116_PORTABLE_FIELDS = tuple(
@@ -2066,6 +2112,7 @@ _V82_PORTABLE_FIELDS = tuple(
     if field not in (_PRE_V83_MACHINE_LOCAL_FIELDS | V0838CXA_MACHINE_LOCAL_FIELDS)
     and field not in V0838_PROFILE_FIELDS
     and field not in V0839_PROFILE_FIELDS | V0839_MACHINE_LOCAL_FIELDS
+    and field not in V0913_INBOX_MACHINE_LOCAL_FIELDS
     and field not in V0840_PROFILE_FIELDS | V0840CXI_MACHINE_LOCAL_FIELDS | V0841CXQ_PROFILE_FIELDS
     and field not in V0840CXN_MACHINE_LOCAL_FIELDS | V0842CXY_PROFILE_FIELDS | V0843_PROFILE_FIELDS
     and field not in V0844_PROFILE_FIELDS | V0844CV_MACHINE_LOCAL_FIELDS | V0845LV_PROFILE_FIELDS
@@ -2100,6 +2147,7 @@ _V82_PORTABLE_FIELDS = tuple(
     and field not in V0980_PROFILE_FIELDS
     and field not in V0990_PROFILE_FIELDS
     and field not in V09100_PROFILE_FIELDS
+    and field not in V0913_PROFILE_FIELDS
     and field not in V0911_PROFILE_FIELDS
     and field not in V0911_SOUND_MACHINE_LOCAL_FIELDS
     and field not in V0911_FOLDER_TRUST_MACHINE_LOCAL_FIELDS
@@ -2573,6 +2621,10 @@ class SettingsProfileError(RuntimeError):
     """A profile could not be imported or exported without ambiguity."""
 
 
+class NewerSettingsProfileError(SettingsProfileError):
+    """The file requires a newer reader."""
+
+
 @dataclass(frozen=True, slots=True)
 class SettingsProfileChange:
     field: str
@@ -2781,6 +2833,7 @@ class SettingsProfileService:
         schema = document["schema"]
         if not isinstance(schema, str) or schema not in {
             PROFILE_SCHEMA,
+            _V118_PROFILE_SCHEMA,
             _V117_PROFILE_SCHEMA,
             _V116_PROFILE_SCHEMA,
             _V115_PROFILE_SCHEMA,
@@ -2898,6 +2951,19 @@ class SettingsProfileService:
             _V2_PROFILE_SCHEMA,
             _V1_PROFILE_SCHEMA,
         }:
+            prefix, version = PROFILE_SCHEMA.rsplit("v", 1)
+            if isinstance(schema, str) and schema.startswith(prefix + "v"):
+                # Compare decimal strings without parsing an unbounded file value as an int.
+                number = schema[len(prefix) + 1 :].lstrip("0")
+                if (
+                    number.isascii()
+                    and number.isdecimal()
+                    and (len(number), number) > (len(version), version)
+                ):
+                    raise NewerSettingsProfileError(
+                        "This settings file comes from a newer BeatNeat. Nothing was changed. "
+                        "Please update BeatNeat and open the file again."
+                    )
             raise SettingsProfileError("The settings profile schema is unsupported.")
         application_version = document["application_version"]
         if not isinstance(application_version, str) or not 1 <= len(application_version) <= 32:
@@ -3134,8 +3200,17 @@ class SettingsProfileService:
             if schema == _V116_PROFILE_SCHEMA
             else _V117_PORTABLE_FIELDS
             if schema == _V117_PROFILE_SCHEMA
+            else _V118_PORTABLE_FIELDS
+            if schema == _V118_PROFILE_SCHEMA
             else _PORTABLE_FIELDS
         )
+        if schema == _V118_PROFILE_SCHEMA and isinstance(values, dict):
+            # 0.9.11 and 0.9.12 both wrote v118.
+            expected_fields = tuple(
+                field
+                for field in expected_fields
+                if field in values or field not in V0912_TOOL_PROFILE_FIELDS
+            )
         if not isinstance(values, dict) or set(values) != set(expected_fields):
             raise SettingsProfileError("The portable settings field set is incomplete or unknown.")
         local_fields = (
@@ -3143,6 +3218,7 @@ class SettingsProfileService:
             if schema
             in {
                 PROFILE_SCHEMA,
+                _V118_PROFILE_SCHEMA,
                 _V117_PROFILE_SCHEMA,
                 _V116_PROFILE_SCHEMA,
                 _V115_PROFILE_SCHEMA,
@@ -3239,6 +3315,7 @@ class SettingsProfileService:
         ]
         if schema in {
             PROFILE_SCHEMA,
+            _V118_PROFILE_SCHEMA,
             _V117_PROFILE_SCHEMA,
             _V116_PROFILE_SCHEMA,
             _V115_PROFILE_SCHEMA,
@@ -3262,6 +3339,7 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_PROFILE_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V118_PROFILE_SCHEMA,
             _V117_PROFILE_SCHEMA,
             _V116_PROFILE_SCHEMA,
             _V115_PROFILE_SCHEMA,
@@ -3358,6 +3436,7 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_V25_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V118_PROFILE_SCHEMA,
             _V117_PROFILE_SCHEMA,
             _V116_PROFILE_SCHEMA,
             _V115_PROFILE_SCHEMA,
@@ -3461,6 +3540,7 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_V18_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V118_PROFILE_SCHEMA,
             _V117_PROFILE_SCHEMA,
             _V116_PROFILE_SCHEMA,
             _V115_PROFILE_SCHEMA,

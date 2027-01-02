@@ -577,9 +577,7 @@ class ToolRunPage(QWidget):
         self.title_label = self.header.title_label
         self.description_label = self.header.description_label
         self.help_button = self.header.help_button
-        self.help_button.clicked.connect(
-            lambda: self.help_requested.emit(self.adapter.help_topic if self.adapter else "")
-        )
+        self.help_button.clicked.connect(lambda: self.help_requested.emit(self.help_topic))
         self.full_tool_button = self.header.full_tool_button
         self.full_tool_button.clicked.connect(self.open_full_tool)
         self.waiting_label = self.header.waiting_label
@@ -780,6 +778,13 @@ class ToolRunPage(QWidget):
         """The shown look's words: the redesigned pages say Check, not Audit."""
 
         return page_message(message) if self._scoped else message
+
+    @property
+    def help_topic(self) -> str:
+        from beatneat.ui.guide_tasks import TASK_TOPICS
+
+        adapter = self.adapter
+        return TASK_TOPICS.get(adapter.key, adapter.help_topic) if adapter else ""
 
     def open_full_tool(self) -> None:
         adapter = self.adapter

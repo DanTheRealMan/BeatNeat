@@ -94,6 +94,7 @@ class CompletionMessage:
     accessible_name: str = ""
     # What it says was announced already (a notice announces itself): the host stays quiet.
     announced_elsewhere: bool = False
+    persistent: bool = False
 
     @property
     def view_text(self) -> str:
@@ -277,7 +278,13 @@ class Toast(QFrame):
             self._timer.stop()
 
     def _resume(self) -> None:
-        if self._closed or self._hovered or self._focused or self._timer.isActive():
+        if (
+            self.message.persistent
+            or self._closed
+            or self._hovered
+            or self._focused
+            or self._timer.isActive()
+        ):
             return
         self._elapsed.start()
         self._timer.start(max(0, self._remaining_ms))
@@ -412,6 +419,7 @@ class ToastHost(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self._lifetime_ms = lifetime_ms
         self._bottom_margin = 0
+        self.docked = False
         self._toasts: list[Toast] = []
         self._sample: Toast | None = None
         self._layout = QVBoxLayout(self)
@@ -435,7 +443,10 @@ class ToastHost(QWidget):
         self._toasts.append(toast)
         self._layout.addWidget(toast)
         while len(self._toasts) > MAX_MESSAGES:
-            self._toasts[0].dismiss()
+            oldest = next((item for item in self._toasts[:-1] if not item.message.persistent), None)
+            if oldest is None:
+                break
+            oldest.dismiss()
         self.show()
         self.raise_()
         self._place()
@@ -499,7 +510,11 @@ class ToastHost(QWidget):
 
         if not self._toasts:
             return False
-        toast = self._toasts[-1]
+        toast = (
+            next((item for item in self._toasts if not item.isHidden()), self._toasts[-1])
+            if self.docked
+            else self._toasts[-1]
+        )
         toast.first_control().setFocus(Qt.FocusReason.ShortcutFocusReason)
         return True
 
@@ -524,6 +539,15 @@ class ToastHost(QWidget):
         self._place()
 
     def _place(self) -> None:
+        if self.docked:
+            # Keep the layout bounded. A pending failure stays until explicitly read.
+            active = next((item for item in self._toasts if item.message.persistent), None)
+            if not active and self._toasts:
+                active = self._toasts[-1]
+            for item in self._toasts:
+                item.setVisible(item is active)
+            self.updateGeometry()
+            return
         parent = self.parentWidget()
         if parent is None or not (self._toasts or self._sample is not None):
             return

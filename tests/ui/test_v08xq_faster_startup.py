@@ -567,7 +567,7 @@ _TAB_ORDER_SCRIPT = """
 import re
 import sys
 from pathlib import Path
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication
 application = QApplication([])
 from beatneat.db.engine import create_database, create_session_factory
@@ -602,6 +602,12 @@ lazy_pages.LazyPages.placeholder = lambda self, workspace, build: build()
 eager = MainWindow(factory)
 eager.documentation_workspace.build_all()
 built_with_window = chain(eager)
+# Release both trees while the event loop can still deliver their deferred deletes.
+for window in (lazy, eager):
+    window.close()
+    window.deleteLater()
+application.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+factory.kw["bind"].dispose()
 print("same" if built_later == built_with_window else "different", len(built_later))
 """
 

@@ -7,8 +7,10 @@ picture; the later sections and the [settings reference](#settings-reference) gi
 rules, limits and outcome codes for readers who want them. Each rule names the setting that governs
 it, or is marked **fixed** when it is hard-coded.
 
-The intake inbox prepares proposals from chosen folders. It compares arrivals against Library
-fingerprints and uses the same Review and confirmed write rules. [Intake inbox](user-guide/scanning-and-the-library.md#intake-inbox).
+[Inbox folders](user-guide/scanning-and-the-library.md#inbox) start in **Prepare only**.
+BeatNeat compares arrivals with Library fingerprints. Only the person using the desktop
+app can give a folder permission to change songs without asking each time. The checks,
+verified backups and Undo still apply.
 
 The same content, with diagrams that follow the app's themes and chips that open the exact Settings
 control, is in the app's full guide: press `F1`, choose **Open the full guide**, then **How it
@@ -220,7 +222,7 @@ there and not hidden.
   playlist's rule, the tracks of an album in Review and the files that share a cover.
 - Only these files decide which spelling of a genre, an artist or an album is the usual one. For
   artists and albums the songs in your
-  [Intake folders](user-guide/scanning-and-the-library.md#intake-inbox) count too. BeatNeat also
+  [Inbox folders](user-guide/scanning-and-the-library.md#inbox) count too. BeatNeat also
   makes their fingerprints and looks them up.
 - A file or a folder that you pick yourself can lie outside the library, as before. Restore, Undo
   and repairs reach every file they changed.
@@ -550,7 +552,7 @@ duplicated recording is kept, how other formats are converted, and how Plex foll
 
 ## <img src="../src/beatneat/assets/icons/settings.svg" width="28" alt=""> Settings reference
 
-Settings profiles use schema v118 and carry every portable setting. The rest, including
+Settings profiles use schema v119 and carry every portable setting. The rest, including
 `conversion_workers`, are
 machine-local and stay on the computer (the tables below mark them). Every persisted `UserSettings`
 field (`src/beatneat/config.py`) is listed here by Settings group: a folded table of the
@@ -703,7 +705,8 @@ Generated from `src/beatneat/ui/setting_details` and the settings summaries by `
 
 | Settings group | Settings | What the group holds |
 |---|---|---|
-| [Library and scanning](business-logic/settings/library.md) | 30 | Your music folders, scanning, disk space and cache. |
+| [Library and scanning](business-logic/settings/library.md) | 26 | Your music folders, scanning, disk space and cache. |
+| [Inbox](business-logic/settings/inbox.md) | 14 | Folders for new music, and what BeatNeat does with it. |
 | [Identification and research](business-logic/settings/identification.md) | 119 | How songs are recognised and which online services can help. |
 | [Albums and releases](business-logic/settings/albums.md), [continued](business-logic/settings/albums-compilations.md) | 134 | Which release becomes each song's album. |
 | [Tags and names](business-logic/settings/names.md) | 90 | What can change in tags, file and folder names, credits and genres. |
@@ -715,7 +718,7 @@ Generated from `src/beatneat/ui/setting_details` and the settings summaries by `
 | [Automation](business-logic/settings/automation.md) | 63 | Full Auto, batches and runs, and access for the API, MCP and command line. |
 | [Plugins](business-logic/settings/plugins.md) | 11 | Whether reviewed plugins may run, their limits and the plugins on this computer. |
 | [Backups and recovery](business-logic/settings/safety.md) | 38 | Backups, Undo, recovery space and the checks around every write. |
-| [Appearance](business-logic/settings/appearance.md) | 28 | How the window looks, what shows on Home and which notifications appear. |
+| [Appearance](business-logic/settings/appearance.md) | 29 | How the window looks, what shows on Home and which notifications appear. |
 | [Updates and diagnostics](business-logic/settings/updates.md) | 10 | New versions, the SQLite engine and the responsiveness monitor. |
 
 <!-- settings-details:end -->

@@ -38,10 +38,13 @@ OTHER_TABLES: Final[dict[str, str]] = {
         "SELECT count(*), max(updated_at) FROM operation_runs WHERE status = 'interrupted'"
     ),
     # Without the old tags kept for Undo: up to 8 MB for each song, and never changed. SQLite
-    # would read them all to reach ``updated_at`` (1 s for 5,000 songs, each time).
+    # would read them all to reach ``updated_at`` (1 s for 5,000 songs, each time). And without
+    # what the Inbox run keeps for each song on its way: no list shows it.
     "app_settings": (
         "SELECT count(*), max(updated_at) FROM ("
-        "SELECT updated_at FROM app_settings WHERE key < 'review.tags.' UNION ALL "
+        "SELECT updated_at FROM app_settings WHERE key < 'inbox.' UNION ALL "
+        "SELECT updated_at FROM app_settings WHERE key >= 'inbox/' AND key < 'review.tags.' "
+        "UNION ALL "
         "SELECT updated_at FROM app_settings WHERE key >= 'review.tags/')"
     ),
     "audio_repair_receipts": (
@@ -52,6 +55,14 @@ OTHER_TABLES: Final[dict[str, str]] = {
     # Their guards let rows only be added.
     "filename_recovery_events": "SELECT count(*) FROM filename_recovery_events",
     "album_cover_group_members": "SELECT count(*) FROM album_cover_group_members",
+    "playlist_additions": "SELECT max(rowid) FROM playlist_additions",
+    "playlist_addition_targets": "SELECT count(*) FROM playlist_addition_targets",
+    "playlist_addition_results": "SELECT count(*) FROM playlist_addition_results",
+    "inbox_folders": "SELECT count(*), max(id) FROM inbox_folders",
+    "inbox_arrivals": (
+        "SELECT count(*), max(id), max(changed), sum(state = 'working'), sum(state = 'undone') "
+        "FROM (SELECT id, changed, state FROM inbox_arrivals ORDER BY id DESC LIMIT 1000)"
+    ),
 }
 # Read for the rows too, and changed only together with a journal (its triggers keep it), or asked
 # about by ``still_waiting``.
@@ -64,6 +75,12 @@ FOLLOWING_TABLES: Final = frozenset(
         "album_move_plans",
         "rename_batch_receipts",
         "rename_batch_albums",
+        # Saved together with the result of an addition.
+        "playlist_addition_songs",
+        # Which older choices still count for a song. A takeover of a moved folder and its Undo
+        # write their own entry in the journal of Activity at the same time.
+        "music_folder_moves",
+        "music_folder_move_songs",
     }
 )
 _PATHS_AT_ONCE: Final = 500

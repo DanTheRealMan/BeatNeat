@@ -14,6 +14,8 @@ it was left (on its overview the first time).
 Each row carries an overlay widget named after its workspace (``homeNavItem``,
 ``reviewNavItem``...), so a tour step or Help topic can point at the row, and a count chip that
 shows only while there is something to do (Review's queue, Duplicates' groups).
+0.9.13: the rows stand in one box for each group (``NAV_BOXES``); ``ui/menu_list.py`` paints
+them and ``ui/main_menu.py`` holds the menu's two forms.
 """
 
 from __future__ import annotations
@@ -23,21 +25,22 @@ from dataclasses import dataclass, replace
 from enum import IntEnum
 from typing import Final
 
-from PySide6.QtCore import QEvent, QObject, QRect, Qt, QTimer
-from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QListWidget,
-    QListWidgetItem,
-    QStyle,
-    QStyledItemDelegate,
-    QStyleOptionViewItem,
-    QWidget,
-)
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtGui import QFontMetrics, QIcon, QResizeEvent
+from PySide6.QtWidgets import QListWidget, QListWidgetItem, QWidget
 
 from beatneat.messages import Message, viewing_draft
 from beatneat.ui import review_messages as words
+from beatneat.ui.menu_layout import MenuSizes
+from beatneat.ui.menu_list import (
+    MENU_ICON_ROLE,
+    MENU_NAME_ROLE,
+    NARROW_NAME,
+    MenuList,
+    font_points,
+    menu_font,
+)
+from beatneat.ui.menu_marks import BADGE_LIMIT, CountMark, MenuState, StateMark, number_font
 
 
 class Workspace(IntEnum):
@@ -162,6 +165,14 @@ NAV_ENTRIES: Final[tuple[NavEntry, ...]] = (
     ),
 )
 
+# 0.9.13: the groups of the menu, each in its own box; the last one stands at the bottom.
+NAV_BOXES: Final[tuple[tuple[Workspace, ...], ...]] = (
+    (Workspace.HOME,),
+    (Workspace.LIBRARY, Workspace.REVIEW, Workspace.DUPLICATES, Workspace.TOOLS),
+    (Workspace.ACTIVITY, Workspace.RESEARCH, Workspace.ANALYTICS),
+    (Workspace.SETTINGS, Workspace.DOCUMENTATION),
+)
+
 # Leave NAV_ENTRIES in English for non-visual callers. A trial rail owns its display entries.
 _WORKSPACE_TEXT: Final[dict[Workspace, tuple[Message, Message]]] = {
     Workspace.HOME: (words.NAV_HOME, words.NAV_HOME_TIP),
@@ -227,18 +238,19 @@ _COUNTS: Final = {
     Workspace.REVIEW: words.NAV_WAITING,
     Workspace.DUPLICATES: words.NAV_DUPLICATE_GROUPS,
 }
-# The expanded rail is never narrower than this; it widens so every label and its count chip
-# show whole at the Text size in use (0.8.10: "Duplicates" and its count at Large text).
+# The expanded rail is never narrower than this; it widens so every name and its number show
+# whole at the Text size in use (0.8.10: "Duplicates" and its count at Large text).
 RAIL_MIN_WIDTH: Final = 184
-# The room between a label's end and its count chip, and the count every chip has room for.
+# The room between a label's end and its count chip, and the count every chip has room for:
+# 0.9.13: a number up to here never makes the menu wider, so the page beside it never moves.
 CHIP_GAP: Final = 8
-CHIP_RESERVE_TEXT: Final = "999"
+CHIP_RESERVE: Final = 312_480
 
 
 class NavItemOverlay(QWidget):
-    """The widget over one rail row: its object name for tours, and its count chip.
+    """The widget over one rail row: its object name for tours, its number and its mark.
 
-    It never takes the mouse (the row below is clicked) and paints nothing but the chip.
+    It never takes the mouse (the row below is clicked) and paints nothing of its own.
     """
 
     def __init__(self, entry: NavEntry, parent: QWidget | None = None) -> None:
@@ -248,17 +260,13 @@ class NavItemOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setAccessibleName(entry.label)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 16, 0)
-        layout.addStretch(1)
-        self.chip = QLabel()
+        self._sizes = MenuSizes.of(font_points(self.font()), narrow=False)
+        self.chip = CountMark(self.font(), self._sizes, self)
         self.chip.setObjectName("navCountChip")
-        self.chip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.chip.hide()
-        layout.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.mark = StateMark(self.font(), self._sizes, self)
+        self.mark.hide()
         self._count = 0
-        self._collapsed = False
 
     @property
     def count(self) -> int:
@@ -268,31 +276,50 @@ class NavItemOverlay(QWidget):
         self._count = max(0, count)
         self._render()
 
-    def set_collapsed(self, collapsed: bool) -> None:
-        self._collapsed = collapsed
+    def set_state(self, state: MenuState, count: int, share: float | None) -> bool:
+        """The row's ring or sign; whether it changed."""
+
+        changed = self.mark.show_state(state, count, share)
+        if changed:
+            self._render()
+        return changed
+
+    def set_chosen(self, chosen: bool) -> None:
+        self.chip.set_chosen(chosen)
+        self.mark.set_chosen(chosen)
+
+    def fit(self, navigation: QListWidget, sizes: MenuSizes) -> None:
+        """Follow the list's font and the menu's form."""
+
+        self._sizes = sizes
+        self.chip.fit(navigation.font(), sizes)
+        self.mark.fit(navigation.font(), sizes)
         self._render()
 
-    def chip_room(self) -> int:
-        """The width the count chip takes at the row's right end, with its margin: room for the
-        current count and never less than for ``CHIP_RESERVE_TEXT``."""
-
-        chip = self.chip
-        chip.ensurePolished()
-        metrics = chip.fontMetrics()
-        shown = chip.text()
-        frame = chip.sizeHint().width() - metrics.horizontalAdvance(shown) if shown else 16
-        text = max(
-            metrics.horizontalAdvance(shown),
-            metrics.horizontalAdvance(CHIP_RESERVE_TEXT),
-        )
-        layout = self.layout()
-        margin = 0 if layout is None else layout.contentsMargins().right()
-        return max(16, frame) + text + margin
-
     def _render(self) -> None:
-        # Never "0": a chip says there is something to do. The collapsed rail has no room.
-        self.chip.setText(words.NAV_COUNT(count=self._count))
-        self.chip.setVisible(self._count > 0 and not self._collapsed)
+        # Never "0": a chip says there is something to do. A badge has room for three digits;
+        # the tooltip and the spoken name keep the exact number.
+        many = self._sizes.narrow and self._count > BADGE_LIMIT
+        self.chip.setText(words.NAV_COUNT(count=BADGE_LIMIT if many else self._count) + "+" * many)
+        self.chip.setVisible(self._count > 0)
+        self.mark.setVisible(self.mark.wanted)
+        self._place()
+
+    def _place(self) -> None:
+        for widget in (self.chip, self.mark):
+            size = widget.sizeHint()
+            if self._sizes.narrow:
+                # Over the picture's corner, and never past the row's end.
+                left = min(self._sizes.mark_left, self.width() - size.width())
+                top = max(1, round(self._sizes.scale))
+            else:
+                left = self.width() - size.width()
+                top = (self.height() - size.height()) // 2
+            widget.setGeometry(left, top, size.width(), size.height())
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._place()
 
 
 class NavigationRail:
@@ -305,6 +332,8 @@ class NavigationRail:
         self.overlays: dict[Workspace, NavItemOverlay] = {}
         # Duplicates' chip adds the past removals to these; Home has a row for each.
         self.duplicate_groups = 0
+        self.inbox_waits = 0
+        self._proposal_count = 0
         self._entries = (
             tuple(_display_entry(entry) for entry in NAV_ENTRIES)
             if viewing_draft()
@@ -317,6 +346,8 @@ class NavigationRail:
             item.setData(Qt.ItemDataRole.UserRole + 1, entry.compact_label)
             item.setData(NAV_WORKSPACE_ROLE, int(entry.workspace))
             item.setData(NAV_COUNT_ROLE, 0)
+            item.setData(MENU_NAME_ROLE, entry.label)
+            item.setData(MENU_ICON_ROLE, entry.icon)
             item.setData(Qt.ItemDataRole.AccessibleTextRole, entry.label)
             # 0.8.61: a screen reader also says what the row opens (its tooltip).
             item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, entry.tooltip)
@@ -327,6 +358,67 @@ class NavigationRail:
             self.overlays[entry.workspace] = overlay
             if entry.hidden:
                 item.setHidden(True)
+        self._states: dict[Workspace, str] = {}
+        navigation.itemSelectionChanged.connect(self._mark_chosen)
+        if isinstance(navigation, MenuList):
+            navigation.set_icons(icon_loader)
+            navigation.sizes_changed.connect(self._fit_rows)
+        self._fit_rows()
+
+    def _sizes(self, *, narrow: bool) -> MenuSizes:
+        return MenuSizes.of(font_points(self._navigation.font()), narrow=narrow)
+
+    def _fit_rows(self) -> None:
+        """Give every row its name, number and mark at the form and Text size in use."""
+
+        sizes = self._sizes(narrow=self._collapsed)
+        short = self._short_names(sizes) if self._collapsed else {}
+        for entry in self._entries:
+            item = self._navigation.item(entry.workspace)
+            shown = short.get(entry.workspace, entry.label)
+            if item.data(MENU_NAME_ROLE) != shown:
+                item.setData(MENU_NAME_ROLE, shown)
+            self.overlays[entry.workspace].fit(self._navigation, sizes)
+
+    def _short_names(self, sizes: MenuSizes) -> dict[Workspace, str]:
+        """The names below the pictures: whole where the narrow menu has room for them."""
+
+        metrics = QFontMetrics(menu_font(self._navigation.font(), NARROW_NAME, strong=True))
+        room = sizes.width - 1 - 2 * (sizes.side + sizes.box)
+        return {
+            entry.workspace: entry.label
+            if metrics.horizontalAdvance(entry.label) <= room
+            else entry.compact_label
+            for entry in self._entries
+        }
+
+    def _mark_chosen(self) -> None:
+        for workspace, overlay in self.overlays.items():
+            overlay.set_chosen(self._navigation.item(workspace).isSelected())
+
+    def set_state(
+        self,
+        workspace: Workspace,
+        state: MenuState,
+        count: int,
+        spoken: str,
+        *,
+        share: float | None = None,
+        tip: str = "",
+    ) -> None:
+        """0.9.13: a row's state beside its name, spoken after it ("Activity, 1 job running").
+
+        Only the rows without a number have one (Home and Activity)."""
+
+        self.overlays[workspace].set_state(state, count, share)
+        if self._states.get(workspace, "") == spoken:
+            return
+        self._states[workspace] = spoken
+        entry = self.entry(workspace)
+        name = f"{entry.label}, {spoken}" if spoken else entry.label
+        self._navigation.item(workspace).setData(Qt.ItemDataRole.AccessibleTextRole, name)
+        self.overlays[workspace].setAccessibleName(name)
+        self._set_tooltip(entry, f"{entry.tooltip}\n{tip}" if tip else entry.tooltip)
 
     def entry(self, workspace: Workspace) -> NavEntry:
         return self._entries[workspace]
@@ -351,6 +443,11 @@ class NavigationRail:
             item.setData(Qt.ItemDataRole.AccessibleTextRole, spoken)
             self.overlays[Workspace.DUPLICATES].setAccessibleName(spoken)
 
+    def set_inbox_waits(self, waits: int) -> None:
+        if self.inbox_waits != waits:
+            self.inbox_waits = waits
+            self.set_count(Workspace.REVIEW, self._proposal_count)
+
     def set_count(self, workspace: Workspace, count: int) -> None:
         """Show ``count`` beside a row (none for 0) and name it to assistive technology."""
 
@@ -359,6 +456,9 @@ class NavigationRail:
         if overlay is None or item is None:
             return
         count = max(0, int(count))
+        if workspace == Workspace.REVIEW:
+            self._proposal_count = count
+            count += self.inbox_waits
         if overlay.count == count and item.data(NAV_COUNT_ROLE) == count:
             return
         overlay.set_count(count)
@@ -369,6 +469,15 @@ class NavigationRail:
         message = _COUNTS.get(workspace)
         if count and message is not None:
             detail = message(n=count)
+            if workspace == Workspace.REVIEW and self.inbox_waits:
+                from beatneat.ui.messages_inbox import INBOX_COUNT_WAITS, INBOX_HEADING
+
+                inbox = f"{INBOX_HEADING()} · {INBOX_COUNT_WAITS(n=self.inbox_waits)}"
+                detail = (
+                    f"{message(n=self._proposal_count)} · {inbox}"
+                    if self._proposal_count
+                    else inbox
+                )
             spoken = f"{entry.label}, {detail}"
             item.setData(Qt.ItemDataRole.AccessibleTextRole, spoken)
             self._set_tooltip(entry, f"{entry.tooltip}\n{detail}.")
@@ -377,6 +486,12 @@ class NavigationRail:
             item.setData(Qt.ItemDataRole.AccessibleTextRole, entry.label)
             self._set_tooltip(entry, entry.tooltip)
             overlay.setAccessibleName(entry.label)
+
+    def fit_now(self) -> None:
+        """Measure at once (the menu changed its form)."""
+
+        if self._fitter is not None:
+            self._fitter.fit_now()
 
     def count(self, workspace: Workspace) -> int:
         overlay = self.overlays.get(workspace)
@@ -387,50 +502,47 @@ class NavigationRail:
         # a hidden row hides it).
         self._collapsed = collapsed
         for entry in self._entries:
-            item = self._navigation.item(entry.workspace)
-            item.setText("" if collapsed else entry.label)
             self._set_tooltip(entry, self._tooltips[entry.workspace])
-            self.overlays[entry.workspace].set_collapsed(collapsed)
-        if self._fitter is not None and not collapsed:
+        if isinstance(self._navigation, MenuList):
+            self._navigation.set_narrow(collapsed)
+        self._fit_rows()
+        if self._fitter is not None:
             self._fitter.request()
 
     @property
     def collapsed(self) -> bool:
         return self._collapsed
 
-    def needed_width(self) -> int:
-        """The expanded rail's width that shows every visible row's label whole, and beside the
-        rows that can count, the count chip after a ``CHIP_GAP``: measured with the rail's own
-        font, item padding and icon (so it follows the Text size), at least ``RAIL_MIN_WIDTH``."""
+    def needed_width(self, *, narrow: bool | None = None) -> int:
+        """The width of the menu in one form (the one shown when ``narrow`` is not given): the
+        drawn width at the Text size in use, wider where a name needs it. A row that can count
+        keeps room for ``CHIP_RESERVE``, so its number never changes the width."""
 
         navigation = self._navigation
         navigation.ensurePolished()
-        style = navigation.style()
-        delegate = navigation.itemDelegate()
+        narrow = self._collapsed if narrow is None else narrow
+        sizes = self._sizes(narrow=narrow)
+        names = self._short_names(sizes) if narrow else {}
+        metrics = QFontMetrics(
+            menu_font(navigation.font(), NARROW_NAME if narrow else 1, strong=True)
+        )
+        numbers = QFontMetrics(number_font(navigation.font(), sizes))
         widest = 0
         for entry in self._entries:
             if entry.hidden:
                 continue
-            option = QStyleOptionViewItem()
-            navigation.initViewItemOption(option)
-            index = navigation.model().index(int(entry.workspace), 0)
-            if isinstance(delegate, QStyledItemDelegate):
-                delegate.initStyleOption(option, index)
-            option.rect = QRect(0, 0, 1_000, max(32, option.fontMetrics.height() * 3))
-            text = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, navigation)
-            label = option.fontMetrics.horizontalAdvance(entry.label)
-            # The label starts where the text rectangle starts; the chip sits inside its right
-            # end (the overlay covers the text rectangle).
-            width = text.left() + label + (option.rect.right() - text.right())
-            if entry.workspace in COUNT_NOUNS:
-                width += CHIP_GAP + self.overlays[entry.workspace].chip_room()
+            width = metrics.horizontalAdvance(names.get(entry.workspace, entry.label))
+            if narrow:
+                width += 4  # a long name leaves a little of its row at both ends
+            else:
+                width += 2 * sizes.cell + sizes.icon + sizes.icon_gap
+                if entry.workspace in COUNT_NOUNS:
+                    count = max(CHIP_RESERVE, self.count(entry.workspace))
+                    width += CHIP_GAP + numbers.horizontalAdvance(words.NAV_COUNT(count=count))
             widest = max(widest, width)
-        margins = navigation.contentsMargins()
-        chrome = margins.left() + margins.right()
-        scroll_bar = navigation.verticalScrollBar()
-        if scroll_bar.isVisible():
-            chrome += scroll_bar.sizeHint().width()
-        return max(RAIL_MIN_WIDTH, widest + chrome + 2)
+        # The boxes' edges, and the line at the menu's right.
+        needed = widest + 2 * (sizes.side + sizes.box) + 1
+        return max(sizes.width, needed, 0 if narrow else RAIL_MIN_WIDTH)
 
     def keep_fitted(self, apply: Callable[[int], None]) -> None:
         """Call ``apply`` with ``needed_width()`` whenever it may change: the rail's font or style
@@ -478,14 +590,13 @@ class _RailFitter(QObject):
         return False
 
     def _fit(self) -> None:
-        # The collapsed rail is icons only at its own width; it is measured when expanded.
-        if not self._rail.collapsed:
-            self._apply(self._rail.needed_width())
+        self._apply(self._rail.needed_width())
 
 
 __all__ = [
     "CHIP_GAP",
     "COUNT_NOUNS",
+    "NAV_BOXES",
     "NAV_COUNT_ROLE",
     "NAV_ENTRIES",
     "NAV_WORKSPACE_ROLE",

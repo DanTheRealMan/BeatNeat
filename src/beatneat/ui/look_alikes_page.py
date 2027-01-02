@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.look_alikes import REMOVE_COPIES, CheckedScope, LookAlike
 from beatneat.ui import look_alikes_answer as answer
+from beatneat.ui import messages_joined_tools as joined
 from beatneat.ui import review_messages as msg
 from beatneat.ui.design_system import StateBadgeDelegate
 from beatneat.ui.look_alikes_cards import CopyPanel, GroupPlace, GroupView
@@ -36,6 +37,7 @@ from beatneat.ui.look_alikes_model import FILTERS, SURE, GroupRow, LookAlikesMod
 from beatneat.ui.table_fit import TableFit, install_fit_menu
 from beatneat.ui.table_widgets import PersistentTableBehavior
 from beatneat.ui.tool_chips import CountChip, CountChips, FilterRow
+from beatneat.ui.tool_header import PAGE_TOUCHES
 from beatneat.ui.tool_model import ToolFilter
 from beatneat.ui.tool_scope import CoverageLine, ScopeCards, ScopeChoice
 from beatneat.ui.tool_shell import ToolShell
@@ -116,6 +118,7 @@ class LookAlikesPage(ToolShell):
     """Scope, groups and copies. The controller answers its signals."""
 
     check_asked = Signal()
+    duplicates_requested = Signal()
     # Another scope card was chosen: what can a check of it compare?
     scope_chosen = Signal()
     # A copy to play; the one that plays now is stopped instead.
@@ -139,10 +142,13 @@ class LookAlikesPage(ToolShell):
             msg.LOOK_TITLE(),
             "duplicates",
             description=msg.LOOK_ALIKES_ABOUT(),
-            touches=("files", "undo"),
+            touches=PAGE_TOUCHES["look_alikes"],
             writing=writing,
             running=running,
         )
+        from beatneat.ui.joined_tool_parts import duplicate_parts
+
+        self.parts = duplicate_parts(self, 1, self.duplicates_requested.emit)
         self.setProperty("tool", "look_alikes")
         self._k_is_previous = k_is_previous
         self.model = LookAlikesModel(self)
@@ -160,6 +166,7 @@ class LookAlikesPage(ToolShell):
         self._selection_changed = False
         # What a check can compare, and of which scope.
         self._covers: tuple[ScopeKey, LookAlikeCoverage] | None = None
+        self._counting: ScopeKey | None = None
         # Why nothing can be removed now (another job, Safe Mode).
         self.blocked = ""
         # How many moved copies Undo can put back.
@@ -401,9 +408,15 @@ class LookAlikesPage(ToolShell):
         self._changed, self._stopped = kept.changed, kept.stopped
         self.model.bring_back()
 
+    def counting_coverage(self, pending: bool) -> None:
+        self._covers = None
+        self._counting = self.scope_key() if pending else None
+        self._show_coverage()
+
     def show_coverage(self, scope: ScopeKey, coverage: LookAlikeCoverage) -> None:
         """What a check of ``scope`` can compare. It is not shown for any other scope."""
 
+        self._counting = None
         self._covers = scope, coverage
         self._show_coverage()
 
@@ -411,7 +424,9 @@ class LookAlikesPage(ToolShell):
         """Before a check. After it the summary says what was compared."""
 
         words = ""
-        if self._covers is not None and not self.answered:
+        if self._counting == self.scope_key() and not self.answered:
+            words = joined.COUNTING()
+        elif self._covers is not None and not self.answered:
             scope, coverage = self._covers
             words = answer.coverage_words(coverage) if scope == self.scope_key() else ""
         self.coverage.show_text(words)

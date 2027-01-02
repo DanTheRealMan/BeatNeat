@@ -52,7 +52,8 @@ def test_guide_search_takes_the_page_with_that_name_first(qtbot: Any) -> None:
     [
         ("Navidrome", "playlists", "media_servers"),
         ("navidrome playlist", "playlists", ""),
-        ("split albums", "album_duplicates", ""),
+        ("split albums", "album_duplicates", "split_album"),
+        ("split albums into songs", "split_album", ""),
         ("lossless", "lossless", "sound_workshop"),
     ],
 )
@@ -60,9 +61,18 @@ def test_tools_search_knows_the_words_people_use(words: str, first: str, also: s
     from beatneat.ui.tool_catalog import TOOLS_BY_KEY
     from beatneat.ui.tools_search import find_tools
 
-    found = [match.key for match in find_tools(words, TOOLS_BY_KEY.values())]
-    assert found[0] == first
-    assert not also or also in found
+    found = find_tools(words, TOOLS_BY_KEY.values())
+    if words == "lossless":
+        # Conversion shares its row with the workshop. Check which part opens.
+        assert (found[0].key, found[0].opens) == ("sound_workshop", first)
+        assert any(match.key == also and not match.opens for match in found[1:])
+    else:
+        assert found[0].key == first
+        assert not also or any(match.key == also for match in found[1:])
+    if words in {"split albums", "lossless"}:
+        # A change to the order of the catalog must not change the first destination.
+        best = find_tools(words.upper(), reversed(TOOLS_BY_KEY.values()))[0]
+        assert (best.opens or best.key) == first
 
 
 def test_tool_settings_show_the_words_of_settings() -> None:
@@ -181,33 +191,54 @@ def test_tool_headers_separate_their_two_sentences(language: str) -> None:
         assert header_text("folder_art", "Is it square?").startswith("Is it square? ")
 
 
-def test_tools_headings_stand_over_their_columns(qtbot: Any, tmp_path: Path) -> None:
+def test_tools_keep_the_name_impact_and_status_aligned(qtbot: Any, tmp_path: Path) -> None:
     from tests.ui.test_v099c_tools_page import _audit, _Hub
 
     hub = _Hub(qtbot, tmp_path)
     try:
-        hub.show(credits=_audit(3))
+        hub.show(folder_art=_audit(3))
         page = hub.page
-        link = page.restoration
-        assert link.isVisible() and link.property("kind") == "quiet"
-        for width in (1040, 1480):
+        assert not page.findChild(QPushButton, "restorationSettings")
+        row, other = (page._rows[key] for key in ("folder_art", "cover_only"))
+        qtbot.waitUntil(lambda: row.isVisible() and other.isVisible())
+        for width in (1040, 1480, 620):
             hub.tools.resize(width, 760)
-            qtbot.wait(20)
-            assert not page._narrow()
-            row = page._rows["credits"]
-            grid = page.header.layout()
-            for column, cell in enumerate((row.title, row.impact, row.status)):
-                heading = grid.itemAtPosition(0, column).widget()
-                # A group's border is a pixel narrower without the theme.
-                x = heading.mapTo(page, QPoint()).x()
-                assert abs(x - cell.mapTo(page, QPoint()).x()) <= 1
-            # A link is as wide as its words and starts where the names of the tools start.
-            assert link.width() <= link.sizeHint().width()
-            assert link.width() < row.width() // 3
-            assert abs(link.mapTo(page, QPoint()).x() - row.title.mapTo(page, QPoint()).x()) <= 12
+            qtbot.waitUntil(lambda narrow=width < 690: row.narrow == narrow)
+            row.grid.activate()
+            other.grid.activate()
+            if row.narrow:
+                for label, value in (
+                    (row.impact_caption, row.impact),
+                    (row.status_caption, row.status),
+                ):
+                    assert label.isVisible() and label.buddy() is value
+                    assert label.geometry().right() < value.geometry().left()
+            else:
+                # The two rows under Covers share columns, even in the two-panel layout.
+                positions = [cell.mapTo(page, QPoint()).x() for cell in row.fields]
+                assert positions[0] < positions[1] < positions[2], (width, positions)
+                assert positions == [cell.mapTo(page, QPoint()).x() for cell in other.fields]
     finally:
         hub.tools.shutdown()
         hub.engine.dispose()
+
+
+def test_restoration_settings_sit_beside_the_earlier_changes_tabs(qtbot: Any) -> None:
+    from types import SimpleNamespace
+
+    from beatneat.ui.earlier_changes_page import EarlierChangesPage
+
+    page = EarlierChangesPage(SimpleNamespace(_user_settings=UserSettings()), lambda key: None)
+    qtbot.addWidget(page)
+    page.show()
+    link = page.restoration
+    assert link.isVisible() and link.property("kind") == "quiet"
+    for width in (1040, 1480):
+        page.resize(width, 760)
+        assert link.width() <= link.sizeHint().width()
+        assert link.width() < page.width() // 3
+        assert page.tabs.geometry().right() < link.x()
+        assert abs(link.geometry().center().y() - page.tabs.geometry().center().y()) <= 1
 
 
 def test_every_starting_choice_says_what_it_does() -> None:

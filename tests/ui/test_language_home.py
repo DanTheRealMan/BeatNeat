@@ -21,6 +21,13 @@ from beatneat.ui.home_workspace import HomeWorkspace, PipelineCounts, first_step
 from beatneat.ui.pipeline_ribbon import next_pipeline_action
 
 
+def test_waiting_songs_use_the_same_name_as_the_review_list() -> None:
+    assert msg.HOME_INBOX(count=5) == msg.HOME_INTAKE(count=5) == "5 in Inbox"
+    assert msg.HOME_IN_INTAKE() == "in Inbox"
+    assert msg.HOME_INTAKE_DETAIL() == "new files in Review's Inbox"
+    assert msg.HOME_OPEN_INTAKE() == "Open Inbox"
+
+
 @pytest.mark.parametrize(
     "language,one,many",
     [

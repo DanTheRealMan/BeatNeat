@@ -98,7 +98,8 @@ def test_library_filters_use_ids_and_pipeline_counts_keep_their_targets(
         scanned.click()
     assert signal.args == ["scanned"]
     view.set_library_roots((Path("Scan now"), Path("Tracks")), files=0)
-    assert view.folder_button.text().startswith("Scan now")
+    assert view.folder_button.text() == "Hinzufügen"
+    assert view.folder_buttons[Path("Scan now")].title == "Scan now"
     assert "more" not in view.folder_button.text()
     view._fill_folder_menu()
     assert view.folder_button.folder_menu.findChild(QAction, "libraryAddFolderAction").text() == (
@@ -498,6 +499,39 @@ def _library_fonts(qapp: Any) -> None:
     register_bundled_fonts()
 
 
+@pytest.mark.parametrize("language", ["en", "de", "fr", "es"])
+def test_paused_research_fits_above_the_buttons(
+    language: str, qtbot: Any, tmp_path: Path, _library_fonts: None
+) -> None:
+    from beatneat.ui.appearance import appearance_stylesheet
+
+    engine = create_database(tmp_path / "inventory.sqlite3")
+    try:
+        with using_catalog(load_catalog(language)):
+            window = MainWindow(create_session_factory(engine), show_disk_alerts=False)
+            qtbot.addWidget(window)
+            window.setStyleSheet(appearance_stylesheet("light", window._user_settings.font_size))
+            window.navigation.setCurrentRow(Workspace.LIBRARY)
+            window.show()
+            view = window.library_workspace
+            view.set_identification_activity(
+                "Research paused · 20 of 109 tracks done; completed results are saved. "
+                "Continue researches the rest.",
+                active=False,
+                resumable=True,
+            )
+            label = view.identification_activity_status
+            for width in (1080, 1280):
+                window.resize(width, 900)
+                qtbot.waitUntil(label.isVisible)
+                assert label.wordWrap()
+                assert label.height() >= label.heightForWidth(label.width())
+                assert label.geometry().bottom() < view.resume_identification_button.y()
+            window.close()
+    finally:
+        engine.dispose()
+
+
 @pytest.mark.parametrize("language", ["de", "fr", "es", "pseudo"])
 def test_draft_library_controls_fit_a_minimum_window(
     language: str, qtbot: Any, tmp_path: Path, _library_fonts: None
@@ -813,6 +847,7 @@ def test_english_badges_and_pipeline_labels_match_the_underlying_states() -> Non
     # The album badge uses the short form. The filter spells out "Mixed covers".
     badge_labels = {"read": "Scanned", "mixed_covers": "Mixed"}
     for key, presentation in ALL_STATES_BY_KEY.items():
+        assert badge_word(key).strip(), key
         assert badge_word(key) == badge_labels.get(key, presentation.word)
         assert badge_meaning(key) == presentation.meaning
     for key, label in SOURCE_INTEGRITY_LABELS.items():

@@ -152,6 +152,7 @@ class WhyShown:
     open_spectrogram: Callable[[], None] | None = None
     overall_confidence: WhyMeter | None = None
     confidence_mode: str = ""
+    warning: bool = False
 
 
 def review_why_extras(
@@ -609,8 +610,8 @@ class ReviewWhyPanel(QFrame):
         self.heading_row.setCursor(Qt.CursorShape.PointingHandCursor)
         self.heading_row.clicked.connect(self._toggle_expanded)
         heading = WrappingRowLayout(self.heading_row)
-        heading.setContentsMargins(4, 4, 4, 4)
-        heading.setSpacing(8)
+        heading.setContentsMargins(0, 4, 0, 4)
+        heading.setSpacing(4)
         title = QHBoxLayout()
         title.setContentsMargins(0, 0, 0, 0)
         title.setSpacing(4)
@@ -867,7 +868,8 @@ class ReviewWhyPanel(QFrame):
         layout = self.layout()
         if layout is not None:
             margin = 8 if expanded else 4
-            layout.setContentsMargins(WHY_INSET, margin, WHY_INSET, margin)
+            inset = WHY_INSET if expanded else 4
+            layout.setContentsMargins(inset, margin, inset, margin)
         if expanded:
             self._render_body()
         self.body.setVisible(expanded)
@@ -884,10 +886,13 @@ class ReviewWhyPanel(QFrame):
     def _fit_compact_figures(self) -> None:
         # The title and caret share one layout item. Keep each percentage whole and on that row.
         remaining = (
-            self.heading_row.width() - self.heading.sizeHint().width() - self._caret.width() - 4 - 8
+            self.heading_row.contentsRect().width()
+            - self.heading.sizeHint().width()
+            - self._caret.width()
+            - 4
         )
         for figure in self.compact_figures:
-            width = figure.sizeHint().width() + 8
+            width = figure.sizeHint().width() + 4
             fits = not self._expanded and bool(figure.text()) and width <= remaining
             figure.setVisible(fits)
             if fits:
@@ -958,7 +963,11 @@ class ReviewWhyPanel(QFrame):
         self.state_label.setVisible(self._expanded)
         if shown.overall_confidence is not None:
             meter = shown.overall_confidence
-            self.compact_figures[0].setText(f"{meter.value} · {meter.word}")
+            self.compact_figures[0].setText(
+                messages_review.MATCH_SCORE(score=meter.value)
+                if shown.warning
+                else f"{meter.value} · {meter.word}"
+            )
             self.compact_figures[0].setAccessibleName(f"{meter.label} {meter.value}, {meter.word}")
             self.compact_figures[0].setToolTip(shown.confidence_mode)
             self.compact_figures[1].clear()

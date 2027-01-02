@@ -33,6 +33,7 @@ from beatneat.application.metadata_mutation import (
     MetadataMutationExecutor,
     MetadataMutationReceipt,
 )
+from beatneat.application.move_folders import MoveFolders
 from beatneat.application.mutation_plan import (
     ManagedID3Values,
     MutationAuthorization,
@@ -326,7 +327,11 @@ def test_a_filename_rename_accepts_an_original_whose_delete_is_pending(
     )
 
     with _held_open_sharing_delete(source):
-        FilenameRenameService._move_member(move, operation_id=uuid5(NAMESPACE_URL, "r").hex)
+        FilenameRenameService._move_member(
+            move,
+            operation_id=uuid5(NAMESPACE_URL, "r").hex,
+            folders=MoveFolders([source.parent]),
+        )
         assert source.exists()
 
     assert not source.exists()
@@ -349,7 +354,11 @@ def test_a_filename_rename_whose_original_is_still_there_is_refused(
     )
 
     with pytest.raises(FilenameRenameError) as refused:
-        FilenameRenameService._move_member(move, operation_id=uuid5(NAMESPACE_URL, "s").hex)
+        FilenameRenameService._move_member(
+            move,
+            operation_id=uuid5(NAMESPACE_URL, "s").hex,
+            folders=MoveFolders([source.parent]),
+        )
 
     assert "source removal did not complete" in str(refused.value.__cause__)
     assert source.is_file()
@@ -391,7 +400,11 @@ def test_on_posix_a_filename_rename_finishes_while_another_program_holds_the_ori
     )
     descriptor = os.open(source, os.O_RDONLY)
     try:
-        FilenameRenameService._move_member(move, operation_id=uuid5(NAMESPACE_URL, "p").hex)
+        FilenameRenameService._move_member(
+            move,
+            operation_id=uuid5(NAMESPACE_URL, "p").hex,
+            folders=MoveFolders([source.parent]),
+        )
         assert not source.exists()
         assert os.read(descriptor, len(original) + 1) == original
     finally:

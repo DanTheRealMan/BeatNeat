@@ -14,8 +14,10 @@ from typing import TYPE_CHECKING, Any, Final
 from beatneat.automation.argument_rules import (
     ARGUMENT_STATUS,
     OWN_CHECK,
+    WRONG_KIND,
     ArgumentRefused,
     argument_document,
+    call_value,
     check_arguments,
     check_names,
 )
@@ -68,6 +70,14 @@ def request_checker() -> Callable[[Request, str], Awaitable[None]]:
                 document = document.get("arguments")
             check_arguments(operation, document)
         except ArgumentRefused as refused:
+            first = refused.problems[0]
+            if (
+                first.code == WRONG_KIND
+                and first.where
+                and (len(first.where) == 1 or isinstance(first.where[1], int))
+                and call_value(operation, first.where[0])
+            ):
+                raise HTTPException(status_code=400, detail=first.message) from refused
             raise HTTPException(
                 status_code=ARGUMENT_STATUS, detail=refused.http_detail(inside=place)
             ) from refused

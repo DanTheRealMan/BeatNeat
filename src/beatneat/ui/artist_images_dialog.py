@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.domain.release_identity import canonical_uuid
+from beatneat.ui import messages_artist_images as msg
 from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
 from beatneat.ui.design_system import GlyphLabel
 from beatneat.ui.documentation_rendering import theme_tokens
@@ -69,7 +70,7 @@ class ArtistImagesDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("artistImagesDialog")
-        self.setWindowTitle("Artist images")
+        self.setWindowTitle(msg.ARTIST_IMAGES_TITLE())
         screen = self.screen().availableGeometry()
         wide = screen.width() >= 1600
         self.resize(
@@ -93,12 +94,10 @@ class ArtistImagesDialog(QDialog):
         body = QVBoxLayout(self)
         header = QHBoxLayout()
         header.setSpacing(14)
-        self.artist = _label("Artist images", "MusicBrainz artist", self)
+        self.artist = _label(msg.ARTIST_IMAGES_TITLE(), msg.ARTIST_IMAGES_ARTIST(), self)
         self.artist.setProperty("typeStyle", "title")
         header.addWidget(self.artist)
-        self.identity = _label(
-            "Search for the scanned track's album artist.", "Matched MusicBrainz artist", self
-        )
+        self.identity = _label(msg.ARTIST_IMAGES_SEARCH(), msg.ARTIST_IMAGES_MATCHED(), self)
         self.identity.setOpenExternalLinks(True)
         self.identity.setTextInteractionFlags(
             Qt.TextInteractionFlag.LinksAccessibleByMouse
@@ -107,10 +106,10 @@ class ArtistImagesDialog(QDialog):
         header.addWidget(self.identity, 1)
         body.addLayout(header)
         toolbar = QHBoxLayout()
-        self.commons = QCheckBox("Include Wikimedia Commons", self)
+        self.commons = QCheckBox(msg.ARTIST_IMAGES_COMMONS(), self)
         self.commons.setMinimumHeight(24)
-        self.commons.setToolTip("Also look up the image linked to this artist in Wikidata.")
-        self.search = _button("Find artist images", self)
+        self.commons.setToolTip(msg.ARTIST_IMAGES_WIKIDATA())
+        self.search = _button(msg.ARTIST_IMAGES_FIND(), self)
         toolbar.addWidget(self.commons)
         toolbar.addStretch(1)
         toolbar.addWidget(self.search)
@@ -119,7 +118,7 @@ class ArtistImagesDialog(QDialog):
         gallery = QHBoxLayout()
         self.images = QListWidget(self)
         self.images.setObjectName("artistImageResults")
-        self.images.setAccessibleName("Artist image results")
+        self.images.setAccessibleName(msg.ARTIST_IMAGES_RESULTS())
         self.images.setViewMode(QListView.ViewMode.IconMode)
         self.images.setMovement(QListView.Movement.Static)
         self.images.setResizeMode(QListView.ResizeMode.Adjust)
@@ -129,21 +128,21 @@ class ArtistImagesDialog(QDialog):
         gallery.addWidget(self.images, 3)
         self._empty = attach_empty_state(
             self.images,
-            "Find images for this track's MusicBrainz album artist.",
-            action_text="Find artist images",
+            msg.ARTIST_IMAGES_FIND_HINT(),
+            action_text=msg.ARTIST_IMAGES_FIND(),
             action=self._search,
         )
         panel = QFrame(self)
         panel.setObjectName("artistImageDetailPanel")
         selected = QVBoxLayout(panel)
         comparison = QHBoxLayout()
-        self.current_picture = _picture_column(comparison, panel, "Current image")
-        self.picture = _picture_column(comparison, panel, "Proposed image")
-        self.picture.set_empty("Choose an image to compare.")
+        self.current_picture = _picture_column(comparison, panel, msg.ARTIST_IMAGES_CURRENT())
+        self.picture = _picture_column(comparison, panel, msg.ARTIST_IMAGES_PROPOSED())
+        self.picture.set_empty(msg.ARTIST_IMAGES_CHOOSE())
         selected.addLayout(comparison, 1)
         credit_scroll = QScrollArea(panel)
         credit_scroll.setObjectName("artistImageCredit")
-        credit_scroll.setAccessibleName("Image source, licence and attribution")
+        credit_scroll.setAccessibleName(msg.ARTIST_IMAGES_ATTRIBUTION())
         credit_scroll.setWidgetResizable(True)
         credit_scroll.setFixedHeight(126)
         credit_panel = QWidget(credit_scroll)
@@ -151,21 +150,19 @@ class ArtistImagesDialog(QDialog):
         credit_form = QFormLayout(credit_panel)
         credit_form.setContentsMargins(8, 6, 8, 6)
         credit_form.setVerticalSpacing(3)
-        self.credit = {
-            name: _label("", name, credit_panel)
-            for name in (
-                "Source",
-                "Title",
-                "Author",
-                "Licence",
-                "Source page",
-                "Credit",
-                "Restrictions",
-            )
-        }
+        captions = (
+            msg.ARTIST_IMAGES_SOURCE,
+            msg.ARTIST_IMAGES_NAME,
+            msg.ARTIST_IMAGES_AUTHOR,
+            msg.ARTIST_IMAGES_LICENCE,
+            msg.ARTIST_IMAGES_PAGE,
+            msg.ARTIST_IMAGES_CREDIT,
+            msg.ARTIST_IMAGES_RESTRICTIONS,
+        )
+        self.credit = {caption.text: _label("", caption(), credit_panel) for caption in captions}
         self._credit_form = credit_form
-        for name, value in self.credit.items():
-            credit_form.addRow(name, value)
+        for caption in captions:
+            credit_form.addRow(caption(), self.credit[caption.text])
         credit_scroll.setWidget(credit_panel)
         selected.addWidget(credit_scroll)
         self._show_credit({})
@@ -174,17 +171,17 @@ class ArtistImagesDialog(QDialog):
 
         form = QFormLayout()
         self.destination = QComboBox(self)
-        self.destination.setAccessibleName("Artist image destination")
+        self.destination.setAccessibleName(msg.ARTIST_IMAGES_DESTINATION())
         self.destination.setMinimumHeight(24)
-        self.destination.addItem("Artist folder", "folder")
-        form.addRow("Save to", self.destination)
+        self.destination.addItem(msg.ARTIST_IMAGES_FOLDER(), "folder")
+        form.addRow(msg.ARTIST_IMAGES_SAVE_TO(), self.destination)
         self.personal = QCheckBox(self)
         self.personal.setMinimumHeight(24)
         self.personal.hide()
         form.addRow(self.personal)
         body.addLayout(form)
 
-        self.change = _label("", "Reviewed image change", self)
+        self.change = _label("", msg.ARTIST_IMAGES_REVIEWED(), self)
         self.change.setProperty("typeStyle", "bodyStrong")
         self.change.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
@@ -192,21 +189,19 @@ class ArtistImagesDialog(QDialog):
         )
         self.change.hide()
         body.addWidget(self.change)
-        self.status = _label(
-            "Find images to see their source and licence.", "Artist image status", self
-        )
+        self.status = _label(msg.ARTIST_IMAGES_HINT(), msg.ARTIST_IMAGES_STATUS(), self)
         self.status.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
             | Qt.TextInteractionFlag.TextSelectableByKeyboard
         )
         body.addWidget(self.status)
         actions = QHBoxLayout()
-        self.preview = _button("Preview save", self)
+        self.preview = _button(msg.ARTIST_IMAGES_PREVIEW(), self)
         self.preview.setProperty("kind", "primary")
-        self.apply = _button("Save image", self)
+        self.apply = _button(msg.ARTIST_IMAGES_SAVE(), self)
         self.apply.setProperty("kind", "write")
-        self.undo = _button("Undo", self)
-        self.close_button = _button("Close", self)
+        self.undo = _button(msg.ARTIST_IMAGES_UNDO(), self)
+        self.close_button = _button(msg.ARTIST_IMAGES_CLOSE(), self)
         for button, key in (
             (self.commons, "W"),
             (self.search, "F"),
@@ -246,16 +241,16 @@ class ArtistImagesDialog(QDialog):
         self.images.clear()
         self._empty.set_action(self._search)
         self._empty.set_message(
-            "Find images for this track's MusicBrainz album artist.",
-            action_text="Find artist images",
+            msg.ARTIST_IMAGES_FIND_HINT(),
+            action_text=msg.ARTIST_IMAGES_FIND(),
         )
         self._show_credit({})
-        self.picture.set_empty("Choose an image to compare.")
-        self.artist.setText("Artist images")
+        self.picture.set_empty(msg.ARTIST_IMAGES_CHOOSE())
+        self.artist.setText(msg.ARTIST_IMAGES_TITLE())
         self.identity.setTextFormat(Qt.TextFormat.PlainText)
-        self.identity.setText("Search for the scanned track's album artist.")
+        self.identity.setText(msg.ARTIST_IMAGES_SEARCH())
         self._clear_review()
-        self.status.setText("Find images with the selected sources.")
+        self.status.setText(msg.ARTIST_IMAGES_SELECTED())
 
     @Slot()
     def _search(self) -> None:
@@ -263,7 +258,7 @@ class ArtistImagesDialog(QDialog):
             return
         self._clear_gallery()
         self._empty.set_message("")
-        self._start(_DISCOVER, self._source_arguments(), "Checking the exact MusicBrainz artist…")
+        self._start(_DISCOVER, self._source_arguments(), msg.ARTIST_IMAGES_CHECKING())
 
     def _search_with_commons(self) -> None:
         self.commons.setChecked(True)
@@ -290,32 +285,34 @@ class ArtistImagesDialog(QDialog):
         )
         self._clear_review()
         if selected is None:
-            self.picture.set_empty("Choose an image to compare.")
+            self.picture.set_empty(msg.ARTIST_IMAGES_CHOOSE())
             return
         provider = str(selected["provider_name"])
-        self.personal.setText(f"I have permission to use this {provider} image in my own library.")
+        self.personal.setText(msg.ARTIST_IMAGES_PERMISSION(provider=provider))
         if selected.get("license_restricted"):
-            self.status.setText("The licence restricts saving this image. Choose another image.")
+            self.status.setText(msg.ARTIST_IMAGES_RESTRICTED())
         elif not selected.get("save_allowed"):
-            self.status.setText("Discovery only. Choose an image with a stated reuse licence.")
+            self.status.setText(msg.ARTIST_IMAGES_DISCOVERY())
         elif selected.get("requires_personal_use_confirmation"):
-            self.status.setText("Confirm personal use before previewing this image.")
+            self.status.setText(msg.ARTIST_IMAGES_CONFIRM())
         else:
-            self.status.setText("Preview the selected artist image before saving.")
+            self.status.setText(msg.ARTIST_IMAGES_BEFORE())
 
     @Slot()
     def _clear_review(self) -> None:
         if self._review is not None:
-            self.status.setText("Preview the updated choice before saving.")
+            self.status.setText(msg.ARTIST_IMAGES_UPDATED())
         self._review = None
         self.change.hide()
         destination = {
-            "plex": "Plex artist poster",
-            "navidrome": "Navidrome artist picture",
-            "kodi": "Kodi artist picture",
-        }.get(self.destination.currentData(), "artist-folder image")
-        self.current_picture.setAccessibleName(f"Current {destination}")
-        self.current_picture.set_empty(f"Preview save to compare the current {destination}.")
+            "plex": msg.ARTIST_IMAGES_PLEX(),
+            "navidrome": msg.ARTIST_IMAGES_NAVIDROME(),
+            "kodi": msg.ARTIST_IMAGES_KODI(),
+        }.get(self.destination.currentData(), msg.ARTIST_IMAGES_LOCAL())
+        self.current_picture.setAccessibleName(
+            msg.ARTIST_IMAGES_CURRENT_ITEM(destination=destination)
+        )
+        self.current_picture.set_empty(msg.ARTIST_IMAGES_COMPARE(destination=destination))
         if selected := self._selected():
             self._show_proposed_thumbnail(selected)
             self._show_credit(selected)
@@ -337,7 +334,7 @@ class ArtistImagesDialog(QDialog):
                 in {"folder", "navidrome", "kodi"},
                 "personal_use_confirmed": self.personal.isChecked(),
             },
-            "Preparing the exact image and checking the destination…",
+            msg.ARTIST_IMAGES_PREPARING(),
         )
 
     @Slot()
@@ -345,7 +342,7 @@ class ArtistImagesDialog(QDialog):
         preview = self._review
         reason = self._preview_blocker(self._selected())
         if preview is None and not reason:
-            reason = "Preview the image before saving."
+            reason = msg.ARTIST_IMAGES_FIRST()
         if (
             report_blocker(reason or self._write_blocker() or "", self.status.setText)
             or preview is None
@@ -353,12 +350,12 @@ class ArtistImagesDialog(QDialog):
             return
         if confirm_write(self, _save_confirmation(preview)):
             if self._review is not preview:
-                self.status.setText("The image choice changed. Preview it again before saving.")
+                self.status.setText(msg.ARTIST_IMAGES_CHANGED())
                 return
             self._start(
                 _EXECUTE,
                 {"confirmation_id": preview["confirmation_id"]},
-                "Saving the reviewed image…",
+                msg.ARTIST_IMAGES_SAVING(),
             )
 
     @Slot()
@@ -366,24 +363,26 @@ class ArtistImagesDialog(QDialog):
         receipt = self._receipt
         reason = self._busy_reason()
         if receipt is None and not reason:
-            reason = "There is no saved artist image to undo."
+            reason = msg.ARTIST_IMAGES_NONE()
         if (
             report_blocker(reason or self._write_blocker() or "", self.status.setText)
             or receipt is None
         ):
             return
         spec = WriteConfirmationSpec(
-            "Undo artist image",
-            "Restore the artist image that was here before this write.",
+            msg.ARTIST_IMAGES_UNDO_TITLE(),
+            msg.ARTIST_IMAGES_RESTORE(),
             (),
-            ("Verify the current image.", "Save a recovery copy and restore the previous state."),
+            (msg.ARTIST_IMAGES_VERIFY(), msg.ARTIST_IMAGES_RESTORE_STEP()),
             scope=str(receipt["target"]),
             kind="change" if receipt["destination"] == "plex" else "write",
-            eyebrow="Changes Plex" if receipt["destination"] == "plex" else "Changes files",
+            eyebrow=msg.ARTIST_IMAGES_CHANGES_PLEX()
+            if receipt["destination"] == "plex"
+            else msg.ARTIST_IMAGES_CHANGES_FILES(),
         )
         if confirm_write(self, spec):
             self._start(
-                _UNDO, {"operation_id": receipt["operation_id"]}, "Restoring the artist image…"
+                _UNDO, {"operation_id": receipt["operation_id"]}, msg.ARTIST_IMAGES_RESTORING()
             )
 
     def _start(self, operation: str, arguments: dict[str, Any], message: str) -> None:
@@ -404,22 +403,22 @@ class ArtistImagesDialog(QDialog):
         if not self._runner.busy:
             return ""
         job = {
-            _DISCOVER: "the artist image search",
-            _PREVIEW: "the artist image preview",
-            _EXECUTE: "saving the artist image",
-            _UNDO: "restoring the artist image",
-        }.get(self._runner.phase, "the artist image job")
+            _DISCOVER: msg.ARTIST_IMAGES_SEARCH_JOB(),
+            _PREVIEW: msg.ARTIST_IMAGES_PREVIEW_JOB(),
+            _EXECUTE: msg.ARTIST_IMAGES_SAVING_JOB(),
+            _UNDO: msg.ARTIST_IMAGES_RESTORING_JOB(),
+        }.get(self._runner.phase, msg.ARTIST_IMAGES_JOB())
         return waits_for(job)
 
     def _preview_blocker(self, selected: dict[str, Any] | None) -> str:
         if reason := self._busy_reason():
             return reason
         if selected is None:
-            return "Choose an artist image to preview."
+            return msg.ARTIST_IMAGES_SELECT()
         if not selected.get("save_allowed"):
-            return "Choose an image with a stated reuse licence."
+            return msg.ARTIST_IMAGES_REUSE()
         if selected.get("requires_personal_use_confirmation") and not self.personal.isChecked():
-            return "Confirm personal use before previewing this image."
+            return msg.ARTIST_IMAGES_CONFIRM()
         return ""
 
     @Slot()
@@ -430,22 +429,22 @@ class ArtistImagesDialog(QDialog):
         for control in (self.search, self.commons, self.images, self.personal, self.close_button):
             set_action_blocker(control, busy)
         set_action_blocker(
-            self.destination, busy or ("Choose an artist image first." if selected is None else "")
+            self.destination, busy or (msg.ARTIST_IMAGES_CHOOSE_FIRST() if selected is None else "")
         )
         set_action_blocker(self.preview, reason)
         set_action_blocker(
             self.apply,
-            reason or ("Preview the image before saving." if self._review is None else ""),
+            reason or (msg.ARTIST_IMAGES_FIRST() if self._review is None else ""),
         )
         set_action_blocker(
             self.undo,
-            busy or ("There is no saved artist image to undo." if self._receipt is None else ""),
+            busy or (msg.ARTIST_IMAGES_NONE() if self._receipt is None else ""),
         )
 
     @Slot(str, object)
     def _complete(self, operation: str, result: object) -> None:
         if not isinstance(result, dict):
-            self._failed(operation, "The artist image operation returned an unexpected response.")
+            self._failed(operation, msg.ARTIST_IMAGES_UNEXPECTED())
             return
         if operation == _DISCOVER:
             self._show_results(result)
@@ -457,11 +456,11 @@ class ArtistImagesDialog(QDialog):
                 or result["destination"] != self.destination.currentData()
                 or source["selection_id"] != selected["selection_id"]
             ):
-                self._failed(operation, "The image or destination changed. Preview it again.")
+                self._failed(operation, msg.ARTIST_IMAGES_DESTINATION_CHANGED())
                 return
             proposed = _image_data(result.get("preview_png_base64"))
             if proposed.isNull():
-                self._failed(operation, "The exact save preview could not be displayed.")
+                self._failed(operation, msg.ARTIST_IMAGES_PREVIEW_ERROR())
                 return
             self.picture.set_image(QPixmap.fromImage(proposed))
             current = _image_data(result.get("current_preview_png_base64"))
@@ -469,33 +468,35 @@ class ArtistImagesDialog(QDialog):
                 self.current_picture.set_image(QPixmap.fromImage(current))
             else:
                 message = (
-                    "The current image could not be displayed."
+                    msg.ARTIST_IMAGES_CURRENT_ERROR()
                     if result.get("existing") is not None
-                    else "No current image"
+                    else msg.ARTIST_IMAGES_NO_CURRENT()
                 )
                 self.current_picture.set_empty(message)
             self._show_credit(source)
             self._review = result
             action = (
-                "Replace the current image" if result["action"] == "replace" else "Save a new image"
+                msg.ARTIST_IMAGES_REPLACE()
+                if result["action"] == "replace"
+                else msg.ARTIST_IMAGES_NEW()
             )
             self.change.setText(f"{action} · {result['target']}")
             self.change.show()
-            self.status.setText("Preview ready. Save image opens the confirmation.")
+            self.status.setText(msg.ARTIST_IMAGES_READY())
         elif operation == _EXECUTE and result.get("status") == "committed":
             self._clear_review()
             self._receipt = result
-            self.status.setText(f"Saved and verified the artist image at {result['target']}.")
+            self.status.setText(msg.ARTIST_IMAGES_SAVED(target=result["target"]))
             self.changed.emit()
         elif operation == _UNDO and result.get("status") == "undone":
             self._receipt = None
             self._clear_review()
-            self.status.setText("Undo complete. The previous state was verified.")
+            self.status.setText(msg.ARTIST_IMAGES_UNDONE())
             self.changed.emit()
         else:
             self._review = None
             self.change.hide()
-            self.status.setText("The change stopped. Check the artist image receipt in Activity.")
+            self.status.setText(msg.ARTIST_IMAGES_STOPPED())
             self.changed.emit()
         self._buttons()
 
@@ -506,17 +507,17 @@ class ArtistImagesDialog(QDialog):
         if artist_id is not None:
             _set_credit_value(
                 self.identity,
-                "Matched in MusicBrainz",
+                msg.ARTIST_IMAGES_MATCH(),
                 f"https://musicbrainz.org/artist/{artist_id}",
             )
         self.destination.clear()
-        self.destination.addItem("Artist folder", "folder")
+        self.destination.addItem(msg.ARTIST_IMAGES_FOLDER(), "folder")
         if result.get("navidrome_available"):
-            self.destination.addItem("Navidrome artist picture", "navidrome")
+            self.destination.addItem(msg.ARTIST_IMAGES_NAVIDROME(), "navidrome")
         if result.get("kodi_available"):
-            self.destination.addItem("Kodi artist picture", "kodi")
+            self.destination.addItem(msg.ARTIST_IMAGES_KODI(), "kodi")
         if result.get("plex_available"):
-            self.destination.addItem("Plex artist poster", "plex")
+            self.destination.addItem(msg.ARTIST_IMAGES_PLEX(), "plex")
         for image in result["images"]:
             selection_id = str(image["selection_id"])
             item = QListWidgetItem()
@@ -529,12 +530,12 @@ class ArtistImagesDialog(QDialog):
             self._pending_thumbnails.append(selection_id)
         count = self.images.count()
         outcome = (
-            f"Found {count} artist {'image' if count == 1 else 'images'}."
+            msg.ARTIST_IMAGES_COUNT(n=count, count=count)
             if count
-            else "The selected sources returned no images for this artist."
+            else msg.ARTIST_IMAGES_NO_RESULTS()
         )
         if result.get("unavailable_sources"):
-            outcome += " Some sources could not be reached."
+            outcome += msg.ARTIST_IMAGES_UNAVAILABLE()
         self.status.setText(outcome)
         if count:
             self.images.setCurrentRow(0)
@@ -543,12 +544,12 @@ class ArtistImagesDialog(QDialog):
         elif not self.commons.isChecked():
             self._empty.set_action(self._search_with_commons)
             self._empty.set_message(
-                "The selected sources returned no images for this artist.",
-                action_text="Search with Wikimedia Commons",
+                msg.ARTIST_IMAGES_NO_RESULTS(),
+                action_text=msg.ARTIST_IMAGES_SEARCH_COMMONS(),
             )
         else:
             self._empty.set_action(self._search)
-            self._empty.set_message(outcome, action_text="Search again")
+            self._empty.set_message(outcome, action_text=msg.ARTIST_IMAGES_AGAIN())
 
     def _load_next_thumbnail(self) -> None:
         if not self._pending_thumbnails:
@@ -560,11 +561,11 @@ class ArtistImagesDialog(QDialog):
         def work(_progress: Progress) -> object:
             result = _invoke_service(factory, _THUMBNAIL, args)
             if result.get("selection_id") != selection_id:
-                raise ValueError("The thumbnail did not match the requested artist image.")
+                raise ValueError(msg.ARTIST_IMAGES_MISMATCH())
             image = _image_data(result.get("data_base64"))
             if image.isNull():
                 return image, ""
-            dimensions = f"{image.width():,} \N{MULTIPLICATION SIGN} {image.height():,} px"
+            dimensions = msg.ARTIST_IMAGES_PIXELS(width=image.width(), height=image.height())
             scaled = image.scaled(
                 380,
                 380,
@@ -602,9 +603,9 @@ class ArtistImagesDialog(QDialog):
     def _show_proposed_thumbnail(self, selected: dict[str, Any]) -> None:
         tile = self._tiles.get(str(selected["selection_id"]))
         if tile is None or not tile.thumbnail_loaded:
-            self.picture.set_empty("Loading the selected image…")
+            self.picture.set_empty(msg.ARTIST_IMAGES_LOADING())
         elif tile.image.isNull():
-            self.picture.set_empty("The thumbnail is unavailable.")
+            self.picture.set_empty(msg.ARTIST_IMAGES_MISSING())
         else:
             self.picture.set_image(tile.image)
 
@@ -617,7 +618,10 @@ class ArtistImagesDialog(QDialog):
             "Title": (image.get("title"), None),
             "Author": (image.get("author"), None),
             "Licence": (image.get("license_label"), licence),
-            "Source page": (f"Open {provider} source page" if source else None, source),
+            "Source page": (
+                msg.ARTIST_IMAGES_OPEN_PAGE(provider=str(provider)) if source else None,
+                source,
+            ),
             "Credit": (image.get("credit"), None),
             "Restrictions": (image.get("restrictions"), None),
         }
@@ -632,7 +636,7 @@ class ArtistImagesDialog(QDialog):
     def _failed(self, operation: str, message: str) -> None:
         if operation == _DISCOVER:
             self._empty.set_action(self._search)
-            self._empty.set_message(message, action_text="Search again")
+            self._empty.set_message(message, action_text=msg.ARTIST_IMAGES_AGAIN())
         self.status.setText(message)
         self._buttons()
 
@@ -657,11 +661,15 @@ class _GalleryTile(QWidget):
         discovery_only = not image.get("save_allowed")
         self._licence = licence
         if discovery_only:
-            reason = "Reuse restricted" if image.get("license_restricted") else "Licence not stated"
-            self._licence = f"Discovery only · {reason}"
+            reason = (
+                msg.ARTIST_IMAGES_LIMITED()
+                if image.get("license_restricted")
+                else msg.ARTIST_IMAGES_UNSTATED()
+            )
+            self._licence = msg.ARTIST_IMAGES_ONLY(reason=reason)
         width, height = image.get("original_width"), image.get("original_height")
         self._original_size = (
-            f"Original · {width:,} \N{MULTIPLICATION SIGN} {height:,} px"
+            msg.ARTIST_IMAGES_ORIGINAL(width=width, height=height)
             if type(width) is int and type(height) is int and width > 0 and height > 0
             else ""
         )
@@ -669,15 +677,21 @@ class _GalleryTile(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 5)
         layout.setSpacing(2)
-        self._thumbnail = _label("Loading thumbnail…", "Artist image thumbnail", self)
+        self._thumbnail = _label(
+            msg.ARTIST_IMAGES_THUMBNAIL(), msg.ARTIST_IMAGES_THUMBNAIL_NAME(), self
+        )
         self._thumbnail.setObjectName("artistImageThumbnail")
         self._thumbnail.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._thumbnail.setFixedHeight(98)
         layout.addWidget(self._thumbnail)
-        source = _label(provider, "Image source", self)
+        source = _label(provider, msg.ARTIST_IMAGES_IMAGE_SOURCE(), self)
         source.setProperty("typeStyle", "bodyStrong")
         layout.addWidget(source)
-        self._dimensions = _label(self._original_size or "Checking size…", "Image dimensions", self)
+        self._dimensions = _label(
+            self._original_size or msg.ARTIST_IMAGES_MEASURING(),
+            msg.ARTIST_IMAGES_DIMENSIONS(),
+            self,
+        )
         self._dimensions.setProperty("typeStyle", "caption")
         layout.addWidget(self._dimensions)
         needs_review = discovery_only or not image.get("license_name")
@@ -702,7 +716,7 @@ class _GalleryTile(QWidget):
         self.image = pixmap
         self.thumbnail_loaded = True
         if pixmap.isNull():
-            self._thumbnail.setText("Thumbnail unavailable")
+            self._thumbnail.setText(msg.ARTIST_IMAGES_UNAVAILABLE_THUMB())
         else:
             self._thumbnail.setPixmap(
                 pixmap.scaled(
@@ -713,7 +727,12 @@ class _GalleryTile(QWidget):
                 )
             )
         self._dimensions.setText(
-            self._original_size or (f"Preview · {dimensions}" if dimensions else "Size unavailable")
+            self._original_size
+            or (
+                msg.ARTIST_IMAGES_SIZE(dimensions=dimensions)
+                if dimensions
+                else msg.ARTIST_IMAGES_UNKNOWN_SIZE()
+            )
         )
         self._describe(self._dimensions.text())
 
@@ -822,9 +841,10 @@ def _set_credit_value(label: QLabel, text: object, url: str | None) -> None:
         label.setMinimumHeight(24)
         label.ensurePolished()
         accent = theme_tokens(label)["accent2"]
-        label.setText(
+        link = (
             f'<a href="{escape(url, quote=True)}" style="color: {accent}">{escape(str(text))}</a>'
         )
+        label.setText(link)
     else:
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -841,28 +861,32 @@ def _save_confirmation(preview: dict[str, Any]) -> WriteConfirmationSpec:
     personal = bool(preview.get("personal_use_confirmed"))
     provider = str(source["provider_name"])
     summary = (
-        f"Save this {provider} image for personal use in your own library."
+        msg.ARTIST_IMAGES_PERSONAL(provider=provider)
         if personal
-        else f"Save the artist image from {provider}."
+        else msg.ARTIST_IMAGES_FROM(provider=provider)
     )
     return WriteConfirmationSpec(
-        "Save artist image",
+        msg.ARTIST_IMAGES_SAVE_TITLE(),
         summary,
         (
-            ChangeRow(target, "Image SHA-256", previous, str(preview["sha256"])),
-            ChangeRow(target, "Source licence", None, str(source["license_label"])),
+            ChangeRow(target, msg.ARTIST_IMAGES_HASH(), previous, str(preview["sha256"])),
+            ChangeRow(
+                target, msg.ARTIST_IMAGES_SOURCE_LICENCE(), None, str(source["license_label"])
+            ),
         ),
         (
-            "Verify the exact artist and image.",
-            "Save any previous image for Undo.",
-            "Read back the result.",
+            msg.ARTIST_IMAGES_VERIFY_ARTIST(),
+            msg.ARTIST_IMAGES_KEEP(),
+            msg.ARTIST_IMAGES_READ(),
         ),
         scope=target,
         kind="change" if preview["destination"] == "plex" else "write",
-        eyebrow="Changes Plex" if preview["destination"] == "plex" else "Changes files",
-        reversibility="Undo is available from the artist image receipt in Activity.",
+        eyebrow=msg.ARTIST_IMAGES_CHANGES_PLEX()
+        if preview["destination"] == "plex"
+        else msg.ARTIST_IMAGES_CHANGES_FILES(),
+        reversibility=msg.ARTIST_IMAGES_REVERSIBLE(),
         extra_details=_credit_text(source),
-        extra_details_name="Source and attribution",
+        extra_details_name=msg.ARTIST_IMAGES_DETAILS(),
     )
 
 

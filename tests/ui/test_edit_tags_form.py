@@ -135,7 +135,7 @@ def test_shared_values_reset_clear_and_number_in_the_shown_order(qtbot):
     form = dialog.form
     assert form.inputs["artist"].text() == "Käfer"
     assert form.inputs["title"].placeholderText().lower() == "different values"
-    assert form.inputs["comment"].text() == "A note" and form.inputs["comment"].isReadOnly()
+    assert form.comment.text() == "A note" and "comment" not in form.inputs
     form.inputs["artist"].setText("Other")
     assert form.resets["artist"].isVisible()
     reset = form.resets["artist"]

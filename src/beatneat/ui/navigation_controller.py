@@ -60,6 +60,7 @@ from beatneat.ui.first_run_assistant import (
     AssistantFound,
     AssistantStepCallbacks,
 )
+from beatneat.ui.messages_settings import SAVED_NOW
 from beatneat.ui.navigation_history import SCOPE_WORKSPACES, NavigationHistory
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.navigation_places import (
@@ -88,6 +89,8 @@ class NavigationController(WindowController):
         # 0.8.61: the places visited (at most 50; never saved), and the one shown.
         self.history = NavigationHistory()
         self._restoring = False
+        self._switching_duplicates = False
+        self._duplicates_revision: int | None = None
         self._setup_waiting = False
         # A place change is recorded on the next turn: the steps of one action (a tool page's
         # Back that opens the workspace it came from) make one entry, of where it ends.
@@ -99,6 +102,21 @@ class NavigationController(WindowController):
         # Whether the change waiting to be recorded showed another workspace: the next
         # workspace change records it first, so no workspace visited is skipped.
         self._switch_pending = False
+
+    def switch_duplicate_part(self, target: Workspace) -> None:
+        """The two Duplicates tabs live on different workspaces."""
+        self._switching_duplicates = True
+        try:
+            self._window.navigation.setCurrentRow(target)
+        finally:
+            self._switching_duplicates = False
+
+    def show_moved_tool(self, target: Workspace, *, has_origin: bool) -> None:
+        """File shortcuts pass through Tools on the same click. Back skips that unseen stop."""
+        if has_origin and self.current_workspace() == Workspace.TOOLS:
+            self._switch_pending = False
+        self.go_to_workspace(target)
+        self.note_place_changed()
 
     @Slot(int)
     def on_workspace_changed(self, index: int) -> None:
@@ -117,16 +135,27 @@ class NavigationController(WindowController):
             self._switch_pending = True
         # 0.8.x (faster start-up): a page built on first open is built before it shows.
         self._window.lazy_pages.ensure(index)
+        leaving = self._window.workspace_stack.currentIndex()
         self._window.workspace_stack.setCurrentIndex(index)
+        if leaving == Workspace.ACTIVITY and index != leaving:
+            activity = self._window.activity_workspace
+            if (
+                activity.earlier_changes is not None
+                and activity.pages.currentWidget() is activity.earlier_changes
+            ):
+                activity.show_feed()
+        if leaving == Workspace.REVIEW and index != leaving:
+            self._window.review_workspace.pages.setCurrentIndex(0)
         self._window.tools_wiring.apply_duplicates_menu()
         if hasattr(self._window, "shell"):
             self._window.shell.on_workspace_changed(index)
-        if hasattr(self._window, "review_keyboard"):
-            self._window.review_keyboard.set_enabled(index == Workspace.REVIEW)
-        surface = getattr(self._window, "job_surface_controller", None)
-        if surface is not None:
-            surface.show_review_keys(index == Workspace.REVIEW)
-        if index == Workspace.REVIEW:
+        self._review_keys()
+        moved = (
+            index in (Workspace.REVIEW, Workspace.ACTIVITY)
+            and self._window.lazy_pages.is_built(Workspace.TOOLS)
+            and self._window.tools_workspace.current_moved_page() is not None
+        )
+        if index == Workspace.REVIEW and not moved:
             if self._window._defer_startup_work:
                 # 0.7.74: the queue arrives from a background load; the rows shown stay
                 # usable meanwhile (any action refreshes them on the GUI thread itself).
@@ -138,12 +167,16 @@ class NavigationController(WindowController):
                 self._window.review_queue_controller.reload_review_queue()
         elif index == Workspace.DUPLICATES:
             # The previous comparison is read off-thread without reading music files.
-            self._window.duplicates_controller.load_saved()
-        elif index == Workspace.ACTIVITY:
+            revision = self._window.inventory_model.inventory_revision
+            if not self._switching_duplicates or self._duplicates_revision != revision:
+                self._duplicates_revision = revision
+                self._window.duplicates_controller.load_saved()
+        elif index == Workspace.ACTIVITY and not moved:
             # 0.8.9: Activity's journal is the former History; its banner needs the recovery
             # report, which History's read brings (off the GUI thread in the application).
             self._window.history_controller.reload_all_history()
-        elif index == Workspace.TOOLS:
+        elif index == Workspace.TOOLS and not self._switching_duplicates:
+            self._mark_tool_owner()
             self._window.tools_workspace.refresh_states()
             self._window.tools_wiring.queue_checkup_refresh()
         elif index == Workspace.ANALYTICS:
@@ -159,7 +192,7 @@ class NavigationController(WindowController):
                 self._window.albums_controller.on_shown()
             else:
                 self._window.albums_controller.on_hidden()
-        if hasattr(self._window, "activity_controller"):
+        if not moved and hasattr(self._window, "activity_controller"):
             self._window.activity_controller.on_workspace_changed(index)
 
     def _settings_leave_blocked(self, target: int, then: Callable[[], None] | None = None) -> bool:
@@ -278,6 +311,18 @@ class NavigationController(WindowController):
 
     # Back and Forward (0.8.61) ---------------------------------------------------------------
 
+    def _review_keys(self) -> None:
+        window = self._window
+        enabled = (
+            window.workspace_stack.currentIndex() == Workspace.REVIEW
+            and window.review_workspace.pages.currentIndex() == 0
+        )
+        if hasattr(window, "review_keyboard"):
+            window.review_keyboard.set_enabled(enabled)
+        surface = getattr(window, "job_surface_controller", None)
+        if surface is not None:
+            surface.show_review_keys(enabled)
+
     def watch_places(self) -> None:
         """Follow the places inside the workspaces (once the window is built): a Settings
         group, a part of the guide, Library's Tracks or Albums, Review's lists, Activity's
@@ -289,6 +334,8 @@ class NavigationController(WindowController):
         window.library_workspace.library_view_changed.connect(self.note_place_changed)
         window.review_page.review_queue_tabs.currentChanged.connect(self.note_place_changed)
         window.activity_workspace.pages.currentChanged.connect(self.note_place_changed)
+        window.review_workspace.pages.currentChanged.connect(self.note_place_changed)
+        window.review_workspace.pages.currentChanged.connect(self._review_keys)
         tabs = journal_tabs(window)
         if tabs is not None:
             tabs.currentChanged.connect(self.note_place_changed)
@@ -309,8 +356,22 @@ class NavigationController(WindowController):
     def _watch_built_page(self, index: int) -> None:
         if index == Workspace.TOOLS:
             self._window.tools_workspace.place_changed.connect(self.note_place_changed)
+            self._window.tools_workspace.place_changed.connect(self._mark_tool_owner)
         elif index == Workspace.ANALYTICS:
-            self._window.analytics_workspace.tab_bar.currentChanged.connect(self.note_place_changed)
+            self._window.analytics_workspace.place_changed.connect(self.note_place_changed)
+
+    @Slot()
+    def _mark_tool_owner(self) -> None:
+        """Keep the sidecar form and its history in Tools, but mark its Library entry point."""
+        rail = self._window.navigation
+        if rail.currentRow() != Workspace.TOOLS:
+            return
+        page = self._window.tools_workspace.pages.currentWidget()
+        owner = Workspace.LIBRARY if page and page.property("fromLibrary") else Workspace.TOOLS
+        if not rail.item(owner).isSelected():
+            rail.selectionModel().select(
+                rail.model().index(owner, 0), QItemSelectionModel.SelectionFlag.ClearAndSelect
+            )
 
     @Slot()
     def note_place_changed(self, *_args: object) -> None:
@@ -713,7 +774,7 @@ class NavigationController(WindowController):
         return self._window.settings_form.persist_and_activate_settings(
             settings,
             previous_cache_ttl=self._window._user_settings.cache_ttl_days,
-            status="Saved just now",
+            status=SAVED_NOW(),
         )
 
     def apply_first_run(self, plan: FirstRunPlan) -> FirstRunResult:

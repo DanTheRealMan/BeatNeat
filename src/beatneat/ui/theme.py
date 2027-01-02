@@ -298,16 +298,22 @@ _STYLESHEET: Final = Template(
     QPushButton#navigationCollapseButton {
         color: $text2;
         background: transparent;
-        border: 0;
-        border-bottom: 1px solid $line;
-        border-radius: 0;
+        border: 2px solid transparent;
+        border-radius: $control_radius;
         min-height: $pointer_min;
-        padding: 6px 10px;
-        text-align: right;
+        padding: 0 12px;
+        text-align: left;
+    }
+    QPushButton#navigationCollapseButton[narrow="true"] {
+        padding: 0;
+        text-align: center;
     }
     QPushButton#navigationCollapseButton:hover {
         color: $text;
         background: $raised;
+    }
+    QPushButton#navigationCollapseButton:focus {
+        border: 2px solid $focus;
     }
     QLabel#brandMark {
         color: $text;
@@ -326,33 +332,7 @@ _STYLESHEET: Final = Template(
         background: transparent;
         border: 0;
         outline: 0;
-        padding: 4px 10px;
-        icon-size: 24px;
-    }
-    QListWidget#navigationRail[collapsed="true"] {
-        padding: 3px 1px;
-        icon-size: 22px;
-        font-size: $font_caption;
-    }
-    QListWidget#navigationRail::item {
-        color: $text2;
-        padding: 11px 13px;
-        margin: 2px 0;
-        border: 1px solid transparent;
-        border-radius: $control_radius;
-    }
-    QListWidget#navigationRail[collapsed="true"]::item {
-        padding: 4px 2px;
-        margin: 2px 1px;
-    }
-    QListWidget#navigationRail::item:hover {
-        color: $text;
-        background: $raised;
-    }
-    QListWidget#navigationRail::item:selected {
-        color: $text;
-        background: $raised2;
-        border: 1px solid $accent;
+        padding: 0;
     }
     QListWidget#navigationRail::item:focus {
         border: 2px solid $focus;
@@ -703,6 +683,31 @@ _STYLESHEET: Final = Template(
         border: 1px solid $line;
         border-radius: $panel_radius;
     }
+    QLabel#fullAutoHeadline {
+        font-family: $family_display;
+        color: $text;
+        font-size: $font_heading;
+        font-weight: 600;
+        background: transparent;
+    }
+    QFrame#fullAutoReason {
+        background: $raised;
+        border: 0;
+    }
+    QLabel#fullAutoStudioIcon, QLabel#fullAutoStudioTitle, QLabel#fullAutoStudioFinished,
+    QFrame#fullAutoReason QLabel, QFrame#fullAutoStudioDetail QLabel#fullAutoStudioSectionTitle,
+    QFrame#fullAutoStudioDetail QLabel#fullAutoStudioEvidence, QLabel#fullAutoStudioSummary {
+        background: transparent;
+    }
+    QTreeWidget#fullAutoGroups {
+        background: $surface;
+        alternate-background-color: $surface;
+        border: 1px solid $line;
+    }
+    QTreeWidget#fullAutoGroups::item {
+        padding: 4px 8px;
+        min-height: 24px;
+    }
     QLabel#fullAutoStudioTitle, QLabel#fullAutoStudioSectionTitle {
         color: $text;
         font-family: $family_text;
@@ -779,7 +784,12 @@ _STYLESHEET: Final = Template(
         background: $raised2;
         border-color: $raised2;
     }
-    QFrame#fullAutoStudioQueue, QFrame#fullAutoStudioDetail,
+    QFrame#fullAutoStudioDetail {
+        background: $sunk;
+        border: 1px solid $line;
+        border-radius: $control_radius;
+    }
+    QFrame#fullAutoStudioQueue,
     QListWidget#fullAutoStudioActivity, QTableView#fullAutoStudioQueueTable {
         background: $surface;
         border: 1px solid $line;
@@ -1268,7 +1278,11 @@ _STYLESHEET: Final = Template(
         border-top: 1px solid $line;
         border-bottom: 1px solid $line;
     }
+    QWidget#jobStatusStrip QLabel {
+        background: transparent;
+    }
     QLabel#jobStatusEyebrow {
+        background: transparent;
         color: $accent;
         letter-spacing: 1px;
         padding-right: 10px;
@@ -2263,6 +2277,7 @@ def stylesheet_for_theme(
     style exactly the same selectors.
     """
 
+    from beatneat.ui.inbox_styles import inbox_stylesheet
     from beatneat.ui.sound_styles import sound_stylesheet
 
     sizes = type_sizes(font_size)
@@ -2306,6 +2321,8 @@ def stylesheet_for_theme(
         # 0.9.11: the Sound workshop's goals and steps (ui/sound_styles.py).
         + sound_stylesheet(tokens)
         + settings_stylesheet(tokens)
+        # 0.9.13: the Inbox pages and their dialogs (ui/inbox_styles.py).
+        + inbox_stylesheet(tokens)
     )
 
 

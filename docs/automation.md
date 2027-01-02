@@ -554,6 +554,31 @@ which recipe it came from.
 on, the program that writes looks every two minutes for songs that came since then and whose tags
 are finished. It checks and writes them by itself, each of them once.
 
+**An album in one long file** becomes its songs in four steps:
+
+1. `library.split_album.find` lists the long FLAC and WAV files with a cue sheet, in the whole Library or in
+   one `folder`. `reason` says why a sheet doesn't fit.
+2. `library.split_album.preview` with the `path` shows every song. Show the person the titles, the file
+   names, `differences` and `left_behind`. Show the last song's `note` if present. For three or more
+   songs, it compares the last song with the median of the others when it exceeds both ten minutes
+   and three times that median. The note leaves all choices unchanged.
+   When `encoding.sure` is false, BeatNeat guessed the letters:
+   ask, and send another `encoding` if the names look wrong. Changed values go into `album` and `songs`.
+   If `intro_seconds` is positive, offer `separate_intro: true` to save the sound as song 0.
+   The default keeps it at the start of the first song. If `gaps` is true, tell the person no silence
+   will be added. This choice and the songs are bound to the preview.
+   For an existing split, verified songs at their original targets have no name warning.
+   A preview with a `split_run_id` and no `confirmation_id` offers Undo only.
+3. After the person's yes, submit `library.split_album.execute` with the `confirmation_id`. All songs are
+   written, or none.
+4. `library.split_album.undo` with the `run_id` moves the songs to the recovery folder and brings the big
+   file back if the split moved it. Before asking, use the preview's `plex_playlist_songs` to warn
+   how many songs lose places in Plex playlists. A null value means the count is unknown.
+   After Cancel, `waiting_count` says how many songs have yet to be tried.
+
+`move_original` moves the big file and its sheet to the recovery folder after the split. Send it only when
+the person asked for it.
+
 ## Unknown arguments
 
 Every operation refuses what it doesn't know, on every way in. Nothing runs and nothing is
@@ -565,16 +590,21 @@ previewed.
   number, `{}` and `false` are no list, and a path can't be empty.
 - **Null** is accepted only where an argument may be null.
 
-The same request gets the same answer everywhere:
+All interfaces check the same argument names and kinds.
 
 | Way in | Answer |
 |---|---|
-| HTTP | 422. Each entry of `detail` has `error`, `argument`, `nearest`, `loc` and `msg` |
+| HTTP | Usually 422. Each entry of `detail` has `error`, `argument`, `nearest`, `loc` and `msg`. See below for 400 responses. |
 | MCP | A tool error with `status` 422, `error`, `argument`, `nearest`, `message` and `errors` |
 | Terminal | The message on stderr, and exit code 2 |
 
 `error` is `unknown_argument` or `wrong_argument_type`. A few arguments hold an object that BeatNeat
 gave you, such as a chosen cover, or a plugin's own options. Their fields are not checked here.
+
+For Inbox, playlist additions, moved folders and duplicate copy choices, a missing, blank or
+wrongly typed required value returns HTTP 400. Read the sentence in `detail` for the field to
+correct. For example, supply `folder` to pause an Inbox and `run_id` to preview Undo. A misspelled
+field still returns 422, including a misspelling inside `choices`.
 
 ## Error handling
 
@@ -624,15 +654,15 @@ This reference is generated from the code by `scripts/operation_reference.py` (a
 |---|---|
 | [System operations](automation/reference/system-operations.md) | 26 |
 | [Run operations](automation/reference/run-operations.md) | 7 |
-| [Library and inventory operations](automation/reference/library-and-inventory-operations.md) | 61 |
+| [Library and inventory operations](automation/reference/library-and-inventory-operations.md) | 84 |
 | [Processing and research operations](automation/reference/processing-and-research-operations.md) | 82 |
 | [Full Auto and tranche operations](automation/reference/full-auto-and-tranche-operations.md) | 15 |
-| [Review and Apply operations](automation/reference/review-and-apply-operations.md) | 91 |
+| [Review and Apply operations](automation/reference/review-and-apply-operations.md) | 95 |
 | [History operations](automation/reference/history-operations.md) | 15 |
-| [Artwork operations](automation/reference/artwork-operations.md) | 32 |
+| [Artwork operations](automation/reference/artwork-operations.md) | 33 |
 | [Duplicate operations](automation/reference/duplicate-operations.md) | 33 |
 | [Tag and name operations](automation/reference/tag-and-name-operations.md) | 62 |
-| [Audio repair and conversion operations](automation/reference/audio-repair-and-conversion-operations.md) | 56 |
+| [Audio repair and conversion operations](automation/reference/audio-repair-and-conversion-operations.md) | 60 |
 | [Playback operations](automation/reference/playback-operations.md) | 6 |
 | [Plex operations](automation/reference/plex-operations.md) | 98 |
 | [Media server operations](automation/reference/media-server-operations.md) | 33 |
@@ -646,7 +676,7 @@ This reference is generated from the code by `scripts/operation_reference.py` (a
 | Interaction | Area | What it does | Why it is desktop-only |
 |---|---|---|---|
 | `settings.library_data.move` | maintenance | Ask to move the whole library data folder to the new name or move it back. Review both paths and confirm on the next clean desktop start. | Only a person at the desktop can confirm moving this computer's library folder. Review and recycling of an interrupted Back up first copy also require the local desktop selection and the computer's Recycle Bin. The desktop must hold the exclusive startup lock before opening a library. Calling clients use a running server or command that holds a reader lock. |
-| `settings.database.restore_copies.recycle` | maintenance | Review and recycle unused restore copies in the desktop's data folder. | Recycling local restore copies requires the desktop user to confirm the exact files on the server host. |
+| `settings.database.restore_copies.recycle` | maintenance | Review and recycle unused restore copies and the copies that BeatNeat made of its database before an update, a restore or a moved music folder. | Recycling local database copies requires the desktop user to confirm the exact files on the server host. |
 | `library.duplicates.reaudit.play_samples` | duplicates | Listen to the copy kept then and the copy preferred now for up to five swap proposals. | The active desktop plays short clips through its local player and verifies managed recovery from the saved swap's removal receipt. Calling clients can list and preview the proposals through library.duplicates.reaudit. Recovery audio is available through the desktop player. |
 | `settings.media_server_credentials` | media servers | Store or remove a media server credential for its configured address. | The local Settings dialog writes directly to the operating-system credential store. Calling clients configure addresses and folder mappings with settings.update. The operating-system credential stays on the server host. |
 | `settings.media_server_certificate_trust` | media servers | Trust a media server's self-signed certificate once, after the connection's Test shows its fingerprint, subject, validity and names. | The owner approves one exact self-signed certificate after the desktop Test shows its fingerprint, subject, validity and names. Calling clients read the certificate through media_servers.jriver.test and can remove a trusted certificate with settings.update. |

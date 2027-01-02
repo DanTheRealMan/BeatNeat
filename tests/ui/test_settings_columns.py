@@ -453,13 +453,18 @@ def test_a_narrow_window_keeps_the_controls_their_minimum_and_the_column_follows
     names, controls, expected, room = _fitted(page, workspace, "automation")
     assert names < wide and abs(names - expected) <= 1
     assert abs(controls - room) <= 1
-    # A smaller Text size: the column follows the narrower lines.
+    # Smaller text also frees space in the controls, so the constrained column can
+    # grow. Check both minima here, then compare the two fits at the same wide size.
     application = QApplication.instance()
     assert isinstance(application, QApplication)
     apply_appearance(application, "light", "medium")
     flush()
+    fitted, controls, expected, smaller_room = _fitted(page, workspace, "automation")
+    assert abs(fitted - expected) <= 1
+    assert smaller_room < room and controls >= smaller_room - 1
+    page = _shown_group(window, "automation", (1920, 1080))
     smaller, _controls, expected, _room = _fitted(page, workspace, "automation")
-    assert smaller < names and abs(smaller - expected) <= 1
+    assert smaller < wide and abs(smaller - expected) <= 1
     window.close()
 
 

@@ -180,8 +180,9 @@ def _assert_panes_fill(workspace: DuplicatesWorkspace) -> None:
     viewport = comparison.cards_scroll.viewport()
     visible = [card for card in comparison.cards if card.isVisible()]
     if len(visible) == 1:
-        assert abs(visible[0].width() - viewport.width()) <= 4
-        assert visible[0].height() >= viewport.height() - 4
+        assert abs(comparison.grid.width() - viewport.width()) <= 4
+        assert visible[0].width() >= comparison.grid.width() - 36
+        assert comparison.grid.height() >= visible[0].height()
 
 
 @pytest.mark.parametrize("width", [1366, 1920])
@@ -214,14 +215,14 @@ def test_each_pane_scrolls_inside_itself_when_its_details_are_longer(
     window.resize(1366, 768)
     _relaid(qtbot)
     _assert_panes_fill(workspace)
-    card = comparison.cards[0]
-    card.values["Tags"].setText("Long list of facts. " * 100)
+    card = comparison.grid.shown[-1]
+    comparison.grid.columns[1][1].setText("Long list of facts. " * 100)
     comparison.why.lead.set_words("Long explanation of the suggested copy. " * 100)
     comparison.why.lead.show()
-    for pane in (card.body, comparison.reasons_scroll):
+    for pane in (comparison.cards_scroll, comparison.reasons_scroll):
         assert pane.maximumHeight() > 10_000
         _settle(qtbot, lambda pane=pane: pane.verticalScrollBar().maximum() > 0)
-    assert card.tag_label.isVisible() and card.play_button.isVisible()
+    assert card.remove_check.isVisible() and card.play_button.isVisible()
     assert _bottom(card.play_button, card) <= card.height()
     assert comparison.copy_table.maximumHeight() > 10_000
     assert comparison.copy_table.verticalScrollBar() is not None
@@ -575,7 +576,7 @@ def test_the_pattern_dropdown_uses_the_existing_filter(window: MainWindow, qtbot
 
 
 @pytest.mark.parametrize("count", [2, 3])
-def test_small_groups_show_stacked_cards_and_keep_the_copy_list(
+def test_small_groups_keep_the_selected_copy_visible_and_the_copy_list(
     window: MainWindow, qtbot: Any, count: int
 ) -> None:
     comparison = window.duplicates_workspace.comparison
@@ -593,24 +594,23 @@ def test_small_groups_show_stacked_cards_and_keep_the_copy_list(
     assert comparison._compact_threshold == settings.duplicate_copies_compact_threshold
     assert comparison.copy_table.isVisible()
     assert comparison.copy_table.rowCount() == count
-    assert all(card.isVisible() for card in comparison.cards)
     viewport = comparison.cards_scroll.viewport()
     first, last = comparison.cards[0], comparison.cards[-1]
-    assert _top(first, viewport) >= 0 and _bottom(first, viewport) <= viewport.height()
-    assert first.maximumHeight() > first.minimumHeight()
-    assert all(
-        _bottom(a, viewport) <= _top(b, viewport)
-        for a, b in zip(comparison.cards, comparison.cards[1:], strict=False)
-    )
     comparison.copy_table.selectRow(count - 1)
-    assert all(card.isVisible() for card in comparison.cards)
-    assert "Selected" in last.tag_label.text() and "Selected" not in first.tag_label.text()
+    _relaid(qtbot)
+    assert last.isVisible()
+    assert comparison.grid.right.path == last.copy.path
+    if comparison.width() >= 398:
+        assert first.isVisible() and comparison.grid.left.path == first.copy.path
+        assert first.geometry().right() < last.geometry().left()
+    else:
+        assert comparison.grid.left is None and first.isHidden()
     assert last.accessibleDescription() == "Selected copy"
-    assert comparison.cards_scroll.verticalScrollBar().value() > 0
+    assert comparison.cards_scroll.verticalScrollBar().value() == 0
     assert 0 <= _top(last, viewport) < viewport.height()
 
 
-def test_stacked_cards_follow_copy_order_when_tabbing(window: MainWindow, qtbot: Any) -> None:
+def test_paired_copies_follow_copy_order_when_tabbing(window: MainWindow, qtbot: Any) -> None:
     comparison = window.duplicates_workspace.comparison
     first, second = (card.play_button for card in comparison.cards)
     assert first.isVisible() and second.isVisible()
@@ -643,6 +643,7 @@ def test_changing_the_compact_threshold_keeps_the_selected_copy(
     window: MainWindow, qtbot: Any
 ) -> None:
     comparison = window.duplicates_workspace.comparison
+    comparison.copy_table.selectRow(0)
     comparison.set_compact_threshold(2)
     assert comparison.copy_table.isVisible()
     assert [card for card in comparison.cards if card.isVisible()] == [comparison.cards[0]]
@@ -655,5 +656,6 @@ def test_changing_the_compact_threshold_keeps_the_selected_copy(
     assert all(card.isVisible() for card in comparison.cards)
     assert comparison.cards[0].copy.keep
     assert comparison.copy_table.currentRow() == 1
-    assert "Selected" in comparison.cards[1].tag_label.text()
-    assert comparison.cards_scroll.verticalScrollBar().maximum() > 0
+    assert comparison.cards[1].accessibleDescription() == "Selected copy"
+    assert comparison.grid.left.path == comparison.cards[0].copy.path
+    assert comparison.grid.right.path == comparison.cards[1].copy.path

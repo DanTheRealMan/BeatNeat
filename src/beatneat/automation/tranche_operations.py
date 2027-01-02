@@ -93,7 +93,7 @@ from beatneat.application.volume_reachability import (
     forget_volume_answers,
     unreachable_failure,
     volume_answers_cached,
-    volume_root,
+    volume_root_finder,
     volume_roots,
     wait_for_volumes,
 )
@@ -1311,7 +1311,9 @@ class TrancheOperations:
                 failed[start : start + 256], _NeverCancelled()
             )
 
-    def _storage_suspect(self, item: TrancheItemRow, entry: Mapping[str, Any]) -> bool:
+    def _storage_suspect(
+        self, item: TrancheItemRow, entry: Mapping[str, Any], root_of: Callable[[Path], Path]
+    ) -> bool:
         """Whether Full Auto's result for ``item`` is storage's doing, to be retried after the
         volume answers and the file is read again, rather than stored (see the module)."""
 
@@ -1338,7 +1340,7 @@ class TrancheOperations:
             return False
         retries = int(item.detail.get("storage_rechecks") or 0)
         path = Path(str(entry.get("target_path") or entry.get("path") or item.current_path))
-        if not volume_answers_cached(volume_root(path)):
+        if not volume_answers_cached(root_of(path)):
             return True  # the outage goes on: wait for it
         return retries < (_TRANSIENT_RETRIES if transient else 1)
 
@@ -1985,11 +1987,13 @@ class TrancheOperations:
                 if isinstance(entry, Mapping)
             }
             suspects: list[TrancheItemRow] = list(storage_left)
+            # One set of receipts. Waiting for storage and retrying each start afresh.
+            root_of = volume_root_finder()
             for key, item in planned.items():
                 entry = reported.get(key)
                 if entry is None:
                     continue
-                if self._storage_suspect(item, entry):
+                if self._storage_suspect(item, entry, root_of):
                     # 0.7.93: never failed or called damaged for an outage: retried after the
                     # volume answers and the file is read again; it stays recorded meanwhile.
                     suspects.append(item)

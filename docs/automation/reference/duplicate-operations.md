@@ -17,14 +17,14 @@ The 33 operations of this area, generated from the code like the rest of the [op
 | [`duplicates.restore`](#op-duplicates-restore) | writes media and database | yes | `operation_id` | Restore the managed recovery copy of one duplicate removal or one Library Delete by its operation id, however old. |
 | [`library.duplicates.audit`](#op-library-duplicates-audit) | read-only |  | — | Find groups of files that are copies of one recording, choose the copy to keep and explain why. |
 | [`library.duplicates.plex_facts.refresh`](#op-library-duplicates-plex_facts-refresh) | writes database | yes | — | Read Plex ratings, plays and static playlist memberships for the exact inventory records in a saved duplicate comparison. |
-| [`library.duplicates.exclusions.list`](#op-library-duplicates-exclusions-list) | read-only |  | — | List pairs marked Not duplicates with their saved paths, how each copy is matched and when the pair was saved. |
+| [`library.duplicates.exclusions.list`](#op-library-duplicates-exclusions-list) | read-only |  | — | List saved decisions with their paths, how each copy is matched and when the decision was saved. |
 | [`library.duplicates.waveforms`](#op-library-duplicates-waveforms) | read-only |  | — | Measure a waveform for the first 30 seconds of each named current Library copy. |
-| [`library.duplicates.exclusions.remember`](#op-library-duplicates-exclusions-remember) | writes database |  | — | Keep two current Library copies apart in later duplicate comparisons and removal plans. |
+| [`library.duplicates.exclusions.remember`](#op-library-duplicates-exclusions-remember) | writes database |  | — | Keep copies apart in one group of 2 to 30 distinct Library files (`paths`). |
 | [`library.duplicates.exclusions.forget`](#op-library-duplicates-exclusions-forget) | writes database |  | — | Forget a previously saved Not duplicates decision by `exclusion_id`. |
 | [`library.duplicates.remove.preview`](#op-library-duplicates-remove-preview) | preview |  | — | `allow_other_albums` previews one proven group held by the album scope. |
 | [`library.duplicates.remove.execute`](#op-library-duplicates-remove-execute) | writes media and database | yes | `preview_id` | Repeat `allow_other_albums` for a preview that used the one-group album exception, and `remove_own_copies` for one that named copies of yours. |
 | [`library.duplicates.remove.batches.preview`](#op-library-duplicates-remove-batches-preview) | preview |  | `preview_id` | Plan the album-aware removal of selected files in batches the tool packs, and bind every batch's preview into one confirmation. |
-| [`library.duplicates.remove.batches.execute`](#op-library-duplicates-remove-batches-execute) | writes media and database | yes | `preview_id` | Run a confirmed duplicates removal plan batch by batch through `library.duplicates.remove.execute`. |
+| [`library.duplicates.remove.batches.execute`](#op-library-duplicates-remove-batches-execute) | writes media and database | yes | `preview_id` | Repeat the preview's `kept_paths` if supplied. |
 | [`library.duplicates.albums.audit`](#op-library-duplicates-albums-audit) | read-only |  | — | List the whole albums that past duplicate removals broke, with what it takes to make each whole again. |
 | [`library.duplicates.restore`](#op-library-duplicates-restore) | writes media and database | yes | `operation_id` | Restore every copy one duplicates removal moved to managed recovery, and undo its metadata and user-data carries. |
 | [`library.duplicates.user_data.audit`](#op-library-duplicates-user_data-audit) | read-only | yes | — | List the user data past duplicate removals lost, read from a backup of Plex's database. |
@@ -290,7 +290,7 @@ compilation album is held back (`carry` with `held` `carry_held_compilation`, `h
 
 <a id="op-library-duplicates-exclusions-list"></a>
 <details>
-<summary><code>library.duplicates.exclusions.list</code>: List pairs marked Not duplicates with their saved paths, how each copy is matched and when the pair was saved.</summary>
+<summary><code>library.duplicates.exclusions.list</code>: List saved decisions with their paths, how each copy is matched and when the decision was saved.</summary>
 
 - **Arguments:** *`limit`*, *`offset`*. `limit` (1 to 250, default 50) and `offset`.
 - **Safety:** read-only.
@@ -316,13 +316,14 @@ compilation album is held back (`carry` with `held` `carry_held_compilation`, `h
 
 <a id="op-library-duplicates-exclusions-remember"></a>
 <details>
-<summary><code>library.duplicates.exclusions.remember</code>: Keep two current Library copies apart in later duplicate comparisons and removal plans.</summary>
+<summary><code>library.duplicates.exclusions.remember</code>: Keep copies apart in one group of 2 to 30 distinct Library files (<code>paths</code>).</summary>
 
-**Argument:** `paths` (two distinct paths). Each copy matches its Library record and verified audio,
-or its exact path and file bytes.
+Optional `kept_paths` names the copies to set apart from every other file, default all. One entry
+covers all pairs. Each copy matches its Library record and verified audio, or its exact path and
+file bytes.
 
-- **Arguments:** `paths`.
-- **Result:** the exclusion identifier, each copy's matching basis and whether the pair was newly
+- **Arguments:** `paths`, *`kept_paths`*.
+- **Result:** the exclusion identifier, each copy's matching basis and whether the entry was newly
   saved.
 - **Safety:** changes the database only.
 - **Effect:** writes database.
@@ -366,8 +367,10 @@ in a static Plex playlist the playlist carry cannot follow, and the user-data re
 `user_data_write_refused`, `user_data_carry_failed`. A carry of a compilation album (album artist
 Various Artists, a known compilation release type, a DJ, promo or compilation series such as Promo
 Only) is held back (`carry_held_compilation` with the reason) and the removal goes ahead without it.
+Optional `kept_paths` protects up to 30 extra copies per group. See `left_out_groups` and
+`changed_groups` for the reasons.
 
-- **Arguments:** `paths`, *`allow_other_albums`*, *`group_ids`*, *`keep`*,
+- **Arguments:** `paths`, *`allow_other_albums`*, *`group_ids`*, *`keep`*, *`kept_paths`*,
   *`playlist_removal_choice`*, *`remove_own_copies`*, *`synchronize_plex`*. `paths` (2-1,024 files,
   1-256 groups), `group_ids`, `synchronize_plex`, `keep` (a group id the preview lists mapped to the
   copy kept instead of a ranked one; it replaces the kept copy of its own format class only, so with
@@ -403,32 +406,32 @@ Only) is held back (`carry_held_compilation` with the reason) and the removal go
 <details>
 <summary><code>library.duplicates.remove.execute</code>: Repeat <code>allow_other_albums</code> for a preview that used the one-group album exception, and <code>remove_own_copies</code> for one that named copies of yours.</summary>
 
-Remove the confirmed duplicate copies recoverably, after carrying their metadata and user data to
-the kept copies. The preview is planned again (any change refuses). The carried metadata is written
-to the kept copies first (metadata transaction, isolating a failing file); each removed copy's Plex
-rating, plays, collections, labels and user-edited moods and genres and its file rating frames are
-carried to the kept copy; then the other copies are removed through `library.delete` (the Windows
-Recycle Bin, or verified managed recovery on a network share; never a permanent deletion) with the
-copy each is removed for as its Plex playlist successor (a losing whole album's copy: the kept
-album's), and with the run, group and album decision in each journal event (`duplicate_run_id`,
-`duplicate_group_id`, `duplicate_kept_path`, `duplicate_proof_kind`, `duplicate_carry_operation_id`,
-`duplicate_album_rule`, `duplicate_album_decision`, `duplicate_album_unit_id`,
-`duplicate_carry_held`, `duplicate_carry_held_reasons`, `duplicate_kept_by`, a planned run's
-`duplicate_batch_run_id`).
+Repeat the same `kept_paths`. Remove the confirmed duplicate copies recoverably, after carrying
+their metadata and user data to the kept copies. The preview is planned again (any change refuses).
 
-Then the kept copies are synchronized with Plex (best effort; a failure names the `plex.sync` retry;
-Plex's newest track is read before writing, so `plex_sync` reports new-item bindings in
-`lookup_telemetry` and scan waits extend as `plex_scan_progress_wait_seconds` says,
-`scan_wait_extended_count`), the folders the removed copies left that the kept copies' sync did not
-scan are rescanned once, and Plex is verified to list the removed paths no longer (`plex_rescan`). A
-carry held back as a compilation album (`carry_held_compilation`) is not written.
+The carried metadata is written to the kept copies first (metadata transaction, isolating a failing
+file); each removed copy's Plex rating, plays, collections, labels and user-edited moods and genres
+and its file rating frames are carried to the kept copy; then the other copies are removed through
+`library.delete` (the Windows Recycle Bin, or verified managed recovery on a network share; never a
+permanent deletion) with the copy each is removed for as its Plex playlist successor (a losing whole
+album's copy: the kept album's), and with the run, group and album decision in each journal event
+(`duplicate_run_id`, `duplicate_group_id`, `duplicate_kept_path`, `duplicate_proof_kind`,
+`duplicate_carry_operation_id`, `duplicate_album_rule`, `duplicate_album_decision`,
+`duplicate_album_unit_id`, `duplicate_carry_held`, `duplicate_carry_held_reasons`,
+`duplicate_kept_by`, a planned run's `duplicate_batch_run_id`). Then the kept copies are
+synchronized with Plex (best effort; a failure names the `plex.sync` retry; Plex's newest track is
+read before writing, so `plex_sync` reports new-item bindings in `lookup_telemetry` and scan waits
+extend as `plex_scan_progress_wait_seconds` says, `scan_wait_extended_count`), the folders the
+removed copies left that the kept copies' sync did not scan are rescanned once, and Plex is verified
+to list the removed paths no longer (`plex_rescan`). A carry held back as a compilation album
+(`carry_held_compilation`) is not written.
 
 - **Arguments:** `confirmation_id`, `paths`, *`allow_other_albums`*, *`group_ids`*, *`keep`*,
-  *`playlist_exception_confirmation_id`*, *`playlist_removal_choice`*, *`remove_own_copies`*,
-  *`synchronize_plex`*. `paths`, `confirmation_id`, `group_ids`, `synchronize_plex`, `keep` (the
-  preview's), and `playlist_removal_choice` if used in preview. Review any `playlist_problems`
-  before supplying a previewed `playlist_exception_confirmation_id`. Managed recovery backs up and
-  restores the exact local playlist entries with the audio.
+  *`kept_paths`*, *`playlist_exception_confirmation_id`*, *`playlist_removal_choice`*,
+  *`remove_own_copies`*, *`synchronize_plex`*. `paths`, `confirmation_id`, `group_ids`,
+  `synchronize_plex`, `keep` (the preview's), and `playlist_removal_choice` if used in preview.
+  Review any `playlist_problems` before supplying a previewed `playlist_exception_confirmation_id`.
+  Managed recovery backs up and restores the exact local playlist entries with the audio.
 - **Result:** the groups (with `kept_by`) with `user_data_carry` (ratings, plays, playlists,
   collections, labels, other tags, file frames, or 'nothing to carry'; its `journal_run_id` and
   `journal`), `carries_held_compilation`, `carries_held_compilation_count`, `plex_rescan`,
@@ -469,11 +472,13 @@ answer) are never remembered as standing and expire.
 Under `duplicates_plex_outage` = `pause_and_resume`, the preview pauses while Plex does not answer
 (`paused`, `stop_reason` `plex_unreachable`).
 
-- **Arguments:** *`comparison_id`*, *`oversized_components`*, *`paths`*, *`pattern`*, *`pilot`*,
-  *`retry_refused`*, *`split_groups`*, *`synchronize_plex`*. `paths` (two or more) or `pattern` from
-  the saved comparison, with optional `comparison_id` and `pilot` (on by default). The pilot
-  previews up to `duplicate_copies_pattern_pilot_groups` removable groups. `oversized_components`,
-  `split_groups`, `retry_refused`, `synchronize_plex`.
+- **Arguments:** *`comparison_id`*, *`kept_paths`*, *`oversized_components`*, *`paths`*,
+  *`pattern`*, *`pilot`*, *`retry_refused`*, *`split_groups`*, *`synchronize_plex`*. `paths` (two or
+  more) or `pattern` from the saved comparison, with optional `comparison_id` and `pilot` (on by
+  default). The pilot previews up to `duplicate_copies_pattern_pilot_groups` removable groups.
+  Optional `kept_paths` (up to 30 per group) leaves edited groups out. See `left_out_groups`,
+  `changed_groups` and `remove_paths`. `oversized_components`, `split_groups`, `retry_refused`,
+  `synchronize_plex`.
 - **Result:** the batches and the plan's `confirmation_id`; `headline` first (such as most named
   paths gone, or Plex unavailable), `report_stale` (the named report is out of date when more than
   `duplicates_report_stale_percent` of its paths are gone), `plex_unavailable`,
@@ -496,18 +501,20 @@ Under `duplicates_plex_outage` = `pause_and_resume`, the preview pauses while Pl
 
 <a id="op-library-duplicates-remove-batches-execute"></a>
 <details>
-<summary><code>library.duplicates.remove.batches.execute</code>: Run a confirmed duplicates removal plan batch by batch through <code>library.duplicates.remove.execute</code>.</summary>
+<summary><code>library.duplicates.remove.batches.execute</code>: Repeat the preview's <code>kept_paths</code> if supplied.</summary>
 
+Run a confirmed duplicates removal plan batch by batch through `library.duplicates.remove.execute`.
 Each batch is planned again and skipped as `batch_changed` when anything changed since the preview,
 while the others go on; a split component's batch is planned again with its `held_paths`. After a
 capacity refusal, later batches whose need does not fit the room left are `capacity_not_attempted`.
+
 Every removal journals the plan's `batch_run_id`, which `library.recovery.restore` (or
 `library.duplicates.restore`) restores whole. With `synchronize_plex`, after the last batch the
 folders every removed copy left are rescanned once (deduplicated across batches) and Plex is
 verified to list the removed paths no longer (`plex_rescan`).
 
-- **Arguments:** `batches`, `confirmation_id`, *`synchronize_plex`*. `batches` (as the preview
-  returned them), `confirmation_id`, `synchronize_plex`.
+- **Arguments:** `batches`, `confirmation_id`, *`kept_paths`*, *`synchronize_plex`*. `batches` (as
+  the preview returned them), `confirmation_id`, `synchronize_plex`.
 - **Result:** per batch its outcome, `companion_completed` and `companion_failed` with exact paths,
   `user_data_journal_run_id` and its groups' `user_data_carry_ids` / `user_data_carry`; the result's
   `user_data_journal`, `oversized_summary`, `batches_from_split_components`, `held_files`,

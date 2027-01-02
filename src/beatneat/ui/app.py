@@ -219,6 +219,21 @@ def run_startup_recovery(
     except Exception as error:  # recovery must never keep the desktop from opening
         failed_checks.append(current)
         diagnostic_event("settings_conversion_failed", error=type(error).__name__)
+    current = "interrupted playlist file changes"
+    try:
+        from beatneat.db.playlist_additions import Additions
+
+        if Additions(session_factory).pending():
+            from beatneat.automation.playlist_add_operations import recover_additions
+            from beatneat.automation.service import AutomationService
+
+            service = AutomationService(
+                paths=paths, engine=session_factory.kw["bind"], session_factory=session_factory
+            )
+            recover_additions(service)
+    except Exception as error:
+        failed_checks.append(current)
+        diagnostic_event("playlist_additions_recovery_failed", error=type(error).__name__)
     if progress is not None:
         progress.progress(_RECOVERY_PARTS, _RECOVERY_PARTS, "")
     if failed_checks and warn_checks is not None:
@@ -1356,6 +1371,7 @@ def _run_desktop(
     overnight: Any | None = None
     playlist_tags: Any | None = None
     new_songs: Any | None = None
+    inbox: Any | None = None
     copies: Any | None = None
     navidrome: Any | None = None
     restored_songs: Any | None = None
@@ -1452,6 +1468,9 @@ def _run_desktop(
         new_songs = start_sound_new_songs(window, writer, safe_mode=safe_mode)
         # 0.9.12: the playlist copies in other programs that are renewed every night.
         copies = start_playlist_copies(window, writer, safe_mode=safe_mode)
+        from beatneat.automation.inbox_operations import start_monitor as start_inbox
+
+        inbox = _start_look(window, writer, "inbox", start_inbox, safe_mode=safe_mode)
         navidrome = start_navidrome_scans(session_factory, safe_mode=safe_mode)
         restored_songs = follow_restored_songs(window, safe_mode=safe_mode)
         if isinstance(window, QObject):
@@ -1484,6 +1503,8 @@ def _run_desktop(
             playlist_tags.stop()
         if new_songs is not None:
             new_songs.stop()
+        if inbox is not None:
+            inbox.stop()
         if copies is not None:
             copies.stop()
         if navidrome is not None:

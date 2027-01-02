@@ -47,17 +47,23 @@ from typing import Any, Final, Literal
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import (
     IdentificationCandidateModel,
     IdentificationRunModel,
     ReviewDecisionModel,
 )
+from beatneat.db.moved_places import earlier_places
 from beatneat.db.reviewer_decision_repository import (
     INTENT_KINDS,
     ReviewerDecision,
     ReviewerDecisionRepository,
 )
-from beatneat.domain.identification import MANUAL_VALUES_PROVIDER, TRANSACTION_ONLY_PROVIDERS
+from beatneat.domain.identification import (
+    INBOX_WRITE_PROVIDER,
+    MANUAL_VALUES_PROVIDER,
+    TRANSACTION_ONLY_PROVIDERS,
+)
 
 LaterReason = Literal["newer_decision", "written_since", "researched_since", "moved"]
 
@@ -232,6 +238,9 @@ def later_intent(session: Session, moment: ApprovalMoment) -> LaterIntent | None
         .where(
             ReviewDecisionModel.inventory_record_id == moment.record_id,
             ReviewDecisionModel.sequence > moment.decision_sequence,
+            # An Inbox intent is no later decision by the person. Any actual write
+            # still blocks restoration through _last_write_event above.
+            ReviewDecisionModel.provider != INBOX_WRITE_PROVIDER,
         )
         .order_by(ReviewDecisionModel.sequence.desc())
         .limit(1)
@@ -301,11 +310,23 @@ def later_intent(session: Session, moment: ApprovalMoment) -> LaterIntent | None
     )
     if any(utc(row[0]) > moment.applied_at for row in planned):
         return LaterIntent("newer_decision", "a planned batch decided about it")
-    if any(utc(at) > moment.applied_at for _sequence, at in _removals(session, moment.path)):
+    paths = earlier_places(session, {moment.record_id: moment.path})[moment.record_id]
+    if any(utc(at) > moment.applied_at for _sequence, at in _removals(session, paths)):
         return LaterIntent("newer_decision", "it was removed from the library, or restored to it")
+    # A proved folder move is not a later choice about this song. An unrelated departure
+    # (including one from a reused name) must still stop the give-back.
     left = session.execute(
-        text("SELECT recorded_at FROM inventory_path_history WHERE normalized_path = :path"),
-        {"path": moment.normalized_path},
+        text("""
+            SELECT h.recorded_at FROM inventory_path_history h
+            WHERE h.normalized_path IN (SELECT value FROM json_each(:keys))
+            AND NOT (h.reason='folder_moved' AND h.inventory_record_id=:record AND EXISTS (
+                SELECT 1 FROM music_folder_moves m JOIN music_folder_move_songs s ON s.move=m.id
+                WHERE m.move_id=h.operation_id AND s.inventory_record_id=:record AND s.taken=1
+                AND s.outcome='same' AND (s.old_key=h.normalized_path OR
+                    (m.state='undone' AND s.new_key=h.normalized_path))
+            ))
+        """),
+        {"keys": _keys(paths, moment.normalized_path), "record": moment.record_id},
     )
     if any(utc(row[0]) > moment.put_back_at for row in left):
         return LaterIntent("moved")
@@ -334,7 +355,11 @@ def _consented(session: Session, moment: ApprovalMoment) -> bool:
     return False
 
 
-def _removals(session: Session, path: str) -> list[tuple[int, Any]]:
+def _keys(paths: Iterable[str], current: str) -> str:
+    return json.dumps(sorted({current, *(normalize_path(path) for path in paths)}))
+
+
+def _removals(session: Session, paths: Iterable[str]) -> list[tuple[int, Any]]:
     kinds, bound = _names("k", _REMOVAL_KINDS)
     events, bound_events = _names("e", _REMOVAL_EVENTS)
     return [
@@ -343,9 +368,10 @@ def _removals(session: Session, path: str) -> list[tuple[int, Any]]:
             text(
                 "SELECT sequence, occurred_at FROM duplicate_recovery_events "  # nosec B608 # bound values
                 f"WHERE transaction_kind IN ({kinds}) AND event_type IN ({events}) "
-                "AND json_extract(payload_document, '$.source_path') = :path"
+                "AND json_extract(payload_document, '$.source_path') IN "
+                "(SELECT value FROM json_each(:paths))"
             ),
-            {**bound, **bound_events, "path": path},
+            {**bound, **bound_events, "paths": json.dumps(sorted(paths))},
         )
     ]
 
@@ -381,14 +407,16 @@ def authority_stamp(
     """How far every place an intent about the file is kept has got (see the module)."""
 
     write = _last_write_event(session, record_id)
-    removals = _removals(session, path)
+    paths = earlier_places(session, {record_id: path})[record_id]
+    removals = _removals(session, paths)
     applies = _confirmed_applies(session, record_id)
     return {
         "review_decisions": _counts(
             session,
             "SELECT count(*), max(sequence) FROM review_decisions "
-            "WHERE inventory_record_id = :record",
+            "WHERE inventory_record_id = :record AND provider <> :inbox",
             record=record_id,
+            inbox=INBOX_WRITE_PROVIDER,
         ),
         "reviewer_decisions": _counts(
             session,
@@ -437,8 +465,8 @@ def authority_stamp(
         "paths_left": _counts(
             session,
             "SELECT count(*), max(sequence) FROM inventory_path_history "
-            "WHERE normalized_path = :path",
-            path=normalized_path,
+            "WHERE normalized_path IN (SELECT value FROM json_each(:keys))",
+            keys=_keys(paths, normalized_path),
         ),
     }
 

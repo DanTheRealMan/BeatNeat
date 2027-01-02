@@ -36,7 +36,7 @@ Pure; no I/O.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Final
 
 from beatneat.domain.user_frames import kind_of
@@ -99,9 +99,30 @@ _PATCH_NAMES: Final = {
 }
 
 
+# A write of these parts names the song in its title and artist. The journal shows its other
+# ordinary values as unset, and that asks for nothing: the song keeps them.
+_PARTS: Final = ("inbox", "tag_patch", "loudness_tags", "musical_tags", "lyrics")
+
+
+def only_labels(managed: Mapping[str, object]) -> bool:
+    """Whether a manifest's ordinary values only label the song (its ``managed_values``)."""
+
+    return any(managed.get(name) is not None for name in _PARTS)
+
+
 def fields_set_by(values: ManagedID3Values) -> frozenset[str]:
     """The fields a metadata write with these values sets in the file (see the module)."""
 
+    if values.inbox is not None:
+        parts = values.inbox
+        selected = (
+            {_PATCH_NAMES.get(name, OTHER) for name, _ in parts.tags.fields}
+            if parts.tags
+            else set()
+        )
+        if parts.loudness or parts.cover:
+            selected.add(OTHER)
+        return frozenset(selected)
     if values.tag_patch is not None:
         return frozenset(_PATCH_NAMES.get(name, OTHER) for name, _value in values.tag_patch.fields)
     if values.lyrics is not None:
@@ -181,4 +202,5 @@ __all__ = [
     "fields_of_names",
     "fields_set_by",
     "from_document",
+    "only_labels",
 ]

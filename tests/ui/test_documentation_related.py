@@ -108,10 +108,10 @@ def test_review_footer_has_keyboard_links_and_reflows(qtbot: Any) -> None:
     next_label = next_button.findChild(QLabel, "documentationRelatedNextTitle")
     assert next_label is not None and next_label.text().startswith("Next:")
     assert next_button.rect().contains(next_label.geometry())
-    assert next_button.property("sectionId") == "reviewer-decisions"
+    assert next_button.property("sectionId") == "inbox"
     next_button.setFocus()
     qtbot.keyClick(next_button, Qt.Key.Key_Space)
-    assert guide.contents.currentItem().data(0, Qt.ItemDataRole.UserRole) == "reviewer-decisions"
+    assert guide.contents.currentItem().data(0, Qt.ItemDataRole.UserRole) == "inbox"
 
     chip = next(
         button

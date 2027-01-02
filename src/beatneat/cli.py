@@ -805,7 +805,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                         origin = "menu"
                 with serving(args.port, origin, guard):
                     return _run_automation(args)
-        return _run_automation(args)
+        try:
+            return _run_automation(args)
+        except KeyboardInterrupt:
+            if args.automation_command == "mcp":
+                return 0
+            raise
     if args.command == "plugin":
         return _run_plugin(args)
 
@@ -2300,6 +2305,9 @@ def _recover_server(service: Any, label: str, step: Callable[[int, str], None]) 
             report["transactions_error"] = where
             print(f"{label}: transaction recovery failed: {where}", file=sys.stderr)
         _print_recovery_summary(label, summary)
+        from beatneat.automation.playlist_add_operations import recover_additions
+
+        report["playlist_additions"] = recover_additions(service)
     # 0.7.29: and releases scan jobs and research runs a previous process left running, as the
     # desktop app does (Prince of Egypt "Humanity" stayed "querying" on the server).
     step(1, "Checking interrupted scans and research")

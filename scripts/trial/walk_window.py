@@ -626,9 +626,9 @@ class Walk:
     def every_order(self) -> Steps:
         """Open every tool right after every other one: the page has to be the tool's own."""
 
-        from beatneat.ui.tool_catalog import TOOL_GROUPS
+        from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 
-        tools = [tool for group in TOOL_GROUPS for tool in group.tools]
+        tools = list(TOOLS_BY_KEY.values())
         self._limit = time.monotonic() + 60 + len(tools) ** 2 * 1.5
         before, wrong = "", dict[str, str]()
         for number in every_pair(len(tools)):
@@ -649,7 +649,7 @@ class Walk:
         records must not make one of them unreadable. ``note``: False before the first write."""
 
         from beatneat.ui.navigation_map import Workspace
-        from beatneat.ui.tool_catalog import TOOL_GROUPS
+        from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 
         self._limit += 120
         places = (
@@ -666,7 +666,7 @@ class Walk:
                 yield from self.read_again()
             self.note_unreadable(place.name.capitalize(), [], note=note)
         yield from self.go(Workspace.TOOLS)
-        for tool in (tool for group in TOOL_GROUPS for tool in group.tools):
+        for tool in TOOLS_BY_KEY.values():
             self.tools.open_tool(tool.key)
             yield (lambda: False), time.monotonic() + 0.02
             if self.dialog() is not None:

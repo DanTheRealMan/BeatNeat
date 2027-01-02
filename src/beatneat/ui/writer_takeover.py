@@ -67,7 +67,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal, Protocol
 
-from beatneat.application.home_overview import plural
 from beatneat.automation.activity import WRITE_EFFECTS
 from beatneat.automation.drain_client import (
     DrainClient,
@@ -80,6 +79,9 @@ from beatneat.automation.server_restart import RestartCommand
 from beatneat.config import UserSettings
 from beatneat.db.writer_lease import LeaseHolder
 from beatneat.ui import messages_tools_shared as words
+from beatneat.ui import messages_writer_access as access_labels
+from beatneat.ui import messages_writer_controls as msg
+from beatneat.ui import messages_writer_dialogs as dialog_labels
 from beatneat.ui.desktop_writer import DESKTOP_WRITER_KIND
 
 # The kinds ``cli._start_writer_lease`` gives the servers' leases.
@@ -144,12 +146,12 @@ CancelDrainResult = Literal[
 ]
 # Why the window could not ask the lease holder's server anything (shared by both requests).
 NotReachedResult = Literal["no_connection", "wrong_server", "no_token", "unreachable", "refused"]
-CANCEL_DRAIN_TEXT: Final = "Let the server continue (cancel the drain)"
-_CANCEL_TITLES: Final[dict[str, str]] = {
-    "cancelled": "The server accepts writes again",
-    "not_draining": "The server was not draining",
-    "exiting": "The server is already exiting",
-    "not_read_only": "No drain to cancel",
+CANCEL_DRAIN_TEXT: Final = access_labels.WRITER_ACCESS_CANCEL_DRAIN.text
+_CANCEL_TITLES: Final = {
+    "cancelled": msg.WRITER_CONTROLS_ACCEPTS,
+    "not_draining": msg.WRITER_CONTROLS_NOT_DRAINING,
+    "exiting": msg.WRITER_CONTROLS_EXITING,
+    "not_read_only": msg.WRITER_CONTROLS_NO_DRAIN,
 }
 
 
@@ -329,8 +331,8 @@ class OperationSeen:
 
     def kind(self) -> str:
         if self.writes is None:
-            return "an operation"
-        return "a write" if self.writes else "a read"
+            return msg.WRITER_CONTROLS_OPERATION()
+        return msg.WRITER_CONTROLS_WRITE() if self.writes else msg.WRITER_CONTROLS_READ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,20 +361,20 @@ class ServerActivity:
             writes = item.get("writes")
             running.append(
                 OperationSeen(
-                    str(item.get("operation") or "an operation"),
+                    str(item.get("operation") or msg.WRITER_CONTROLS_OPERATION()),
                     bool(writes) if isinstance(writes, bool) else None,
                     _timestamp(item.get("started_at")),
                 )
             )
         if not running and int(document.get("in_flight") or 0) > background:
-            running.append(OperationSeen("an operation", None, None))
+            running.append(OperationSeen(msg.WRITER_CONTROLS_OPERATION(), None, None))
         last = document.get("last_finished")
         finished = None
         if isinstance(last, Mapping):
-            name = str(last.get("operation") or "an operation")
+            name = str(last.get("operation") or "")
             effect = effects.get(name)
             finished = OperationSeen(
-                name,
+                name or msg.WRITER_CONTROLS_OPERATION(),
                 None if effect is None else effect in WRITE_EFFECTS,
                 _timestamp(last.get("finished_at")),
             )
@@ -412,22 +414,26 @@ class ServerActivity:
 
         lines = []
         for item in self.running:
-            verb = "Writing now" if item.writes else "Running now"
+            verb = msg.WRITER_CONTROLS_WRITING() if item.writes else msg.WRITER_CONTROLS_RUNNING()
             lines.append(f"{verb}: {item.operation}{_since(item.at, now, 'started')}.")
         last = self.last_finished
         if last is not None:
             lines.append(
-                f"Last finished: {last.operation} ({last.kind()}){_since(last.at, now, 'at')}."
+                msg.WRITER_CONTROLS_LAST(
+                    operation=last.operation, kind=last.kind(), time=_since(last.at, now, "at")
+                )
             )
         else:
             lines.append(
-                "No operation has finished since the server started"
+                msg.WRITER_CONTROLS_NONE()
                 + (_since(self.started_at, now, "at") if self.started_at else "")
                 + "."
             )
         if self.completed_since_start:
             lines.append(
-                f"{plural(self.completed_since_start, 'operation')} finished since it started."
+                msg.WRITER_CONTROLS_COMPLETED(
+                    count=self.completed_since_start, n=self.completed_since_start
+                )
             )
         return lines
 
@@ -461,7 +467,7 @@ class CancelDrainOutcome:
 
     @property
     def title(self) -> str:
-        return _CANCEL_TITLES.get(self.result, "Drain not cancelled")
+        return _CANCEL_TITLES.get(self.result, access_labels.WRITER_ACCESS_NOT_CANCELLED)()
 
     @property
     def warning(self) -> bool:
@@ -497,49 +503,29 @@ def takeover_route(
 ) -> TakeoverRoute:
     """The drain route to ``holder``, or why there is none (nothing is asked of it then)."""
 
-    unavailable = "Take over writing is not available"
+    unavailable = msg.WRITER_CONTROLS_UNAVAILABLE()
     if holder is None or holder.process_id is None:
         return TakeoverRoute(
             holder,
             False,
             unavailable,
-            "This window could not read which process holds the database writer lease, so it "
-            "asks nothing of any process. When that process stops, the next change made here "
-            "takes the lease (startup recovery runs first).",
+            msg.WRITER_CONTROLS_NO_HOLDER(),
         )
     name = holder.describe()
-    after = (
-        "After it stops, the next change made here takes the lease (startup recovery runs first)."
-    )
+    after = msg.WRITER_CONTROLS_AFTER()
     if holder.kind == DESKTOP_WRITER_KIND:
-        message = (
-            f"{name} holds the database writer lease: another BeatNeat window. A desktop "
-            "window cannot be drained, so this window asks nothing of it. Close that window "
-            "(it releases the lease when it closes). " + after
-        )
+        message = msg.WRITER_CONTROLS_DESKTOP(name=name) + after
     elif holder.kind == MCP_SERVER_KIND:
-        message = (
-            f"{name} holds the database writer lease: the automation MCP server. This "
-            f"window can drain only the background server, so it asks nothing of the "
-            f"MCP server; the client that started it stops it (or drains it over MCP). "
-        ) + after
+        message = (msg.WRITER_CONTROLS_MCP(name=name)) + after
     elif holder.kind != API_SERVER_KIND:
-        message = (
-            f"{name} holds the database writer lease. This window can drain only the background "
-            "server, so it asks nothing of this process. " + after
-        )
+        message = msg.WRITER_CONTROLS_PROCESS(name=name) + after
     elif holder.host != (socket.gethostname() if host is None else host):
-        message = (
-            f"{name} holds the database writer lease, but it runs on another computer "
-            f"({holder.host}); this window drains only a background server on this "
-            "computer, so it asks nothing of it. Drain it where it runs (beatneat automation "
-            "drain). " + after
-        )
+        message = msg.WRITER_CONTROLS_REMOTE(name=name, host=holder.host) + after
     else:
         return TakeoverRoute(
             holder,
             True,
-            "Take over writing from the background server?",
+            msg.WRITER_CONTROLS_ASK(),
             confirmation_text(holder, wait_seconds=wait_seconds, restart_on_close=restart_on_close),
         )
     return TakeoverRoute(holder, False, unavailable, message)
@@ -564,19 +550,15 @@ def confirmation_text(
     )
 
 
-def idle_choice_text(
-    access: DrainAccess, *, wait: str = "Wait until idle", now: str = "Drain now"
-) -> str:
+def idle_choice_text(access: DrainAccess, *, wait: str = "", now: str = "") -> str:
     """How the two ways to take over differ (the confirmation; 0.9.7: the question at a click
     names its own buttons, ``wait`` and ``now``)."""
 
-    return (
-        f"{wait} (recommended): this window asks for the drain only after the server has "
-        f"run no operation for {_duration(access.idle_seconds)}. A client's ledger batch runs as "
-        "separate operations (approve, Full Auto, verify); waiting keeps a batch from being cut "
-        f"between them. It waits at most {_minutes(access.idle_cap_seconds)} and then asks "
-        f"nothing. {now} asks at once: a batch between two of its steps is left half done "
-        "(recoverable)."
+    return msg.WRITER_CONTROLS_CHOICES(
+        wait=wait or msg.WRITER_CONTROLS_WAIT(),
+        now=now or dialog_labels.WRITER_DIALOGS_DRAIN(),
+        duration=_duration(access.idle_seconds),
+        limit=_minutes(access.idle_cap_seconds),
     )
 
 
@@ -1053,7 +1035,8 @@ def _since(stamp: datetime | None, now: datetime, word: str) -> str:
     if stamp is None:
         return ""
     clock = stamp.astimezone().strftime("%H:%M:%S")
-    return f" {word} {clock}, {_duration(max(0.0, (now - stamp).total_seconds()))} ago"
+    caption = msg.WRITER_CONTROLS_STARTED if word == "started" else msg.WRITER_CONTROLS_AT
+    return caption(clock=clock, duration=_duration(max(0.0, (now - stamp).total_seconds())))
 
 
 def _duration(seconds: float) -> str:
@@ -1069,4 +1052,4 @@ def _duration(seconds: float) -> str:
 
 def _minutes(seconds: float) -> str:
     minutes = max(1, round(seconds / 60))
-    return f"{minutes} minute" + ("" if minutes == 1 else "s")
+    return msg.WRITER_CONTROLS_MINUTES(n=minutes, count=minutes)

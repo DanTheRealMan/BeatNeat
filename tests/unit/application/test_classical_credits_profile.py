@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from beatneat.application.settings_profile import (
     V09100_PROFILE_FIELDS,
     V0911_PROFILE_FIELDS,
+    V0913_PROFILE_FIELDS,
     V0980_PROFILE_FIELDS,
     V0990_PROFILE_FIELDS,
     SettingsProfileError,
@@ -24,7 +25,7 @@ def test_each_credit_is_off_at_first_and_separate_from_the_conductor(field: str)
     assert enabled.fill_missing_conductor is False
     assert all(getattr(enabled, other) is False for other in _FIELDS if other != field)
     document = profiles.portable_document(enabled)
-    assert document["schema"] == "mp3-cleaner-settings-profile-v118"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v119"
     assert document["settings"][field] is True
     preview = profiles.preview_document(document, UserSettings())
     assert preview.settings == enabled
@@ -37,7 +38,11 @@ def test_profile_from_097_preserves_the_local_choices() -> None:
     document["schema"] = "mp3-cleaner-settings-profile-v113"
     # A v113 profile names neither these credits nor v115's alphabet settings.
     for field in (
-        V0980_PROFILE_FIELDS | V0990_PROFILE_FIELDS | V09100_PROFILE_FIELDS | V0911_PROFILE_FIELDS
+        V0980_PROFILE_FIELDS
+        | V0990_PROFILE_FIELDS
+        | V09100_PROFILE_FIELDS
+        | V0911_PROFILE_FIELDS
+        | V0913_PROFILE_FIELDS
     ):
         del document["settings"][field]
     for selected in (False, True):

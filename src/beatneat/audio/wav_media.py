@@ -450,16 +450,18 @@ def mirror_info(
 
 # The fields a write plan clears, in the INFO list's names (a plan that manages none: none).
 def _cleared_info_fields(values: ManagedID3Values) -> tuple[str, ...]:
-    if values.tag_patch is not None:
+    patch = values.tag_patch if values.inbox is None else values.inbox.tags
+    if patch is not None:
         names = {"track_number": "track"}
         return tuple(
             names.get(field, field)
-            for field, entries in values.tag_patch.fields
+            for field, entries in patch.fields
             if not entries and names.get(field, field) in INFO_FIELD_NAMES
         )
     if any(
         value is not None
         for value in (
+            values.inbox,
             values.lyrics,
             values.loudness_tags,
             values.musical_tags,

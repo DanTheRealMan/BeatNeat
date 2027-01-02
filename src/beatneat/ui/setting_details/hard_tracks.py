@@ -9,7 +9,7 @@ writes.
 
 from __future__ import annotations
 
-from beatneat.ui.review_messages import LOCAL_LYRICS_DECIDES
+from beatneat.ui.review_messages import ANALYTICS_ACCURACY_PATH, LOCAL_LYRICS_DECIDES
 from beatneat.ui.setting_details.model import SettingDetails, choice, level, off, on
 
 _SAFETY = (
@@ -101,7 +101,8 @@ DETAILS: dict[str, SettingDetails] = {
             "On Monthly the server makes the report as an operation run on the chosen day and "
             "time, or soon after starting if it missed that time; Off leaves reports to Analytics "
             "on request. The report shows how often the proposals called confident were right in "
-            "your latest decisions."
+            "your latest decisions. Accuracy uses Review decisions, so Analytics filters pause "
+            "while you read the report."
         ),
         options=(
             choice(
@@ -113,10 +114,7 @@ DETAILS: dict[str, SettingDetails] = {
             choice("off", "Off", "Make a report only when you ask for one in Analytics."),
         ),
         default="Monthly. The report only reads decisions, so it is cheap and safe to run.",
-        interactions=(
-            "The background server runs it as an operation run with Pause, Continue and Cancel. "
-            "Analytics > Accuracy shows each report; Run report now makes one at any time."
-        ),
+        interactions=ANALYTICS_ACCURACY_PATH.text,
         when_to_change="Turn it off when you only want reports on request.",
         safety="It reads the database and stores one small report. It never changes a file.",
         example="On 1 December the server reports on the decisions of the 30 days before.",

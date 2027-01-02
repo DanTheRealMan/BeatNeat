@@ -64,7 +64,7 @@ DETAILS: dict[str, SettingDetails] = {
         decides="Whether to offer local artist and album sidecar previews for scanned folders.",
         options=(
             on("Preview the exact XML and choose whether to write it beside the music."),
-            off("Hide sidecar export and refuse new writes. Undo remains available."),
+            off("Explain why sidecar export is unavailable. Undo remains available."),
         ),
         default="Off. Choose On when preparing a library for Plex's music NFO agent.",
         interactions=(
@@ -1152,7 +1152,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "A sync that does not ask never merges two albums across folders: it holds them, and "
-            "Activity names each one with the way to merge it (Tools > Plex > Duplicate albums). "
+            "Activity names each one with the way to merge it (Tools > Plex and players > "
+            "Duplicate albums). "
             "A sync that you confirm merges no album that its comparison did not list: one that "
             "Plex splits after the comparison is reported. Every merge is journaled and "
             "verified, and Activity names each merged album. Plex merges have no automatic Undo "

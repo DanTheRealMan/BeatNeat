@@ -496,13 +496,14 @@ def test_the_apply_bar_applies_every_approved_change_as_one_batch(
         assert window.review_queue_controller.select_review_path(song)
         window.review_page.approve_button.click()
     assert not bar.isHidden()
-    assert bar.summary_label.text() == "2 approved and ready to write"
+    assert bar.summary_label.text() == "Approved files: 2 ready to write"
     assert bar.show_button.text() == "Review the 2"
     assert bar.apply_button.text() == "Write 2 files…"
     assert bar.apply_button.property("kind") == "write"
     assert chips["approved"].text() == "Approved 2" and chips["decide"].text() == "To decide 1"
-    # The rail counts a proposal until it is decided and written.
-    assert window.navigation_rail.count(Workspace.REVIEW) == 3
+    # Home and Review count decisions. Apply still names the two approved songs.
+    assert window.navigation_rail.count(Workspace.REVIEW) == 1
+    assert window.home_workspace._decision_counts == (1, 2)
 
     # Review the 2: the queue lists the approved changes only.
     bar.show_button.click()
@@ -717,7 +718,8 @@ def test_the_proposal_shows_its_song_its_place_and_why(
     window = _window(qtbot, session_factory, review_garbled_letters=letters)
     window.review_queue_controller._select_review_row(1)
 
-    assert window.review_page.review_proposal_title.text().startswith("Reviewed title")
+    assert window.review_page.review_proposal_title.text() == "Old title"
+    assert window.review_page.becomes.text().startswith("becomes Reviewed title")
     assert window.review_page.review_proposal_artist.text() == "Reviewed artist"
     assert window.review_page.review_proposal_position.text() == "2 of 2"
     confidence = window.review_page.review_proposal_confidence.text()

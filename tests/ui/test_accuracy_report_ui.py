@@ -134,6 +134,22 @@ def test_the_panel_says_when_there_is_no_report_yet(qtbot: Any) -> None:
     assert not panel.refit_banner.isVisibleTo(panel)
 
 
+def test_reopening_accuracy_while_reading_uses_the_same_answer(qtbot: Any) -> None:
+    reads = []
+
+    def read() -> dict[str, Any]:
+        reads.append(1)
+        return _document()
+
+    panel = AccuracyReportPanel(read)
+    qtbot.addWidget(panel)
+    panel.shown()
+    panel.shown()
+    qtbot.waitUntil(lambda: not panel._runner.busy)
+    assert reads == [1]
+    panel.shutdown()
+
+
 def test_analytics_has_an_accuracy_tab_that_reads_the_stored_reports(
     qtbot: Any, tmp_path: Path
 ) -> None:
@@ -157,9 +173,9 @@ def test_analytics_has_an_accuracy_tab_that_reads_the_stored_reports(
     qtbot.addWidget(workspace)
     workspace.resize(1200, 900)
     workspace.show()
-    labels = [workspace.tab_bar.tabText(index) for index in range(workspace.tab_bar.count())]
-    assert labels[-1] == "Accuracy"
     workspace.show_tab(ACCURACY_TAB)
+    assert workspace.tab_bar.tabText(workspace.tab_bar.currentIndex()) == "Quality"
+    assert workspace.page_bar.tabText(workspace.page_bar.currentIndex()) == "Accuracy"
     assert workspace.pages.currentWidget() is panel
     assert reads == [1]
     assert not workspace.export_button.isVisibleTo(workspace)

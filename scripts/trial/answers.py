@@ -8,6 +8,7 @@ Archive answer from the invented catalog, every other source answers "nothing fo
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from collections.abc import Iterator
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any, Final
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from scripts.trial import demo_music
+from scripts.trial import demo_music, isolation
 from scripts.trial.demo_music import ALBUMS, VARIOUS, VARIOUS_ID, Album
 
 FINGERPRINTS: Final = "fingerprints.json"
@@ -364,12 +365,26 @@ class MadeUpInternet:
         return 200, {"content-type": "application/json"}, json.dumps(document).encode()
 
 
+def no_drives(data: Path) -> None:
+    """All trial music lives on one simulated volume. Never list or probe the host's drives."""
+    from beatneat.application import moved_folder_finder
+    from beatneat.application.volume_reachability import volume_root
+
+    volume = volume_root(data)
+    moved_folder_finder.connected_drives = lambda: ()
+    moved_folder_finder.volume_answers = lambda root: root == volume
+
+
 def install(folder: Path, *, pace: float = 0.0) -> MadeUpInternet:
     """Answer every online request of this process here, each after ``pace`` seconds. Nothing waits
     for a real server's pace."""
 
     from beatneat.providers import http
 
+    # The demo maker and the tool rehearsals also run without the desktop window.
+    # Tests using only the made-up web replies have no trial walls or volume.
+    if os.environ.get(isolation.ENV_DATA):
+        no_drives(isolation.active().data)
     internet = MadeUpInternet(folder, pace=pace)
 
     send_for_real = http.UrllibTransport.send

@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Run operations](run-operations.md) · Next: [Processing and research operations](processing-and-research-operations.md)
 
-The 61 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 84 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -17,12 +17,14 @@ The 61 operations of this area, generated from the code like the rest of the [op
 | [`library.coverage.audit`](#op-library-coverage-audit) | read-only |  | — | Walk the library roots once and report the supported files missing from the Library, the Library rows whose files are gone, and the `library.scan` that fixes it. |
 | [`library.jobs.list`](#op-library-jobs-list) | read-only |  | — | List recent scan jobs. |
 | [`library.jobs.resume`](#op-library-jobs-resume) | writes database |  | — | Resume an interrupted scan job by its id. |
+| [`library.selection.summary`](#op-library-selection-summary) | read-only |  | — | Count selected songs and compare their tags. |
 | [`library.inventory.list`](#op-library-inventory-list) | read-only |  | — | Page and sort the inventory, optionally filtered by a Library pipeline value. |
 | [`library.saved_views.list`](#op-library-saved_views-list) | read-only |  | — | List named views and their available column keys. |
 | [`library.saved_views.save`](#op-library-saved_views-save) | writes database |  | — | Save a named Tracks, Albums or Review view. |
 | [`library.saved_views.delete`](#op-library-saved_views-delete) | writes database |  | — | Remove a saved view preference. |
 | [`library.saved_views.read`](#op-library-saved_views-read) | read-only |  | — | Read one page of the current rows of a Tracks or Albums view. |
 | [`library.saved_views.export`](#op-library-saved_views-export) | read-only |  | — | Export the Tracks or Albums view's ordered columns as CSV. |
+| [`library.albums.why_split`](#op-library-albums-why_split) | read-only |  | — | Explain why Plex, Jellyfin, Navidrome or Kodi shows an album more than once. |
 | [`library.albums.list`](#op-library-albums-list) | read-only |  | — | Page the Library's albums, as the desktop's Albums view lists them: its current tracks grouped by album title and owner (the album artist, else the track artist; compared without case and with spacing folded; a title with its own disc qualifier stays an album of its own). |
 | [`library.albums.completeness.audit`](#op-library-albums-completeness-audit) | read-only |  | — | Compare current Library albums with their chosen exact editions using cached MusicBrainz tracklists. |
 | [`library.albums.add_to_musicbrainz.prepare`](#op-library-albums-add_to_musicbrainz-prepare) | read-only |  | — | Prepare MusicBrainz's Add Release form for a Library album research found no MusicBrainz release for, filled in from its reviewed tags and measured track lengths. |
@@ -62,11 +64,32 @@ The 61 operations of this area, generated from the code like the rest of the [op
 | [`analytics.genres.fingerprints`](#op-analytics-genres-fingerprints) | read-only |  | — | Read artists' genre fingerprints: their shares on one wheel of seven families (`wheel_families`), each with up to three of its most common styles (`spokes`). |
 | [`analytics.genres.lifecycles`](#op-analytics-genres-lifecycles) | read-only |  | — | Read each genre's (or family's) life over the years: first, peak and last year and its value per year. |
 | [`analytics.genres.select`](#op-analytics-genres-select) | read-only |  | — | Open the tracks of one or more Genres over time marks, as the desktop's Show tracks opens them in Library: the drill-down, the exact count and a page of the Library's rows. |
+| [`library.moved_folder.find`](#op-library-moved_folder-find) | read-only |  | — | Name the library folders whose songs are not there, and where the songs may be now. |
+| [`library.moved_folder.compare`](#op-library-moved_folder-compare) | writes database |  | — | Compare a library folder that moved with its new place, song by song. |
+| [`library.moved_folder.status`](#op-library-moved_folder-status) | read-only |  | — | The comparisons and takeovers of moved folders, newest first, or the one with `move_id`. |
+| [`library.moved_folder.songs`](#op-library-moved_folder-songs) | read-only |  | — | List the songs of a comparison. |
+| [`library.moved_folder.forget`](#op-library-moved_folder-forget) | writes database |  | — | Drop a comparison that nothing was taken over from. |
+| [`library.moved_folder.takeover.preview`](#op-library-moved_folder-takeover-preview) | preview |  | — | Preview what a takeover changes. |
+| [`library.moved_folder.takeover.execute`](#op-library-moved_folder-takeover-execute) | writes database |  | `preview_id` | Give the songs of a moved folder their new place in BeatNeat, with their reviews, choices, measurements and history. |
+| [`library.moved_folder.undo.preview`](#op-library-moved_folder-undo-preview) | preview |  | — | Preview the Undo of a takeover. |
+| [`library.moved_folder.undo.execute`](#op-library-moved_folder-undo-execute) | writes database |  | `preview_id` | Undo a takeover while BeatNeat changed none of its songs at the new place. |
 | [`library.manifest.export`](#op-library-manifest-export) | read-only |  | — | Write a copy-integrity manifest of the Library roots as JSON Lines, so copies and backups can be verified later. |
 | [`library.manifest.verify`](#op-library-manifest-verify) | read-only |  | — | Check every entry of a manifest against the Library or a backup copy. |
 | [`library.manifest.check`](#op-library-manifest-check) | read-only |  | — | Check the Library against its previous manifest check: write an incremental manifest of the Library roots (only new and changed files are read; the previous check's entries are reused) and compare it with the previous one. |
-| [`library.intake.run`](#op-library-intake-run) | writes database | yes | — | Find settled audio files in the configured intake folders, scan and research them through Process to approval, and compare them with current Library fingerprint groups. |
+| [`library.intake.run`](#op-library-intake-run) | writes media and database | yes | — | Check Inbox folders now. |
 | [`library.intake.list`](#op-library-intake-list) | read-only |  | — | List inventoried intake files and their comparison with matching Library fingerprints. |
+| [`library.intake.folders.list`](#op-library-intake-folders-list) | read-only |  | — | List the Inbox folders with the choices that count for each one, its permission and its songs. |
+| [`library.intake.folders.update`](#op-library-intake-folders-update) | writes database |  | — | Change choices of one Inbox folder. |
+| [`library.intake.permission.preview`](#op-library-intake-permission-preview) | preview |  | — | Show what an Inbox folder would be allowed to do by itself, as the window asks it. |
+| [`library.intake.permission.withdraw`](#op-library-intake-permission-withdraw) | writes database |  | — | Take the permission of an Inbox folder back. |
+| [`library.intake.status`](#op-library-intake-status) | read-only |  | — | Show the last check, next check and waiting songs for each Inbox folder. |
+| [`library.intake.arrivals.list`](#op-library-intake-arrivals-list) | read-only |  | — | List up to 100 arrivals with the step and reason for each song. |
+| [`library.intake.pause`](#op-library-intake-pause) | writes database |  | — | Pause an Inbox folder after the current song. |
+| [`library.intake.resume`](#op-library-intake-resume) | writes database |  | — | Continue checking an Inbox folder under its current permission. |
+| [`library.intake.answer.preview`](#op-library-intake-answer-preview) | preview |  | — | Compare one waiting Inbox song with its library copy. |
+| [`library.intake.answer.execute`](#op-library-intake-answer-execute) | writes media and database | yes | `confirmation_id` | Confirm one Inbox comparison and continue this song. |
+| [`library.intake.undo.preview`](#op-library-intake-undo-preview) | writes database | yes | — | Show which songs can go back to the Inbox and which must stay. |
+| [`library.intake.undo.execute`](#op-library-intake-undo-execute) | writes media and database | yes | `confirmation_id` | Return the reviewed songs to the Inbox and undo their changes. |
 | [`library.backup_compare.audit`](#op-library-backup_compare-audit) | read-only |  | — | Compare the Library with its backup copies (mirror folders holding each file at the same path relative to its Library root) and classify every missing, changed or emptied audio file: `unexpected`, `removed_by_app` (Library Delete or an unreadable file), `poorer_duplicate` (a duplicate removal whose kept copy is in the Library, proven by its records or else by its sound) or `before_first_scan` (gone or changed before the app first saw it); unchanged files and the app's moves and writes are counted while the file is still as they left it. |
 | [`library.paths.check`](#op-library-paths-check) | read-only |  | — | Find every current file whose path a write could not keep, by the same rules as the write: `path_too_long` (more than 240 characters below the library root, counted in UTF-16 units as Windows counts them, or the stricter limit `path_length_limit` leaves beside the root), `unsafe_name` or `unsafe_folder` (a forbidden character, a reserved name, a trailing dot or space, a part over 255 units) and `hidden_name` (a file name starting with '.'). |
 
@@ -227,6 +250,23 @@ rows still marked available whose files no longer exist.
 
 </details>
 
+<a id="op-library-selection-summary"></a>
+<details>
+<summary><code>library.selection.summary</code>: Count selected songs and compare their tags.</summary>
+
+- **Arguments:** *`excluded_ids`*, *`filter`*, *`ids`*. either `ids` (inventory ids) or `filter`
+  (the Library search and facets, {} for all current songs), with optional `excluded_ids` for
+  unticked rows of a filter.
+- **Result:** count, missing ids, known length and number of unknown lengths, size, shared and
+  different tags, states, Review count, artist and album counts.
+- **Safety:** reads only the current Library index.
+- **Limits:** counts distinct nonempty artist and album names. No song files are opened.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_selection_summary` · HTTP `POST /v1/library/selection/summary` ·
+  terminal `automation call library.selection.summary`.
+
+</details>
+
 <a id="op-library-inventory-list"></a>
 <details>
 <summary><code>library.inventory.list</code>: Page and sort the inventory, optionally filtered by a Library pipeline value.</summary>
@@ -347,6 +387,23 @@ By default only current files under the saved scan roots are listed.
 - **Effect:** read-only.
 - **Interfaces:** MCP `operation_call` only · HTTP `POST /v1/library/saved-views/export` · terminal
   `automation call library.saved_views.export`.
+
+</details>
+
+<a id="op-library-albums-why_split"></a>
+<details>
+<summary><code>library.albums.why_split</code>: Explain why Plex, Jellyfin, Navidrome or Kodi shows an album more than once.</summary>
+
+- **Arguments:** `title`. `title` (album name, up to 512 characters).
+- **Result:** `songs` with the tags read from the files, `splits` (songs apart, players, `reasons`,
+  `cures` and `leave`), `differences`, songs with `saved` values, drives that are `away`, `changed`
+  songs, `ambiguous` songs with several titles, editions or release IDs, and `plex` groups. Only a
+  complete comparison can offer a `suggestion` with `tracks` for `library.tags.preview`.
+- **Safety:** read-only, up to 256 matching songs, no player contact. A later tag edit needs
+  confirmation, a verified backup and Undo.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_albums_why_split` · HTTP `POST /v1/library/albums/why-split` ·
+  terminal `automation call library.albums.why_split`.
 
 </details>
 
@@ -949,8 +1006,8 @@ after a burst of applied changes (once they have been quiet for five minutes) an
 
 - **Arguments:** *`filter_options`*. `filter_options` (also list the filter row's choices: the
   Library roots and the folders below them, the genres and the year range).
-- **Result:** `tabs`, `metrics` (name, title, form, unit, source, whether the filters apply,
-  description), `left_out` and `filter_options`.
+- **Result:** `tabs` (tab ID, group ID, title, description and metrics), `metrics` (name, title,
+  form, unit, source, whether the filters apply, description), `left_out` and `filter_options`.
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `analytics_catalog` · HTTP `POST /v1/analytics/catalog` · terminal `automation
@@ -1298,6 +1355,157 @@ styles two artists share, and needs a fifth of an artist's songs on the wheel.
 
 </details>
 
+<a id="op-library-moved_folder-find"></a>
+<details>
+<summary><code>library.moved_folder.find</code>: Name the library folders whose songs are not there, and where the songs may be now.</summary>
+
+- **Arguments:** none.
+- **Result:** `folders`, each with `folder`, `state` (`gone`, `empty`, `unsure` or `out_of_reach`),
+  `may_be_disconnected` (true: the drive may only be disconnected, so ask the person) and `places`
+  (`folder`, `found` of `looked_for` songs).
+- **Safety:** read-only; looks for a few songs by name and size on the connected drives.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_moved_folder_find` · HTTP `GET /v1/library/moved-folder/find` ·
+  terminal `automation call library.moved_folder.find`.
+
+</details>
+
+<a id="op-library-moved_folder-compare"></a>
+<details>
+<summary><code>library.moved_folder.compare</code>: Compare a library folder that moved with its new place, song by song.</summary>
+
+- **Arguments:** `new_folder`, `old_folder`, *`depth`*. `old_folder` and `new_folder` (full paths),
+  and `depth`: `full` (default) compares the contents of every song, `sample` up to 300 of them,
+  `names` only names and sizes. A deeper or stopped comparison continues the earlier one.
+- **Result:** `move_id`, `state` (`comparing` or `compared`), `old_place` (`gone`, `empty`,
+  `same_folder`, `still_there`, `unsure` or `out_of_reach`), `counts` (`same`, `changed`, `missing`,
+  `unproven`, `claimed`, `waiting`, `record`), `sample`, `extra` (files BeatNeat doesn't know),
+  `unreadable` and `links`.
+- **Safety:** only reads music files; saves the result in the library database.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_moved_folder_compare` · HTTP `POST /v1/library/moved-folder/compare`
+  · terminal `automation call library.moved_folder.compare`.
+
+</details>
+
+<a id="op-library-moved_folder-status"></a>
+<details>
+<summary><code>library.moved_folder.status</code>: The comparisons and takeovers of moved folders, newest first, or the one with <code>move_id</code>.</summary>
+
+- **Arguments:** *`move_id`*.
+- **Result:** `moves` with the fields of `library.moved_folder.compare`, and `taken_at` and
+  `undone_at`.
+- **Safety:** read-only.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_moved_folder_status` · HTTP `GET /v1/library/moved-folder/status` ·
+  terminal `automation call library.moved_folder.status`.
+
+</details>
+
+<a id="op-library-moved_folder-songs"></a>
+<details>
+<summary><code>library.moved_folder.songs</code>: List the songs of a comparison.</summary>
+
+- **Arguments:** `move_id`, *`after`*, *`limit`*, *`outcomes`*. `move_id` from
+  `library.moved_folder.compare`; optional `outcomes` (default: every song that is not the same),
+  `after` (the last `record_id` you have) and `limit` (1-500, default 100).
+- **Result:** `songs` (`record_id`, `old_path`, `new_path`, `outcome`, `proof`, `reason`, `taken`),
+  and `next_after`, null at the end.
+- **Safety:** read-only.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_moved_folder_songs` · HTTP `POST /v1/library/moved-folder/songs` ·
+  terminal `automation call library.moved_folder.songs`.
+
+</details>
+
+<a id="op-library-moved_folder-forget"></a>
+<details>
+<summary><code>library.moved_folder.forget</code>: Drop a comparison that nothing was taken over from.</summary>
+
+- **Arguments:** `move_id`. `move_id` from `library.moved_folder.compare`.
+- **Result:** `forgotten`.
+- **Safety:** removes only the saved comparison.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_moved_folder_forget` · HTTP `POST /v1/library/moved-folder/forget` ·
+  terminal `automation call library.moved_folder.forget`.
+
+</details>
+
+<a id="op-library-moved_folder-takeover-preview"></a>
+<details>
+<summary><code>library.moved_folder.takeover.preview</code>: Preview what a takeover changes.</summary>
+
+- **Arguments:** `move_id`, *`old_folder_is_gone`*. `move_id` from `library.moved_folder.compare`,
+  and `old_folder_is_gone`: true only when the person says that the old folder is gone for good and
+  not only disconnected. Connected AI apps must leave it false. Songs still at the old place stop
+  the takeover.
+- **Result:** `songs`, `left_out` (counts), `saved_folders` and `settings` (before and after),
+  `elsewhere` (programs where the person changes the folder: `program`, `folder`, `text`), `notes`
+  (what doesn't follow), `undos_lost` (earlier changes to these songs that can't be undone any more
+  afterwards), `backup` (the copy of the library database: `path`, `size_bytes`, `free_bytes`,
+  `made_already`), `seconds` (about how long it takes: `all`, and `alone` for the part in which
+  nothing else can change the library), `blockers`, `can_take_over` and `confirmation_id`.
+- **Safety:** read-only.
+- **Effect:** preview.
+- **Interfaces:** MCP `library_moved_folder_takeover_preview` · HTTP `POST
+  /v1/library/moved-folder/takeover/preview` · terminal `automation call
+  library.moved_folder.takeover.preview`.
+
+</details>
+
+<a id="op-library-moved_folder-takeover-execute"></a>
+<details>
+<summary><code>library.moved_folder.takeover.execute</code>: Give the songs of a moved folder their new place in BeatNeat, with their reviews, choices, measurements and history.</summary>
+
+- **Arguments:** `confirmation_id`, `move_id`, *`old_folder_is_gone`*. the `move_id`,
+  `confirmation_id` and `old_folder_is_gone` of `library.moved_folder.takeover.preview`. Connected
+  AI apps must leave it false.
+- **Result:** `state`, `taken`, `left_out`, `left_out_songs` (`path`, `reason`), `settings`,
+  `elsewhere`, `notes` and `backup`.
+- **Safety:** never writes a music file. Makes and verifies a copy of the library database first,
+  then changes everything in one step. Every other write answers `writer_busy` during that step,
+  with the seconds to wait. The copy stays until the person removes it in the settings.
+  `library.moved_folder.undo.execute` puts it back.
+- **Effect:** writes database; an execute echoes its preview's `preview_id`.
+- **Interfaces:** MCP `library_moved_folder_takeover_execute` · HTTP `POST
+  /v1/library/moved-folder/takeover/execute` · terminal `automation call
+  library.moved_folder.takeover.execute`.
+
+</details>
+
+<a id="op-library-moved_folder-undo-preview"></a>
+<details>
+<summary><code>library.moved_folder.undo.preview</code>: Preview the Undo of a takeover.</summary>
+
+- **Arguments:** `move_id`. `move_id`.
+- **Result:** `songs`, `saved_folders`, `settings`, `changed_songs` (they stop the Undo), `backup`
+  (`made_already` when the copy from the takeover is still there), `seconds`, `blockers`, `can_undo`
+  and `confirmation_id`.
+- **Safety:** read-only.
+- **Effect:** preview.
+- **Interfaces:** MCP `library_moved_folder_undo_preview` · HTTP `POST
+  /v1/library/moved-folder/undo/preview` · terminal `automation call
+  library.moved_folder.undo.preview`.
+
+</details>
+
+<a id="op-library-moved_folder-undo-execute"></a>
+<details>
+<summary><code>library.moved_folder.undo.execute</code>: Undo a takeover while BeatNeat changed none of its songs at the new place.</summary>
+
+- **Arguments:** `confirmation_id`, `move_id`. `move_id` and the `confirmation_id` of
+  `library.moved_folder.undo.preview`.
+- **Result:** `state` and `backup`.
+- **Safety:** never writes a music file. Changes everything in one step, so that a stop leaves the
+  library as it was. Makes and verifies a copy of the library database first only when the copy from
+  the takeover is gone. Every other write answers `writer_busy` during that step.
+- **Effect:** writes database; an execute echoes its preview's `preview_id`.
+- **Interfaces:** MCP `library_moved_folder_undo_execute` · HTTP `POST
+  /v1/library/moved-folder/undo/execute` · terminal `automation call
+  library.moved_folder.undo.execute`.
+
+</details>
+
 <a id="op-library-manifest-export"></a>
 <details>
 <summary><code>library.manifest.export</code>: Write a copy-integrity manifest of the Library roots as JSON Lines, so copies and backups can be verified later.</summary>
@@ -1359,16 +1567,13 @@ records the baseline. The API server runs it on its schedule as an operation run
 
 <a id="op-library-intake-run"></a>
 <details>
-<summary><code>library.intake.run</code>: Find settled audio files in the configured intake folders, scan and research them through Process to approval, and compare them with current Library fingerprint groups.</summary>
+<summary><code>library.intake.run</code>: Check Inbox folders now.</summary>
 
-The server schedules background runs with Pause, Continue and Cancel.
-
-- **Arguments:** none.
-- **Result:** `count`, `verdicts`, `scope_count`, `cancelled` and `media_changed`.
-- **Safety:** writes inventory and evidence in the database and uses enabled research providers. It
-  never applies changes.
-- **Settings:** `intake_folders`, `intake_check_schedule`, `intake_check_time`, `intake_full_auto`.
-- **Effect:** writes database; uses the network.
+- **Arguments:** *`folder`*. optional `folder`.
+- **Result:** an operation run with `run_id`, `status` and, when done, `result` with `count`,
+  `folders` and `cancelled`.
+- **Safety:** only a current permission from the window lets the folder change songs.
+- **Effect:** writes media and database; uses the network.
 - **Interfaces:** MCP `library_intake_run` · HTTP `POST /v1/library/intake/run` · terminal
   `automation call library.intake.run`.
 
@@ -1384,6 +1589,196 @@ The server schedules background runs with Pause, Continue and Cancel.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_intake_list` · HTTP `GET /v1/library/intake/list` · terminal
   `automation call library.intake.list`.
+
+</details>
+
+<a id="op-library-intake-folders-list"></a>
+<details>
+<summary><code>library.intake.folders.list</code>: List the Inbox folders with the choices that count for each one, its permission and its songs.</summary>
+
+- **Arguments:** none.
+- **Result:** `items`, each with `folder`, `choices`, `own` (the choices it has for itself),
+  `permission` (`none`, `given`, `asks`, `withdrawn` or `ended`), `works_by_itself`, `given_at`,
+  `new` (what allows more than the person allowed, each with `name`, `allowed` and `now`) and
+  `problem` (why it prepares only although its choices say more, or null), `songs` (how many in each
+  state) and `arrived_today`, and `count`.
+- **Safety:** read-only.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_intake_folders_list` · HTTP `GET /v1/library/intake/folders/list` ·
+  terminal `automation call library.intake.folders.list`.
+
+</details>
+
+<a id="op-library-intake-folders-update"></a>
+<details>
+<summary><code>library.intake.folders.update</code>: Change choices of one Inbox folder.</summary>
+
+Supply `folder` and at least one setting in `choices`. Only named settings change. Use null to
+return to the shared setting. Unknown names or wrong types stop the change.
+
+- **Arguments:** `choices`, `folder`.
+- **Result:** `folder`, `choices`, `own` (the choices it has for itself), `permission` (`none`,
+  `given`, `asks`, `withdrawn` or `ended`), `works_by_itself`, `given_at`, `new` (what allows more
+  than the person allowed, each with `name`, `allowed` and `now`) and `problem` (why it prepares
+  only although its choices say more, or null), and `saved`. Check `problem` for a missing
+  destination, playlist program or playlist folder.
+- **Safety:** saves the choices and changes no file. It never gives a permission: when a choice
+  allows more than the person allowed, the folder prepares only until they answer in the window.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_intake_folders_update` · HTTP `POST
+  /v1/library/intake/folders/update` · terminal `automation call library.intake.folders.update`.
+
+</details>
+
+<a id="op-library-intake-permission-preview"></a>
+<details>
+<summary><code>library.intake.permission.preview</code>: Show what an Inbox folder would be allowed to do by itself, as the window asks it.</summary>
+
+- **Arguments:** `folder`. `folder`.
+- **Result:** `folder`, `may`, `asks` and `never` (lines with `key` and `text`), `new`, `problem`
+  (why it can't be allowed now, or null) and `given_in`.
+- **Safety:** read-only. Only a click in the window gives the permission; no operation can.
+- **Effect:** preview.
+- **Interfaces:** MCP `library_intake_permission_preview` · HTTP `POST
+  /v1/library/intake/permission/preview` · terminal `automation call
+  library.intake.permission.preview`.
+
+</details>
+
+<a id="op-library-intake-permission-withdraw"></a>
+<details>
+<summary><code>library.intake.permission.withdraw</code>: Take the permission of an Inbox folder back.</summary>
+
+It counts from the next write; the folder then prepares only.
+
+- **Arguments:** `folder`. `folder`.
+- **Result:** `folder`, `choices`, `own` (the choices it has for itself), `permission` (`none`,
+  `given`, `asks`, `withdrawn` or `ended`), `works_by_itself`, `given_at`, `new` (what allows more
+  than the person allowed, each with `name`, `allowed` and `now`) and `problem` (why it prepares
+  only although its choices say more, or null).
+- **Safety:** saves the answer and changes no file. What was filed can still be undone.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_intake_permission_withdraw` · HTTP `POST
+  /v1/library/intake/permission/withdraw` · terminal `automation call
+  library.intake.permission.withdraw`.
+
+</details>
+
+<a id="op-library-intake-status"></a>
+<details>
+<summary><code>library.intake.status</code>: Show the last check, next check and waiting songs for each Inbox folder.</summary>
+
+- **Arguments:** none.
+- **Result:** `folders`. While checking, `progress` includes `total`, `filed`, `waits` and `removed`
+  for this check.
+- **Safety:** no media changes.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_intake_status` · HTTP `GET /v1/library/intake/status` · terminal
+  `automation call library.intake.status`.
+
+</details>
+
+<a id="op-library-intake-arrivals-list"></a>
+<details>
+<summary><code>library.intake.arrivals.list</code>: List up to 100 arrivals with the step and reason for each song.</summary>
+
+- **Arguments:** *`by_run`*, *`folder`*, *`limit`*, *`offset`*, *`state`*. `folder`, `state`,
+  `limit`, `offset`. Use `by_run` without `state` for up to 12 runs.
+- **Result:** `total`, `items`. Songs include file tags, `question`, `answer` and `compare_path`
+  when saved. Optional `album_limits` gives the reasons for unavailable choices at the last check.
+  Use the original `path` for Undo, not `library_path`.
+- **Safety:** no media changes.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_intake_arrivals_list` · HTTP `POST /v1/library/intake/arrivals/list`
+  · terminal `automation call library.intake.arrivals.list`.
+
+</details>
+
+<a id="op-library-intake-pause"></a>
+<details>
+<summary><code>library.intake.pause</code>: Pause an Inbox folder after the current song.</summary>
+
+- **Arguments:** `folder`. `folder`.
+- **Result:** `folder`, `paused`.
+- **Safety:** no media changes.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_intake_pause` · HTTP `POST /v1/library/intake/pause` · terminal
+  `automation call library.intake.pause`.
+
+</details>
+
+<a id="op-library-intake-resume"></a>
+<details>
+<summary><code>library.intake.resume</code>: Continue checking an Inbox folder under its current permission.</summary>
+
+- **Arguments:** `folder`. `folder`.
+- **Result:** `folder`, `paused`.
+- **Safety:** no media changes.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_intake_resume` · HTTP `POST /v1/library/intake/resume` · terminal
+  `automation call library.intake.resume`.
+
+</details>
+
+<a id="op-library-intake-answer-preview"></a>
+<details>
+<summary><code>library.intake.answer.preview</code>: Compare one waiting Inbox song with its library copy.</summary>
+
+- **Arguments:** `keep`, `song`, `tags`. `song` (original path), `keep` (new, old or both), `tags`
+  (old, new or new_fill_gaps for a replacement).
+- **Result:** `status`, `effects`, file identities and a single-use `confirmation_id` when ready. An
+  album refusal names the `blocked_choice` and explains why in `effects`. A stopped folder returns
+  `resume: true`. The ready `comparison` gives `incoming` and `library` with `format`, `lossless`,
+  `bitrate_kbps`, `size_bytes` and `duration_seconds`. `better` is incoming, library or null if
+  there is no clear winner.
+- **Safety:** reads only.
+- **Effect:** preview.
+- **Interfaces:** MCP `library_intake_answer_preview` · HTTP `POST
+  /v1/library/intake/answer/preview` · terminal `automation call library.intake.answer.preview`.
+
+</details>
+
+<a id="op-library-intake-answer-execute"></a>
+<details>
+<summary><code>library.intake.answer.execute</code>: Confirm one Inbox comparison and continue this song.</summary>
+
+- **Arguments:** `confirmation_id`. `confirmation_id`.
+- **Result:** `status`, `message` if waiting.
+- **Safety:** checks both files again and uses the run's backups and Undo. No change to folder
+  permissions.
+- **Effect:** writes media and database; uses the network; an execute echoes its preview's
+  `confirmation_id`.
+- **Interfaces:** MCP `library_intake_answer_execute` · HTTP `POST
+  /v1/library/intake/answer/execute` · terminal `automation call library.intake.answer.execute`.
+
+</details>
+
+<a id="op-library-intake-undo-preview"></a>
+<details>
+<summary><code>library.intake.undo.preview</code>: Show which songs can go back to the Inbox and which must stay.</summary>
+
+- **Arguments:** `run_id`, *`song`*. `run_id`, `song`.
+- **Result:** `status`, `items`, `left`, `confirmation_id` when ready. `playlist_entries` lists
+  other places at risk when a song leaves the library (`program`, `playlist_id`, `playlist`, `path`,
+  `title`, `count`). `playlists_unchecked` names programs BeatNeat could not fully check.
+- **Safety:** show both lists before confirming. No media changes.
+- **Effect:** writes database; uses the network.
+- **Interfaces:** MCP `library_intake_undo_preview` · HTTP `POST /v1/library/intake/undo/preview` ·
+  terminal `automation call library.intake.undo.preview`.
+
+</details>
+
+<a id="op-library-intake-undo-execute"></a>
+<details>
+<summary><code>library.intake.undo.execute</code>: Return the reviewed songs to the Inbox and undo their changes.</summary>
+
+- **Arguments:** `confirmation_id`. `confirmation_id`.
+- **Result:** `status`, `count`, `left`.
+- **Safety:** requires the single- use preview.
+- **Effect:** writes media and database; uses the network; an execute echoes its preview's
+  `confirmation_id`.
+- **Interfaces:** MCP `library_intake_undo_execute` · HTTP `POST /v1/library/intake/undo/execute` ·
+  terminal `automation call library.intake.undo.execute`.
 
 </details>
 

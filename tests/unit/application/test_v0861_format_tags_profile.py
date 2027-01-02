@@ -73,6 +73,7 @@ def test_an_older_profile_keeps_the_receiving_wav_settings() -> None:
         | settings_profile.V0990_PROFILE_FIELDS
         | settings_profile.V09100_PROFILE_FIELDS
         | settings_profile.V0911_PROFILE_FIELDS
+        | settings_profile.V0913_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     kept = service.preview_document(document, _CHOSEN).settings

@@ -6,11 +6,11 @@
 
 A scan walks the library folders saved in `scan_roots`, records its progress in `scan_jobs` and keeps one row per audio file in `inventory_records`. That row holds what the scan read from the file (tags, length, bit rate) and the states every later step adds: fingerprinting, identification, Review and the audio checks. Every other area refers to a track by this row's `id` or by its path.
 
-The other tables keep what a scan sees around the library: the paths a track left (`inventory_path_history`), the audio files BeatNeat cannot read (`unsupported_media_files`), the intake inbox's verdicts (`intake_entries`), custom tag text (`inventory_custom_tag_values`) and the statistics history (`library_statistics_snapshots`). Two small counter tables (`data_generations`, `saved_view_custom_generation`) let the app tell cheaply whether anything it remembered has changed.
+The other tables keep what a scan sees around the library: the paths a track left (`inventory_path_history`), music folders that moved (`music_folder_moves`), the audio files BeatNeat cannot read (`unsupported_media_files`), the intake inbox's verdicts (`intake_entries`), custom tag text (`inventory_custom_tag_values`) and the statistics history (`library_statistics_snapshots`). Two small counter tables (`data_generations`, `saved_view_custom_generation`) let the app tell cheaply whether anything it remembered has changed.
 
 The Review indexes require the application's spelling functions. A plain SQLite connection needs them for `integrity_check`, `VACUUM`, `REINDEX` and writes to the indexed inventory fields. The application backup checks its snapshot, and database compaction registers the functions. The writer verifies all spelling groups on start. The stored rules stamp contains both the spelling-rules version and Python's Unicode-data version.
 
-This page describes 12 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
+This page describes 17 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
 
 ## Contents
 
@@ -19,6 +19,8 @@ This page describes 12 tables. Each column's type, whether it is required, its a
 - [`scan_jobs`](#scan_jobs)
 - [`inventory_records`](#inventory_records)
 - [`inventory_path_history`](#inventory_path_history)
+- [`music_folder_moves`](#music_folder_moves)
+- [`music_folder_move_songs`](#music_folder_move_songs)
 - [`unsupported_media_files`](#unsupported_media_files)
 - [`file_check_memory`](#file_check_memory)
 - [`intake_entries`](#intake_entries)
@@ -27,6 +29,9 @@ This page describes 12 tables. Each column's type, whether it is required, its a
 - [`data_generations`](#data_generations)
 - [`library_statistics_snapshots`](#library_statistics_snapshots)
 - [`review_spelling_rules`](#review_spelling_rules)
+- [`inbox_folders`](#inbox_folders)
+- [`standing_permissions`](#standing_permissions)
+- [`inbox_arrivals`](#inbox_arrivals)
 
 ## How the tables relate
 
@@ -34,9 +39,12 @@ This page describes 12 tables. Each column's type, whether it is required, its a
 erDiagram
     identification_runs |o--o{ inventory_records : "current_identification_run_id"
     fingerprints |o--o{ inventory_records : "current_fingerprint_id"
+    music_folder_moves ||--o{ music_folder_move_songs : "move"
     inventory_records ||--o| inventory_custom_tag_values : "inventory_record_id"
+    inbox_folders ||--o{ inbox_arrivals : "folder"
     scan_roots ||..o{ inventory_records : "folder holds"
     inventory_records ||..o{ inventory_path_history : "earlier paths"
+    inventory_records ||..o{ music_folder_move_songs : "old and new place"
     inventory_records ||..o{ intake_entries : "same path"
     scan_jobs ||..o{ unsupported_media_files : "last seen by"
     data_generations ||..o{ inventory_records : "counts changes"
@@ -45,7 +53,7 @@ erDiagram
 
 A solid line is a foreign key, labelled with its column; a dashed line is a link the code keeps without one (a path, an operation or a run). The ends say how many rows meet: a bar is one, a circle allows none, and a crow's foot allows many.
 
-Not drawn, because they stand alone: [`file_check_memory`](#file_check_memory), [`library_statistics_snapshots`](#library_statistics_snapshots), [`review_spelling_rules`](#review_spelling_rules).
+Not drawn, because they stand alone: [`file_check_memory`](#file_check_memory), [`library_statistics_snapshots`](#library_statistics_snapshots), [`review_spelling_rules`](#review_spelling_rules), [`standing_permissions`](#standing_permissions).
 
 ## `scan_roots`
 
@@ -263,8 +271,8 @@ One row per path a track's inventory row left when BeatNeat moved or renamed its
 
 | | |
 |---|---|
-| **Written by** | [Apply](how-data-is-used.md#apply), [Renames and moves](how-data-is-used.md#renames-and-moves), [Covers](how-data-is-used.md#covers) |
-| **Read by** | [Library and saved views](how-data-is-used.md#library-and-saved-views), [History and Activity](how-data-is-used.md#history-and-activity), [Artist names](how-data-is-used.md#artist-names), [Re-audit of removals](how-data-is-used.md#re-audit-of-removals), [Deep Research](how-data-is-used.md#deep-research), [Audio checks](how-data-is-used.md#audio-checks) |
+| **Written by** | [Apply](how-data-is-used.md#apply), [Renames and moves](how-data-is-used.md#renames-and-moves), [Covers](how-data-is-used.md#covers), [Music folder moved](how-data-is-used.md#music-folder-moved) |
+| **Read by** | [Library and saved views](how-data-is-used.md#library-and-saved-views), [History and Activity](how-data-is-used.md#history-and-activity), [Artist names](how-data-is-used.md#artist-names), [Re-audit of removals](how-data-is-used.md#re-audit-of-removals), [Deep Research](how-data-is-used.md#deep-research), [Audio checks](how-data-is-used.md#audio-checks), [Music folder moved](how-data-is-used.md#music-folder-moved) |
 | **Kept** | Kept for good (append-only). |
 
 **Columns**
@@ -275,7 +283,7 @@ One row per path a track's inventory row left when BeatNeat moved or renamed its
 | `inventory_record_id` | `INTEGER` | yes | The `inventory_records` row that left the path. There is no foreign key: the history outlives any change to the row. |
 | `normalized_path` | `TEXT` | yes | The path it left, as a lookup key (case and separators folded). |
 | `path` | `TEXT` | yes | The path it left, as it was spelled. |
-| `reason` | `VARCHAR(32)` | yes | Why the row moved: `apply` (a tag write moved the file), `filename_rename` (a rename or move), `artwork` (a cover write changed its path spelling), `superseded_row` (another row took over the file, or a removed copy's row gave up the path) or `backfill` (rebuilt from earlier journals when this history was introduced). *Allowed: `apply`, `filename_rename`, `artwork`, `superseded_row`, `backfill`.* |
+| `reason` | `VARCHAR(32)` | yes | Why the row moved: `apply` (a tag write moved the file), `filename_rename` (a rename or move), `artwork` (a cover write changed its path spelling), `superseded_row` (another row took over the file, or a removed copy's row gave up the path), `folder_moved` (the music folder moved, or its takeover was undone) or `backfill` (rebuilt from earlier journals when this history was introduced). *Allowed: `apply`, `filename_rename`, `artwork`, `superseded_row`, `backfill`, `folder_moved`.* |
 | `operation_id` | `VARCHAR(64)` | no | The write that moved it, when known (filled for the rebuilt entries). Empty otherwise. |
 | `recorded_at` | `DATETIME` | yes | When the path was left (UTC). |
 
@@ -284,6 +292,99 @@ One row per path a track's inventory row left when BeatNeat moved or renamed its
 - Primary key: `sequence`.
 - Index `ix_inventory_path_history_path` on `normalized_path, sequence`.
 - Triggers (5): `inventory_path_history_delete_guard`, `inventory_path_history_update_guard`, `trg_generation_inventory_path_history_delete`, `trg_generation_inventory_path_history_insert`, `trg_generation_inventory_path_history_update`.
+
+## `music_folder_moves`
+
+One row per comparison of a music folder that moved with its new place, and per takeover of its songs. It says what was found, what changed besides the songs, and what an Undo puts back.
+
+- A comparison can be continued, made again or dropped. Once its songs were taken over, triggers allow only one more change: its Undo.
+- Readers of older journals ask here where a song is today.
+
+| | |
+|---|---|
+| **Written by** | [Music folder moved](how-data-is-used.md#music-folder-moved) |
+| **Read by** | [Music folder moved](how-data-is-used.md#music-folder-moved), [Removal and restore](how-data-is-used.md#removal-and-restore), [Undo](how-data-is-used.md#undo), [Duplicates](how-data-is-used.md#duplicates), [Review](how-data-is-used.md#review) |
+| **Kept** | A comparison stays until it is dropped. A takeover and its Undo are kept for good. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `id` | `INTEGER` | yes | Row number. *Primary key.* |
+| `move_id` | `TEXT` | yes | The comparison's public ID, 32 hexadecimal characters. |
+| `old_root` | `TEXT` | yes | The folder where the songs were, as it was spelled. |
+| `new_root` | `TEXT` | yes | The folder where they are now, as it was spelled. |
+| `old_key` | `TEXT` | yes | The old folder as a lookup key (case and separators folded). |
+| `new_key` | `TEXT` | yes | The new folder as a lookup key. |
+| `state` | `TEXT` | yes | `comparing`, `compared`, `taken` (the songs have their new place) or `undone`. *Allowed: `comparing`, `compared`, `taken`, `undone`.* |
+| `created_at` | `TEXT` | yes | When the comparison began (UTC). |
+| `compared_at` | `TEXT` | no | When every song was compared (UTC). Empty until then. |
+| `taken_at` | `TEXT` | no | When the songs were taken over (UTC). |
+| `undone_at` | `TEXT` | no | When the takeover was undone (UTC). |
+| `document` | `TEXT` (JSON) | yes | What was found and changed, as JSON. |
+
+**JSON fields of `document`**
+
+| Field | Meaning |
+|---|---|
+| `depth` | How far the songs were compared: `names`, `sample` or `full`. |
+| `old_place` | What is at the old place now: `gone`, `empty`, `same_folder`, `still_there`, `unsure` or `out_of_reach`. |
+| `counts` | How many songs have each `outcome`. |
+| `saved_folders` | The library folders before and after the takeover. |
+| `settings` | The settings that name the folder, before and after. |
+| `backup` | The verified copy of the library database: path, size and SHA-256. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `id`.
+- Index `ix_music_folder_moves_state` on `state,id`.
+- Unique constraint on `move_id`.
+- Referred to by [`music_folder_move_songs`](scan-and-inventory.md#music_folder_move_songs).`move` (on delete: cascade).
+- Triggers (2): `music_folder_moves_delete_guard`, `music_folder_moves_update_guard`.
+
+## `music_folder_move_songs`
+
+One row per song of a music folder that moved: where it was, the file found for it at the new place, and how it was shown to be the same.
+
+- Only a song that is shown to be `same` by its contents or its sound is taken over. A removed song (`record`) follows without a file.
+- Triggers refuse every change once the folder was taken over.
+
+| | |
+|---|---|
+| **Written by** | [Music folder moved](how-data-is-used.md#music-folder-moved) |
+| **Read by** | [Music folder moved](how-data-is-used.md#music-folder-moved), [Removal and restore](how-data-is-used.md#removal-and-restore), [Undo](how-data-is-used.md#undo), [Duplicates](how-data-is-used.md#duplicates), [Review](how-data-is-used.md#review) |
+| **Kept** | Kept with its comparison or takeover. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `move` | `INTEGER` | yes | The comparison or takeover: `music_folder_moves.id`. *Primary key. Refers to [`music_folder_moves`](scan-and-inventory.md#music_folder_moves).`id`.* |
+| `inventory_record_id` | `INTEGER` | yes | The `inventory_records` row of the song. There is no foreign key: what was taken over outlives any change to the row. *Primary key.* |
+| `old_path` | `TEXT` | yes | The song's path at the old place. |
+| `old_key` | `TEXT` | yes | The old path as a lookup key. |
+| `old_size` | `INTEGER` | yes | The file's size in bytes when BeatNeat last read it there. |
+| `old_time` | `INTEGER` | yes | The file's modification time in nanoseconds when BeatNeat last read it there. |
+| `new_path` | `TEXT` | no | The file found for it at the new place. Empty when there is none. |
+| `new_key` | `TEXT` | no | The new path as a lookup key. |
+| `new_size` | `INTEGER` | no | The size in bytes of that file. |
+| `new_time` | `INTEGER` | no | The modification time in nanoseconds of that file. |
+| `sha256` | `TEXT` | no | The SHA-256 of the file's contents, when the comparison read them all. |
+| `outcome` | `TEXT` | yes | `waiting`, `same`, `unproven`, `changed`, `missing`, `claimed` (other choices at the new place) or `record` (only a record, without a file). *Allowed: `waiting`, `same`, `unproven`, `changed`, `missing`, `claimed`, `record`.* |
+| `proof` | `TEXT` | no | How it was shown to be the same: `bytes` (the same contents) or `sound` (the same sound and tags). *Allowed: `bytes`, `sound`.* |
+| `reason` | `TEXT` | no | Why the song was left out, in words. |
+| `taken` | `INTEGER` | yes | `1` when the song was taken over. *Default: `0`.* |
+| `occupant` | `INTEGER` | no | The `inventory_records` row that a scan had made at the new place, set aside for this song. |
+| `before_document` | `TEXT` | no | What an Undo puts back for this song, as JSON. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `move`, `inventory_record_id`.
+- Index `ix_music_folder_move_songs_new` on `new_key` where `taken=1`.
+- Index `ix_music_folder_move_songs_old` on `old_key` where `taken=1`.
+- Index `ix_music_folder_move_songs_outcome` on `move,outcome,inventory_record_id`.
+- Foreign key `move` to [`music_folder_moves`](scan-and-inventory.md#music_folder_moves) (on delete: cascade).
+- Triggers (3): `music_folder_move_songs_delete_guard`, `music_folder_move_songs_insert_guard`, `music_folder_move_songs_update_guard`.
 
 ## `unsupported_media_files`
 
@@ -546,6 +647,101 @@ Record which spelling rules and Unicode data produced the Review expression inde
 **Keys, indexes and triggers**
 
 - Primary key: `id`.
+
+## `inbox_folders`
+
+One row per Inbox folder that has choices of its own. A choice that isn't named here is as for all folders. The row stays when the folder is taken off the list, so its history keeps its folder.
+
+| | |
+|---|---|
+| **Written by** | [Intake](how-data-is-used.md#intake) |
+| **Read by** | [Intake](how-data-is-used.md#intake) |
+| **Kept** | Kept with its songs and permissions. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `id` | `INTEGER` | yes | The folder's number. A permission and each arriving song name it. *Primary key.* |
+| `path_key` | `TEXT` | yes | The folder's full path in the spelling used to compare paths. |
+| `path` | `TEXT` | yes | The folder's path as it was chosen. |
+| `own` | `TEXT` | yes | The choices this folder has for itself, as JSON by their names. *Default: `{}`.* |
+| `asked` | `TEXT` | yes | Choices from the window that allow more than the permission does. They count after the person's answer. *Default: `{}`.* |
+
+**Keys, indexes and triggers**
+
+- Primary key: `id`.
+- Unique constraint on `path_key`.
+- Referred to by [`inbox_arrivals`](scan-and-inventory.md#inbox_arrivals).`folder` (on delete: no action).
+
+## `standing_permissions`
+
+The permissions a person gave once in the window, so that an Inbox folder may work by itself. The newest row of an owner says how it stands. A permission also has to be named in the note beside the database, so a restored backup or a copied data folder can't bring one back.
+
+| | |
+|---|---|
+| **Written by** | [Intake](how-data-is-used.md#intake) |
+| **Read by** | [Intake](how-data-is-used.md#intake) |
+| **Kept** | Kept permanently. Rows are only added; guards refuse every change and removal. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `id` | `INTEGER` | yes | The order of the entries, and the number a run names while it writes. *Primary key.* |
+| `owner_kind` | `TEXT` | yes | Who holds the permission. Only `inbox folder` exists. *Allowed: `inbox folder`.* |
+| `owner_key` | `TEXT` | yes | Which one: the folder's number. |
+| `action` | `TEXT` | yes | `given`, `withdrawn` by anybody, or `ended` because the folder was removed. *Allowed: `given`, `withdrawn`, `ended`.* |
+| `confirmation_id` | `TEXT` | yes | The digest of what the person confirmed: the preview, or a later choice in the window that allows less. It works once. Empty for an entry that ends a permission. *Allowed: ``. Default: ``.* |
+| `choices` | `TEXT` | yes | The exact choices and followed settings the permission was given for, and which folder lay in the place then, as JSON. Empty for an entry that ends one. *Allowed: ``. Default: ``.* |
+| `reason` | `TEXT` | yes | A code that says why a permission ended. *Default: ``.* |
+| `created` | `INTEGER` | yes | When the entry was added, in seconds since 1970. *Default: `CAST(strftime('%s','now') AS INTEGER)`.* |
+
+**Keys, indexes and triggers**
+
+- Primary key: `id`.
+- Unique index `standing_permissions_once` on `confirmation_id` where `confirmation_id<>''`.
+- Index `standing_permissions_owner` on `owner_kind,owner_key,id`.
+- Triggers (3): `standing_permissions_delete_guard`, `standing_permissions_insert_guard`, `standing_permissions_update_guard`.
+
+## `inbox_arrivals`
+
+The songs that arrived in the Inbox folders, how far each one came and where it went. It lets a run go on after a stop, and keeps a song that was undone from being picked up again.
+
+| | |
+|---|---|
+| **Written by** | [Intake](how-data-is-used.md#intake) |
+| **Read by** | [Intake](how-data-is-used.md#intake) |
+| **Kept** | Kept permanently. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `id` | `INTEGER` | yes | The song's number in this list, in the order of arrival. *Primary key.* |
+| `folder` | `INTEGER` | yes | The Inbox folder it landed in. *Refers to [`inbox_folders`](scan-and-inventory.md#inbox_folders).`id`.* |
+| `path_key` | `TEXT` | yes | The full path where it landed, in the spelling used to compare paths. |
+| `path` | `TEXT` | yes | The path where it landed. It stays when the song has moved on. |
+| `size_bytes` | `INTEGER` | yes | The file's size when BeatNeat last looked at it or wrote it. |
+| `modified_time_ns` | `INTEGER` | yes | The file's time then. Another size or time means that another program changed it. |
+| `step` | `TEXT` | yes | The name of the step it reached: landed, read, name, compare, repair, measure, write, file, tell or playlist. A later version may add more. |
+| `state` | `TEXT` | yes | Arriving, working, waiting for the person, filed, removed as a copy, undone or left where it is. *Allowed: `arriving`, `working`, `waits`, `filed`, `removed_as_copy`, `undone`, `left`.* |
+| `reason` | `TEXT` | yes | A code that says why it waits. *Default: ``.* |
+| `run_id` | `TEXT` | yes | The run that worked on it last. *Default: ``.* |
+| `library_path` | `TEXT` | yes | Where it is in the library, once it was filed. *Default: ``.* |
+| `landed` | `INTEGER` | yes | When it arrived, in seconds since 1970. |
+| `changed` | `INTEGER` | yes | When its step or state last changed, in seconds since 1970. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `id`.
+- Index `inbox_arrivals_folder_day` on `folder,landed`.
+- Index `inbox_arrivals_folder_state` on `folder,state,id`.
+- Index `inbox_arrivals_folder_step` on `folder,state,step`.
+- Unique index `inbox_arrivals_here` on `path_key` where `state NOT IN ('filed','removed_as_copy')`.
+- Index `inbox_arrivals_path` on `path_key,id`.
+- Index `inbox_arrivals_state` on `state,id`.
+- Foreign key `folder` to [`inbox_folders`](scan-and-inventory.md#inbox_folders) (on delete: no action).
 
 ---
 

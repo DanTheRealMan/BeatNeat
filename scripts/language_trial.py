@@ -300,7 +300,8 @@ def _pictures(application: Any, window: Any, folder: Path) -> dict[str, Any]:
             QTest.qWait(20)
         grab(window, "home", width)
         if width != 1500:
-            window.navigation_collapse_button.click()
+            # A small window has the narrow menu by itself (0.9.13).
+            window.main_menu.set_choice("narrow")
             QTest.qWait(250)
             grab(window, "collapsed", width)
         workspaces(width)

@@ -161,6 +161,10 @@ _INVOKE: Final = frozenset(
         "library.playlists.arrange.resolve",
         "library.playlists.arrange.changes",
         "library.playlists.export.targets",
+        "playlists.songs.add.preview",
+        "playlists.songs.add.execute",
+        "playlists.songs.add.undo.preview",
+        "playlists.songs.add.undo.execute",
         "library.playlists.export.preview",
         "library.playlists.export.execute",
         "library.playlists.copies.list",
@@ -214,6 +218,7 @@ _INVOKE: Final = frozenset(
         "library.sound.recipes",
         "library.sound.recipes.save",
         "library.sound.recipes.delete",
+        "library.split_album.preview",
         "audio.trim.findings",
         "audio.trim.dismiss",
         "audio.trim.preview",
@@ -272,6 +277,9 @@ _PLAYLIST_RECIPE_RUNS: Final = frozenset(
     f"plex.playlists.recipes.{action}"
     for action in ("preview", "execute", "undo", "delete.preview", "delete")
 ) | frozenset(f"plex.playlists.m3u.{action}" for action in ("preview", "execute", "undo"))
+_PLAYLIST_ADDITION_RUNS: Final = frozenset(
+    f"playlists.songs.add.{step}" for step in ("preview", "execute", "undo.preview", "undo.execute")
+)
 # 0.9.11: long lists are read, changed and undone as runs with progress.
 _PLAYLIST_ARRANGE_RUNS: Final = frozenset(
     {
@@ -355,6 +363,9 @@ _SUBMIT_RUNS: Final = frozenset(
         "library.sound.check",
         "library.sound.preview",
         "library.sound.execute",
+        "library.split_album.find",
+        "library.split_album.execute",
+        "library.split_album.undo",
         "audio.trim.find",
         "audio.trim.execute",
         "library.tempo_key.batch.measure",
@@ -729,7 +740,10 @@ class ToolServerService(ServerRuns):
         on_document: Callable[[Mapping[str, Any]], None],
         reconnect_while: Callable[[], bool],
     ) -> dict[str, Any]:
-        if operation not in _PLAYLIST_RECIPE_RUNS | _PLAYLIST_ARRANGE_RUNS:
+        if (
+            operation
+            not in _PLAYLIST_RECIPE_RUNS | _PLAYLIST_ARRANGE_RUNS | _PLAYLIST_ADDITION_RUNS
+        ):
             raise DesktopServerUnavailable(server_read_only_reason("run this playlist action"))
         try:
             return self._server.run_operation(

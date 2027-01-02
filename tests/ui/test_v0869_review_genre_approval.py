@@ -139,7 +139,10 @@ def test_approve_undo_and_reselect_show_only_the_wrapped_genre_chips(
 
     page.lock_genre_field_checkbox.click()
     window.review_fields_controller.show_selected_approval_feedback()
-    assert page.proposed_genre_value.isHidden()
+    assert page.lock_genre_field_checkbox.isChecked()
+    assert page.proposed_genre_value.isVisible()
+    assert page.proposed_genre_value.text() == "; ".join(_GENRES)
+    assert page.proposed_genre_chips.isHidden()
     assert not page.proposed_genre_chips.isEnabled()
     assert not page.proposed_genre_chips.property("approved")
 

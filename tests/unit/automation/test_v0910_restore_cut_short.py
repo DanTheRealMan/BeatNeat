@@ -33,10 +33,11 @@ from beatneat.application.unfinished_carries import CARRY_UNFINISHED_TEXT
 from beatneat.automation.duplicate_copy_operations import DuplicateCopyOperations
 from beatneat.automation.duplicate_user_data_operations import DuplicateUserDataOperations
 from beatneat.automation.service import AutomationService
-from beatneat.messages import load_catalog, using_catalog
+from beatneat.messages import display_time, load_catalog, using_catalog
 from beatneat.ui import review_messages as msg
 from beatneat.ui.activity_labels import entry_words
 from beatneat.ui.backup_compare_tool import _stays_out
+from beatneat.ui.home_activity import day_label
 from beatneat.ui.library_delete_controller import LibraryDeleteController
 
 __all__ = ["pair", "tagged"]  # fixtures shared with the Undo's own tests
@@ -111,7 +112,7 @@ def _says_nothing(service: AutomationService, operations: list[str]) -> None:
 def test_a_restore_killed_before_the_kept_copy_gave_everything_back_says_so(
     tagged: tuple[_Library, list[Path]], monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
-    library, _companions = tagged
+    library, companions = tagged
     service = library.service
     operations = _removed_ids(library.remove())
     assert _track_number(library.kept) == 8
@@ -120,11 +121,22 @@ def test_a_restore_killed_before_the_kept_copy_gave_everything_back_says_so(
 
     assert library.removed.exists() and _track_number(library.kept) == 8
     row = _restore_row(service)
-    assert row.title == "Restored 1 duplicate copy"
-    assert row.detail == (
-        f"High Hopes.mp3 · restored from the recovery folder · {CARRY_UNFINISHED_TEXT}"
+    (removal,) = row.links
+    assert [removal.operation] == operations
+    assert len(removal.copies) == 1 + len(companions)
+    when = f"{day_label(removal.at).lower()}, {display_time(removal.at)}"
+    title, detail = entry_words(row)
+    assert title == "Restored 1 duplicate copy"
+    assert detail == (
+        f"{library.removed.stem} · one of the 3 copies removed {when} · {CARRY_UNFINISHED_TEXT}"
     )
-    assert entry_words(row)[1] == row.detail
+
+    (answer,) = [item for item in service.activity_rows()["entries"] if item["key"] == row.key]
+    assert answer["title"] == title
+    assert answer["related_operations"] == [removal.operation]
+    assert answer["detail"] == (
+        f"{library.removed.name} · restored from the recovery folder · {CARRY_UNFINISHED_TEXT}"
+    )
     (item,) = _again(service, operations)["already_restored"]
     assert item["message"] == f"{ALREADY} {CARRY_UNFINISHED_TEXT}" and item["carry_unfinished"]
 

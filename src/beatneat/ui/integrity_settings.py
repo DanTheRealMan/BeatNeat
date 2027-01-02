@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QComboBox, QFormLayout, QLineEdit, QPlainTextEdit,
 from beatneat.config import UserSettings
 from beatneat.ui import messages_folder_trust as trust
 from beatneat.ui.genre_settings import _Row
+from beatneat.ui.inbox_settings import INBOX_ROWS
 from beatneat.ui.settings_captions import choice_caption
 from beatneat.ui.settings_workspace import set_search_terms
 
@@ -29,36 +30,7 @@ ROWS: Final[tuple[_Row, ...]] = (
         trust.FOLDER_TRUST_LABEL.text,
         terms=("trust", "tags", "covers", "Plex", "research", "curated", "Full Auto"),
     ),
-    _Row(
-        "intake_folders",
-        "Intake folders",
-        "intakeFoldersEdit",
-        "Intake folders, one absolute folder per line",
-        terms=("intake", "inbox", "incoming"),
-    ),
-    _Row(
-        "intake_check_schedule",
-        "Intake check schedule",
-        "intakeCheckScheduleComboBox",
-        "How often the server checks the intake folders",
-        (("Daily", "daily"), ("Hourly", "hourly"), ("At server start", "at_start"), ("Off", "off")),
-        terms=("intake", "inbox", "schedule"),
-    ),
-    _Row(
-        "intake_check_time",
-        "Intake check time",
-        "intakeCheckTimeEdit",
-        "Local time for the intake check, in 24-hour HH:MM",
-        terms=("intake", "inbox", "schedule", "time"),
-    ),
-    _Row(
-        "intake_full_auto",
-        "Full Auto for intake files",
-        "intakeFullAutoComboBox",
-        "Allow explicitly submitted Full Auto for intake files",
-        (("Off", "off"), ("On", "on")),
-        terms=("intake", "inbox", "full auto"),
-    ),
+    *INBOX_ROWS,
     _Row(
         "library_manifest_check_schedule",
         "Library manifest check: schedule",
@@ -134,6 +106,7 @@ _LIST_PLACEHOLDERS: Final = {
     "trusted_tag_folders": trust.FOLDER_TRUST_HINT.text,
     LIST_FIELD: "Empty: the genre repair's mirror folders are compared",
     "intake_folders": "One absolute folder per line",
+    "intake_playlist_programs": "",
 }
 
 
@@ -148,7 +121,9 @@ class IntegritySettingsGroup:
         self._times: dict[str, str] = {}
         for row in self._rows:
             control: QComboBox | QLineEdit | QPlainTextEdit
-            if row.field in _TIME_FIELDS:
+            if row.field in {"intake_playlist", "intake_playlist_folder"}:
+                control = QLineEdit()
+            elif row.field in _TIME_FIELDS:
                 line = QLineEdit()
                 line.setMaxLength(5)
                 line.setPlaceholderText("03:00")
@@ -196,9 +171,9 @@ class IntegritySettingsGroup:
                 self._times[field] = str(value)
                 control.setText(str(value))
             else:
-                if field == "intake_full_auto":
+                if field in {"intake_full_auto", "intake_pause_full_screen", "intake_remove_empty"}:
                     value = "on" if value else "off"
-                control.setCurrentIndex(max(control.findData(value), 0))
+                control.setCurrentIndex(max(control.findData(str(value)), 0))
 
     def values(self) -> dict[str, Any]:
         """The UserSettings fields these controls own (an unfinished time keeps the saved one)."""
@@ -212,8 +187,16 @@ class IntegritySettingsGroup:
             elif isinstance(control, QLineEdit):
                 text = control.text().strip()
                 found[field] = text if control.hasAcceptableInput() else self._times[field]
-            elif field == "intake_full_auto":
+            elif field in {"intake_full_auto", "intake_pause_full_screen", "intake_remove_empty"}:
                 found[field] = control.currentData() == "on"
+            elif field in [
+                "intake_run_songs",
+                "intake_daily_limit",
+                "intake_settle_minutes",
+                "intake_source_retry_days",
+                "intake_playlist_wait_hours",
+            ]:
+                found[field] = int(control.currentData())
             else:
                 found[field] = str(control.currentData())
         return found

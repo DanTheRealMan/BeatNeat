@@ -199,8 +199,9 @@ def planned_companion_move(
 class FullAutoPlanner:
     """Plans one batch (see the module)."""
 
-    def __init__(self, service: AutomationService) -> None:
+    def __init__(self, service: AutomationService, *, for_inbox: bool = False) -> None:
         self._service = service
+        self._for_inbox = for_inbox
 
     # ---- batch -----------------------------------------------------------------------------------
     def plan(
@@ -224,7 +225,8 @@ class FullAutoPlanner:
             raise ValueError("Choose at least one file.")
         records = service._inventory_records(other, maximum=None) if other else []
         settings = service._settings()
-        service._require_full_auto_settings(settings)
+        if not self._for_inbox:
+            service._require_full_auto_settings(settings)
         named = {
             normalize_path(service_module._absolute(Path(str(raw))))
             for raw in (artwork_choices or {})

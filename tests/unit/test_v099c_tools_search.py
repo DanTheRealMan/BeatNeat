@@ -20,9 +20,12 @@ def test_a_name_comes_before_a_description() -> None:
 
 def test_a_phrase_with_a_choice_made_is_a_result_of_its_own() -> None:
     first, second = find_tools("loudness tags", TOOLS)[:2]
-    assert (first.name, first.action) == ("Loudness tags", "audio_leveling_tags")
+    assert (first.name, first.action) == (
+        "Sound workshop · Loudness tags (was Audio leveling)",
+        "audio_leveling_tags",
+    )
     assert "Tags only" in first.what
-    assert (second.key, second.action) == ("audio_leveling", "")
+    assert (second.key, second.opens, second.action) == ("sound_workshop", "audio_leveling", "")
 
 
 def test_another_word_for_a_tool_says_why_it_matched() -> None:
@@ -33,7 +36,10 @@ def test_another_word_for_a_tool_says_why_it_matched() -> None:
 def test_every_tool_is_found_by_its_name_and_by_each_of_its_other_words() -> None:
     for entry in TOOLS:
         for words in (entry.name, *entry.search_aliases):
-            assert entry.key in _keys(words), (entry.key, words)
+            assert any(
+                (m.opens or m.key) == entry.alias_keys.get(words, entry.key)
+                for m in find_tools(words, TOOLS)
+            ), (entry.key, words)
 
 
 def test_the_closest_tools_help_with_a_typing_slip() -> None:

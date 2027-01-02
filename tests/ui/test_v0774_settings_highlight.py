@@ -119,7 +119,7 @@ def test_editing_the_box_and_a_successful_save_clear_the_highlight(
     box.setText(REVERSED_REFERENCE)
     window.save_settings()
 
-    assert _status(window).text() == "Saved just now"
+    assert _status(window).text() == "Settings saved just now"
     assert box.property("invalid") is False
     with factory() as session:  # type: ignore[operator]
         assert UserSettingsRepository(session).load().github_credential_ref == REVERSED_REFERENCE

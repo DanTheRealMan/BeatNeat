@@ -70,8 +70,10 @@ from beatneat.installation_guard import (
     installation_changed,
 )
 from beatneat.logging import diagnostic_event
+from beatneat.messages import current_catalog
 from beatneat.ui import desktop_end
 from beatneat.ui import messages_pages as texts
+from beatneat.ui import messages_writer_access as msg
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import WriterOffer, read_only_reason
 from beatneat.ui.desktop_writer import (
@@ -100,7 +102,6 @@ from beatneat.ui.write_access_question import (
     read_targets,
 )
 from beatneat.ui.writer_handover import (
-    HAND_OVER_TEXT,
     HANDOVER_STAGES,
     HandoverOutcome,
     HandoverStage,
@@ -116,7 +117,6 @@ from beatneat.ui.writer_handover_dialog import (
 )
 from beatneat.ui.writer_takeover import (
     API_SERVER_KIND,
-    CANCEL_DRAIN_TEXT,
     MCP_SERVER_KIND,
     TAKEOVER_STAGES,
     CancelDrainOutcome,
@@ -175,8 +175,8 @@ HANDOVER_WAIT_POLL_MS: Final = 500
 _HANDOVER_PROBE = "writer_handover_probe"
 _RECOVERY_PROBE = "checking the server's recovery"
 _HANDOVER_RUN = "writer_handover"
-WRITING_HERE_CHIP: Final = "Writing here"
-HANDING_OVER_CHIP: Final = "Handing over…"
+WRITING_HERE_CHIP: Final = msg.WRITER_ACCESS_HERE.text
+HANDING_OVER_CHIP: Final = msg.WRITER_ACCESS_HANDING.text
 _WORK_INPUT: Final = frozenset(
     {
         QEvent.Type.ContextMenu,
@@ -197,17 +197,14 @@ _WORK_INPUT: Final = frozenset(
 )
 # 0.9.7: Give writing back (start the server this window drained, then hand writing to it):
 # how long the started server has to answer, and how often the window looks for it meanwhile.
-GIVE_BACK_TEXT: Final = "Give writing back"
+GIVE_BACK_TEXT: Final = msg.WRITER_ACCESS_GIVE.text
 GIVE_BACK_ANSWER_SECONDS: Final = 90.0
 GIVE_BACK_POLL_SECONDS: Final = 0.5
 _GIVE_BACK_RUN = "writer_give_back"
-GIVING_BACK_CHIP: Final = "Giving back…"
-GIVE_BACK_DETAIL: Final = (
-    "This window writes the library database. It took writing over from the background server, "
-    f"which is stopped; {GIVE_BACK_TEXT} starts it again and lets it write."
-)
+GIVING_BACK_CHIP: Final = msg.WRITER_ACCESS_GIVING.text
+GIVE_BACK_DETAIL: Final = msg.WRITER_ACCESS_DETAIL.text.format(give=GIVE_BACK_TEXT)
 # 0.9.7: what the closing window says at once when it starts the server it drained again.
-CLOSING_HANDBACK_TEXT: Final = "Closing: handing writing back to the background server…"
+CLOSING_HANDBACK_TEXT: Final = msg.WRITER_ACCESS_CLOSING.text
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,6 +237,11 @@ def _pending(action: str, retry: Callable[[], None] | None) -> _PendingWrite:
     return _PendingWrite(action, retry, clicked)
 
 
+def _with_note(text: str, note: str) -> str:
+    """Append a status note only when the longer explanation doesn't already include it."""
+    return text if note in text else f"{text} · {note}"
+
+
 def _open_window(window: QWidget) -> object:
     return window.isVisible()  # RuntimeError (``GONE``) once it was deleted
 
@@ -251,6 +253,7 @@ class WriterLeaseController(WindowController):
 
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
+        self._catalog = current_catalog()
         # 0.7.80: the desktop's database writer lease (attach_database_writer); a window without
         # one (tests, embedders) writes as before.
         self._database_writer: DesktopWriter | None = None
@@ -417,7 +420,7 @@ class WriterLeaseController(WindowController):
         if command is None:
             return False
         status = self._window.status_label
-        status.setText(CLOSING_HANDBACK_TEXT)
+        status.setText(msg.WRITER_ACCESS_CLOSING())
         with suppress(RuntimeError):
             status.repaint()  # shown now: the close goes on in this same event
         data_dir = self._data_dir()
@@ -553,12 +556,8 @@ class WriterLeaseController(WindowController):
         show_notice(
             "information",
             self._window,
-            "Start the background server again",
-            "This window stopped the background server for Take over writing, but that "
-            "server did not say how it was started (an older version), so it can't be started "
-            "again automatically. Until it runs, nothing writes in the background (automation, "
-            "operation runs, Plex health and sync from the API).\n\n"
-            f"Start it with: {hint}.",
+            msg.WRITER_ACCESS_START(),
+            msg.WRITER_ACCESS_MANUAL() + "\n\n" + msg.WRITER_ACCESS_COMMAND(hint=hint),
         )
 
     def show_server_restart_failure(self) -> None:
@@ -573,10 +572,9 @@ class WriterLeaseController(WindowController):
             when = datetime.fromisoformat(when).astimezone().strftime("%Y-%m-%d %H:%M")
         command = failure["command"]
         self._window.banners.problem(
-            "The background server didn't restart",
-            f"When BeatNeat closed at {when}, it couldn't start the background server it "
-            f"had stopped for Take over writing: {failure['reason']}"
-            + (f"\n\nStart it again with: {command}" if command else ""),
+            msg.WRITER_ACCESS_FAILED(),
+            msg.WRITER_ACCESS_RESTART(when=when, reason=failure["reason"])
+            + ("\n\n" + msg.WRITER_ACCESS_AGAIN(command=command) if command else ""),
             tone="warning",
             key=SERVER_RESTART_FAILED_KEY,
             name="serverRestartFailedBanner",
@@ -640,15 +638,15 @@ class WriterLeaseController(WindowController):
         notice = show_notice(
             "box",
             QMessageBox.Icon.Warning,
-            "Restart BeatNeat",
+            msg.WRITER_ACCESS_RESTART_APP(),
             INSTALLATION_CHANGED_MESSAGE,
             QMessageBox.StandardButton.Close,
             self._window,
         )
         notice.setObjectName("installationChangedNotice")
-        notice.setAccessibleName("Restart BeatNeat")
-        notice.setInformativeText("BeatNeat will finish or safely stop active work as it closes.")
-        notice.button(QMessageBox.StandardButton.Close).setText("Close BeatNeat")
+        notice.setAccessibleName(msg.WRITER_ACCESS_RESTART_APP())
+        notice.setInformativeText(msg.WRITER_ACCESS_FINISH())
+        notice.button(QMessageBox.StandardButton.Close).setText(msg.WRITER_ACCESS_CLOSE())
         notice.setWindowModality(Qt.WindowModality.ApplicationModal)
         notice.finished.connect(self._window.close)
         self._installation_notice = notice
@@ -664,7 +662,9 @@ class WriterLeaseController(WindowController):
     @Slot(str)
     def show_database_write_refused(self, message: str) -> None:
         self.show_database_writer_state()
-        self._window.status_label.setText("Change refused · " + self.database_refusal_label())
+        self._window.status_label.setText(
+            msg.WRITER_ACCESS_REFUSED() + self.database_refusal_label()
+        )
         # 0.8.15: a banner (one, updated by each refusal) rather than a box.
         self._window.banners.write_refused(message)
 
@@ -672,7 +672,7 @@ class WriterLeaseController(WindowController):
         self,
         show: Callable[[str], None],
         *,
-        action: str = "make this change",
+        action: str = "",
         ask: bool = False,
         retry: Callable[[], None] | None = None,
     ) -> bool:
@@ -689,6 +689,7 @@ class WriterLeaseController(WindowController):
         A check that only reads the reason (a button's state) passes neither.
         """
 
+        action = action or msg.WRITER_ACCESS_CHANGE()
         writer = self._database_writer
         if writer is None:
             return False
@@ -701,7 +702,7 @@ class WriterLeaseController(WindowController):
             if self._window.database_writer_state == "read_only"
             else refusal
         )
-        show("Not started · " + reason)
+        show(msg.WRITER_ACCESS_NOT_STARTED() + reason)
         if ask or retry is not None:
             self.ask_to_write(action, retry=retry)
         return True
@@ -744,12 +745,9 @@ class WriterLeaseController(WindowController):
             # "Check the server", or the status read for an earlier click: the question opens
             # once it has answered (0.9.7 review: Yes no longer meets a busy take-over).
             earlier, self._asking = self._asking, pending
-            text = (
-                "reading what the background server is doing; the question opens once it has "
-                "answered"
-            )
+            text = msg.WRITER_ACCESS_READING()
             if earlier is not None:
-                text += f" (only for your last click: {earlier.action} will not ask)"
+                text += msg.WRITER_ACCESS_ONLY(action=earlier.action)
             self._add_status(text)
             return
         question = self._write_question
@@ -759,7 +757,7 @@ class WriterLeaseController(WindowController):
                 # so, after the click's own reason).
                 question.raise_()
                 question.activateWindow()
-                self._add_status(f"{pending.action} did not start: answer the open question first")
+                self._add_status(msg.WRITER_ACCESS_ANSWER(action=pending.action))
                 return
             self._write_question = None
         if not self._take_free_role(pending):
@@ -816,7 +814,7 @@ class WriterLeaseController(WindowController):
         status = self._window.status_label
         current = status.text()
         if not current:
-            status.setText(f"Not started · {text}")
+            status.setText(msg.WRITER_ACCESS_STOPPED(text=text))
         elif text not in current:
             status.setText(f"{current} · {text}")
 
@@ -829,23 +827,24 @@ class WriterLeaseController(WindowController):
 
         earlier = self._after_takeover
         if pending.retry is None:
-            then = f"start {pending.action} again here once this window writes"
+            then = msg.WRITER_ACCESS_RETRY(action=pending.action)
             if earlier is not None:
-                then += f"; {earlier.action} continues"
+                then += msg.WRITER_ACCESS_CONTINUES(action=earlier.action)
         else:
             self._after_takeover = pending
-            then = f"{pending.action} continues once this window writes"
+            then = msg.WRITER_ACCESS_NEXT(action=pending.action)
             if earlier is not None:
-                then = (
-                    f"only your last click continues once this window writes: {pending.action}"
-                    + ("" if earlier.action == pending.action else f" ({earlier.action} does not)")
+                then = msg.WRITER_ACCESS_LATEST(action=pending.action) + (
+                    ""
+                    if earlier.action == pending.action
+                    else msg.WRITER_ACCESS_EXCEPT(action=earlier.action)
                 )
-        self._window.status_label.setText("Taking over writing · " + then)
+        self._window.status_label.setText(msg.WRITER_ACCESS_TAKING() + then)
         dialog = self._writer_takeover_dialog
         if dialog is not None:
             continues = self._after_takeover
             dialog.set_then(
-                "" if continues is None else f"Then: {continues.action} (where you clicked)."
+                "" if continues is None else msg.WRITER_ACCESS_THEN(action=continues.action)
             )
             with suppress(RuntimeError):
                 dialog.raise_()
@@ -864,7 +863,7 @@ class WriterLeaseController(WindowController):
             return
         if state != "read_only":
             self._window.status_label.setText(
-                f"Not started · {pending.action}: " + self.database_refusal_label()
+                msg.WRITER_ACCESS_ACTION(action=pending.action) + self.database_refusal_label()
             )
             return
         record = getattr(writer, "holder_record", None)
@@ -913,9 +912,7 @@ class WriterLeaseController(WindowController):
             if choice is not None and check is not None:
                 self._switch_to_writing(pending, check, choice)
             elif ask.can_switch:
-                self._window.status_label.setText(
-                    "Not started · this window stays read-only; nothing changed"
-                )
+                self._window.status_label.setText(msg.WRITER_ACCESS_UNCHANGED())
 
         self._write_question = self.write_access_dialogs.ask(self._window, ask, answered)
 
@@ -952,10 +949,7 @@ class WriterLeaseController(WindowController):
             # Another program writes now, or the server is being checked: nothing was asked.
             self._after_takeover = None
             self.show_database_writer_state()
-            self._window.status_label.setText(
-                f"Not started · what writes changed while the question was open; click "
-                f"{pending.button} again"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_CHANGED(button=pending.button))
             return
         if not self._start_take_over_run(writer, check, choice):
             self._drop_pending_write()
@@ -972,9 +966,9 @@ class WriterLeaseController(WindowController):
             return
         action = pending.action[:1].upper() + pending.action[1:]
         if pending.retry is None:
-            self._window.status_label.setText(f"This window writes now · {action} again here")
+            self._window.status_label.setText(msg.WRITER_ACCESS_RETRY_HERE(action=action))
             return
-        self._window.status_label.setText(f"This window writes now · continuing: {action}")
+        self._window.status_label.setText(msg.WRITER_ACCESS_CONTINUING(action=action))
         QTimer.singleShot(0, self, partial(self._run_pending, pending))
 
     def _run_pending(self, pending: _PendingWrite) -> None:
@@ -989,23 +983,14 @@ class WriterLeaseController(WindowController):
             now = read_targets(retry.targets)
             closed = pending.clicked is True and now is False  # a dialog that was open
             if pending.clicked is GONE or now is GONE or closed:
-                status.setText(
-                    f"Not started · the window you clicked {retry.button} in has closed; open it "
-                    f"and click {retry.button} again"
-                )
+                status.setText(msg.WRITER_ACCESS_CLOSED(button=retry.button, again=retry.button))
                 return
             if now != pending.clicked:
-                status.setText(
-                    "Not started · what you clicked changed while this window switched to "
-                    f"writing; click {retry.button} again"
-                )
+                status.setText(msg.WRITER_ACCESS_SELECTION(button=retry.button))
                 return
         owner = getattr(retry, "__self__", None)
         if isinstance(owner, QObject) and not shiboken6.isValid(owner):
-            status.setText(
-                f"Not started · the window you clicked in has closed; open it and {pending.action} "
-                "again"
-            )
+            status.setText(msg.WRITER_ACCESS_OWNER(action=pending.action))
             return
         retry()
 
@@ -1022,10 +1007,9 @@ class WriterLeaseController(WindowController):
         if self._closing:
             return
         status = self._window.status_label
-        note = f"{pending.action} did not start"
+        note = msg.WRITER_ACCESS_DID_NOT(action=pending.action)
         text = status.text()
-        if note not in text:
-            status.setText(f"{text} · {note}" if text else f"Not started · {note}")
+        status.setText(_with_note(text, note) if text else msg.WRITER_ACCESS_STOPPED(text=note))
 
     @property
     def write_continues(self) -> str | None:
@@ -1099,12 +1083,12 @@ class WriterLeaseController(WindowController):
         writer = self._database_writer
         state = self._window.database_writer_state
         if state == "recovering":
-            return "startup recovery is running; try again in a moment."
+            return msg.WRITER_ACCESS_RECOVERING()
         if state == "recovery_failed":
-            return "read-only: startup recovery failed. Close BeatNeat and start it again."
+            return msg.WRITER_ACCESS_RECOVERY_FAILURE()
         if writer is not None and getattr(writer, "handing_over", False):
             # 0.8.59: no change starts here while writing is handed to the server.
-            return f"this window is handing writing to the server; {verb} again in a moment."
+            return msg.WRITER_ACCESS_TRANSITION(verb=verb)
         return ""
 
     def account_connection_hint(self) -> str:
@@ -1112,7 +1096,7 @@ class WriterLeaseController(WindowController):
         if self._window.database_writer_state == "ready":
             return ""
         if (
-            reason := self._transition_reason("connect your AcoustID account")
+            reason := self._transition_reason(msg.WRITER_ACCESS_CONNECT())
             or self._version_refusal()
         ):
             return reason[:1].upper() + reason[1:]
@@ -1187,12 +1171,12 @@ class WriterLeaseController(WindowController):
             return INSTALLATION_CHANGED_MESSAGE
         state = self._window.database_writer_state
         if state == "recovering":
-            return "startup recovery is running"
+            return msg.WRITER_ACCESS_RUNNING()
         if state == "recovery_failed":
-            return "read-only (startup recovery failed)"
+            return msg.WRITER_ACCESS_READ_ONLY()
         writer = self._database_writer
         if writer is not None and getattr(writer, "handing_over", False):
-            return "handing writing to the server"
+            return msg.WRITER_ACCESS_TO_SERVER()
         return words.WINDOW_OTHER()
 
     def _show_recovery_progress(self, writer: DesktopWriter) -> None:
@@ -1204,8 +1188,8 @@ class WriterLeaseController(WindowController):
             self._recovery_timer.stop()
         text = ""
         if writer.state == "recovering":
-            part = writer.recovery_progress or "Checking interrupted changes."
-            text = f"{part} You can browse while changes wait."
+            part = writer.recovery_progress or msg.WRITER_ACCESS_CHECKING()
+            text = msg.WRITER_ACCESS_BROWSE(part=part)
         elif writer.state == "recovery_failed" or (
             writer.state == "ready" and bool(getattr(writer, "failed_checks", ()))
         ):
@@ -1218,7 +1202,7 @@ class WriterLeaseController(WindowController):
         line = self._window.home_workspace.recovery_line
         if line.text() != text:
             line.setText(text)
-            line.setAccessibleName(text or "Checking interrupted changes")
+            line.setAccessibleName(text or msg.WRITER_ACCESS_CHECK())
             line.setVisible(bool(text))
 
     @Slot()
@@ -1259,12 +1243,12 @@ class WriterLeaseController(WindowController):
             self._window.settings_form.refresh_from_database()
         if writer.unclosed_changes:
             self._window.show_startup_health_notice(
-                "An interrupted change could not be closed",
+                msg.WRITER_ACCESS_INTERRUPTED(),
                 unclosed_changes_message(writer.unclosed_changes),
             )
         if left := getattr(writer, "album_files_left", ()):
             self._window.show_startup_health_notice(
-                "Some files didn't follow their album", album_files_left_message(left)
+                msg.WRITER_ACCESS_ALBUM(), album_files_left_message(left)
             )
         if places := getattr(writer, "hidden_folders_left", ()):
             from beatneat.ui.shell_banners import BannerAction
@@ -1310,11 +1294,12 @@ class WriterLeaseController(WindowController):
         holder = getattr(writer, "holder_record", None)
         return holder if isinstance(holder, LeaseHolder) and local_api_holder(holder) else None
 
-    def unrouted_tool_reason(self, action: str = "run this tool") -> str | None:
+    def unrouted_tool_reason(self, action: str = "") -> str | None:
         """Say why a tool that still needs the desktop writer cannot start."""
 
         if self._window.database_writer_state == "ready":
             return None
+        action = action or msg.WRITER_ACCESS_RUN()
         return self.read_only_reason_for(action) or self._review_reason(action)
 
     def ask_if_read_only(self, reason: str | None, action: str = "") -> str | None:
@@ -1354,7 +1339,7 @@ class WriterLeaseController(WindowController):
         ):
             return
         self._tool_server_probe.start(
-            "checking the background server", lambda _progress: self.connect_tool_server()
+            msg.WRITER_ACCESS_CHECKING_SERVER(), lambda _progress: self.connect_tool_server()
         )
 
     @Slot(str, object)
@@ -1383,12 +1368,12 @@ class WriterLeaseController(WindowController):
 
         holder = self.tool_server_holder()
         if expected_holder is not None and holder != expected_holder:
-            raise DesktopWriterChanged("The database writer changed. Review the action again.")
+            raise DesktopWriterChanged(self._catalog.render(msg.WRITER_ACCESS_WRITER_CHANGED))
         if holder is None:
             return None
         database = database_path_of(self._window._session_factory)
         if database is None:
-            raise DesktopServerUnavailable("The application database is unavailable.")
+            raise DesktopServerUnavailable(self._catalog.render(msg.WRITER_ACCESS_UNAVAILABLE))
         requested = monotonic_ns()
         try:
             client = DesktopServer.connect(database, holder, self._window._user_settings)
@@ -1487,7 +1472,7 @@ class WriterLeaseController(WindowController):
 
         if not self.tool_server_connected():
             self.probe_tool_server()
-            return "Waiting for the background server to connect. Try Undo again once it connects."
+            return msg.WRITER_ACCESS_RETRY_UNDO()
         return self._review_request_blocker
 
     def show_database_writer_state(self) -> None:
@@ -1510,20 +1495,27 @@ class WriterLeaseController(WindowController):
         handing_over = self.handover_active
         if installation_changed():
             self._window.top_bar.set_writer_state(
-                "Restart needed", tone="warning", lock=True, detail=INSTALLATION_CHANGED_MESSAGE
+                msg.WRITER_ACCESS_NEEDED(),
+                tone="warning",
+                lock=True,
+                detail=INSTALLATION_CHANGED_MESSAGE,
             )
         elif handing_over:
             # 0.8.59: waiting for this window's work, or handing writing to the server.
             self._window.top_bar.set_writer_state(
-                HANDING_OVER_CHIP,
+                msg.WRITER_ACCESS_HANDING(),
                 tone="accent",
-                detail=f"Handing writing to the server: {self._handover_progress or 'working'}.",
+                detail=msg.WRITER_ACCESS_HAND(
+                    progress=self._handover_progress or msg.WRITER_ACCESS_WORKING()
+                ),
             )
         elif taking_over:
             self._window.top_bar.set_writer_state(
-                "Taking over…",
+                msg.WRITER_ACCESS_TAKE(),
                 tone="accent",
-                detail=f"Taking over writing: {self._writer_takeover_progress}. {detail}",
+                detail=msg.WRITER_ACCESS_TAKING_DETAIL(
+                    progress=self._writer_takeover_progress, detail=detail
+                ),
                 taking_over=True,
             )
         elif state == "read_only":
@@ -1536,38 +1528,40 @@ class WriterLeaseController(WindowController):
                 can_check=offer is WriterOffer.CHECK,
             )
         elif state == "recovering":
-            self._window.top_bar.set_writer_state("Recovering", tone="accent", detail=detail)
+            self._window.top_bar.set_writer_state(
+                msg.WRITER_ACCESS_RECOVERY(), tone="accent", detail=detail
+            )
         elif state == "recovery_failed":
             self._window.top_bar.set_writer_state(
-                "Read-only · recovery failed", tone="danger", detail=detail
+                msg.WRITER_ACCESS_READONLY_FAILED(), tone="danger", detail=detail
             )
         elif server_refusal:
             self._window.top_bar.set_writer_state(
-                WRITING_HERE_CHIP, tone="warning", detail=server_refusal
+                msg.WRITER_ACCESS_HERE(), tone="warning", detail=server_refusal
             )
         elif self.giving_back:
             # 0.9.7: Give writing back starts the server again and waits for it to answer.
             self._window.top_bar.set_writer_state(
-                GIVING_BACK_CHIP,
+                msg.WRITER_ACCESS_GIVING(),
                 tone="accent",
-                detail=f"Giving writing back: {self._give_back_progress or 'working'}.",
+                detail=msg.WRITER_ACCESS_RETURNING(
+                    progress=self._give_back_progress or msg.WRITER_ACCESS_WORKING()
+                ),
             )
         elif self.handover_server is not None:
             # 0.8.59: this window writes beside a read-only automation server.
             self._window.top_bar.set_writer_state(
-                WRITING_HERE_CHIP,
+                msg.WRITER_ACCESS_HERE(),
                 tone="neutral",
-                detail="This window writes the library database. The background server on this "
-                f"computer runs read-only beside it; {HAND_OVER_TEXT} (this chip's menu) lets "
-                "the server write instead.",
+                detail=msg.WRITER_ACCESS_ALONGSIDE(button=msg.WRITER_ACCESS_HAND_LABEL()),
                 can_hand_over=True,
             )
         elif self.give_back_offered:
             # 0.9.7: this window took writing over and the server is stopped.
             self._window.top_bar.set_writer_state(
-                WRITING_HERE_CHIP,
+                msg.WRITER_ACCESS_HERE(),
                 tone="neutral",
-                detail=GIVE_BACK_DETAIL,
+                detail=msg.WRITER_ACCESS_DETAIL(give=msg.WRITER_ACCESS_GIVE()),
                 can_give_back=True,
             )
         else:
@@ -1623,25 +1617,27 @@ class WriterLeaseController(WindowController):
         state = self._window.database_writer_state
         offer = self.writer_offer()
         if self.handover_active:
-            text = f"Handing writing to the server: {self._handover_progress or 'working'}."
+            text = msg.WRITER_ACCESS_HAND(
+                progress=self._handover_progress or msg.WRITER_ACCESS_WORKING()
+            )
         elif self.giving_back:
-            text = f"Giving writing back: {self._give_back_progress or 'working'}."
+            text = msg.WRITER_ACCESS_RETURNING(
+                progress=self._give_back_progress or msg.WRITER_ACCESS_WORKING()
+            )
         elif self.give_back_offered and self.handover_server is None:
-            text = GIVE_BACK_DETAIL
+            text = msg.WRITER_ACCESS_DETAIL(give=msg.WRITER_ACCESS_GIVE())
         elif writer is None or state == "ready":
             text = self._handover_refusal or (
-                "This window writes the library database. The background server on this "
-                "computer runs read-only beside it."
+                msg.WRITER_ACCESS_BESIDE()
                 if self.handover_server is not None
-                else "This window writes the library database. No read-only background server "
-                "answers on this computer, so there is nothing to hand writing to."
+                else msg.WRITER_ACCESS_NO_SERVER()
             )
         elif state == "read_only":
             text = self._version_refusal() or read_only_reason(offer=offer)
         elif state == "recovering":
-            text = "This window checks for interrupted work before it writes."
+            text = msg.WRITER_ACCESS_BEFORE()
         else:
-            text = "This window is read-only: its check for interrupted work failed."
+            text = msg.WRITER_ACCESS_FAILURE()
         row.show_state(
             text,
             can_hand_over=self.handover_server is not None
@@ -1719,35 +1715,28 @@ class WriterLeaseController(WindowController):
             self._offer_installation_restart()
             return
         if self.handover_active:
-            self._window.status_label.setText(
-                "Handing writing to the server · still working; see its progress window"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_BUSY())
             return
         writer = self._database_writer
         server = self.handover_server
         if writer is None or writer.state != "ready" or server is None:
             self.show_database_writer_state()
             self._window.status_label.setText(
-                "Hand writing to the server is not available · "
+                msg.WRITER_ACCESS_CANNOT()
                 + (
-                    "this window is not writing now"
+                    msg.WRITER_ACCESS_INACTIVE()
                     if writer is None or writer.state != "ready"
-                    else self._handover_refusal
-                    or "no read-only background server answers on this computer"
+                    else self._handover_refusal or msg.WRITER_ACCESS_SILENT()
                 )
             )
             self.probe_handover_server()
             return
         if not self.handover_dialogs.confirm(self._window):
-            self._window.status_label.setText(
-                "Hand-over cancelled · nothing changed; this window keeps writing"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_CANCELLED())
             return
         work = desktop_work_in_progress(self._window)
         if work and not self.handover_dialogs.ask_wait(self._window, work):
-            self._window.status_label.setText(
-                "Hand-over cancelled · nothing changed; this window keeps writing"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_CANCELLED())
             return
         self._begin_handover(server)
 
@@ -1799,17 +1788,12 @@ class WriterLeaseController(WindowController):
             self._offer_installation_restart()
             return
         if self.handover_active or self.giving_back:
-            self._window.status_label.setText(
-                "Giving writing back · still working; see its progress window"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_GIVING_BUSY())
             return
         drained = self.drained_server
         if not self.give_back_offered or drained is None:
             self.show_database_writer_state()
-            self._window.status_label.setText(
-                "Give writing back is not available · this window did not take writing over "
-                "from the background server, or it is not writing now"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_CANNOT_GIVE())
             return
         if self.handover_server is not None:
             # The server already runs read-only beside this window: hand over to it.
@@ -1820,15 +1804,11 @@ class WriterLeaseController(WindowController):
             self._give_back_not_startable(drained)
             return
         if not self.handover_dialogs.confirm_give_back(self._window):
-            self._window.status_label.setText(
-                "Give writing back cancelled · nothing changed; this window keeps writing"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_GIVE_CANCELLED())
             return
         work = desktop_work_in_progress(self._window)
         if work and not self.handover_dialogs.ask_wait(self._window, work):
-            self._window.status_label.setText(
-                "Give writing back cancelled · nothing changed; this window keeps writing"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_GIVE_CANCELLED())
             return
         self._start_give_back(drained, command)
 
@@ -1839,20 +1819,13 @@ class WriterLeaseController(WindowController):
             self.drained_server = None
             self.show_database_writer_state()
             self.probe_handover_server()
-            text = (
-                "The background server still runs. Once it answers read-only beside this "
-                f"window, {HAND_OVER_TEXT} (the writer chip's menu) hands writing to it."
-            )
+            text = msg.WRITER_ACCESS_STILL(button=msg.WRITER_ACCESS_HAND_LABEL())
         else:
             hint = manual_start_hint(drained.published)
-            text = (
-                "The background server did not say how it was started (an older version), so "
-                f"it can't be started from here. Start it with: {hint}. Once it answers, "
-                f"{HAND_OVER_TEXT} hands writing to it."
-            )
-        self._window.status_label.setText("Give writing back not started · " + text)
+            text = msg.WRITER_ACCESS_OLDER(hint=hint, button=msg.WRITER_ACCESS_HAND_LABEL())
+        self._window.status_label.setText(msg.WRITER_ACCESS_NO_RETURN() + text)
         self.show_writer_takeover_notice(
-            "Give writing back not started", text, warning=False, name="writerGiveBackNotice"
+            msg.WRITER_ACCESS_RETURN_FAILED(), text, warning=False, name="writerGiveBackNotice"
         )
 
     def _start_give_back(self, drained: DrainedServer, command: RestartCommand) -> None:
@@ -1869,17 +1842,21 @@ class WriterLeaseController(WindowController):
         self._give_back_start_done.clear()
         self.drained_server = None
 
+        render = current_catalog().render
+
         def start(progress: Progress) -> RestartResult | None:
             try:
                 with self._give_back_lock:
                     if self._give_back_stop or self._give_back_drained is None:
                         return None
                     self._give_back_drained = None
-                progress(0, 2, "starting the background server")
+                progress(0, 2, render(msg.WRITER_ACCESS_START_SERVER))
                 try:
                     result = self._start_drained(drained, command, playback_token, None)
                 except Exception as exc:  # said as a start that failed
-                    result = RestartResult(False, reason=f"it failed ({type(exc).__name__}).")
+                    result = RestartResult(
+                        False, reason=render(msg.WRITER_ACCESS_ERROR, error=type(exc).__name__)
+                    )
                 with self._give_back_lock:
                     self._give_back_start_result = result
                     # 0.9.7 review: the window closed during the start; nobody else says so.
@@ -1894,7 +1871,7 @@ class WriterLeaseController(WindowController):
             result = start(progress)
             if result is None or not result.started:
                 return result
-            progress(1, 2, "waiting for the background server to answer")
+            progress(1, 2, render(msg.WRITER_ACCESS_WAIT_SERVER))
             deadline = monotonic() + answer_seconds
             while not self._give_back_stop and monotonic() < deadline:
                 found = find(settings)
@@ -1907,18 +1884,18 @@ class WriterLeaseController(WindowController):
             self._give_back_drained = self._give_back_target = None
             self._give_back_start_done.set()
             self.drained_server = drained
-            self._window.status_label.setText("Give writing back not started · try again")
+            self._window.status_label.setText(msg.WRITER_ACCESS_RETRY_RETURN())
             return
         self._handover_probe_timer.stop()
         self._handover_probe.discard()
-        dialog = WriterHandoverProgressDialog(self._window, title=GIVE_BACK_TEXT)
+        dialog = WriterHandoverProgressDialog(self._window, title=msg.WRITER_ACCESS_GIVE())
         dialog.cancel_requested.connect(self.cancel_give_back)
-        dialog.set_progress("starting_server", "starting the background server")
+        dialog.set_progress("starting_server", msg.WRITER_ACCESS_START_SERVER())
         self._give_back_dialog = dialog
         dialog.show()
-        self._give_back_progress = "starting the background server"
+        self._give_back_progress = msg.WRITER_ACCESS_START_SERVER()
         self.show_database_writer_state()
-        self._window.status_label.setText("Giving writing back · starting the background server")
+        self._window.status_label.setText(msg.WRITER_ACCESS_RESTARTING())
 
     @Slot()
     def cancel_give_back(self) -> None:
@@ -1926,9 +1903,7 @@ class WriterLeaseController(WindowController):
         keeps running read-only; Hand writing to the server is offered once it answers)."""
 
         self._give_back_stop = True
-        self._window.status_label.setText(
-            "Giving writing back · stopping; this window keeps writing"
-        )
+        self._window.status_label.setText(msg.WRITER_ACCESS_STOPPING())
 
     def _close_give_back_dialog(self) -> None:
         dialog, self._give_back_dialog = self._give_back_dialog, None
@@ -1945,7 +1920,7 @@ class WriterLeaseController(WindowController):
                 "starting_server" if done == 0 else "server_answering", text
             )
         self.show_database_writer_state()
-        self._window.status_label.setText("Giving writing back · " + text)
+        self._window.status_label.setText(msg.WRITER_ACCESS_RETURNING_STATUS() + text)
 
     @Slot(str, object)
     def _on_give_back_found(self, _phase: str, outcome: object) -> None:
@@ -1962,9 +1937,8 @@ class WriterLeaseController(WindowController):
             if outcome.write_refusal:
                 self._set_handover_server(outcome)
                 self._give_back_ended(
-                    "The background server can't take writing",
-                    f"It started again, but it can't take writing from this window: "
-                    f"{outcome.write_refusal} This window keeps writing.",
+                    msg.WRITER_ACCESS_CANNOT_TAKE(),
+                    msg.WRITER_ACCESS_REFUSAL(reason=outcome.write_refusal),
                     warning=True,
                     outcome="refused",
                 )
@@ -1972,9 +1946,8 @@ class WriterLeaseController(WindowController):
             if stopped:
                 self._set_handover_server(outcome)
                 self._give_back_ended(
-                    "Give writing back stopped",
-                    "The background server runs again, read-only; this window keeps writing. "
-                    f"{HAND_OVER_TEXT} (the writer chip's menu) hands writing to it.",
+                    msg.WRITER_ACCESS_STOPPED_RETURN(),
+                    msg.WRITER_ACCESS_RETURNED(button=msg.WRITER_ACCESS_HAND_LABEL()),
                     warning=False,
                     outcome="stopped",
                 )
@@ -1985,25 +1958,22 @@ class WriterLeaseController(WindowController):
                 # 0.9.7 review: this window stopped writing as the server answered.
                 self.show_database_writer_state()
                 self._give_back_ended(
-                    "Give writing back stopped",
-                    "The background server runs again, but this window no longer writes, so "
-                    "nothing was handed over. " + f"Now: {self.database_refusal_label()}.",
+                    msg.WRITER_ACCESS_STOPPED_RETURN(),
+                    msg.WRITER_ACCESS_LOST()
+                    + msg.WRITER_ACCESS_NOW(state=self.database_refusal_label()),
                     warning=False,
                     outcome="not_writing",
                 )
                 return
-            self._window.status_label.setText(
-                "Giving writing back · the background server answers; handing writing to it"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_ANSWERS())
             self._begin_handover(outcome)
             return
         if isinstance(outcome, RestartResult) and outcome.started and stopped:
             self.show_database_writer_state()
             self.probe_handover_server()
             self._give_back_ended(
-                "Give writing back stopped",
-                "The background server runs again, read-only; this window keeps writing. Once "
-                f"it answers, {HAND_OVER_TEXT} (the writer chip's menu) hands writing to it.",
+                msg.WRITER_ACCESS_STOPPED_RETURN(),
+                msg.WRITER_ACCESS_WAITING_ANSWER(button=msg.WRITER_ACCESS_HAND_LABEL()),
                 warning=False,
                 outcome="stopped",
             )
@@ -2012,9 +1982,8 @@ class WriterLeaseController(WindowController):
             self.show_database_writer_state()
             self.probe_handover_server()
             self._give_back_ended(
-                "The background server started",
-                "It started again but has not answered yet, so this window keeps writing. "
-                f"Once it answers, {HAND_OVER_TEXT} (the writer chip's menu) hands writing to it.",
+                msg.WRITER_ACCESS_STARTED(),
+                msg.WRITER_ACCESS_NO_ANSWER(button=msg.WRITER_ACCESS_HAND_LABEL()),
                 warning=False,
                 outcome="not_answering",
             )
@@ -2039,15 +2008,13 @@ class WriterLeaseController(WindowController):
         self.probe_handover_server()  # its timer stopped while the give-back ran
         if isinstance(outcome, RestartResult):
             self._give_back_ended(
-                "The background server didn't start",
-                f"It could not be started again: {outcome.reason} This window keeps writing.",
+                msg.WRITER_ACCESS_NO_START(),
+                msg.WRITER_ACCESS_NOT_RUNNING(reason=outcome.reason),
                 warning=True,
                 outcome="start_failed",
             )
         else:
-            self._window.status_label.setText(
-                "Give writing back stopped · nothing changed; this window keeps writing"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_GIVE_STOPPED())
 
     @Slot(str, str)
     def _on_give_back_failed(self, _phase: str, message: str) -> None:
@@ -2058,8 +2025,8 @@ class WriterLeaseController(WindowController):
         self.show_database_writer_state()
         self.probe_handover_server()
         self._give_back_ended(
-            "Give writing back failed",
-            f"Starting the background server failed ({message}). This window keeps writing.",
+            msg.WRITER_ACCESS_GIVE_FAILED(),
+            msg.WRITER_ACCESS_START_FAILED(message=message),
             warning=True,
             outcome="failed",
         )
@@ -2081,10 +2048,7 @@ class WriterLeaseController(WindowController):
             self._handover_wait_timer.stop()
             return
         if writer is None or writer.state != "ready":
-            self._end_handover_wait(
-                "Hand-over cancelled · this window is not writing now, so there is nothing to "
-                "hand over"
-            )
+            self._end_handover_wait(msg.WRITER_ACCESS_HAND_CANCEL())
             return
         work = self._handover_work()
         if work:
@@ -2094,7 +2058,7 @@ class WriterLeaseController(WindowController):
         self._flush_interface_saves()
         refusal = writer.begin_handover()
         if refusal is not None:
-            self._end_handover_wait("Hand-over not started · " + refusal)
+            self._end_handover_wait(msg.WRITER_ACCESS_HAND_STOPPED() + refusal)
             return
         work = self._handover_work()
         if work:
@@ -2120,13 +2084,13 @@ class WriterLeaseController(WindowController):
 
         if not self._handover_runner.start(_HANDOVER_RUN, hand_over):
             writer.end_handover()
-            self._end_handover_wait("Hand-over not started · try again in a moment")
+            self._end_handover_wait(msg.WRITER_ACCESS_HAND_RETRY())
             return
-        self._handover_progress = "letting go of writing here"
+        self._handover_progress = msg.WRITER_ACCESS_RELEASE()
         if self._handover_dialog is not None:
             self._handover_dialog.set_progress("releasing", self._handover_progress)
         self.show_database_writer_state()
-        self._window.status_label.setText("Handing writing to the server…")
+        self._window.status_label.setText(msg.WRITER_ACCESS_HANDING_STATUS())
 
     def _handover_work(self) -> list[str]:
         """What the hand-over waits for: this window's work, and (0.9.7) its own background
@@ -2142,7 +2106,7 @@ class WriterLeaseController(WindowController):
                 include_background=False
             )
         if pausing:
-            work.append(_BACKGROUND_READ_PAUSING)
+            work.append(msg.WRITER_ACCESS_PAUSING())
         if not work:
             # 0.9.11: every other change of this window too, a run of its own services or a
             # dialog's: the server would repair the song it is at as interrupted.
@@ -2153,15 +2117,18 @@ class WriterLeaseController(WindowController):
         return work
 
     def _show_handover_wait(self, work: list[str]) -> None:
-        self._handover_progress = "waiting for " + "; ".join(work)
+        self._handover_progress = msg.WRITER_ACCESS_WAIT() + "; ".join(work)
         if self._handover_dialog is not None:
             self._handover_dialog.set_progress(
                 "waiting",
-                "Running here now:\n"
-                f"{work_text(work)}\n\nThe hand-over starts once it has finished.",
+                msg.WRITER_ACCESS_NOW_RUNNING()
+                + "\n"
+                + work_text(work)
+                + "\n\n"
+                + msg.WRITER_ACCESS_AFTER(),
             )
         self.show_database_writer_state()
-        self._window.status_label.setText("Hand writing to the server · " + self._handover_progress)
+        self._window.status_label.setText(msg.WRITER_ACCESS_HAND_STATUS() + self._handover_progress)
 
     def _flush_interface_saves(self) -> None:
         review = self._window.__dict__.get("review_workspace")
@@ -2176,14 +2143,11 @@ class WriterLeaseController(WindowController):
         """Cancel while waiting for this window's work; once handing over, it cannot stop."""
 
         if self._handover_runner.busy:
-            self._window.status_label.setText(
-                "Handing writing to the server · it takes at most about a minute and cannot "
-                "stop halfway"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_DURATION())
             return
         if self._handover_target is None:
             return
-        self._end_handover_wait("Hand-over cancelled · nothing changed; this window keeps writing")
+        self._end_handover_wait(msg.WRITER_ACCESS_CANCELLED())
 
     def _end_handover_wait(self, status: str, *, refresh: bool = True) -> None:
         """End the wait before anything was let go of (``refresh``: show it; not at close)."""
@@ -2215,7 +2179,7 @@ class WriterLeaseController(WindowController):
         if dialog is not None and 0 <= done < len(HANDOVER_STAGES):
             dialog.set_progress(HANDOVER_STAGES[done], text)
         self.show_database_writer_state()
-        self._window.status_label.setText("Handing writing to the server · " + text)
+        self._window.status_label.setText(msg.WRITER_ACCESS_HANDING_PROGRESS() + text)
 
     @Slot(str, object)
     def _on_handover_finished(self, _phase: str, outcome: object) -> None:
@@ -2255,22 +2219,18 @@ class WriterLeaseController(WindowController):
         self.handover_server = None
         self.show_database_writer_state()
         self.probe_handover_server()
-        text = (
-            f"The hand-over to the server failed ({message}). If the server did not take "
-            "writing, the next change made here takes it back; the server also takes it by "
-            "itself within about 20 seconds."
-        )
-        self._window.status_label.setText("Hand-over failed · " + text)
+        text = msg.WRITER_ACCESS_PROBLEM(message=message)
+        self._window.status_label.setText(msg.WRITER_ACCESS_HAND_ERROR() + text)
         self.show_writer_takeover_notice(
-            "Hand-over failed", text, warning=True, name="writerHandoverNotice"
+            msg.WRITER_ACCESS_HAND_FAILED(), text, warning=True, name="writerHandoverNotice"
         )
 
     def refresh_window_title(self) -> None:
         title = APP_NAME
         if self._window._safe_mode:
-            title += " — Safe Mode"
+            title += msg.WRITER_ACCESS_SAFE()
         if self._window.database_writer_state != "ready":
-            title += " — Read-only"
+            title += msg.WRITER_ACCESS_LOCKED()
         self._window.setWindowTitle(title)
 
     # ---- 0.7.80: take over writing from the automation API server (ui/writer_takeover.py) -----
@@ -2375,15 +2335,10 @@ class WriterLeaseController(WindowController):
             self._offer_installation_restart()
             return False
         if self._writer_takeover_runner.busy:
-            self._window.status_label.setText(
-                "Taking over writing · still waiting for the background server"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_WAITING())
             return False
         if self._drain_cancel_runner.busy:
-            self._window.status_label.setText(
-                "Take over writing · still cancelling the server's drain; try again once the "
-                "server has answered"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_CANCEL_WAIT())
             return False
         writer = self._database_writer
         route = self.writer_takeover_route()
@@ -2392,7 +2347,7 @@ class WriterLeaseController(WindowController):
             self._window.status_label.setText(
                 words.WINDOW_CAN_CHANGE()
                 if self._window.database_writer_state == "ready"
-                else "Take over writing is not available · " + self.database_refusal_label()
+                else msg.WRITER_ACCESS_CANNOT_TAKEOVER() + self.database_refusal_label()
             )
             return False
         holder = route.holder
@@ -2401,9 +2356,7 @@ class WriterLeaseController(WindowController):
             self._window._show_notice_box(
                 route.title, route.message, warning=False, name="writerTakeoverNotice"
             )
-            self._window.status_label.setText(
-                "Take over writing is not available · nothing was asked of the lease holder"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_NOT_ASKED())
             return False
         return self._start_writer_check(holder, phase=_TAKEOVER_CHECK)
 
@@ -2419,9 +2372,7 @@ class WriterLeaseController(WindowController):
 
         if not self._writer_takeover_runner.start(phase, check):
             if phase != _ASK_CHECK:
-                self._window.status_label.setText(
-                    "Taking over writing · still waiting for the background server"
-                )
+                self._window.status_label.setText(msg.WRITER_ACCESS_WAITING())
             return False
         self._window._writer_takeover_cancellation = cancellation
         self._checking_server = holder
@@ -2433,11 +2384,9 @@ class WriterLeaseController(WindowController):
             self._window.status_label.setText(words.WRITER_CHECKING())
             self._checking_revision = self._window.status_label.revision
             return True
-        self._writer_takeover_progress = "reading what the background server is doing"
+        self._writer_takeover_progress = msg.WRITER_ACCESS_SERVER_ACTIVITY()
         self.show_database_writer_state()
-        self._window.status_label.setText(
-            "Take over writing · reading what the background server is doing"
-        )
+        self._window.status_label.setText(msg.WRITER_ACCESS_TAKE_ACTIVITY())
         return True
 
     def _confirm_writer_takeover(self, check: ServerCheck) -> None:
@@ -2447,7 +2396,7 @@ class WriterLeaseController(WindowController):
         if writer is None or writer.state != "read_only":
             self.show_database_writer_state()
             self._window.status_label.setText(
-                "Take over writing · nothing to take over: " + self.database_refusal_label()
+                msg.WRITER_ACCESS_NOTHING() + self.database_refusal_label()
                 if writer is not None and writer.state != "ready"
                 else words.WINDOW_CAN_CHANGE()
             )
@@ -2465,9 +2414,7 @@ class WriterLeaseController(WindowController):
         choice = WriterTakeoverDialog.confirm(self._window, route, check, access)
         if choice is None:
             self._drop_pending_write()
-            self._window.status_label.setText(
-                "Take over cancelled · nothing was asked of the server; the window stays read-only"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_TAKE_CANCELLED())
             return
         self._start_take_over_run(writer, check, choice)
 
@@ -2500,20 +2447,20 @@ class WriterLeaseController(WindowController):
         self._window._writer_takeover_cancellation = cancellation
         first: TakeoverStage = "waiting_for_idle" if choice == "wait" else "draining"
         self._writer_takeover_progress = (
-            "waiting for the background server to be idle"
-            if choice == "wait"
-            else "asking the background server to drain"
+            msg.WRITER_ACCESS_IDLE() if choice == "wait" else msg.WRITER_ACCESS_DRAIN()
         )
         dialog = WriterTakeoverProgressDialog(self._window)
         dialog.stop_requested.connect(self.stop_writer_takeover)
         dialog.drain_now_requested.connect(self._drain_writer_takeover_now)
         dialog.set_progress(first, self._writer_takeover_progress)
         if (pending := self._after_takeover) is not None:
-            dialog.set_then(f"Then: {pending.action} (where you clicked).")
+            dialog.set_then(msg.WRITER_ACCESS_THEN(action=pending.action))
         self._writer_takeover_dialog = dialog
         dialog.show()
         self.show_database_writer_state()
-        self._window.status_label.setText("Taking over writing · " + self._writer_takeover_progress)
+        self._window.status_label.setText(
+            msg.WRITER_ACCESS_TAKING() + self._writer_takeover_progress
+        )
         return True
 
     @Slot()
@@ -2522,14 +2469,10 @@ class WriterLeaseController(WindowController):
 
         cancellation = self._window._writer_takeover_cancellation
         if cancellation is None or not self._writer_takeover_runner.busy:
-            self._window.status_label.setText(
-                "There is no request to take over writing in progress."
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_NO_REQUEST())
             return
         cancellation.request_cancel()
-        self._window.status_label.setText(
-            "Taking over writing · stopping; once asked to drain, the server keeps draining"
-        )
+        self._window.status_label.setText(msg.WRITER_ACCESS_STOP_TAKE())
 
     @Slot()
     def _drain_writer_takeover_now(self) -> None:
@@ -2537,14 +2480,10 @@ class WriterLeaseController(WindowController):
 
         cancellation = self._window._writer_takeover_cancellation
         if cancellation is None or not self._writer_takeover_runner.busy:
-            self._window.status_label.setText(
-                "There is no request to take over writing in progress."
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_NO_REQUEST())
             return
         cancellation.request_drain_now()
-        self._window.status_label.setText(
-            "Taking over writing · draining now, without waiting for the server to be idle"
-        )
+        self._window.status_label.setText(msg.WRITER_ACCESS_DRAIN_NOW())
 
     @Slot(str, int, int, str)
     def _on_writer_takeover_progress(self, _phase: str, done: int, _total: int, text: str) -> None:
@@ -2553,7 +2492,7 @@ class WriterLeaseController(WindowController):
         if dialog is not None and 0 <= done < len(TAKEOVER_STAGES):
             dialog.set_progress(TAKEOVER_STAGES[done], text)
         self.show_database_writer_state()
-        self._window.status_label.setText("Taking over writing · " + text)
+        self._window.status_label.setText(msg.WRITER_ACCESS_TAKING() + text)
 
     def _end_writer_takeover(self, *, unreadable: bool = False) -> None:
         # A fresh failure on the takeover route supersedes an earlier offer. Leave
@@ -2591,10 +2530,7 @@ class WriterLeaseController(WindowController):
         if phase == _TAKEOVER_CHECK and isinstance(outcome, ServerCheck):
             if stopped:  # "Stop" or the window closing while the status was read
                 self._drop_pending_write()
-                self._window.status_label.setText(
-                    "Take over stopped · nothing was asked of the server; the window stays "
-                    "read-only"
-                )
+                self._window.status_label.setText(msg.WRITER_ACCESS_TAKE_STOPPED())
                 return
             self._confirm_writer_takeover(outcome)
             return
@@ -2608,10 +2544,7 @@ class WriterLeaseController(WindowController):
         if outcome.taken:
             state = self._window.database_writer_state
             if state == "recovering":
-                self._window.status_label.setText(
-                    "Took over writing · the background server has exited; startup recovery "
-                    "runs first, changes are refused until it has finished"
-                )
+                self._window.status_label.setText(msg.WRITER_ACCESS_TOOK())
             elif state == "ready":
                 self._window.status_label.setText(words.WINDOW_CAN_CHANGE())
                 # 0.9.7: the action that asked to switch starts again.
@@ -2623,15 +2556,14 @@ class WriterLeaseController(WindowController):
             # recovering: the action that asked starts once recovery has finished.
             return
         self._drop_pending_write()
-        self._window.status_label.setText("Still read-only · " + outcome.message)
+        self._window.status_label.setText(msg.WRITER_ACCESS_STILL_READ() + outcome.message)
         message = outcome.message
         if outcome.left_draining is not None:
-            message += (
-                f"\n\n{CANCEL_DRAIN_TEXT} asks the server from here, after checking that it "
-                "still holds the lease (refused once it has started exiting)."
+            message += "\n\n" + msg.WRITER_ACCESS_CANCEL_HINT(
+                button=msg.WRITER_ACCESS_CANCEL_DRAIN()
             )
         self.show_writer_takeover_notice(
-            "Still read-only",
+            msg.WRITER_ACCESS_STILL_TITLE(),
             message,
             warning=outcome.result != "stopped",
             cancel_drain=outcome.left_draining,
@@ -2643,7 +2575,7 @@ class WriterLeaseController(WindowController):
             self._free_role_tried()
             return
         if _phase == _ASK_CHECK:
-            self._finish_ask_check(None, failure=f"reading it failed ({message}).")
+            self._finish_ask_check(None, failure=msg.WRITER_ACCESS_READ_FAILED(message=message))
             return
         if _phase == _MANUAL_CHECK:
             self._finish_manual_check(None)
@@ -2651,10 +2583,10 @@ class WriterLeaseController(WindowController):
             return
         self._end_writer_takeover(unreadable=_phase == _TAKEOVER_CHECK)
         self._drop_pending_write()
-        self._window.status_label.setText("Still read-only · take over writing failed")
+        self._window.status_label.setText(msg.WRITER_ACCESS_TAKE_FAILED())
         self.show_writer_takeover_notice(
-            "Still read-only",
-            f"Take over writing failed ({message}); this window stays read-only.",
+            msg.WRITER_ACCESS_STILL_TITLE(),
+            msg.WRITER_ACCESS_FAILURE_DETAIL(message=message),
             warning=True,
         )
 
@@ -2690,16 +2622,11 @@ class WriterLeaseController(WindowController):
         """
 
         if self._drain_cancel_runner.busy:
-            self._window.status_label.setText(
-                "Cancelling the drain · still waiting for the server's answer"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_CANCELLING())
             return
         if self._writer_takeover_runner.busy:
             # Its drain is the one a new take-over waits for: cancelling it would strand the wait.
-            self._window.status_label.setText(
-                "Drain not cancelled · Take over writing is waiting for the server again; stop "
-                "waiting first (the Taking over… chip's menu)"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_STOP_WAIT())
             return
         writer = self._database_writer
         if writer is None:
@@ -2717,13 +2644,11 @@ class WriterLeaseController(WindowController):
             )
 
         if self._drain_cancel_runner.start("drain_cancel", cancel):
-            self._window.status_label.setText(
-                "Cancelling the drain · asking the background server to accept writes again"
-            )
+            self._window.status_label.setText(msg.WRITER_ACCESS_ASK_CONTINUE())
 
     @Slot(str, int, int, str)
     def _on_drain_cancel_progress(self, _phase: str, _done: int, _total: int, text: str) -> None:
-        self._window.status_label.setText("Cancelling the drain · " + text)
+        self._window.status_label.setText(msg.WRITER_ACCESS_CANCEL_PROGRESS() + text)
 
     @Slot(str, object)
     def _on_drain_cancel_finished(self, _phase: str, outcome: object) -> None:
@@ -2740,11 +2665,10 @@ class WriterLeaseController(WindowController):
 
     @Slot(str, str)
     def _on_drain_cancel_failed(self, _phase: str, message: str) -> None:
-        self._window.status_label.setText("Drain not cancelled · cancelling the drain failed")
+        self._window.status_label.setText(msg.WRITER_ACCESS_CANCEL_ERROR())
         self.show_writer_takeover_notice(
-            "Drain not cancelled",
-            f"Cancelling the server's drain failed ({message}); it may still be draining. This "
-            "window stays read-only.",
+            msg.WRITER_ACCESS_NOT_CANCELLED(),
+            msg.WRITER_ACCESS_DRAIN_ERROR(message=message),
             warning=True,
             name="drainCancelNotice",
         )
@@ -2768,12 +2692,12 @@ class WriterLeaseController(WindowController):
             cancel_drain=(
                 None if cancel_drain is None else partial(self.let_server_continue, cancel_drain)
             ),
-            cancel_drain_label=CANCEL_DRAIN_TEXT,
+            cancel_drain_label=msg.WRITER_ACCESS_CANCEL_DRAIN(),
         )
 
 
 # 0.9.7: what the hand-over waits for while the window's background tag read pauses.
-_BACKGROUND_READ_PAUSING: Final = "pausing the background read of BPM, key and mood tags"
+_BACKGROUND_READ_PAUSING: Final = msg.WRITER_ACCESS_PAUSING.text
 
 
 def desktop_work_in_progress(window: MainWindow) -> list[str]:
@@ -2800,30 +2724,30 @@ def desktop_work_in_progress(window: MainWindow) -> list[str]:
             add(_job_name(job.label, job.key))
     duplicates = getattr(window, "duplicates_controller", None)
     if duplicates is not None and duplicates.write_running():
-        add("removing or restoring duplicate copies")
+        add(msg.WRITER_ACCESS_DUPLICATES())
     home_cards = getattr(getattr(window, "shell", None), "home_cards", None)
     for owner, running, text in (
-        (home_cards, "recovering", "settling an interrupted file change"),
-        (window.__dict__.get("albums_controller"), "writing", "writing album covers"),
-        (getattr(window, "tools_workspace", None), "writing", "a tool's write"),
-        (getattr(window, "activity_controller", None), "busy", "an Undo"),
+        (home_cards, "recovering", msg.WRITER_ACCESS_SETTLE()),
+        (window.__dict__.get("albums_controller"), "writing", msg.WRITER_ACCESS_COVERS()),
+        (getattr(window, "tools_workspace", None), "writing", msg.WRITER_ACCESS_TOOL()),
+        (getattr(window, "activity_controller", None), "busy", msg.WRITER_ACCESS_UNDO()),
     ):
         if owner is not None and getattr(owner, running):
             add(text)
     if not work and window._has_active_job():
-        add("a background job")
+        add(msg.WRITER_ACCESS_JOB())
     applies = getattr(window, "review_apply_controller", None)
     queued = len(getattr(applies, "_queued_review_applies", ()) or ())
     if queued:
-        add(f"{queued:,} queued Review Appl{'y' if queued == 1 else 'ies'}")
+        add(msg.WRITER_ACCESS_QUEUED(n=queued, count=queued))
     plex = getattr(window, "plex_sync_controller", None)
     pending = int(getattr(plex, "pending_automatic_count", 0) or 0)
     if pending:
-        add(f"a queued Plex update of {pending:,} file{'' if pending == 1 else 's'}")
+        add(msg.WRITER_ACCESS_PLEX(n=pending, count=pending))
     if window.__dict__.get("_pending_bundled_artwork_source") is not None:
-        add("a queued cover write")
+        add(msg.WRITER_ACCESS_COVER())
     return work
 
 
 def _job_name(label: str, key: str) -> str:
-    return (label or key.replace("_", " ")).strip() or "a background job"
+    return (label or key.replace("_", " ")).strip() or msg.WRITER_ACCESS_JOB()

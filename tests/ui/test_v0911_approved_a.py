@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMenu
 from tests.ui.test_v0858_review_workbench import _library, _window
 
 
@@ -58,11 +58,18 @@ def test_three_restoration_links_and_approval_shortcut(qtbot: Any, tmp_path: Pat
     window = _window(qtbot, factory)
     window.review_workspace.filters_rail.restore_button.click()
     tools = window.tools_workspace
-    assert tools.run_page.adapter.key == "rolled_back_approvals"
-    assert not tools.run_page.busy
-    tools.show_list()
+    recovery = tools.current_moved_page()
+    assert recovery.adapter.key == "rolled_back_approvals"
+    assert not recovery.busy
+    recovery.back_button.click()
     _ = tools.rows
-    menu = tools.list_page.restoration.menu()
+    page = tools.list_page
+    for _ in range(2):
+        page._fill_menu()
+        assert not page.show_menu.findChild(QMenu, "restorationSettings")
+    window.navigation.setCurrentRow(Workspace.ACTIVITY)
+    window.activity_workspace.repair_button.click()
+    menu = window.activity_workspace.earlier_changes.restoration.menu()
     assert len(menu.actions()) == 3
     for action, name in zip(
         menu.actions(),
@@ -77,7 +84,8 @@ def test_three_restoration_links_and_approval_shortcut(qtbot: Any, tmp_path: Pat
         assert window.navigation.currentRow() == Workspace.SETTINGS
         target = window.settings_workspace.find_control(name)
         assert target is not None and target.isVisible()
-        window.navigation.setCurrentRow(Workspace.TOOLS)
+        window.navigation.setCurrentRow(Workspace.ACTIVITY)
+        window.activity_workspace.repair_button.click()
 
 
 def test_directory_history_is_evidence_based(qtbot: Any, tmp_path: Path) -> None:
@@ -107,6 +115,8 @@ def test_directory_history_is_evidence_based(qtbot: Any, tmp_path: Path) -> None
         ):
             page.chips.buttons[state].click()
             assert set(hub.shown()) == keys
+        blocked = page.checkup_panel.badges["comment_frames"]
+        assert blocked.trouble and blocked.badge.style == "blocked"
         assert not page._row_facts("genres").clear
         page.show_states({}, ())
         assert not page._row_facts("credits").never
@@ -585,6 +595,10 @@ def test_evidence_with_help_leaves_the_proposal_readable(qtbot, qapp, tmp_path, 
         window.navigation.setCurrentRow(Workspace.REVIEW)
         window.lazy_pages.ensure(Workspace.REVIEW)
         qapp.processEvents()
+        # The empty queue shows a prompt until a song is selected.
+        workspace = window.review_workspace
+        assert workspace.choose_heading.isVisible()
+        workspace.show_selection_summary(False)
         title = window.review_page.review_proposal_title
         assert title.height() >= title.heightForWidth(title.width())
         window.guidance.toggle_help()

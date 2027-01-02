@@ -28,7 +28,6 @@ from beatneat.messages import viewing_draft
 from beatneat.ui import messages_home as first
 from beatneat.ui import review_messages as msg
 from beatneat.ui.deferred_layout import deferred_layout_timer
-from beatneat.ui.home_health import trend_text
 
 Tone = Literal["neutral", "ok", "attention"]
 
@@ -82,6 +81,15 @@ class StatusRow:
     # 0.8.62: the key of the notice (``ui/shell_banners``) the row stands for on Home ("" for a
     # check of its own). The Needs you list shows that notice itself, with its actions.
     banner: str = ""
+    informational: bool = False
+
+    @property
+    def ready_to_send(self) -> bool:
+        return (
+            self.destination in {"jriver_waiting", "kodi_waiting"}
+            and not self.failing
+            and self.tone == "attention"
+        )
 
 
 def ordered_needs(rows: tuple[StatusRow, ...]) -> tuple[StatusRow, ...]:
@@ -89,11 +97,16 @@ def ordered_needs(rows: tuple[StatusRow, ...]) -> tuple[StatusRow, ...]:
     most overdue or the soonest deadline, then the rest in their list order."""
 
     far = datetime.max.replace(tzinfo=UTC)
-    needs = [row for row in rows if row.tone == "attention"]
+    needs = [row for row in rows if row.tone == "attention" and not row.ready_to_send]
     return tuple(
         sorted(
             needs,
-            key=lambda row: (not row.failing, row.due_at is None, row.due_at or far),
+            key=lambda row: (
+                not row.failing,
+                row.destination != "disk_space",
+                row.due_at is None,
+                row.due_at or far,
+            ),
         )
     )
 
@@ -179,7 +192,7 @@ class LibraryFigures(QWidget):
         self._loading = QLabel(msg.HOME_READING_FIGURES())
         self._loading.setObjectName("homeFigureDetail")
         self._grid.addWidget(self._loading, 0, 0)
-        self.arrange(3)
+        self.arrange(4)
 
     def _ensure_cards(self) -> None:
         if self._cards:
@@ -191,14 +204,12 @@ class LibraryFigures(QWidget):
             ("identified", msg.HOME_IDENTIFIED(), True),
             ("with_cover", msg.HOME_COVER(), True),
             ("fingerprinted", msg.HOME_FINGERPRINTED(), True),
-            ("lossless", msg.HOME_LOSSLESS(), True),
-            ("changes", msg.HOME_CHANGES_WRITTEN(), False),
         ):
             card = FigureCard(key, label, has_share=share)
             card.clicked.connect(lambda _checked=False, k=key: self.activated.emit(k))
             self._cards[key] = card
         columns, self._columns = self._columns, 0
-        self.arrange(columns or 3)
+        self.arrange(columns or 4)
 
     def arrange(self, columns: int) -> None:
         if columns == self._columns:
@@ -212,6 +223,7 @@ class LibraryFigures(QWidget):
 
     def clear_totals(self, message: str) -> None:
         self._tracks = None
+        self._pipeline = None
         self._health = None
         self._received_health = False
         self._pending_render = False
@@ -221,6 +233,10 @@ class LibraryFigures(QWidget):
 
     def set_pipeline(self, total: int, fingerprints: int | None, identified: int | None) -> None:
         if fingerprints is None or identified is None:
+            self._pipeline = None
+            for key in ("identified", "fingerprinted"):
+                if key in self._cards:
+                    self._cards[key].set_figure("—", msg.HOME_READING())
             return
         self._pipeline = total, fingerprints, identified
         if not self._defer_render():
@@ -232,12 +248,24 @@ class LibraryFigures(QWidget):
         self._ensure_cards()
         total, fingerprints, identified = self._pipeline
         for key, count in (("fingerprinted", fingerprints), ("identified", identified)):
-            percent = count * 100 / total if total else None
-            self._cards[key].set_figure(
-                "—" if percent is None else msg.HOME_PERCENT(value=round(percent, 1)),
-                first.TOTAL(done=count, total=total),
-                percent=percent,
-            )
+            self._coverage(key, count, total)
+
+    def _coverage(self, key: str, count: int, total: int) -> None:
+        card = self._cards[key]
+        if not 0 <= count <= total or not total:
+            card.set_figure("—", msg.HOME_WAITING_SNAPSHOT())
+            return
+        note = {
+            "identified": first.LEFT_IDENTIFY,
+            "fingerprinted": first.LEFT_PRINT,
+            "with_cover": first.LEFT_COVER,
+        }[key]
+        detail = (
+            first.COVERS_COMPLETE(total=total)
+            if key == "with_cover" and count == total
+            else note(total=total, left=total - count)
+        )
+        card.set_figure(msg.HOME_NUMBER(value=count), detail, percent=count * 100 / total)
 
     def set_tracks(self, count: int, intake: int) -> None:
         self._tracks = (count, intake)
@@ -295,37 +323,10 @@ class LibraryFigures(QWidget):
         health = self._health
         self._ensure_cards()
         self._render_tracks()
-        if health is None or not health.has_snapshot:
-            for key in ("identified", "with_cover", "fingerprinted", "lossless"):
-                self._cards[key].set_figure("—", msg.HOME_WAITING_SNAPSHOT())
+        for key in ("identified", "with_cover", "fingerprinted"):
+            self._cards[key].set_figure("—", msg.HOME_WAITING_SNAPSHOT())
+        if health is not None and health.has_snapshot:
+            for share in health.shares:
+                if share.key in {"identified", "with_cover", "fingerprinted"}:
+                    self._coverage(share.key, share.count, share.tracks)
         self._render_pipeline()
-        if health is None:
-            self._cards["changes"].set_figure("—", msg.HOME_JOURNAL_ERROR())
-            return
-        for share in health.shares:
-            if self._pipeline is not None and share.key in {"identified", "fingerprinted"}:
-                continue
-            percent = share.percent
-            self._cards[share.key].set_figure(
-                "—" if percent is None else msg.HOME_PERCENT(value=round(percent, 1)),
-                trend_text(share, health) or msg.HOME_SNAPSHOT(),
-                percent=percent,
-            )
-        if health.has_snapshot:
-            lossless = health.lossless_share
-            percent = None if lossless is None else lossless.percent
-            self._cards["lossless"].set_figure(
-                "—" if percent is None else msg.HOME_PERCENT(value=round(percent, 1)),
-                trend_text(lossless, health)
-                if lossless is not None
-                else msg.HOME_SNAPSHOT_MISSING(),
-                percent=percent,
-            )
-        if health.recent_changes is not None:
-            self._cards["changes"].set_figure(
-                msg.HOME_NUMBER(value=health.recent_changes),
-                msg.HOME_LAST_PERIOD(days=health.trend_days),
-            )
-        else:
-            count = health.weekly_changes[-1][1] if health.weekly_changes else 0
-            self._cards["changes"].set_figure(msg.HOME_NUMBER(value=count), msg.HOME_THIS_WEEK())

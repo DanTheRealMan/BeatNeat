@@ -1,4 +1,4 @@
-"""Analytics > Accuracy: the monthly accuracy report and its history.
+"""Analytics > Quality > Accuracy: the monthly accuracy report and its history.
 
 How often the proposals the evidence confidence called confident were right in your latest
 decisions (``application/accuracy_report``): the confident band's share with its 95 % interval
@@ -495,10 +495,14 @@ class AccuracyReportPanel(QScrollArea):
 
     # -- reading -------------------------------------------------------------------------------
 
+    @property
+    def reading(self) -> bool:
+        return self._runner.busy
+
     def shown(self) -> None:
         """The tab was opened: read the reports when they changed since."""
 
-        if self._stale:
+        if self._stale and not self.reading:
             self.refresh()
 
     def mark_stale(self, *, reload: bool = False) -> None:

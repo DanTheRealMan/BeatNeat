@@ -82,6 +82,7 @@ from beatneat.domain.genre_values import (
     value_form,
     writable_genres_refusal,
 )
+from beatneat.domain.inbox_write import InboxParts
 from beatneat.domain.loudness import LoudnessTags
 from beatneat.domain.lyrics import (
     ID3_LYRICS_DESCRIPTION,
@@ -96,6 +97,7 @@ from beatneat.domain.sort_names import SortNamePlan, SortNames
 from beatneat.domain.tag_editor import TagPatch, validate_tag_date
 from beatneat.domain.user_frames import UserFramePlan
 from beatneat.media_reads import read_slot
+from beatneat.ui import messages_inbox_write as messages
 
 if TYPE_CHECKING:
     from beatneat.audio.formats import MediaFormat
@@ -726,8 +728,26 @@ class ManagedID3Values:
     # 0.9.8: the orchestra and the soloists of the approved recording, like the conductor.
     orchestra: CreditPlan | None = dataclass_field(default=None, metadata={"omit_if_none": True})
     soloists: CreditPlan | None = dataclass_field(default=None, metadata={"omit_if_none": True})
+    inbox: InboxParts | None = dataclass_field(default=None, metadata={"omit_if_none": True})
 
     def __post_init__(self) -> None:
+        if self.inbox is not None and (
+            not isinstance(self.inbox, InboxParts)
+            or self._has_other_fields()
+            or any(
+                value is not None
+                for value in (
+                    self.tag_patch,
+                    self.musical_tags,
+                    self.loudness_tags,
+                    self.classical_tags,
+                    self.disc_title,
+                    self.sort_names,
+                    self.letter_run_id,
+                )
+            )
+        ):
+            raise ValueError(messages.INBOX_WRITE_SCOPE())
         if not isinstance(self.keep_artist_list_version, bool):
             raise TypeError("keep_artist_list_version must be a bool.")
         if not isinstance(self.riff_info, bool):
@@ -946,7 +966,8 @@ class ManagedID3Values:
         return tuple(
             name
             for name in self.__dataclass_fields__
-            if name != "keep_artist_list_version" or self.keep_artist_list_version
+            if (name != "keep_artist_list_version" or self.keep_artist_list_version)
+            and (name != "inbox" or self.inbox is not None)
         )
 
     def _has_other_fields(self, *, allow_filled_artists: bool = False) -> bool:
@@ -1053,6 +1074,10 @@ def stage_id3_copy(
 
     source_path = Path(source)
     destination_path = Path(destination)
+    if values.inbox is not None:
+        from beatneat.audio.inbox_writer import stage_inbox_copy
+
+        return stage_inbox_copy(source_path, destination_path, values, values.inbox, artwork)
     if values.musical_tags is not None:
         if artwork is not None:
             raise ID3WriteError("A musical tag write cannot change artwork.")
@@ -1770,15 +1795,18 @@ def _save_rewritten_tags(
     if output_version == 3 and values is not None and values.musicbrainz is not None:
         _join_managed_musicbrainz_values(tags, values.musicbrainz)
     store_values_exactly(tags, output_version)
-    if values is not None and (values.lyrics is not None or values.tag_patch is not None):
+    if values is not None and (
+        values.lyrics is not None or values.tag_patch is not None or values.inbox is not None
+    ):
         from beatneat.audio.tag_preservation import id3v1_trailer
 
         original = id3v1_trailer(path, strict=True)
         wanted = original
-        if values.tag_patch is not None:
+        patch = values.inbox.tags if values.inbox is not None else values.tag_patch
+        if patch is not None:
             from beatneat.audio.tag_editor import clear_id3v1_fallback
 
-            wanted = clear_id3v1_fallback(original, values.tag_patch)
+            wanted = clear_id3v1_fallback(original, patch)
         tags.save(path, v1=0, v2_version=output_version, v23_sep=None)
         if wanted is not None:
             with path.open("ab") as stream:

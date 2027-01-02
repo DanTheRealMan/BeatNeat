@@ -18,7 +18,7 @@ here too (``coverage_rows``), worded as the Library page's notice words them.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
@@ -33,6 +33,7 @@ from beatneat.application.job_progress import eta_text
 from beatneat.application.upgrade_reservation import API_SERVER_KIND
 from beatneat.automation.desktop_versions import version_refusal
 from beatneat.messages import viewing_draft
+from beatneat.ui import messages_moved_folder as moved_words
 from beatneat.ui import review_messages as msg
 from beatneat.ui.acoustid_link_dialog import CONNECT_ACTION, CONNECT_NOTICE
 from beatneat.ui.charts import format_bytes
@@ -43,6 +44,8 @@ from beatneat.ui.library_coverage_notice import coverage_check_need, rescan_need
 # Home's destinations of the coverage needs' Fix buttons (``ui/shell_wiring.py``).
 RESCAN_DESTINATION = "library_rescan"
 COVERAGE_CHECK_DESTINATION = "library_coverage_check"
+# 0.9.13: opens the window Music folder moved; the folder follows the colon.
+MOVED_FOLDER_DESTINATION = "library_moved_folder:"
 
 _LIBRARY = "Library & storage"
 _IDENTIFICATION = "Identification"
@@ -143,6 +146,7 @@ def configuration_rows(
                 group=_COMPUTER,
                 icon="terminal",
                 off=not api and not stopped,
+                informational=not api and not stopped,
             )
         )
     if providers is not None:
@@ -186,6 +190,7 @@ def configuration_rows(
                     group=_IDENTIFICATION,
                     icon="servers",
                     off=off,
+                    informational=mirror.state == "off",
                 )
             )
     _media_rows(rows, providers, plex_updates_waiting, now)
@@ -198,6 +203,7 @@ def configuration_rows(
             + msg.HOME_CHANGED(n=configuration.settings_changes),
             msg.HOME_CHANGED(n=configuration.settings_changes),
             destination="profile",
+            informational=runtime is not None and providers is not None,
             group=_COMPUTER,
             icon="sliders",
         )
@@ -288,6 +294,7 @@ def _media_rows(
                 group=_MEDIA,
                 icon="plex",
                 off=True,
+                informational=plex.state == "off",
             )
         )
     if not providers.other_servers:
@@ -297,6 +304,7 @@ def _media_rows(
                 msg.HOME_NO_ENABLED(),
                 msg.HOME_OFF(),
                 destination="media_servers",
+                informational=True,
                 group=_MEDIA,
                 icon="tv",
                 off=True,
@@ -740,8 +748,38 @@ def _identification_rows(
             group=_IDENTIFICATION,
             icon="sparkle",
             off=configuration.assistant_label == "Not configured",
+            informational=True,
         )
     )
+
+
+def moved_folder_rows(folders: Sequence[Mapping[str, Any]]) -> tuple[StatusRow, ...]:
+    """A library folder without its songs (0.9.13). A drive that may only be disconnected is
+    named when its songs were found at another place, not each time it is off."""
+
+    rows = []
+    for folder in folders:
+        places = folder["places"]
+        if folder["may_be_disconnected"] and not places:
+            continue
+        path = str(folder["folder"])
+        rows.append(
+            StatusRow(
+                moved_words.MOVED_HOME_ROW(),
+                path,
+                moved_words.MOVED_HOME_STATE(),
+                "attention",
+                destination=MOVED_FOLDER_DESTINATION + path,
+                need=moved_words.MOVED_HOME_NEED(folder=path),
+                why=moved_words.MOVED_HOME_MOVED(place=places[0]["folder"])
+                if places
+                else moved_words.MOVED_HOME_GONE(),
+                action=moved_words.MOVED_HOME_ACTION(),
+                group=_LIBRARY,
+                icon="search",
+            )
+        )
+    return tuple(rows)
 
 
 def coverage_rows(

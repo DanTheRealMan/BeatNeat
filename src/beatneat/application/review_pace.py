@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session, aliased
 
 from beatneat.config import UserSettings
 from beatneat.db.models import ReviewDecisionModel
+from beatneat.domain.identification import INBOX_WRITE_PROVIDER
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +67,7 @@ def recent_review_pace(
         select(decision.decided_at)
         .where(
             decision.origin == "manual",
+            decision.provider != INBOX_WRITE_PROVIDER,
             decision.decided_at >= until - timedelta(days=selected.review_pace_window_days),
             decision.decided_at <= until,
             ~bulk,
@@ -102,6 +104,7 @@ def recent_bulk_review_pace(
         select(when, func.count())
         .where(
             decision.origin == "manual",
+            decision.provider != INBOX_WRITE_PROVIDER,
             decision.decided_at >= until - timedelta(days=selected.review_pace_window_days),
             decision.decided_at <= until,
         )

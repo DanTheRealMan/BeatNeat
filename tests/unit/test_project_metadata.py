@@ -57,6 +57,7 @@ CI_ATTEST = (
     "github.repository == 'DanTheRealMan/BeatNeat'"
 )
 CI_SHARD_JOBS = ["test-shards", "test-unit", "test-stateful"]
+QUALITY_INPUTS = [*CI_SHARD_JOBS, "test-public"]
 CI_POOLED_JOBS = ["already-tested", "test-unit", "test-stateful", "quality"]
 
 
@@ -122,6 +123,17 @@ def test_monthly_updates_are_grouped_by_ecosystem() -> None:
         assert update["directory"] == "/"
         assert update["schedule"]["interval"] == "monthly"
         assert list(update["groups"].values()) == [{"patterns": ["*"]}]
+        assert update["open-pull-requests-limit"] == 1
+
+
+def test_dependabot_runs_once_per_pull_request_and_spares_release_capacity() -> None:
+    workflow = yaml.safe_load((PROJECT_ROOT / ".github/workflows/ci.yml").read_text("utf-8"))
+    events = workflow.get("on", workflow.get(True))
+    assert events["push"] == {"branches": ["**", "!dependabot/**"]}
+    assert "pull_request" in events and events["pull_request"] is None
+    assert workflow["jobs"]["test-public"]["strategy"]["max-parallel"] == (
+        "${{ startsWith(github.head_ref || github.ref_name, 'dependabot/') && 2 || 17 }}"
+    )
 
 
 def test_sdist_excludes_project_local_uv_caches() -> None:
@@ -154,7 +166,7 @@ def test_release_configuration_enforces_byte_stable_archives_and_package_gates()
     assert "uv build --no-build-isolation --wheel --sdist" in workflow
     assert re.search(r"uses:\s+\S+@v\d+", workflow) is None
     assert _jobs_running_on(workflow, CI_RUNS_ON) == CI_POOLED_JOBS
-    assert workflow.count("runs-on:") == 7
+    assert workflow.count("runs-on:") == 8
     assert "windows-2025" not in workflow
     assert "windows-latest" not in workflow
     assert "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" in workflow
@@ -194,7 +206,7 @@ def test_ci_runs_exhaustive_timed_shards_and_combines_coverage() -> None:
     assert re.search(r"(?m)^  quality:\s*$", workflow)
     assert "name: Tests (${{ matrix.shard }})" in workflow
     assert "name: Combined coverage, quality, security, and artifacts" in workflow
-    assert workflow.count("          - shard:") == 12
+    assert len(ci_rows(yaml.safe_load(workflow)["jobs"]["test-public"])) == 19
     assert "lane: parallel-unit" in workflow
     assert "lane: parallel-integration" in workflow
     assert "lane: serial-stateful" in workflow
@@ -217,8 +229,14 @@ def test_ci_runs_exhaustive_timed_shards_and_combines_coverage() -> None:
     assert "apt-get install -y -qq --no-install-recommends eatmydata" in workflow
     assert "$env:LD_PRELOAD = $eatmydata.FullName" in workflow
     assert '"--ci-shard-count=$($selection.shard_count)",' in workflow
-    assert '"--ci-shard-durations=.github/ci-test-durations.json"' in workflow
-    assert yaml.safe_load(workflow)["jobs"]["quality"]["needs"] == CI_SHARD_JOBS
+    config_ci = yaml.safe_load(workflow)
+    assert config_ci["env"]["CI_DURATIONS"] == (
+        "${{ github.event.repository.visibility == 'public' && "
+        "'.github/ci-public-durations.json' || '.github/ci-test-durations.json' }}"
+    )
+    assert '"--ci-shard-durations=$env:CI_DURATIONS"' in workflow
+    assert "--previous $env:CI_DURATIONS" in workflow
+    assert config_ci["jobs"]["quality"]["needs"] == QUALITY_INPUTS
     assert 'Join-Path $env:RUNNER_TEMP "mp3-cleaner-test-evidence"' in workflow
     assert "coverage combine --keep $testEvidence" in workflow
     assert "scripts/verify_coverage.py coverage.json" in workflow
@@ -231,11 +249,7 @@ def test_only_the_private_push_can_split_qt_and_the_other_matrices_stay_serial()
     for name in CI_SHARD_JOBS:
         split = name == "test-shards"
         assert jobs[name]["runs-on"] == (SPLIT_RUNNER if split else CI_RUNS_ON)
-        special = (
-            "github.event.repository.visibility == 'public' && 9 || " + DUAL + " && 6 || "
-            if split
-            else ""
-        )
+        special = DUAL + " && 6 || " if split else ""
         assert jobs[name]["strategy"]["max-parallel"] == (
             "${{ " + special + CI_PRIVATE + " && 1 || 8 }}"
         )
@@ -261,7 +275,7 @@ def test_only_serial_qt_gets_the_longer_job_budget() -> None:
     jobs = yaml.safe_load((PROJECT_ROOT / ".github/workflows/ci.yml").read_text("utf-8"))["jobs"]
     # A shared runner completed only 68% in two hours, and the slowest part took 110 minutes on
     # GitHub's own runners for 0.9.9. Keep every per-test watchdog.
-    for name in CI_SHARD_JOBS:
+    for name in QUALITY_INPUTS:
         job = jobs[name]
         assert job["timeout-minutes"] == "${{ matrix.lane == 'serial-qt' && 240 || 120 }}"
         lane = next(
@@ -279,10 +293,7 @@ def test_only_unit_delays_the_stateful_shards_and_its_failure_does_not_skip_them
         "test-stateful": ["stateful-1", "stateful-2"],
     }
     base = jobs["test-shards"]
-    assert [row["shard"] for row in ci_rows(base, "public")] == [
-        "integration",
-        *(f"qt-{i}" for i in range(1, 9)),
-    ]
+    assert "github.event.repository.visibility != 'public'" in base["if"]
     for name, expected in groups.items():
         job = jobs[name]
         assert [entry["shard"] for entry in ci_rows(job)] == expected
@@ -298,9 +309,45 @@ def test_only_unit_delays_the_stateful_shards_and_its_failure_does_not_skip_them
             assert job[key] == base[key]
 
     for consumer in ("quality", "linux-desktop-smoke"):
-        assert jobs[consumer]["needs"] == list(groups)
+        assert jobs[consumer]["needs"] == (
+            QUALITY_INPUTS if consumer == "quality" else list(groups)
+        )
         for name in groups:
             assert f"needs.{name}.result == 'success'" in jobs[consumer]["if"]
+
+
+def test_public_groups_start_independently_and_reserve_three_runners() -> None:
+    jobs = yaml.safe_load((PROJECT_ROOT / ".github/workflows/ci.yml").read_text("utf-8"))["jobs"]
+    hosted = jobs["test-public"]
+    assert hosted["runs-on"] == "ubuntu-22.04"
+    assert hosted["needs"] == "already-tested"
+    assert hosted["if"] == (
+        "!cancelled() && needs.already-tested.outputs.tested != 'true' && "
+        "github.event.repository.visibility == 'public'"
+    )
+    for key in ("name", "steps", "env", "timeout-minutes"):
+        assert hosted[key] == jobs["test-shards"][key]
+    assert hosted["strategy"]["fail-fast"] is False
+    assert hosted["strategy"]["max-parallel"].endswith("|| 17 }}")
+    assert hosted["concurrency"] == {
+        "group": "${{ format('hosted-{0}-{1}', github.run_id, matrix.slot || matrix.shard) }}",
+        "queue": "max",
+    }
+    slots: dict[str, list[str]] = {}
+    for row in ci_rows(hosted):
+        slots.setdefault(row.get("slot", row["shard"]), []).append(row["shard"])
+    assert len(slots) + 3 == 20
+    assert [v for v in slots.values() if len(v) > 1] == [
+        ["stateful-1", "integration"],
+        ["stateful-2", "unit-rest"],
+    ]
+    assert jobs["quality"]["if"].startswith(
+        "!cancelled() && ((github.event.repository.visibility == 'public' && "
+        "needs.test-public.result == 'success') || "
+        "(github.event.repository.visibility != 'public' && "
+        "needs.test-shards.result == 'success' && needs.test-unit.result == 'success' && "
+        "needs.test-stateful.result == 'success')) && "
+    )
 
 
 def test_ci_passes_the_selected_file_list_to_every_worker_or_stops_before_pytest() -> None:
@@ -337,16 +384,18 @@ def test_ci_passes_the_selected_file_list_to_every_worker_or_stops_before_pytest
     from scripts.ci_test_plan import shards_for_layout
 
     for layout in ("private", "public"):
-        entries = [e for name in CI_SHARD_JOBS for e in ci_rows(jobs[name], layout)]
+        active = CI_SHARD_JOBS if layout == "private" else ["test-public"]
+        entries = [e for name in active for e in ci_rows(jobs[name])]
         parts = shards_for_layout(layout)
         assert sorted((e["shard"], e["lane"], e["workers"]) for e in entries) == sorted(
             (s.name, s.lane, s.workers) for s in parts
         )
+        count = 2 if layout == "private" else 3
         assert {
             s.name: (s.shard_index, s.shard_count)
             for s in parts
             if s.lane.startswith("parallel-") and (s.shard_index, s.shard_count) != (0, 1)
-        } == {"unit-automation-1": (0, 2), "unit-automation-2": (1, 2)}
+        } == {f"unit-automation-{i + 1}": (i, count) for i in range(count)}
     assert "uv sync --frozen --all-groups --extra plugins" in workflow
     tools = _ci_step(workflow, "Install MKVToolNix (the Matroska tool checks)")
     assert "if: matrix.shard == 'unit'" in tools
@@ -470,13 +519,13 @@ def test_ci_runs_on_github_hosted_runners_in_a_public_repository() -> None:
         _ci_step(workflow, "Run test lane with timings, timeout, and branch coverage")
     )
 
-    for job in ("test-shards", "quality"):
-        body = re.search(rf"(?ms)^  {job}:\n(.*?)(?=^    runs-on:)", workflow)
-        assert body is not None, job
-        assert "github.event.pull_request.head.repo.full_name == github.repository ||" in (
-            body.group(1)
-        )
-        assert "github.event.repository.visibility == 'public')" in body.group(1)
+    jobs = yaml.safe_load(workflow)["jobs"]
+    assert "github.event.repository.visibility == 'public'" in jobs["test-public"]["if"]
+    assert jobs["quality"]["if"].endswith(
+        "(github.event_name != 'pull_request' || "
+        "github.event.pull_request.head.repo.full_name == github.repository || "
+        "github.event.repository.visibility == 'public')"
+    )
 
 
 def test_every_workflow_is_safe_for_public_copies_and_untrusted_pull_requests() -> None:
@@ -656,12 +705,16 @@ def test_ci_runs_one_test_run_per_self_hosted_pool_at_a_time() -> None:
     group = " ".join(str(concurrency["group"]).split())
     assert group == (
         "${{ " + CI_PRIVATE + " && format('tests-{0}', " + CI_RUNNER_POOL + ") || "
+        "startsWith(github.head_ref || github.ref_name, 'dependabot/') && 'ci-dependabot' || "
         "format('mp3-cleaner-ci-{0}-{1}', github.workflow, "
         "github.event.pull_request.number || github.ref) }}"
     )
-    assert concurrency["cancel-in-progress"] == "${{ !(" + CI_PRIVATE + ") }}"
+    assert concurrency["cancel-in-progress"] == (
+        "${{ !(" + CI_PRIVATE + ") && "
+        "!startsWith(github.head_ref || github.ref_name, 'dependabot/') }}"
+    )
     for name, job in yaml.safe_load(workflow)["jobs"].items():
-        assert ("concurrency" in job) == (name in CI_SHARD_JOBS)
+        assert ("concurrency" in job) == (name in QUALITY_INPUTS)
     assert "tests-<pool>" in _document("docs/testing-ci-release.md")
 
 
@@ -687,6 +740,8 @@ def test_ci_skips_a_default_branch_push_of_a_commit_already_tested_on_another_br
     assert '$_.conclusion -eq "success"' in body
     # A pass from the other layout or with a missing group must run again.
     assert '$env:CI_LAYOUT -eq "public"' in body
+    assert 'if ($env:CI_LAYOUT -eq "public") { 11 } else { 5 }' in body
+    assert 'if ($env:CI_LAYOUT -eq "public") { $names += "unit-automation-3" }' in body
     assert '"/jobs?per_page=100"' in body
     assert "Compare-Object" in body
     assert "Combined coverage, quality, security, and artifacts" in body
@@ -706,8 +761,8 @@ def test_ci_skips_a_default_branch_push_of_a_commit_already_tested_on_another_br
     # to 0.8.17's first runs skipped the quality job that way.
     quality = re.search(r"(?ms)^  quality:\n(.*?)(?=^    runs-on:)", workflow)
     assert quality is not None
-    assert yaml.safe_load(workflow)["jobs"]["quality"]["needs"] == CI_SHARD_JOBS
-    assert "!cancelled() && needs.test-shards.result == 'success' &&" in quality.group(1)
+    assert yaml.safe_load(workflow)["jobs"]["quality"]["needs"] == QUALITY_INPUTS
+    assert "!cancelled() &&" in quality.group(1)
     assert "github.event.pull_request.head.repo.full_name == github.repository" in quality.group(1)
 
 

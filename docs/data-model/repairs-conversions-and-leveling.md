@@ -425,7 +425,7 @@ One row per step of the **Format conversion** tool converting a file (to FLAC, A
 
 ## `format_conversion_plans`
 
-One row per **Format conversion** preview you can confirm: the exact plan you saw, bound to a confirmation id. Running the conversion claims the plan once, so a preview cannot run twice or change after you confirmed it.
+One row per **Format conversion** preview you can confirm, and per preview of **Split albums into songs** (0.9.13): the exact plan you saw, bound to a confirmation id. Running the conversion claims the plan once, so a preview cannot run twice or change after you confirmed it.
 
 - A trigger refuses every change except the one claim: the id, the plan and its time never change, and a claimed plan never passes to another run.
 

@@ -77,16 +77,27 @@ def awaiting_review_after_undo(session: Session, records: Sequence[int]) -> set[
 
     Follow Undo to the exact Apply and its inventory record. An automatic approval or a
     tool's single-write decision cannot release the hold. Covers have their own consents.
-    A rename Undo puts each member back at the source in the original plan.
+    A rename Undo puts each member back at the source in the original plan. Both name the
+    song by its place, so the ones from before its folder moved count too (0.9.13).
     """
+    from beatneat.db.moved_places import earlier_places
     from beatneat.domain.identification import TRANSACTION_ONLY_PROVIDERS
 
     if not records:
         return set()
+    wanted = json.dumps(list(records))
+    songs = session.execute(
+        text(
+            "SELECT id, path FROM inventory_records "
+            "WHERE id IN (SELECT value FROM json_each(:records))"
+        ),
+        {"records": wanted},
+    )
+    places = earlier_places(session, {int(record): str(path) for record, path in songs})
     rows = session.execute(
         text("""
             WITH songs AS (
-                SELECT i.id, i.path, (
+                SELECT i.id, (
                     SELECT d.decided_at FROM review_decisions d
                     WHERE d.inventory_record_id = i.id AND d.origin = 'manual'
                     AND d.decision = 'approved'
@@ -94,6 +105,9 @@ def awaiting_review_after_undo(session: Session, records: Sequence[int]) -> set[
                     ORDER BY d.sequence DESC LIMIT 1
                 ) AS approved
                 FROM json_each(:records) r JOIN inventory_records i ON i.id = r.value
+            ), places AS (
+                SELECT json_extract(value, '$[0]') AS id, json_extract(value, '$[1]') AS path
+                FROM json_each(:places)
             ), restored AS (
                 SELECT s.id, u.occurred_at FROM songs s
                 CROSS JOIN review_decisions d ON d.inventory_record_id = s.id
@@ -104,8 +118,8 @@ def awaiting_review_after_undo(session: Session, records: Sequence[int]) -> set[
                 WHERE a.event_type IN ('COMMITTED', 'RECOVERED_COMMITTED')
                 AND u.event_type IN ('COMMITTED', 'RECOVERED_COMMITTED')
                 UNION ALL
-                SELECT s.id, u.occurred_at FROM songs s
-                CROSS JOIN artwork_execution_snapshots c ON c.source_path = s.path
+                SELECT p.id, u.occurred_at FROM places p
+                CROSS JOIN artwork_execution_snapshots c ON c.source_path = p.path
                 CROSS JOIN artwork_transaction_events a
                     INDEXED BY uq_artwork_apply_review_decision_id
                     ON a.review_decision_id = c.decision_id AND a.transaction_kind = 'artwork_apply'
@@ -115,19 +129,22 @@ def awaiting_review_after_undo(session: Session, records: Sequence[int]) -> set[
                     AND u.transaction_kind = 'artwork_undo'
                 WHERE u.event_type IN ('COMMITTED', 'RECOVERED_COMMITTED')
                 UNION ALL
-                SELECT s.id, u.occurred_at FROM filename_rename_events u
+                SELECT p.id, u.occurred_at FROM filename_rename_events u
                 JOIN json_each(
                     json_extract(mp3_cleaner_document(u.payload_document), '$.plan_document'),
                     '$.members'
                 ) m
-                JOIN songs s ON s.path = json_extract(m.value, '$.source.path')
+                JOIN places p ON p.path = json_extract(m.value, '$.source.path')
                 WHERE u.transaction_kind = 'filename_undo' AND u.event_type = 'COMMITTED'
             )
             SELECT DISTINCT s.id FROM songs s JOIN restored r ON r.id = s.id
             WHERE s.approved IS NULL OR r.occurred_at >= s.approved
         """),
         {
-            "records": json.dumps(list(records)),
+            "records": wanted,
+            "places": json.dumps(
+                [(record, path) for record, known in places.items() for path in sorted(known)]
+            ),
             "tools": json.dumps(sorted(TRANSACTION_ONLY_PROVIDERS)),
         },
     )

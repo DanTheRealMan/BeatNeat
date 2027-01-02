@@ -79,6 +79,7 @@ from beatneat.ui.messages_tools_tags import TAGS_HISTORY
 from beatneat.ui.playlists_left_words import playlists_left_words
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.tool_action_bar import set_kind
+from beatneat.ui.tool_header import PAGE_TOUCHES
 from beatneat.ui.tool_scope import SongScope
 from beatneat.ui.tool_shell import ToolShell
 from beatneat.ui.tool_status_line import ago
@@ -182,7 +183,7 @@ class GenresPage(ToolShell):
             words.TOOLS_CATALOG_GENRES_NAME(),
             "tool-genres",
             description=words.GENRES_SUBTITLE(),
-            touches=("files", "undo"),
+            touches=PAGE_TOUCHES["genres"],
             writing=lambda: self.running and self._runner.phase in {"execute", "undo"},
             running=lambda: self.running,
         )

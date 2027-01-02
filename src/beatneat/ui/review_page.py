@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import shiboken6
 from PySide6.QtCore import QEvent, QObject, QPoint, QSignalBlocker, QSize, Qt, QTimer, Slot
-from PySide6.QtGui import QAction, QStandardItemModel
+from PySide6.QtGui import QAction, QImage, QPixmap, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -80,15 +80,17 @@ from beatneat.ui import messages_pages as picker_words
 from beatneat.ui import messages_review as run_words
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import ask_at_click
-from beatneat.ui.action_icons import mark_write_action
+from beatneat.ui.action_icons import action_icon, mark_write_action
 from beatneat.ui.artwork_search_panel import ArtworkSearchProgressPanel
 from beatneat.ui.damaged_sources_panel import DamagedSourcesPanel
 from beatneat.ui.design_system import install_review_row_painting, link_split_button
 from beatneat.ui.documentation_workspace import DocumentationLinkButton
-from beatneat.ui.intake_inbox import IntakeInboxView
+from beatneat.ui.inbox_look import SubPage
+from beatneat.ui.inbox_page import InboxPage
 from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit
 from beatneat.ui.library_workspace import TrackDetailValue
 from beatneat.ui.local_choices import SearchCombo
+from beatneat.ui.page_parts import show_part
 from beatneat.ui.review_bulk import ReviewBulkBar
 from beatneat.ui.review_cover_strip import ReviewCoverStrip
 from beatneat.ui.review_facets import valid_facets
@@ -126,7 +128,7 @@ from beatneat.ui.reviewer_decisions import (
 )
 from beatneat.ui.reviewer_decisions import ReviewerDecisionPanel, ReviewerDecisionsView
 from beatneat.ui.search_clear import enable_search_clear
-from beatneat.ui.table_fit import add_fit_action, show_column
+from beatneat.ui.table_fit import add_fit_action, fitter_for, show_column
 from beatneat.ui.table_widgets import (
     CheckableHeaderView,
     EmptyStateOverlay,
@@ -504,11 +506,65 @@ class ReviewPage(WindowController):
             text = words.QUEUE_LOAD_FAILED()
         elif self._window._review_items:
             text = self._review_empty_message()
+        elif self._empty_queue():
+            text = f"{run_words.NOTHING_TO_DECIDE()} {words.DETAIL_NO_PROPOSALS()}"
         else:
-            text = words.DETAIL_NO_PROPOSALS()
+            text = words.QUEUE_LOADING()
         self.review_empty_state.setText(text)
         self.review_empty_state.setAccessibleName(text)
         self.review_empty_state.setToolTip("")
+        self._update_prompt()
+
+    def _empty_queue(self) -> bool:
+        return (
+            self.queue_read_state == "ready"
+            and not self._window._review_items
+            and not self._window.review_queue_controller._review_rows_predate_write
+        )
+
+    def _update_prompt(self) -> None:
+        workspace = self._window.review_workspace
+        available = self.review_model.rowCount() > 0 and self.queue_read_state not in {
+            "loading",
+            "failed",
+        }
+        empty = self._empty_queue()
+        show_part(self.review_filter_count, not empty)
+        show_part(self.clear_review_filter_button, not empty and self._review_filtered())
+        workspace.choose_heading.setText(
+            run_words.NOTHING_TO_DECIDE() if empty else run_words.CHOOSE_SONG()
+        )
+        workspace.start_first.setText(
+            (
+                words.LIBRARY_SCAN()
+                if self._window.scope_model.rowCount()
+                else words.LIBRARY_ADD_FOLDER()
+            )
+            if empty
+            else run_words.START_FIRST()
+        )
+        workspace.start_first.setEnabled(available or empty)
+        show_part(workspace.start_first, available or empty)
+        show_part(workspace.walk_hint, available)
+        workspace.choose_help.setText(
+            run_words.CHOOSE_HELP()
+            if available
+            else words.DETAIL_NO_PROPOSALS()
+            if empty
+            else self.review_empty_state.text()
+        )
+
+    def _start_first(self) -> None:
+        if self._empty_queue():
+            action = "scan" if self._window.scope_model.rowCount() else "add_folder"
+            self._window.library_page.handle_pipeline_action(action)
+            return
+        if (
+            self.review_model.rowCount()
+            and not self._window.review_selection_controller.selected_count()
+        ):
+            self.review_table.setFocus(Qt.FocusReason.OtherFocusReason)
+            self.review_table.selectRow(0)
 
     def _review_empty_message(self) -> str:
         """5A: what an empty queue says: the filter that hides every proposal, or that nothing
@@ -516,6 +572,8 @@ class ReviewPage(WindowController):
 
         if self.queue_read_state != "ready":
             return ""
+        if not self._window._review_items:
+            return run_words.NO_PROPOSALS() if self._empty_queue() else ""
         words = self.review_search_box.text().strip()
         if words:
             return f"No proposals match '{words}'."
@@ -523,19 +581,23 @@ class ReviewPage(WindowController):
             return "No proposals match these filters."
         if self._review_filtered():
             return "No proposals in this state."
-        if getattr(self._window, "_review_items", None):
-            return ""
-        return "Nothing waits in Review. Proposals appear here after Identify finds a match."
-
-    def _review_empty_action(self) -> str:
-        return words.LIBRARY_CLEAR_FILTERS() if self._review_filtered() else ""
+        return ""
 
     def build_page(self) -> QWidget:
         """Build Review: the queue column, the proposal, the decision row, the tour's examples."""
 
         page, group_menu = self._build_queue_column()
+        from beatneat.ui.review_album_controller import ReviewAlbumController
+
+        self.albums = ReviewAlbumController(self._window)
+        self.album_covers_link = self.albums.link
         self._build_proposal_panel(page, group_menu)
         self._build_decision_row(page, group_menu)
+        page.start_first.clicked.connect(self._start_first)
+        scope = self._window.scope_model
+        for signal in (scope.rowsInserted, scope.rowsRemoved, scope.modelReset):
+            signal.connect(self._update_prompt)
+        page.show_selection_summary(False, empty=True)
         self._build_tour_samples(page)
         return page
 
@@ -649,18 +711,53 @@ class ReviewPage(WindowController):
         self.review_queue_tabs.currentChanged.connect(
             self._window.reviewer_decisions_controller.on_review_queue_tab_changed
         )
-        self.intake_inbox = IntakeInboxView(
-            lambda limit, offset: self._window._create_ui_automation_service().list_intake_inbox(
-                limit=limit, offset=offset
-            ),
-            session_factory=self._window._session_factory,
-            # 0.8.59: the empty inbox's Choose intake folders opens that setting.
-            open_settings=lambda: self._window._open_documented_setting(
-                "library", "intakeFoldersEdit"
-            ),
+        from beatneat.application.inbox_rules import InboxRules
+        from beatneat.ui.inbox_settings import context
+        from beatneat.ui.navigation_map import Workspace
+
+        def inbox_settings(path: Path | None) -> None:
+            self._window._open_documented_setting("library", "intakeFoldersEdit")
+            panel = self._window.settings_workspace.inbox_panel
+            if panel is not None and path in panel.paths:
+                panel.tabs.setCurrentIndex(panel.paths.index(path) + 1)
+
+        def inbox_setup() -> None:
+            inbox_settings(None)
+            if (panel := self._window.settings_workspace.inbox_panel) is not None:
+                panel.add.click()
+
+        def inbox_choice(path: Path, key: str) -> None:
+            inbox_settings(path)
+            workspace = self._window.settings_workspace
+            panel = workspace.inbox_panel
+            if panel is not None and panel.folder == path and key in panel.rows:
+                workspace.reveal(panel.rows[key])
+
+        def inbox_runs(runs: Sequence[Mapping[str, Any]]) -> None:
+            self._window.navigation.setCurrentRow(int(Workspace.ACTIVITY))
+            self._window.activity_workspace.show_inbox_runs(
+                runs,
+                self._window._create_ui_automation_service,
+                writable=context(self._window).may_write,
+            )
+
+        self.intake_inbox = InboxPage(
+            InboxRules(self._window._session_factory),
+            context(self._window),
+            self._window._create_ui_automation_service,
+            settings=inbox_settings,
+            open_choice=inbox_choice,
+            setup=inbox_setup,
+            refresh_context=lambda: context(self._window),
+            activity=inbox_runs,
         )
+        self.intake_inbox.waits_changed.connect(self.set_inbox_waits)
         self.intake_inbox.proposal_requested.connect(
             self._window.review_queue_controller.open_source_proposal
+        )
+        self.intake_inbox.back_requested.connect(self.show_proposals_list)
+        self.intake_inbox.library_requested.connect(
+            self._window.reviewer_decisions_controller.show_path_in_library
         )
         intake_tab = self.review_queue_tabs.addTab(self.intake_inbox, words.QUEUE_INBOX())
         self.review_queue_tabs.currentChanged.connect(
@@ -706,11 +803,12 @@ class ReviewPage(WindowController):
         self.review_search_box.textChanged.connect(
             self._window.review_queue_controller.review_filter_typed
         )
-        self.review_search_box.setMinimumWidth(160)
+        self.review_search_box.setMinimumWidth(112)
         search_policy = self.review_search_box.sizePolicy()
         search_policy.setHorizontalStretch(1)
         self.review_search_box.setSizePolicy(search_policy)
         review_filter_bar.addWidget(self.review_search_box)
+        review_filter_bar.let_shrink(self.review_search_box)
         self.review_filter_count: QLabel = QLabel("0 proposals")
         self.review_filter_count.setObjectName("reviewFilterCount")
         self.review_filter_count.setAccessibleName("Filtered Review proposal count")
@@ -787,8 +885,6 @@ class ReviewPage(WindowController):
         self._queue_overlay = attach_empty_state(
             self.review_table,
             self._review_empty_message,
-            action_text=self._review_empty_action,
-            action=self._window.review_queue_controller.clear_review_filters,
         )
         self.review_header: CheckableHeaderView = CheckableHeaderView(
             self.review_table, auto_toggle_parent=False, coalesce_input_paints=True
@@ -831,6 +927,8 @@ class ReviewPage(WindowController):
             default_widths=review_widths,
             fit=REVIEW_QUEUE_FIT,
         )
+        self._queue_viewport = self.review_table.viewport()
+        self._queue_viewport.installEventFilter(self)
         self.review_header.toggled_all.connect(
             self._window.review_queue_controller.toggle_all_review_rows
         )
@@ -844,17 +942,27 @@ class ReviewPage(WindowController):
         # 0.8.58: the floating bar of a multi-row selection, over the list's foot.
         self.review_bulk_bar: ReviewBulkBar = ReviewBulkBar(page.queue_panel)
         selection = self._window.review_selection_controller
-        self.review_bulk_bar.approve_requested.connect(selection.approve_bulk_selection)
-        self.review_bulk_bar.keep_requested.connect(selection.keep_bulk_selection)
+        guard = selection.guarded_press
+        self.review_bulk_bar.approve_requested.connect(
+            guard(self.review_bulk_bar.approve_button, selection.approve_bulk_selection)
+        )
+        self.review_bulk_bar.keep_requested.connect(
+            guard(self.review_bulk_bar.keep_button, selection.keep_bulk_selection)
+        )
         self.review_bulk_bar.skip_requested.connect(
-            self._window.review_queue_controller.skip_selected_proposals
+            guard(
+                self.review_bulk_bar.skip_button,
+                self._window.review_queue_controller.skip_selected_proposals,
+            )
         )
         self.review_bulk_bar.album_requested.connect(selection.open_album_review_of_selection)
         self.review_bulk_bar.clear_requested.connect(self.review_table.clearSelection)
         self._float_follower = _FloatFollower(self)
         page.queue_panel.installEventFilter(self._float_follower)
         self.review_table.installEventFilter(self._float_follower)
-        page.selection_summary.approve_agreeing_requested.connect(selection.approve_agreeing)
+        page.selection_summary.approve_agreeing_requested.connect(
+            guard(page.selection_summary.approve_agreeing_button, selection.approve_agreeing)
+        )
 
         self.cohort_analysis_status: QLabel = QLabel(
             "Select at least two Review rows for cohort evidence."
@@ -1182,10 +1290,30 @@ class ReviewPage(WindowController):
             self._window.review_queue_controller.set_review_state_filter("all")
         self.review_queue_tabs.setCurrentIndex(PROPOSALS_PAGE)
 
+    def set_inbox_waits(self, count: int) -> None:
+        """One waiting count for all folders. Keep proposal and Inbox rows separate."""
+        window = self._window
+        window.navigation_rail.set_inbox_waits(count)
+        self.review_filters_rail.set_list_count("inbox", count or None)
+        window.home_workspace.set_inbox_waits(count)
+        if tools := getattr(window, "tools_workspace", None):
+            tools.list_page.set_inbox_waits(count)
+
+    def open_inbox_page(self, page: SubPage) -> None:
+        """Show a page of the Inbox (a new folder's steps) in its place."""
+
+        from beatneat.ui.navigation_map import Workspace
+
+        self._window.navigation.setCurrentRow(int(Workspace.REVIEW))
+        self.review_queue_tabs.setCurrentIndex(INBOX_PAGE)
+        self.intake_inbox.show_page(page)
+
     @Slot(int)
     def _review_list_changed(self, index: int) -> None:
         on_proposals = index == PROPOSALS_PAGE
-        self.review_list_header.setVisible(not on_proposals)
+        # The Inbox is a page of its own: its heading leads back.
+        self._window.review_workspace.show_whole(index == INBOX_PAGE)
+        self.review_list_header.setVisible(not on_proposals and index != INBOX_PAGE)
         title = _LIST_TITLES.get(index)
         self.review_list_title.setText(title() if title else "")
         if index == KEPT_PAGE:
@@ -1268,6 +1396,138 @@ class ReviewPage(WindowController):
         button = self.review_columns_button
         self.review_column_menu().exec(button.mapToGlobal(QPoint(0, button.height())))
 
+    def show_tag_rows(self) -> None:
+        """Keep every decision, including exclusions and policy explanations, above the fold."""
+        editing = self.review_inline_values.target is not None
+        changed: list[tuple[QLabel, QWidget]] = []
+        same: list[tuple[QLabel, QWidget]] = []
+        for caption, value, pair in self.tag_rows:
+            policy = pair.findChild(
+                QLabel, pair.objectName().removesuffix("ComparisonPair") + "PolicyReason"
+            )
+            important = (
+                value.property("changed") is True
+                or (policy is not None and not policy.isHidden())
+                or (value is self.proposed_title_value and self.title_warning)
+                or (
+                    value is self.target_path_preview_value
+                    and self.review_path_value.property("changed") is True
+                )
+            )
+            (changed if important else same).append((caption, pair))
+        expanded = self.all_tags.isChecked()
+        self.all_tags.setText(run_words.FEWER_TAGS() if expanded else run_words.ALL_TAGS())
+        self.all_tags.setIcon(action_icon("caret-down" if expanded else "forward", size=12))
+        self.unchanged_count.setText(run_words.UNCHANGED_TAG_COUNT(n=len(same)))
+        show_part(self.tag_fold, bool(same) and not editing)
+        for index, (caption, pair) in enumerate(changed + same, start=1):
+            visible = index <= len(changed) or expanded or editing
+            position = index if index <= len(changed) else index + 1
+            for column, widget in enumerate((caption, pair)):
+                self._position_tag(widget, position, column)
+                show_part(widget, visible)
+        self._position_tag(self.tag_fold, len(changed) + 1, 0, 2)
+        show_part(self.tag_header, bool(changed) or expanded or editing)
+        show_part(
+            self.becomes,
+            not editing
+            and self.proposed_title_value.property("changed") is True
+            and not self.lock_title_field_checkbox.isChecked()
+            and bool(self.becomes.text()),
+        )
+
+    def _position_tag(self, widget: QWidget, row: int, column: int, span: int = 1) -> None:
+        grid = self.tag_grid
+        index = grid.indexOf(widget)
+        if index < 0 or cast(tuple[int, ...], grid.getItemPosition(index))[0] != row:
+            grid.addWidget(widget, row, column, 1, span)
+
+    def place_cover_pair(self, chosen: bool, included: bool) -> None:
+        """Moving the same widgets preserves the cover choice and its bindings."""
+        layout = self._window.review_workspace.inspector_layout
+        index = layout.indexOf(self.cover_pair)
+        first = layout.indexOf(self.warning_panel) + 1
+        if chosen != (index == first):
+            layout.removeWidget(self.cover_pair)
+            layout.insertWidget(
+                first if chosen else layout.indexOf(self.cover_candidate_strip), self.cover_pair
+            )
+        self.cover_now.setText(run_words.COVER_NOW() if chosen else words.CURRENT_COVER())
+        self.cover_new.setText(words.PROPOSED() if chosen else words.PROPOSED_COVER())
+        show_part(self.cover_scope, chosen)
+        show_part(self.compare_covers, chosen)
+        self.cover_scope.setText(
+            run_words.COVER_KEPT()
+            if self.keep_current_artwork_checkbox.isChecked()
+            else run_words.SONG_ONLY()
+            if included
+            else run_words.NO_EMBED()
+        )
+        self._size_covers(chosen)
+        self.compare_covers.setEnabled(not self.cover_images[1].isNull())
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self._queue_viewport and event.type() in (
+            QEvent.Type.Show,
+            QEvent.Type.Resize,
+        ):
+            # Fit before the first paint. A delayed horizontal scrollbar change would resize
+            # the entire viewport during the next selection, dirtying every row.
+            fit = fitter_for(self.review_table)
+            if fit is not None and not fit.applying:
+                fit.apply()
+        elif event.type() == QEvent.Type.Resize and watched is self.cover_pair:
+            self._size_covers(not self.compare_covers.isHidden())
+        return super().eventFilter(watched, event)
+
+    def _size_covers(self, chosen: bool) -> None:
+        edge = max(96, min(206, (self.cover_pair.width() - 12) // 2))
+        size = edge if chosen else min(edge, COVER_TILE_SIZE)
+        for preview, image in zip(
+            (self.current_cover_art_preview, self.proposed_cover_art_preview),
+            self.cover_images,
+            strict=True,
+        ):
+            preview.setFixedSize(size, size)
+            if not image.isNull():
+                scaled = image.scaled(
+                    size - 10,
+                    size - 10,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.FastTransformation,
+                )
+                preview.setPixmap(QPixmap.fromImage(scaled))
+
+    def _compare_covers(self) -> None:
+        if self._window.review_selection_controller.decision_held():
+            return
+        dialog = self.cover_comparison
+        size = max(140, min(650, (self._window.width() - 60) // 2, self._window.height() - 190))
+        for label, image, preview, status in zip(
+            self.large_covers,
+            self.cover_images,
+            (self.current_cover_art_preview, self.proposed_cover_art_preview),
+            (self.current_cover_art_status, self.proposed_cover_art_status),
+            strict=True,
+        ):
+            label.setFixedSize(size, size)
+            label.setToolTip(status.text())
+            if image.isNull():
+                label.setText(preview.text())
+            else:
+                label.setPixmap(
+                    QPixmap.fromImage(
+                        image.scaled(
+                            size,
+                            size,
+                            Qt.AspectRatioMode.KeepAspectRatio,
+                            Qt.TransformationMode.FastTransformation,
+                        )
+                    )
+                )
+        dialog.adjustSize()
+        dialog.show()
+
     def _build_proposal_panel(self, page: ReviewWorkspace, group_menu: QMenu) -> None:
         """The proposal: header, candidate picker, file and comparison with the field locks,
         release facts and confidence, the covers and the evidence drawer."""
@@ -1299,6 +1559,12 @@ class ReviewPage(WindowController):
         proposal_header_layout.addWidget(self.review_proposal_position)
         proposal_header_layout.addWidget(page.inspector_toggle_button)
         inspector.addWidget(proposal_header)
+        self.becomes = QLabel()
+        self.becomes.setObjectName("reviewBecomes")
+        self.becomes.setWordWrap(True)
+        self.becomes.setTextFormat(Qt.TextFormat.PlainText)
+        self.becomes.hide()
+        inspector.addWidget(self.becomes)
         proposal_facts = QHBoxLayout()
         proposal_facts.addWidget(self.review_proposal_artist, 1)
         self.review_proposal_confidence = QLabel()
@@ -1329,10 +1595,28 @@ class ReviewPage(WindowController):
         self.review_damage_banner.setProperty("tone", "danger")
         self.review_damage_banner.hide()
         inspector.addWidget(self.review_damage_banner)
-        # 0.8.65: Why this proposal is part of this card, under its header,
-        # folded by default behind its downward caret (the workspace made it; it moves here).
+        self.title_warning = False
+        self.warning_panel = QFrame()
+        self.warning_panel.setObjectName("reviewChangeWarning")
+        warning_layout = QGridLayout(self.warning_panel)
+        warning_layout.setContentsMargins(12, 8, 12, 8)
+        warning_layout.setHorizontalSpacing(10)
+        warning_layout.setVerticalSpacing(3)
+        self.warning_heading = QLabel()
+        self.warning_heading.setObjectName("reviewWarningHeading")
+        self.warning_heading.setWordWrap(True)
+        self.warning_icon = QLabel()
+        self.warning_icon.setPixmap(action_icon("warning").pixmap(16, 16))
+        warning_layout.addWidget(self.warning_icon, 0, 0)
+        warning_layout.addWidget(self.warning_heading, 0, 1)
+        self.change_warning = QLabel()
+        self.change_warning.setWordWrap(True)
+        self.change_warning.setTextFormat(Qt.TextFormat.PlainText)
+        warning_layout.addWidget(self.change_warning, 1, 1)
+        self.warning_panel.hide()
+        inspector.addWidget(self.warning_panel)
+        # Move Why and the release picker together below the changed values.
         inspector.removeWidget(page.why_panel)
-        inspector.addWidget(page.why_panel)
 
         self.review_candidate_combo = SearchCombo()
         self.review_candidate_combo.setObjectName("reviewCandidateComboBox")
@@ -1346,7 +1630,7 @@ class ReviewPage(WindowController):
         self.review_candidate_combo.currentIndexChanged.connect(
             self._window.review_selection_controller.on_candidate_choice_changed
         )
-        candidate_picker_row = QWidget()
+        candidate_picker_row = QWidget(page.metadata_proposal)
         candidate_picker_row.setObjectName("candidatePickerRow")
         candidate_picker_layout = QHBoxLayout(candidate_picker_row)
         candidate_picker_layout.setContentsMargins(0, 0, 0, 0)
@@ -1357,7 +1641,6 @@ class ReviewPage(WindowController):
         candidate_picker_layout.addWidget(candidate_picker_label)
         candidate_picker_layout.addWidget(self.review_candidate_combo, 1)
         evidence.addWidget(review_section_label(words.DETAIL_MATCH()))
-        inspector.addWidget(candidate_picker_row)
         # 0.8.65: Tab goes from Evidence to Why's heading (and an open Why's own controls), then
         # to the release picker, in the order they are seen. Why is made with the workspace, so
         # it is linked here; otherwise its heading came 46 Tabs later.
@@ -1422,18 +1705,19 @@ class ReviewPage(WindowController):
         self.review_empty_state.setWordWrap(True)
         self.review_empty_state.setToolTip(words.DETAIL_EMPTY_HINT())
         inspector.addWidget(self.review_empty_state)
-        comparison = QFormLayout()
-        comparison.setVerticalSpacing(2)
-        comparison.setHorizontalSpacing(8)
-        comparison.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        comparison.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        comparison.addRow("", self._window.review_fields_controller.comparison_header())
+        self.tag_grid = QGridLayout()
+        self.tag_grid.setVerticalSpacing(2)
+        self.tag_grid.setHorizontalSpacing(8)
+        self.tag_grid.setColumnStretch(1, 1)
+        self.tag_header = self._window.review_fields_controller.comparison_header()
+        self.tag_grid.addWidget(self.tag_header, 0, 1)
         (
             title_pair,
             self.current_title_value,
             self.proposed_title_value,
             self.lock_title_field_checkbox,
         ) = self._window.review_fields_controller.build_comparison_pair("Title")
+        self.title_marker = cast(QLabel, title_pair.findChild(QLabel, "proposalChangeMarker"))
         (
             artist_pair,
             self.current_artist_value,
@@ -1514,12 +1798,6 @@ class ReviewPage(WindowController):
             self.proposed_publisher_value,
             self.lock_publisher_field_checkbox,
         ) = self._window.review_fields_controller.build_comparison_pair("Publisher")
-        supplemental_pairs = (
-            (words.FIELD_GENRE(), genre_pair),
-            (words.FIELD_COMPOSER(), composer_pair),
-            (words.FIELD_PRODUCER(), producer_pair),
-            (words.FIELD_PUBLISHER(), publisher_pair),
-        )
         self.original_release_value: QLabel = self._window.review_fields_controller.review_value(
             "originalReleaseValue"
         )
@@ -1534,17 +1812,56 @@ class ReviewPage(WindowController):
             self.source_value.setObjectName("sourceValue")
         else:
             self.source_value = self._window.review_fields_controller.review_value("sourceValue")
-        comparison.addRow(words.FIELD_TITLE(), title_pair)
-        comparison.addRow(words.FIELD_ARTIST(), artist_pair)
-        comparison.addRow(words.FIELD_ALBUM(), album_pair)
-        comparison.addRow(words.FIELD_ALBUM_ARTIST(), album_artist_pair)
-        comparison.addRow(words.FIELD_DATE(), date_pair)
-        comparison.addRow(words.FIELD_TRACK(), track_pair)
-        comparison.addRow(words.FIELD_DISC(), disc_pair)
-        for field_label, pair in supplemental_pairs:
-            comparison.addRow(field_label, pair)
-        comparison.addRow(words.FIELD_FILENAME(), filename_pair)
-        inspector.addLayout(comparison)
+        self.tag_rows = (
+            (QLabel(words.FIELD_TITLE()), self.proposed_title_value, title_pair),
+            (QLabel(words.FIELD_ARTIST()), self.proposed_artist_value, artist_pair),
+            (QLabel(words.FIELD_ALBUM()), self.proposed_album_value, album_pair),
+            (
+                QLabel(words.FIELD_ALBUM_ARTIST()),
+                self.proposed_album_artist_value,
+                album_artist_pair,
+            ),
+            (QLabel(words.FIELD_DATE()), self.proposed_date_value, date_pair),
+            (QLabel(words.FIELD_TRACK()), self.proposed_track_value, track_pair),
+            (QLabel(words.FIELD_DISC()), self.proposed_disc_value, disc_pair),
+            (QLabel(words.FIELD_GENRE()), self.proposed_genre_value, genre_pair),
+            (QLabel(words.FIELD_COMPOSER()), self.proposed_composer_value, composer_pair),
+            (QLabel(words.FIELD_PRODUCER()), self.proposed_producer_value, producer_pair),
+            (QLabel(words.FIELD_PUBLISHER()), self.proposed_publisher_value, publisher_pair),
+            (QLabel(words.FIELD_FILENAME()), self.target_path_preview_value, filename_pair),
+        )
+        for index, (caption, _value, pair) in enumerate(self.tag_rows, 1):
+            self.tag_grid.addWidget(caption, index, 0)
+            self.tag_grid.addWidget(pair, index, 1)
+        self.tag_fold = QFrame()
+        self.tag_fold.setObjectName("reviewTagFold")
+        fold = QHBoxLayout(self.tag_fold)
+        fold.setContentsMargins(0, 3, 0, 4)
+        self.all_tags = QPushButton(run_words.ALL_TAGS())
+        self.all_tags.setProperty("kind", "quiet")
+        self.all_tags.setCheckable(True)
+        self.all_tags.toggled.connect(self.show_tag_rows)
+        self.unchanged_count = QLabel()
+        self.unchanged_count.setObjectName("reviewUnchanged")
+        fold.addWidget(self.all_tags)
+        fold.addStretch()
+        fold.addWidget(self.unchanged_count)
+        self.tag_grid.addWidget(self.tag_fold, len(self.tag_rows) + 1, 0, 1, 2)
+        self.keep_boxes = (
+            self.lock_title_field_checkbox,
+            self.lock_artist_field_checkbox,
+            self.lock_album_field_checkbox,
+            self.lock_album_artist_field_checkbox,
+            self.lock_date_field_checkbox,
+            self.lock_track_field_checkbox,
+            self.lock_disc_field_checkbox,
+            self.lock_genre_field_checkbox,
+            self.lock_composer_field_checkbox,
+            self.lock_producer_field_checkbox,
+            self.lock_publisher_field_checkbox,
+            self.lock_filename_field_checkbox,
+        )
+        inspector.addLayout(self.tag_grid)
         self.review_inline_values = ReviewInlineValues(
             {
                 "title": (self.proposed_title_value, self.lock_title_field_checkbox),
@@ -1571,6 +1888,8 @@ class ReviewPage(WindowController):
             self._window.review_approvals_controller.cancel_inline_values
         )
         inspector.addWidget(self.review_inline_values.note_row)
+        inspector.addWidget(page.why_panel)
+        inspector.addWidget(candidate_picker_row)
         release_summary = QWidget()
         release_summary.setObjectName("releaseEvidenceSummary")
         if viewing_draft():
@@ -1605,6 +1924,30 @@ class ReviewPage(WindowController):
         provenance.addRow(words.CONFIDENCE(), confidence)
         evidence.addWidget(release_summary)
         current_art_panel = QWidget()
+        self.cover_pair = QWidget()
+        self.cover_pair.installEventFilter(self)
+        self.cover_pair.setObjectName("reviewCoverPair")
+        pair_layout = QVBoxLayout(self.cover_pair)
+        pair_layout.setContentsMargins(0, 4, 0, 4)
+        pair_layout.addWidget(current_art_panel)
+        self.cover_scope = QLabel()
+        self.cover_scope.setObjectName("reviewCoverScope")
+        self.cover_scope.setWordWrap(True)
+        self.cover_scope.hide()
+        pair_layout.addWidget(self.cover_scope)
+        self.cover_images = [QImage(), QImage()]
+        # Drop both full-size images on the GUI thread, before cycles reach Python's GC.
+        self.destroyed.connect(self.cover_images.clear)
+        self.cover_comparison = QDialog(self._window)
+        self.cover_comparison.setWindowTitle(run_words.COMPARE_LARGE())
+        large = QGridLayout(self.cover_comparison)
+        self.large_covers = (QLabel(), QLabel())
+        for i, image in enumerate(self.large_covers):
+            cover_caption = words.PROPOSED_COVER() if i else words.CURRENT_COVER()
+            image.setAccessibleName(cover_caption)
+            image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            large.addWidget(QLabel(cover_caption), 0, i)
+            large.addWidget(image, 1, i)
         current_art_panel.setObjectName("currentCoverArtPanel")
         # Side by side, or one under the other in a narrow pane.
         cover_row = EqualColumnsLayout(current_art_panel)
@@ -1620,6 +1963,7 @@ class ReviewPage(WindowController):
             cover_side.setObjectName("reviewCoverSide")
             cover_row.addWidget(cover_side)
         current_art_title = QLabel(words.CURRENT_COVER())
+        self.cover_now = current_art_title
         current_art_title.setObjectName("currentCoverArtTitle")
         current_art_layout.addWidget(current_art_title)
         self.current_cover_art_preview: InteractiveArtworkLabel = InteractiveArtworkLabel(
@@ -1658,6 +2002,7 @@ class ReviewPage(WindowController):
         )
         current_art_layout.addStretch(1)
         proposed_art_title = QLabel(words.PROPOSED_COVER())
+        self.cover_new = proposed_art_title
         proposed_art_title.setObjectName("proposedCoverArtTitle")
         proposed_art_layout.addWidget(proposed_art_title)
         self.proposed_cover_art_preview: InteractiveArtworkLabel = InteractiveArtworkLabel(
@@ -1684,6 +2029,12 @@ class ReviewPage(WindowController):
         self.proposed_cover_art_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.proposed_cover_art_status.setWordWrap(True)
         proposed_art_layout.addWidget(self.proposed_cover_art_status)
+        self.compare_covers = QPushButton(run_words.COMPARE_LARGE())
+        self.compare_covers.setProperty("kind", "quiet")
+        self.compare_covers.setProperty("actionIcon", "search")
+        self.compare_covers.clicked.connect(self._compare_covers)
+        self.compare_covers.hide()
+        proposed_art_layout.addWidget(self.compare_covers, 0, Qt.AlignmentFlag.AlignHCenter)
         proposed_art_layout.addStretch(1)
         for caption in (
             current_art_title,
@@ -1692,7 +2043,8 @@ class ReviewPage(WindowController):
             self.proposed_cover_art_status,
         ):
             caption.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        inspector.addWidget(current_art_panel)
+        pair_layout.addWidget(self.albums.strip)
+        inspector.addWidget(self.cover_pair)
 
         external_link_buttons: list[QWidget] = []
         self.open_provider_source_button: QPushButton = QPushButton(words.DETAIL_LINK())
@@ -1782,7 +2134,7 @@ class ReviewPage(WindowController):
         self.cover_candidate_strip.open_requested.connect(
             self._window.artwork_lookup_controller.show_selected_artwork_full_resolution
         )
-        inspector.insertWidget(inspector.indexOf(current_art_panel) + 1, self.cover_candidate_strip)
+        inspector.insertWidget(inspector.indexOf(self.cover_pair) + 1, self.cover_candidate_strip)
         self.lastfm_strip_credit: LastFmCoverCredit = LastFmCoverCredit()
         self.lastfm_gallery_credit: LastFmCoverCredit = LastFmCoverCredit()
         for credit in (self.lastfm_strip_credit, self.lastfm_gallery_credit):
@@ -1931,6 +2283,7 @@ class ReviewPage(WindowController):
 
         # Decisions stay with the proposal; guidance spans Review below the panes.
         heading_row = page.operator_heading_layout
+        guard = self._window.review_selection_controller.guarded_press
         self.review_apply_title = QLabel("Review operator", page.decision_bar)
         self.review_apply_title.setObjectName("reviewApplyTitle")
         self.review_apply_title.setAccessibleName("Review decision and file-operation controls")
@@ -1949,20 +2302,35 @@ class ReviewPage(WindowController):
         self.review_operator_guidance.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
-        heading_row.addWidget(self.review_operator_guidance)
+        scope = QHBoxLayout()
+        self.this_track = QLabel(run_words.THIS_TRACK())
+        self.this_track.setObjectName("reviewThisTrack")
+        scope.addWidget(self.this_track, 0, Qt.AlignmentFlag.AlignTop)
+        self.decision_warning = QLabel()
+        self.decision_warning.setPixmap(action_icon("warning").pixmap(14, 14))
+        self.decision_warning.hide()
+        scope.addWidget(self.decision_warning)
+        scope.addWidget(self.review_operator_guidance, 1)
+        heading_row.addLayout(scope)
         self.filename_disagreement_actions = QWidget(page.decision_bar)
         self.filename_disagreement_actions.setObjectName("filenameDisagreementActions")
         filename_buttons: list[QWidget] = []
         self.filename_disagreement_approve = QPushButton("Approve")
         self.filename_disagreement_approve.setAccessibleName("Approve the proposed metadata")
         self.filename_disagreement_approve.clicked.connect(
-            self._window.review_approvals_controller.approve_selected_candidate
+            guard(
+                self.filename_disagreement_approve,
+                self._window.review_approvals_controller.approve_selected_candidate,
+            )
         )
         self.filename_disagreement_keep = QPushButton("Keep the name")
         self.filename_disagreement_keep.setAccessibleName("Keep the current file name")
         self.filename_disagreement_keep.setToolTip("Keep the file name when you approve the tags.")
         self.filename_disagreement_keep.clicked.connect(
-            self._window.review_selection_controller.keep_filename_for_approval
+            guard(
+                self.filename_disagreement_keep,
+                self._window.review_selection_controller.keep_filename_for_approval,
+            )
         )
         self.filename_disagreement_research = QPushButton(words.DETAIL_RESEARCH())
         self.filename_disagreement_research.setAccessibleName("Research this track again")
@@ -2000,7 +2368,10 @@ class ReviewPage(WindowController):
         self.approve_button.setProperty("splitFace", True)
         self.approve_button.setEnabled(False)
         self.approve_button.clicked.connect(
-            self._window.review_approvals_controller.approve_selected_candidate
+            guard(
+                self.approve_button,
+                self._window.review_approvals_controller.approve_selected_candidate,
+            )
         )
         approve_split = QHBoxLayout()
         approve_split.setContentsMargins(0, 0, 0, 0)
@@ -2041,7 +2412,10 @@ class ReviewPage(WindowController):
         self.approve_and_apply_button.setProperty("writeAction", True)
         self.approve_and_apply_button.setEnabled(False)
         self.approve_and_apply_button.clicked.connect(
-            self._window.review_approvals_controller.approve_and_apply_selected
+            guard(
+                self.approve_and_apply_button,
+                self._window.review_approvals_controller.approve_and_apply_selected,
+            )
         )
         self.approve_and_apply_button.hide()
 
@@ -2058,7 +2432,10 @@ class ReviewPage(WindowController):
         )
         self.reject_button.setEnabled(False)
         self.reject_button.clicked.connect(
-            self._window.review_approvals_controller.keep_selected_unresolved
+            guard(
+                self.reject_button,
+                self._window.review_approvals_controller.keep_selected_unresolved,
+            )
         )
         action_row.addWidget(self.reject_button)
 
@@ -2067,7 +2444,9 @@ class ReviewPage(WindowController):
         self.review_skip_button.setAccessibleName(words.SKIP_A11Y())
         self.review_skip_button.setToolTip(SKIP_TOOLTIP)
         self.review_skip_button.clicked.connect(
-            self._window.review_queue_controller.skip_review_proposal
+            guard(
+                self.review_skip_button, self._window.review_queue_controller.skip_review_proposal
+            )
         )
         action_row.addWidget(self.review_skip_button)
 
@@ -2229,7 +2608,10 @@ class ReviewPage(WindowController):
             lambda: self._window.navigation_controller.setup_open_settings("backup_directory")
         )
         page.apply_bar.apply_requested.connect(
-            self._window.review_queue_controller.apply_approved_from_bar
+            guard(
+                page.apply_bar.apply_button,
+                self._window.review_queue_controller.apply_approved_from_bar,
+            )
         )
         page.apply_bar.show_requested.connect(
             lambda: self._window.review_queue_controller.show_whole_state("approved")

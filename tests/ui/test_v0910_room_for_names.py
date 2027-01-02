@@ -32,7 +32,7 @@ from beatneat.ui.inventory_table_model import (
 from beatneat.ui.library_workspace import EMPTY_DETAILS_WIDTH, TRACK_LIST_WIDTH
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
-from beatneat.ui.review_queue_index import CONFIDENCE_COLUMN
+from beatneat.ui.review_queue_index import CHANGES_COLUMN, CONFIDENCE_COLUMN
 from beatneat.ui.review_queue_model import _HEADERS
 from beatneat.ui.review_workspace import RAIL_PAGE_WIDTH
 from beatneat.ui.style_bars import StyleBars
@@ -190,7 +190,7 @@ def test_library_cuts_no_words_and_lays_nothing_over_another(
     assert _cut_words(page, library) == []
 
 
-@pytest.mark.parametrize("size", [(1366, 728), (1080, 728)])
+@pytest.mark.parametrize("size", [(1366, 728), (1080, 728), (1440, 900)])
 def test_review_cuts_no_words(qtbot: Any, tmp_path: Path, size: tuple[int, int]) -> None:
     factory, _paths = _library(tmp_path)
     window = _window(qtbot, factory)
@@ -264,8 +264,15 @@ def test_confidence_drops_its_word_where_only_title_is_left(qtbot: Any, tmp_path
     fitter.apply(available=300)  # as with Help open at 1480 px
     title = _HEADERS.index(words.FIELD_TITLE)
     shown = [at for at in range(len(_HEADERS)) if not table.isColumnHidden(at)]
-    assert shown == [title, CONFIDENCE_COLUMN]
+    # The compact Changes column now fits alongside the title and short score.
+    assert shown == [title, CONFIDENCE_COLUMN, CHANGES_COLUMN]
+    assert sum(table.columnWidth(at) for at in shown) == 300
+    assert table.columnWidth(title) > table.columnWidth(CONFIDENCE_COLUMN)
     word = ConfidenceBarDelegate.word_width(table.fontMetrics())
+    assert table.columnWidth(CONFIDENCE_COLUMN) <= whole - word
+    fitter.apply(available=270)
+    shown = [at for at in range(len(_HEADERS)) if not table.isColumnHidden(at)]
+    assert shown == [title, CONFIDENCE_COLUMN]
     assert table.columnWidth(CONFIDENCE_COLUMN) <= whole - word
     assert table.columnWidth(title) > table.columnWidth(CONFIDENCE_COLUMN)
     fitter.apply(available=900)

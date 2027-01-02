@@ -5,9 +5,10 @@ from __future__ import annotations
 from beatneat.application.confidence_calibration import displayed_confidence
 from beatneat.application.evidence_confidence import confidence_threshold_of
 from beatneat.application.hard_track_runtime import threshold_of
-from beatneat.application.review_warnings import TITLE_WARNING, titles_disagree
+from beatneat.application.review_warnings import TITLE_WARNING, approval_warnings, titles_disagree
 from beatneat.config import UserSettings
 from beatneat.domain.identification import CandidateRecord, ReviewQueueItem
+from beatneat.domain.musicbrainz_recheck import RECHECK_REASON
 from beatneat.domain.why import WhyMeter
 from beatneat.ui import messages_review
 from beatneat.ui import review_messages as words
@@ -28,6 +29,28 @@ def review_confidence_tone(score: float | None) -> str | None:
 
 def warning_text(reason: str) -> str:
     return messages_review.TITLE_WARNING() if reason == TITLE_WARNING else reason
+
+
+def title_check(item: ReviewQueueItem, reasons: tuple[str, ...]) -> bool:
+    """A recording recheck alone cannot name a field on a mixed proposal."""
+    return TITLE_WARNING in reasons or (
+        RECHECK_REASON in reasons
+        and bool(item.proposed_title and item.current_title != item.proposed_title)
+        and (not item.proposed_artist or item.proposed_artist == item.current_artist)
+        and (not item.proposed_album or item.proposed_album == item.current_album)
+        and (not item.proposed_date or item.proposed_date == item.current_date)
+    )
+
+
+def check_caption(item: ReviewQueueItem) -> str:
+    reasons = approval_warnings(item)
+    if not reasons:
+        return ""
+    return (
+        messages_review.CHECK_TITLE()
+        if title_check(item, reasons)
+        else messages_review.CHECK_SONG()
+    )
 
 
 def review_confidence_threshold(settings: UserSettings) -> float:

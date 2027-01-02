@@ -308,7 +308,7 @@ def test_read_pass_and_estimate_use_the_library_measurement(
     for copies in (True, False):
         dialog.copies.setChecked(copies)
         description = dialog.confirm.accessibleDescription()
-        assert "5.0 GiB" in description and "one full read" in description
+        assert "5.37 GB" in description and "one full read" in description
         assert "first albums" in description
         assert ("about 1 h 20 min" in description) == (estimate is not None)
 

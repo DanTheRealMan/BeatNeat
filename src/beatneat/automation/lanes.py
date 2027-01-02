@@ -45,7 +45,6 @@ type Lane = Literal["research", "write"]
 RESEARCH_OPERATIONS: Final = frozenset(
     {
         "library.process",
-        "library.intake.run",
         "library.deep_research",
         "library.identify",
         "library.fingerprint",
@@ -91,6 +90,10 @@ CACHE_ONLY_OPERATIONS: Final = frozenset(
     }
 )
 MEDIA_WRITE_EFFECTS: Final = frozenset({"writes media", "writes media and database"})
+# 0.9.13: they change where the Library's songs are, so no file is written at the same time.
+PATH_CHANGES: Final = frozenset(
+    {"library.moved_folder.takeover.execute", "library.moved_folder.undo.execute"}
+)
 # The calls that start a run are in no lane: the run's own operation is admitted to its lane.
 UNLANED_OPERATIONS: Final = frozenset({"operations.runs.submit", "operations.runs.resume"})
 # Arguments naming the exact files an operation reads or writes.
@@ -114,7 +117,7 @@ def lane_of(operation: str, effect: str | None) -> Lane | None:
         return "research"
     if operation in UNLANED_OPERATIONS:
         return None
-    if effect in MEDIA_WRITE_EFFECTS:
+    if effect in MEDIA_WRITE_EFFECTS or operation in PATH_CHANGES:
         return "write"
     return None
 

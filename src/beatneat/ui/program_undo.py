@@ -10,8 +10,15 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
-from beatneat.application.program_activity import PROGRAM_UNDO_OPERATIONS, ProgramChange
+from beatneat.application.playlist_addition_words import place_name, song_names
+from beatneat.application.program_activity import (
+    FILE_PROGRAMS,
+    PROGRAM_UNDO_OPERATIONS,
+    AddedSongs,
+    ProgramChange,
+)
 from beatneat.messages import display_date, display_time
+from beatneat.ui import messages_playlist_additions as added
 from beatneat.ui import review_messages as msg
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
@@ -19,7 +26,11 @@ PROGRAM_UNDOS: Final = frozenset(PROGRAM_UNDO_OPERATIONS.values())
 _REPAIR: Final = PROGRAM_UNDO_OPERATIONS["jriver_playlists"]
 _APPROVALS: Final = PROGRAM_UNDO_OPERATIONS["approval_restore"]
 _REMOVED_COPIES: Final = PROGRAM_UNDO_OPERATIONS["plex_removed_copies"]
+# 0.9.13: songs added to playlists. First what each playlist gives back, then the question.
+ADDITION_PREVIEW: Final = PROGRAM_UNDO_OPERATIONS["playlist_addition"]
+ADDITION_UNDO: Final = "playlists.songs.add.undo.execute"
 _ARGUMENTS: Final = {
+    ADDITION_PREVIEW: "addition_id",
     _REPAIR: "operation_id",
     _REMOVED_COPIES: "operation_id",
     _APPROVALS: "run_id",
@@ -55,6 +66,8 @@ def undo_question(change: ProgramChange) -> WriteConfirmationSpec:
         )
     if change.source == "jriver_copy":
         return jriver_copy_question(change.name)
+    if change.source == "playlist_addition":
+        return addition_question(change, {})
     if change.source == "plex_repeats":
         return repeats_question(change.name)
     if change.source == "approval_restore":
@@ -105,6 +118,73 @@ def jriver_copy_question(name: str) -> WriteConfirmationSpec:
         unchanged=(msg.TOOL_JRIVER_MEDIA(), "Smartlists"),
         confirm_label=msg.JRIVER_COPY_UNDO(),
     )
+
+
+def addition_question(
+    change: ProgramChange, replies: Mapping[str, Mapping[str, Any]]
+) -> WriteConfirmationSpec:
+    """0.9.13: which playlists give back how many of the songs that one click added. ``replies``:
+    what each playlist's check said, by its addition."""
+
+    lists = _asked(change, replies)
+    ready = [
+        (songs, replies.get(songs.addition_id, {}))
+        for songs in lists
+        if not replies or replies.get(songs.addition_id, {}).get("status") == "ready"
+    ]
+    when = change.first_at.astimezone()
+    left = [path for _songs, reply in ready for path in _left(reply)]
+    return WriteConfirmationSpec(
+        title=added.ADDED_UNDO(),
+        eyebrow=added.ADDED_CHANGES(),
+        kind="write" if any(songs.program in FILE_PROGRAMS for songs, _ in ready) else "change",
+        scope=f"{display_date(when.date())}, {display_time(when)}",
+        summary=added.ADDED_UNDO_NOTE(),
+        item_heading=msg.KODI_PLAYLIST(),
+        rows=tuple(
+            ChangeRow(
+                place_name(songs),
+                added.ADDED_UNDO_FIELD(),
+                msg.PLEX_PLAYLISTS_SONGS(n=songs.count),
+                added.ADDED_UNDO_STAY(n=len(reply.get("moved_paths") or ())),
+            )
+            for songs, reply in ready
+        ),
+        steps=(added.ADDED_UNDO_CHECK(), added.ADDED_UNDO_TAKE()),
+        problems=tuple(
+            _refused(songs, replies[songs.addition_id])
+            for songs in lists
+            if replies and all(songs is not one for one, _reply in ready)
+        ),
+        unchanged=(
+            *((added.ADDED_LEFT(names=song_names(left)),) if left else ()),
+            msg.LISTS_ASK_STAYS_FILES(),
+        ),
+        confirm_label=msg.RECIPE_EDITOR_UNDO(),
+    )
+
+
+def _asked(change: ProgramChange, replies: Mapping[str, Mapping[str, Any]]) -> list[AddedSongs]:
+    """The playlists that this Undo is for: all that hold their songs, or one of several."""
+
+    return [
+        songs
+        for songs in change.additions
+        if (songs.addition_id in replies if replies else songs.undoable)
+    ]
+
+
+def _left(reply: Mapping[str, Any]) -> list[str]:
+    return [*(reply.get("moved_paths") or ()), *(reply.get("gone_paths") or ())]
+
+
+def _refused(songs: AddedSongs, reply: Mapping[str, Any]) -> str:
+    reason = (
+        added.ADDED_LATER()
+        if reply.get("status") == "unavailable"
+        else str(reply.get("message") or msg.ACTIVITY_NOTICE_CANCELLED())
+    )
+    return added.ADDED_REASON(name=place_name(songs), reason=reason)
 
 
 def repeats_question(title: str) -> WriteConfirmationSpec:
@@ -192,6 +272,25 @@ def undo_answer(change: ProgramChange, result: Mapping[str, Any]) -> UndoAnswer:
     return playlist_answer(result, new=change.before is None, m3u=change.source == "m3u_playlist")
 
 
+def addition_answer(change: ProgramChange, replies: Mapping[str, Mapping[str, Any]]) -> UndoAnswer:
+    """What each playlist said, with the names of the songs that stay as they are."""
+
+    said, left, open_lists = [], [], 0
+    for songs in _asked(change, replies):
+        reply = replies[songs.addition_id]
+        if reply.get("status") == "undone" and "taken_back" in reply:
+            said.append(added.ADDED_BACK(n=int(reply["taken_back"]), name=place_name(songs)))
+            left += _left(reply)
+        else:
+            open_lists += 1
+            said.append(_refused(songs, reply))
+            if reply.get("status") == "unchanged":
+                left += _left(reply)
+    if left:
+        said.append(added.ADDED_LEFT(names=song_names(left)) + ".")
+    return UndoAnswer(" ".join(said), "open" if open_lists else "done")
+
+
 def _entries_answer(result: Mapping[str, Any]) -> UndoAnswer:
     """The Undo of the entries that pointed to removed copies."""
 
@@ -264,8 +363,12 @@ def playlist_answer(result: Mapping[str, Any], *, new: bool, m3u: bool) -> UndoA
 
 
 __all__ = [
+    "ADDITION_PREVIEW",
+    "ADDITION_UNDO",
     "PROGRAM_UNDOS",
     "UndoAnswer",
+    "addition_answer",
+    "addition_question",
     "approvals_answer",
     "approvals_question",
     "jriver_answer",

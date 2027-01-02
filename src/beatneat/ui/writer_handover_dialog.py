@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui import messages_writer_dialogs as msg
 from beatneat.ui.notices import show_notice
 from beatneat.ui.writer_handover import (
     HANDOVER_TIMEOUT_SECONDS,
@@ -37,36 +38,34 @@ from beatneat.ui.writer_handover import (
     confirmation_text,
 )
 
-CONFIRM_TEXT: Final = "Hand writing to the server"
-GIVE_BACK_CONFIRM_TEXT: Final = "Give writing back"
-WAIT_TEXT: Final = "Wait, then hand over"
+CONFIRM_TEXT: Final = msg.WRITER_DIALOGS_SEND.text
+GIVE_BACK_CONFIRM_TEXT: Final = msg.WRITER_DIALOGS_GIVE.text
+WAIT_TEXT: Final = msg.WRITER_DIALOGS_WAIT_SEND.text
 ProgressStage = Literal["starting_server", "server_answering", "waiting"] | HandoverStage
 # The steps that can still stop with nothing changed here (Cancel is offered).
 _CANCELLABLE: Final = frozenset({"starting_server", "server_answering", "waiting"})
-_STAGE_TITLES: Final[dict[str, str]] = {
-    "starting_server": "Starting the background server…",
-    "server_answering": "Waiting for the background server to answer…",
-    "waiting": "Waiting until nothing runs in this window…",
-    "releasing": "Handing writing to the server…",
-    "asking": "Handing writing to the server…",
-    "verifying": "Checking that the server writes now…",
-    "starting": "The server is writing now; it checks for interrupted work first…",
-    "taking_back": "The server did not take writing; taking it back…",
+_STAGE_TITLES: Final = {
+    "starting_server": msg.WRITER_DIALOGS_STARTING,
+    "server_answering": msg.WRITER_DIALOGS_ANSWERING,
+    "waiting": msg.WRITER_DIALOGS_WAITING,
+    "releasing": msg.WRITER_DIALOGS_HANDING,
+    "asking": msg.WRITER_DIALOGS_HANDING,
+    "verifying": msg.WRITER_DIALOGS_VERIFYING,
+    "starting": msg.WRITER_DIALOGS_SERVER,
+    "taking_back": msg.WRITER_DIALOGS_TAKING_BACK,
 }
 
 
 def give_back_text() -> str:
     """What Give writing back's confirmation says before anything changes (0.9.7)."""
 
-    return (
-        "This window took writing over from the background server, which stopped. Give writing "
-        "back to it?\n\n"
-        "• BeatNeat starts the server again, as it does when this window closes.\n"
-        "• Once it answers, this window waits until nothing runs here, then hands writing to it.\n"
-        "• The server checks for interrupted work first, then writes. This window becomes "
-        "read-only; Take over writing… brings writing back here.\n\n"
-        f"If the server has not taken writing within {round(HANDOVER_TIMEOUT_SECONDS)} seconds "
-        "of the hand-over, this window takes it back and says so."
+    steps = (msg.WRITER_DIALOGS_START(), msg.WRITER_DIALOGS_AFTER(), msg.WRITER_DIALOGS_CHECK())
+    return "\n\n".join(
+        (
+            msg.WRITER_DIALOGS_EXPLAIN(),
+            "\n".join("• " + step for step in steps),
+            msg.WRITER_DIALOGS_TIMEOUT(seconds=round(HANDOVER_TIMEOUT_SECONDS)),
+        )
     )
 
 
@@ -84,12 +83,12 @@ class WriterHandoverDialogs:
         box = show_notice(
             "box",
             QMessageBox.Icon.Question,
-            "Hand writing to the server?",
+            msg.WRITER_DIALOGS_ASK_SEND(),
             confirmation_text(),
             parent=parent,
         )
         box.setObjectName("writerHandoverConfirmation")
-        accept = box.addButton(CONFIRM_TEXT, QMessageBox.ButtonRole.AcceptRole)
+        accept = box.addButton(msg.WRITER_DIALOGS_SEND(), QMessageBox.ButtonRole.AcceptRole)
         accept.setObjectName("writerHandoverConfirmButton")
         cancel = box.addButton(QMessageBox.StandardButton.Cancel)
         box.setDefaultButton(cancel)
@@ -109,12 +108,12 @@ class WriterHandoverDialogs:
         box = show_notice(
             "box",
             QMessageBox.Icon.Question,
-            "Give writing back to the background server?",
+            msg.WRITER_DIALOGS_ASK_GIVE(),
             give_back_text(),
             parent=parent,
         )
         box.setObjectName("writerGiveBackConfirmation")
-        accept = box.addButton(GIVE_BACK_CONFIRM_TEXT, QMessageBox.ButtonRole.AcceptRole)
+        accept = box.addButton(msg.WRITER_DIALOGS_GIVE(), QMessageBox.ButtonRole.AcceptRole)
         accept.setObjectName("writerGiveBackConfirmButton")
         cancel = box.addButton(QMessageBox.StandardButton.Cancel)
         box.setDefaultButton(cancel)
@@ -136,15 +135,17 @@ class WriterHandoverDialogs:
         box = show_notice(
             "box",
             QMessageBox.Icon.Information,
-            "Something is still running here",
-            "This window hands writing over only when nothing runs in it. Running now:\n"
-            f"{work_text(work)}\n\n"
-            f"{WAIT_TEXT} waits until it has finished (its progress shows meanwhile; stop it in "
-            "the activity strip to hand over sooner). Cancel changes nothing.",
+            msg.WRITER_DIALOGS_BUSY(),
+            "\n\n".join(
+                (
+                    msg.WRITER_DIALOGS_RUNNING() + "\n" + work_text(work),
+                    msg.WRITER_DIALOGS_DELAY(wait=msg.WRITER_DIALOGS_WAIT_SEND()),
+                )
+            ),
             parent=parent,
         )
         box.setObjectName("writerHandoverWaitQuestion")
-        wait = box.addButton(WAIT_TEXT, QMessageBox.ButtonRole.AcceptRole)
+        wait = box.addButton(msg.WRITER_DIALOGS_WAIT_SEND(), QMessageBox.ButtonRole.AcceptRole)
         wait.setObjectName("writerHandoverWaitButton")
         cancel = box.addButton(QMessageBox.StandardButton.Cancel)
         box.setDefaultButton(wait)
@@ -168,12 +169,13 @@ class WriterHandoverProgressDialog(QDialog):
     def __init__(self, parent: QWidget | None = None, *, title: str = "") -> None:
         super().__init__(parent)
         self.setObjectName("writerHandoverProgress")
-        self.setWindowTitle(title or "Handing writing to the server")
+        self.setWindowTitle(title or msg.WRITER_DIALOGS_HAND_TITLE())
         self.setModal(False)
         self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
         self._finished = False
         layout = QVBoxLayout(self)
         self.stage_label = QLabel("")
+        self.stage_label.setWordWrap(True)
         self.stage_label.setObjectName("writerHandoverStage")
         self.detail_label = QLabel("")
         self.detail_label.setObjectName("writerHandoverDetail")
@@ -183,25 +185,21 @@ class WriterHandoverProgressDialog(QDialog):
         layout.addWidget(self.detail_label)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button = QPushButton(msg.WRITER_DIALOGS_CANCEL())
         self.cancel_button.setObjectName("writerHandoverCancelButton")
-        self.cancel_button.setToolTip(
-            "Stop waiting and keep writing here; nothing has changed yet."
-        )
+        self.cancel_button.setToolTip(msg.WRITER_DIALOGS_CANCEL_TIP())
         self.cancel_button.clicked.connect(self._cancel)
         buttons.addWidget(self.cancel_button)
         layout.addLayout(buttons)
         self.set_progress("waiting", "")
 
     def set_progress(self, stage: ProgressStage, text: str) -> None:
-        self.stage_label.setText(_STAGE_TITLES.get(stage, stage))
+        self.stage_label.setText(_STAGE_TITLES[stage]() if stage in _STAGE_TITLES else stage)
         self.detail_label.setText(text[:1].upper() + text[1:] if text else "")
         waiting = stage in _CANCELLABLE
         self.cancel_button.setEnabled(waiting)
         self.cancel_button.setToolTip(
-            "Stop waiting and keep writing here; nothing has changed yet."
-            if waiting
-            else "The hand-over takes at most about a minute; it cannot stop halfway."
+            msg.WRITER_DIALOGS_CANCEL_TIP() if waiting else msg.WRITER_DIALOGS_DURATION()
         )
 
     def finish(self) -> None:

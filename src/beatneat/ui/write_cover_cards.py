@@ -13,11 +13,11 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Final, cast
+from typing import Any, Final, cast
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import (
@@ -32,8 +32,6 @@ from PySide6.QtGui import (
     QShortcut,
 )
 from PySide6.QtWidgets import (
-    QApplication,
-    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -44,25 +42,34 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QProgressBar,
     QPushButton,
-    QScrollArea,
-    QTabBar,
     QVBoxLayout,
     QWidget,
 )
 
-from beatneat.audio.media import read_media_embedded_front_cover
-from beatneat.messages import Message, display_date
+from beatneat.application.album_covers import grouped_covers
+from beatneat.application.album_index import is_compilation_album
+from beatneat.application.artwork_service import ArtworkDiscovery
+from beatneat.application.cover_fact_reader import (
+    read_front_picture as read_media_embedded_front_cover,
+)
+from beatneat.db.inventory_scope import normalize_path
+from beatneat.domain.cover_facts import PictureFact
+from beatneat.messages import display_date
 from beatneat.providers.reviewer_artwork import refusal_kind
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import report_blocker, set_action_blocker
+from beatneat.ui.cover_chooser import CoverChoice, CoverChooser, search_pictures
 from beatneat.ui.cover_only_dialog import (
     COMPACT_COVER,
     CoverSourcePicker,
+    candidate_caption,
     scaled_cover,
     see_through,
 )
 from beatneat.ui.cover_pictures import CoverPictures
 from beatneat.ui.cover_tiles import CoverTile, show_touches
+from beatneat.ui.cover_views import TABS as _SOURCES
+from beatneat.ui.cover_views import large_view, picture_column, picture_scroll, thumbnail
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.image_decode import decode_image
 from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit
@@ -89,12 +96,6 @@ _TILE: Final = 110
 _PICTURES: Final = 4
 _TRACK_LINES: Final = 8
 _REASONS: Final = 3
-_SOURCES: Final[tuple[tuple[str, Message], ...]] = (
-    ("discovered", words.COVER_CARDS_ONLINE),
-    ("store", words.COVER_CARDS_SAVED),
-    ("file", words.COVER_CARDS_FILE),
-    ("url", words.COVER_CARDS_ADDRESS),
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +137,45 @@ def saved_day(value: str) -> str:
     return display_date(moment.astimezone().date())
 
 
+def _album_evidence(
+    tracks: Sequence[AuditedCover],
+) -> tuple[dict[str, Any], dict[str, bytes]]:
+    """Use the tool's checked subset, which need not be a whole Library album."""
+    pictures: list[PictureFact] = []
+    previews: dict[str, bytes] = {}
+    songs: dict[str, list[dict[str, Any]]] = {}
+    missing = []
+    complete = True
+    for track in tracks:
+        song: dict[str, Any] = {
+            "path": str(track.path),
+            "title": track.title,
+            "kept": track.kept,
+            "sha256": track.cover_digest,
+        }
+        if track.problem or (track.has_cover and not track.thumbnail):
+            song["status"] = "unchecked"
+            complete = False
+            missing.append(song)
+        elif track.cover_digest and track.thumbnail and track.cover_size:
+            pictures.append(
+                (track.cover_digest, track.fingerprint, *track.cover_size, track.cover_bytes)
+            )
+            songs.setdefault(track.cover_digest, []).append(song)
+            previews[track.cover_digest] = track.thumbnail
+        else:
+            song["status"] = "no_picture"
+            missing.append(song)
+    head = tracks[0].track
+    owner = (head.album_artist or head.artist) if head else ""
+    return {
+        "complete": complete,
+        "compilation": is_compilation_album(owner or ""),
+        "covers": grouped_covers(pictures, songs),
+        "without_picture": missing,
+    }, previews
+
+
 class CoverSources(QWidget):
     """Where an album's new cover comes from: found online, saved, a file or a web address.
 
@@ -143,53 +183,65 @@ class CoverSources(QWidget):
     carries the checked cover."""
 
     chosen = Signal(object)
+    withdrawn = Signal()
 
-    def __init__(self, tool: WriteCoverTool, current: AuditedCover) -> None:
+    def __init__(
+        self, tool: WriteCoverTool, current: AuditedCover, tracks: Sequence[AuditedCover]
+    ) -> None:
         super().__init__()
         self.setObjectName("writeCoverSources")
         self.tool = tool
         self.current = current
+        self.tracks = tuple(tracks)
+        self._checked: ReviewedCover | None = None
+        self._exact_main = False
         self._loaded_saved = False
         self._page_reason = ""
         self._runner = TaskRunner(self)
         self._runner.succeeded.connect(self._done)
         self._runner.failed.connect(self._failed)
+        self._runner.show_elapsed(self._elapsed)
         self._guard = DestructionGuard(self, self._release_threads)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(8)
-        self.tabs = QTabBar()
+        self.chooser = CoverChooser(self, settings=tool.settings, source_forms=True)
+        self.chooser.set_album(*_album_evidence(tracks), path=current.path)
+        self.chooser.settings_changed.connect(self._settings_changed)
+        if tool.open_cover_settings:
+            self.chooser.all_settings.connect(tool.open_cover_settings)
+        if tool.cover_activity:
+            self.chooser.activity.connect(tool.cover_activity)
+        self.tabs = self.chooser.tabs
         self.tabs.setObjectName("writeCoverTabs")
-        self.tabs.setAccessibleName(words.COVERS_PICKER_SOURCE())
-        self.tabs.setExpanding(False)
-        self.tabs.setUsesScrollButtons(True)
-        self.tabs.setDrawBase(False)
-        see_through(self, self.tabs)
-        for key, name in _SOURCES:
-            self.tabs.setTabData(self.tabs.addTab(name()), key)
-        column.addWidget(self.tabs)
+        column.addWidget(self.chooser)
         # 0.9.9: a source this window can't use now says why in its tab; it doesn't vanish.
         self.off = _label(words.COVER_CARDS_SERVER(), style="body")
         self.off.setObjectName("writeCoverSourceOff")
-        column.addWidget(self.off)
+        forms = self.chooser.forms
+        forms.addWidget(self.off)
         self.picker = CoverSourcePicker(
             tuple(key for key, _name in _SOURCES),
             track=current.track,
             select_recommended=tool.settings.artwork_selection == "ranked",
             defer_file_reads=True,
             compact=True,
+            grid=self.chooser.grid,
         )
         self.picker.set_search_enabled(tool.settings.online_lookup_enabled)
         self.picker.search_requested.connect(self._search)
-        for covers in (self.picker.discovered_list, self.picker.saved_list):
-            covers.itemClicked.connect(self._picked)
-            covers.itemActivated.connect(self._picked)
+        self.chooser.grid.itemClicked.connect(self._picked)
+        self.chooser.grid.itemActivated.connect(self._picked)
+        self.chooser.accepted_picture.connect(self._accept_picture)
+        self.chooser.grid.currentRowChanged.connect(self._withdraw)
+        self.chooser.changed.connect(self._impact_changed)
         for edit in (self.picker.file_edit, self.picker.url_edit):
             edit.returnPressed.connect(self.review)
-        column.addWidget(self.picker)
+            edit.textChanged.connect(self._withdraw)
+        forms.addWidget(self.picker)
         self.status = _label(style="body")
         self.status.setAccessibleName(words.COVERS_WRITE_STATUS())
-        column.addWidget(self.status)
+        forms.addWidget(self.status)
         self._running = _plain(QWidget())
         running = QHBoxLayout(self._running)
         running.setContentsMargins(0, 0, 0, 0)
@@ -203,15 +255,32 @@ class CoverSources(QWidget):
         self.stop.clicked.connect(self._stop)
         running.addWidget(self.stop)
         self._running.hide()
-        column.addWidget(self._running)
+        forms.addWidget(self._running)
         self.use = _button(words.COVER_CARDS_USE(), "Use")
         self.use.clicked.connect(self.review)
-        column.addWidget(self.use, 0, Qt.AlignmentFlag.AlignLeft)
-        column.addStretch(1)
+        forms.addWidget(self.use, 0, Qt.AlignmentFlag.AlignLeft)
         self.tabs.currentChanged.connect(self._show_source)
         # A saved decision or a chosen file moves the source itself: the tabs follow it.
         self.picker.source_combo.currentIndexChanged.connect(self._follow_source)
         self._start_at_a_source()
+
+    def _settings_changed(self, changes: dict[str, Any]) -> None:
+        if self._runner.busy:
+            self._stop()
+        # The chooser reranks or clears the results after this signal.
+        self._withdraw()
+        if self.tool.save_cover_settings:
+            reason = self.tool.save_cover_settings(changes)
+            if reason:
+                self.chooser.settings = self.tool.settings
+                self._error(reason)
+                return
+        self.tool.settings = self.chooser.settings
+        self.picker.set_search_enabled(self.tool.settings.online_lookup_enabled)
+
+    def _elapsed(self, seconds: int) -> None:
+        if self._runner.busy:
+            self.chooser.activity.emit(f"{self.status.text()} {seconds // 60}:{seconds % 60:02}")
 
     # The source -------------------------------------------------------------------------------
 
@@ -224,6 +293,9 @@ class CoverSources(QWidget):
                 self.picker.prefill(prefill)
         elif prefill is not None:
             self.picker.prefill(prefill)
+        elif not tool.stand_in and self.chooser.album_choices:
+            self._show_source()
+            return
         else:
             key = "discovered" if tool.settings.online_lookup_enabled else "file"
             self.picker.set_source(key)
@@ -236,9 +308,7 @@ class CoverSources(QWidget):
         return str(self.tabs.tabData(self.tabs.currentIndex()))
 
     def show_source(self, key: str) -> None:
-        for index in range(self.tabs.count()):
-            if self.tabs.tabData(index) == key:
-                self.tabs.setCurrentIndex(index)
+        self.chooser.show_source(key)
 
     @Slot()
     def _follow_source(self) -> None:
@@ -247,9 +317,13 @@ class CoverSources(QWidget):
 
     @Slot()
     def _show_source(self) -> None:
+        if self._runner.busy:
+            self._stop()
+        self._withdraw()
         self.refresh()
         key = self.source
-        if self._is_off(key):
+        if self._is_off(key) or key == "album":
+            self.status.clear()
             return
         self.picker.set_source(key)
         if self._runner.busy:
@@ -264,6 +338,11 @@ class CoverSources(QWidget):
     def _is_off(self, key: str) -> bool:
         return key != "file" and self.tool.server_file_only()
 
+    def _withdraw(self) -> None:
+        if self._checked is not None:
+            self._checked = None
+            self.withdrawn.emit()
+
     def refresh(self, page_reason: str | None = None) -> None:
         """What the person can use now. ``page_reason``: why the page itself has to wait."""
 
@@ -274,7 +353,13 @@ class CoverSources(QWidget):
         # While covers are looked for there is nothing to pick: only the progress and Stop.
         looking = busy and self._runner.phase in {"search", "saved"}
         self.off.setVisible(off)
-        self.picker.setVisible(not off and not looking)
+        self.picker.setVisible(not off and not looking and self.source not in {"album", "store"})
+        self.chooser.grid.setVisible(
+            not off and not looking and (self.source == "album" or bool(self.chooser.choices))
+        )
+        self.chooser.side.setVisible(not off)
+        self.chooser.grid.setEnabled(not busy and not self._page_reason)
+        self.chooser.side.setEnabled(not busy and not self._page_reason)
         self.picker.setEnabled(not busy and not self._page_reason)
         self._running.setVisible(busy)
         # A click on a cover uses it. A file or an address has nothing to click.
@@ -298,11 +383,12 @@ class CoverSources(QWidget):
         restyle(self.status)
 
     def _start(self, phase: str, text: str, work: Work) -> None:
-        focus = QApplication.focusWidget()
+        focus = self.window().focusWidget()
         inside = focus is not None and self.isAncestorOf(focus)
         self.status.setProperty("tone", "")
         restyle(self.status)
         self.status.setText(text)
+        self.chooser.activity.emit(text)
         self._runner.start(phase, work)
         self.refresh()
         if inside:
@@ -311,7 +397,8 @@ class CoverSources(QWidget):
     def _ended(self) -> None:
         """The controls come back, and the keyboard to where it goes on."""
 
-        held = self.stop.hasFocus()
+        held = self.window().focusWidget() is self.stop
+        self.chooser.activity.emit("")
         self.refresh()
         if not held:
             return
@@ -325,6 +412,7 @@ class CoverSources(QWidget):
         """The covers to pick from in this tab; None where one is typed or browsed for."""
 
         return {
+            "album": self.chooser.grid,
             "discovered": self.picker.discovered_list,
             "store": self.picker.saved_list,
         }.get(self.source)
@@ -342,6 +430,8 @@ class CoverSources(QWidget):
 
     @Slot(str, str)
     def _failed(self, _phase: str, error: str) -> None:
+        if _phase == "saved":
+            self._loaded_saved = False
         kind = refusal_kind(error)
         if kind:
             error = words.COVER_SITE() if kind == "site" else words.COVER_BAD_PICTURE()
@@ -353,7 +443,10 @@ class CoverSources(QWidget):
         when a widget is deleted with a thread that runs, and the guard above only hears of its
         own deletion, not of the card's."""
 
+        if self._runner.busy:
+            self.chooser.activity.emit("")
         self._runner.leave_read()
+        self.chooser.stop()
 
     def _release_threads(self) -> None:
         self._runner.discard()
@@ -370,10 +463,16 @@ class CoverSources(QWidget):
             store = self.tool.service()._reviewed_cover_store()
             return tuple(
                 (
-                    cover.sha256,
+                    CoverChoice(
+                        "store",
+                        cover.sha256,
+                        cover.image.width,
+                        cover.image.height,
+                        len(cover.image.data),
+                        thumbnail(cover.image.data, 800) or b"",
+                    ),
                     scaled_cover(cover.image.data, side),
-                    f"{size_words((cover.image.width, cover.image.height))}"
-                    f"\n{saved_day(cover.stored_at)}",
+                    saved_day(cover.stored_at),
                 )
                 for cover in (() if store is None else store.recent())
             )
@@ -381,48 +480,99 @@ class CoverSources(QWidget):
         self._start("saved", words.COVERS_WRITE_SAVED(), work)
 
     def _search(self, values: object) -> None:
-        reason = self._blocker()
-        if not isinstance(values, Mapping) and not reason:
-            reason = words.COVERS_WRITE_WHAT()
-        if report_blocker(reason, self.status.setText) or not isinstance(values, Mapping):
+        if report_blocker(self._blocker(), self.status.setText) or not isinstance(values, Mapping):
+            return
+        if self.source != "discovered" or self._is_off(self.source):
             return
         if not self.tool.settings.online_lookup_enabled:
             self.status.setText(words.COVERS_WRITE_OFFLINE())
             return
         path, track, side = self.current.path, self.current.track, self._side()
+        stand_in = bool(values.get("representative"))
+        candidate = track.candidate_id if track and values.get("candidate") else None
+        labels = (
+            None if candidate else {k: str(v) for k, v in values.items() if k != "representative"}
+        )
+        album = self.chooser.album_choices
+        self._withdraw()
+        self.chooser.show_results(())
+        self.chooser.status.hide()
 
         def work(_progress: Progress) -> object:
-            service = self.tool.service()
-            if values.get("representative"):
-                labels = {key: value for key, value in values.items() if key != "representative"}
-                document = service.discover_representative_artwork(path, reviewer_values=labels)
-                reviewer_values = None
-            else:
-                candidate = track.candidate_id if track and values.get("candidate") else None
-                reviewer_values = None if candidate else dict(values)
-                document = service.discover_artwork(
-                    path, candidate, reviewer_values=reviewer_values
-                )
-            discovery = service.remembered_artwork_discovery(path, str(document.get("context_id")))
-            pictures = {
-                place: image
-                for place, candidate in enumerate(discovery.candidates if discovery else ())
-                if candidate.thumbnail is not None
-                and (image := scaled_cover(candidate.thumbnail.data, side)) is not None
-            }
-            return discovery, reviewer_values, bool(document.get("representative")), pictures
+            choices, partial = search_pictures(
+                self.tool.service(), path, candidate, labels, album, representative=stand_in
+            )
+            return (
+                choices,
+                None if stand_in else labels,
+                stand_in,
+                partial,
+                [scaled_cover(c.data, side) for c in choices],
+            )
 
         self._start("search", words.COVERS_WRITE_SEARCHING(), work)
 
+    def _accept_picture(self) -> None:
+        if item := self.chooser.grid.currentItem():
+            self._picked(item)
+
     @Slot(QListWidgetItem)
     def _picked(self, _item: QListWidgetItem) -> None:
-        # A double click arrives here twice: the first one is being checked.
-        if not self._runner.busy:
+        reason = self._blocker() or (
+            words.COVERS_WRITE_SERVER() if self._is_off(self.source) else ""
+        )
+        if report_blocker(reason, self.status.setText):
+            return
+        if self.source == "album":
+            choice = self.chooser.choice
+            if not choice:
+                return
+            donor = next(
+                (
+                    t
+                    for t in self.tracks
+                    if str(t.path) == choice.path and t.cover_digest == choice.sha256
+                ),
+                None,
+            )
+            if donor:
+                targets = set(self.chooser.target_paths())
+                target = next(
+                    (t for t in self.tracks if str(t.path) in targets and self.tool.takes_cover(t)),
+                    self.current,
+                )
+                self.use_embedded(donor, target)
+        elif self.source in ("store", "discovered"):
             self.review()
 
-    def use_embedded(self, donor: AuditedCover, target: AuditedCover) -> None:
+    def _impact_changed(self) -> None:
+        """Only the checked picture may take the exceptions the person just ticked."""
+        if self._checked is None or self.chooser.choice is None or self._runner.busy:
+            return
+        if self._checked.digest != self.chooser.choice.sha256:
+            return
+        paths = set(self.chooser.target_paths())
+        allowed = frozenset(normalize_path(Path(p)) for p in self.chooser.kept_checks if p in paths)
+        if allowed != self._checked.change_kept:
+            self._checked = replace(self._checked, change_kept=allowed)
+            self.chosen.emit(self._checked)
+
+    def use_embedded(
+        self, donor: AuditedCover, target: AuditedCover, *, exact_main: bool = False
+    ) -> None:
         """Recheck the picture on the same worker and follow the normal preview path."""
         if self._blocker():
+            return
+
+        self.show_source("album")
+        self._exact_main = exact_main
+        self.withdrawn.emit()
+        for i, item in enumerate(self.chooser.choices):
+            if item.sha256 == donor.cover_digest:
+                self.chooser.grid.setCurrentRow(i)
+                break
+        else:
+            self._error(words.COVERS_WRITE_CHANGED())
             return
 
         def work(_progress: Progress) -> ReviewedCover:
@@ -454,42 +604,134 @@ class CoverSources(QWidget):
             return
         arguments, label = self.picker.cover_only_arguments(), self.picker.describe()
         path = self.current.path
-        self._start(
-            "review",
-            words.COVERS_WRITE_VALIDATING(),
-            lambda _progress: self.tool.review_choice(path, arguments, label),
+        choice = self.chooser.choice if self.source == "discovered" else None
+
+        def work(_progress: Progress) -> ReviewedCover:
+            if choice:
+                cached = self.tool.service().remembered_artwork_discovery(path, choice.context_id)
+                if not cached or choice.candidate not in cached.candidates:
+                    raise ValueError(words.COVERS_WRITE_CHANGED())
+            return self.tool.review_choice(path, arguments, label)
+
+        self._start("review", words.COVERS_WRITE_VALIDATING(), work)
+
+    def _reviewed(self, result: ReviewedCover) -> None:
+        self._checked = None
+        view = self.chooser
+        if self.source in ("file", "url"):
+            view.show_results(
+                [
+                    CoverChoice(
+                        self.source,
+                        result.digest,
+                        *result.size,
+                        result.byte_count,
+                        result.thumbnail,
+                    )
+                ]
+            )
+            view.grid.setCurrentRow(0)
+        selected = view.choice
+        if selected is None:
+            self._error(words.COVERS_WRITE_CHANGED())
+            self._ended()
+            return
+        change_kept = frozenset(
+            path for path, check in view.kept_checks.items() if check.isChecked()
         )
+        view.show_rendition(
+            replace(
+                selected,
+                sha256=result.digest,
+                width=result.size[0],
+                height=result.size[1],
+                data=result.thumbnail,
+                size=result.byte_count,
+            ),
+            change_kept=change_kept,
+        )
+        paths = set(view.target_paths())
+        self._checked = replace(
+            result,
+            change_kept=frozenset(normalize_path(Path(p)) for p in view.kept_checks if p in paths),
+            same_picture=frozenset(
+                normalize_path(Path(song["path"]))
+                for song in selected.songs
+                if not self._exact_main or song["sha256"] == selected.sha256
+            ),
+        )
+        self.status.clear()
+        self._ended()
+        self.chosen.emit(self._checked)
+
+    def show_checked(self, cover: ReviewedCover) -> None:
+        """A fresh audit or another album's shared choice already supplied New."""
+        if self._checked is cover:
+            return
+        self._checked = None
+        view = self.chooser
+        view.grid.setCurrentRow(-1)
+        source = "store"
+        for field, key in (
+            ("image_path", "file"),
+            ("_audited_embedded_sha256", "album"),
+            ("provider_key", "discovered"),
+            ("image_url", "url"),
+        ):
+            if cover.arguments.get(field):
+                source = key
+                break
+        view.show_rendition(
+            CoverChoice(source, cover.digest, *cover.size, cover.byte_count, cover.thumbnail),
+            change_kept=frozenset(
+                str(t.path) for t in self.tracks if normalize_path(t.path) in cover.change_kept
+            ),
+        )
+        self._checked = cover
 
     @Slot(str, object)
     def _done(self, phase: str, result: object) -> None:
         if phase == "review" and isinstance(result, ReviewedCover):
-            self.status.setText("")
-            self._ended()
-            self.chosen.emit(result)
+            self._reviewed(result)
             return
+        grid = self.chooser.grid
         if phase == "search" and isinstance(result, tuple):
-            discovery, values, stand_in, pictures = result
-            count = len(discovery.candidates) if discovery else 0
-            if not count:
-                text = words.COVERS_WRITE_NOTHING()
-            elif stand_in:
-                text = words.COVER_CARDS_PICK_STAND_IN(n=count)
-            else:
-                text = words.COVER_CARDS_PICK(n=count)
-            self.picker.set_discovery(discovery, values, text, pictures)
+            choices, values, stand_in, partial, pictures = result
+            count = len(choices)
+            text = (
+                words.COVERS_WRITE_NOTHING()
+                if not count
+                else (
+                    words.COVER_CARDS_PICK_STAND_IN(n=count)
+                    if stand_in
+                    else words.COVER_CARDS_PICK(n=count)
+                )
+            )
+            self.chooser.show_results(choices, partial=partial)
+            discovery = ArtworkDiscovery(
+                None,
+                tuple(c.candidate for c in choices),
+                context_id=choices[0].context_id if choices else None,
+            )
+            self.picker.set_discovery(discovery, values, text)
+            for i, (choice, picture) in enumerate(zip(choices, pictures, strict=True)):
+                item = grid.item(i)
+                item.setText(candidate_caption(choice.candidate, recommended=choice.recommended))
+                if picture is not None:
+                    item.setIcon(QIcon(QPixmap.fromImage(picture)))
             self.status.setText(text)
         elif phase == "saved" and isinstance(result, tuple):
-            for digest, image, caption in result:
-                item = QListWidgetItem(caption)
-                item.setData(Qt.ItemDataRole.UserRole, digest)
+            self.chooser.show_results([row[0] for row in result])
+            for index, (_choice, image, day) in enumerate(result):
+                item = grid.item(index)
+                item.setToolTip(f"{item.text()} ? {day}")
                 if image is not None:
                     item.setIcon(QIcon(QPixmap.fromImage(image)))
-                self.picker.saved_list.addItem(item)
             self.status.setText(
                 words.COVER_CARDS_PICK_SAVED() if result else words.COVERS_WRITE_NO_SAVED()
             )
             if result:
-                self.picker.saved_list.setCurrentRow(0)
+                grid.setCurrentRow(0)
         self._ended()
 
 
@@ -508,7 +750,8 @@ class AlbumCard(QFrame):
         # Why a track came back from the last Apply without its tick, by row key.
         self._told: Mapping[str, str] = {}
         self.sources: CoverSources | None = None
-        self._beside: bool | None = None
+        self._beside: tuple[bool, bool] | None = None
+        self._takes_cover = False
         self.setObjectName("toolPageWhy")
         self._grid = QGridLayout(self)
         self._grid.setContentsMargins(14, 12, 14, 12)
@@ -594,21 +837,32 @@ class AlbumCard(QFrame):
         self._arrange()
 
     def _arrange(self) -> None:
-        covers = 2 * _TILE + 30
-        beside = self.width() >= covers + 44 * self.fontMetrics().averageCharWidth()
-        if beside and self.sources is not None and not self.sources.isHidden():
-            # The tabs show every source. Where they don't fit beside the covers, they go under.
+        opened = self.sources is not None and not self.sources.isHidden()
+        cover_width = 150 if opened else 2 * _TILE + 30
+        gap = 10 if opened else 24
+        if opened:
+            # Leave the chooser 660 pixels beside the current cover and the gap.
             margins = self._grid.contentsMargins()
             room = self.width() - margins.left() - margins.right()
-            room -= covers + self._grid.horizontalSpacing()
-            beside = room >= self.sources.tabs.sizeHint().width()
-        if beside == self._beside:
+            beside = room >= cover_width + gap + 660
+        else:
+            beside = self.width() >= cover_width + 44 * self.fontMetrics().averageCharWidth()
+        if (beside, opened) == self._beside:
             return
-        self._beside = beside
+        self._beside = (beside, opened)
         grid = self._grid
-        grid.addWidget(self._head, 0, 0, 1, 2)
+        grid.setHorizontalSpacing(gap)
+        self._covers.setFixedWidth(cover_width)
+        self._head.setMaximumWidth(cover_width if opened and beside else 16777215)
+        self._show_new()
+        grid.addWidget(
+            self._head, 0, 0, 1, 1 if opened and beside else 2, Qt.AlignmentFlag.AlignTop
+        )
+        grid.setRowStretch(1, 1)
         grid.addWidget(self._covers, 1, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        if beside:
+        if beside and opened:
+            grid.addWidget(self._side, 0, 1, 2, 1)
+        elif beside:
             grid.addWidget(self._side, 1, 1)
         else:
             grid.addWidget(self._side, 2, 0, 1, 2)
@@ -679,9 +933,17 @@ class AlbumCard(QFrame):
             self.fill_tracks(checked)
 
     def _show_side(self, *, takes_cover: bool) -> None:
+        self._takes_cover = takes_cover
         opened = self.sources is not None and not self.sources.isHidden()
         self.hint.setVisible(bool(self.hint.text()) and not opened)
         self.choose.setVisible(takes_cover and not opened)
+
+    def _show_new(self) -> None:
+        # Only one New preview. Folded cards keep their clickable comparison.
+        closed = self.sources is None or self.sources.isHidden()
+        for widget in (self.new, self.new_name, self.arrow):
+            widget.setVisible(self._takes_cover and closed)
+        self.new_detail.setVisible(self._takes_cover and closed and bool(self.new.covers))
 
     def _show_covers(self, cover: ReviewedCover | None, *, takes_cover: bool) -> None:
         tracks: list[AuditedCover] = [row.payload for row in self.rows]
@@ -704,14 +966,13 @@ class AlbumCard(QFrame):
             lines.append(words.COVER_CARDS_WITHOUT(n=without))
         self.now_detail.setText("\n".join(lines))
         self.now_detail.setVisible(bool(lines))
-        for widget in (self.new, self.new_name, self.arrow):
-            widget.setVisible(takes_cover)
-        self.new_detail.setVisible(takes_cover and cover is not None)
+        self._takes_cover = takes_cover
         self.new.show_covers(
             () if cover is None else (_Picture(cover.digest, cover.thumbnail),),
             words.COVERS_WRITE_SELECT_COVER(),
             asks=cover is None,
         )
+        self._show_new()
         tip = words.COVER_CARDS_TILE_ASK if cover is None else words.COVER_CARDS_TILE_NEW
         self.new.setToolTip(tip())
         self.new.setAccessibleName(tip())
@@ -865,12 +1126,14 @@ class AlbumCard(QFrame):
             self.sources.leave()
 
     def close_sources(self) -> None:
-        """Fold the sources away. What they found and what they still read stays."""
+        """Keep finished results on this album and discard unfinished reads."""
 
         if self.sources is not None:
+            if self.sources._runner.busy:
+                self.sources._stop()
             self.sources.hide()
             self._settle.start()
-        self._show_side(takes_cover=not self.new.isHidden())
+        self._show_side(takes_cover=self._takes_cover)
 
 
 class _CardList(QWidget):
@@ -945,6 +1208,18 @@ class CoverCards(ToolPicturePanel):
         self.setObjectName("writeCoverPicturePanel")
         self.page = page
         self.tool = tool
+        from beatneat.ui.main_window import MainWindow
+
+        window = page.window()
+        if isinstance(window, MainWindow):
+            from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD
+
+            setting = SETTINGS_BY_FIELD["reviewed_cover_min_pixels"]
+            tool.open_cover_settings = lambda: window._open_documented_setting(
+                setting.tab, setting.control
+            )
+            tool.save_cover_settings = window.settings_form.save_choices
+            tool.cover_activity = window.status_label.setText
         self.cards: dict[str, AlbumCard] = {}
         self._groups: dict[str, tuple[ToolRow, ...]] = {}
         self._rows: tuple[ToolRow, ...] | None = None
@@ -1163,7 +1438,8 @@ class CoverCards(ToolPicturePanel):
 
     def _takes_cover(self, group: str) -> bool:
         return any(
-            not row.left_out and self.tool.takes_cover(row.payload) for row in self._groups[group]
+            (not row.left_out or row.payload.kept) and self.tool.takes_cover(row.payload)
+            for row in self._groups[group]
         )
 
     def _checked(self) -> frozenset[str]:
@@ -1188,6 +1464,15 @@ class CoverCards(ToolPicturePanel):
                 card.ticked.connect(self._tick)
             if self._card_column.indexOf(card) != place:
                 self._card_column.insertWidget(place, card)
+            if card.sources is not None and card.sources.tracks != tuple(
+                row.payload for row in self._groups[group]
+            ):
+                card.sources.leave()
+                card.sources.hide()
+                card.sources.deleteLater()
+                card.sources = None
+                if self._open == group:
+                    self._open = ""
             card.show_album(
                 self._groups[group],
                 self._cover(group),
@@ -1288,7 +1573,7 @@ class CoverCards(ToolPicturePanel):
             return
         self.open_card(group)
         if card.sources is not None:
-            card.sources.use_embedded(donor, target)
+            card.sources.use_embedded(donor, target, exact_main=True)
 
     @Slot(str)
     def _asked(self, group: str) -> None:
@@ -1315,12 +1600,28 @@ class CoverCards(ToolPicturePanel):
         self.page.select_key(self._groups[group][0].key)
 
         def build() -> CoverSources:
-            sources = CoverSources(self.tool, current)
+            sources = CoverSources(self.tool, current, [row.payload for row in self._groups[group]])
             sources.chosen.connect(lambda cover: self._assign(group, cover))
+            sources.withdrawn.connect(lambda: self._withdraw(group))
             return sources
 
         sources = card.open_sources(build)
+        if sources.chooser.settings != self.tool.settings:
+            sources.chooser.settings = self.tool.settings
+            sources.picker.set_search_enabled(self.tool.settings.online_lookup_enabled)
+            sources.chooser.show_source("album")
+            sources.chooser.show_results(sources.chooser.album_choices)
         sources.refresh(self._blocker())
+        if checked := self._cover(group):
+            sources.show_checked(checked)
+        view = self.page._view
+        if view is not None:
+
+            def reveal() -> None:
+                if self._open == group and sources.isVisible():
+                    view.shell.page_scroll.ensureWidgetVisible(sources, 0, 4)
+
+            QTimer.singleShot(0, sources, reveal)
 
     def _head(self, group: str) -> AuditedCover:
         """The track an album's search starts from: the one the person came from, else the first
@@ -1333,12 +1634,17 @@ class CoverCards(ToolPicturePanel):
             next((track for track in tracks if self.tool.takes_cover(track)), tracks[0]),
         )
 
+    def _withdraw(self, group: str) -> None:
+        if self.page.adapter is self.tool and self._open == group and not self.page.busy:
+            self.tool.withdraw(group, shared=self.page.option("all_albums"))
+            self._follow_choices()
+
     def _assign(self, group: str, cover: ReviewedCover) -> None:
         """The checked picture becomes the album's new cover. Nothing is written yet."""
 
         page, tool = self.page, self.tool
         card = self.cards.get(group)
-        if page.adapter is not tool or card is None:
+        if page.adapter is not tool or card is None or self._open != group:
             return
         reason = self._blocker() or tool.prepared_reason()
         if reason:
@@ -1348,16 +1654,28 @@ class CoverCards(ToolPicturePanel):
                 )
             return
         shared = page.option("all_albums")
+        previous = self._cover(group)
+        exceptions_only = (
+            previous is not None
+            and previous.digest == cover.digest
+            and previous.change_kept != cover.change_kept
+        )
         checked = {
-            row.key for row in page.checked_rows() if not shared and row.payload.group != group
+            row.key
+            for row in page.checked_rows()
+            if exceptions_only or (not shared and row.payload.group != group)
         }
         tool.assign(group, cover, shared=shared)
         rows = tool.adjust_rows(page.rows, page.query())
         checked.update(
             row.key
             for row in rows
-            if (shared or row.payload.group == group) and row.selectable and starts_checked(row)
+            if (shared or row.payload.group == group)
+            and row.selectable
+            and starts_checked(row)
+            and (not exceptions_only or row.key in cover.change_kept)
         )
+        checked.intersection_update(row.key for row in rows if row.selectable)
         page.update_review_rows(rows)
         page.set_checked(tuple(checked))
         page.select_key(self._groups[group][0].key)
@@ -1405,17 +1723,13 @@ class CoverCards(ToolPicturePanel):
         if group not in self._groups:
             return
         window = self.list.window()
-        dialog = QDialog(self.list)
-        dialog.setObjectName("writeCoverFullSize")
-        dialog.setWindowTitle(words.COVERS_WRITE_FULL_TITLE())
-        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog = large_view(self.list, words.COVERS_WRITE_FULL_TITLE(), "writeCoverFullSize")
         columns = QHBoxLayout(dialog)
         for caption, images in ((words.NOW(), now), (words.COVERS_WRITE_NEW(), new)):
             column = QVBoxLayout()
             column.addWidget(QLabel(caption))
-            scroll = QScrollArea()
-            scroll.setAccessibleName(words.COVERS_WRITE_FULL_IMAGE(label=caption))
-            scroll.setWidget(_full_pictures(images, caption))
+            name = words.COVERS_WRITE_FULL_IMAGE(label=caption)
+            scroll = picture_scroll(dialog, picture_column(images, name), name)
             column.addWidget(scroll)
             if images is new and credit_source is not None:
                 credit = LastFmCoverCredit()
@@ -1428,20 +1742,6 @@ class CoverCards(ToolPicturePanel):
 
 def _sizes(tracks: Sequence[AuditedCover]) -> set[tuple[int, int]]:
     return {track.cover_size for track in tracks if track.cover_size is not None}
-
-
-def _full_pictures(images: Sequence[QImage], caption: str) -> QWidget:
-    holder = QWidget()
-    column = QVBoxLayout(holder)
-    column.setContentsMargins(0, 0, 0, 0)
-    for image in images or [QImage()]:
-        picture = QLabel(words.LIBRARY_NO_COVER())
-        picture.setAccessibleName(words.COVERS_WRITE_FULL_IMAGE(label=caption))
-        if not image.isNull():
-            picture.setPixmap(QPixmap.fromImage(image))
-        column.addWidget(picture)
-    holder.adjustSize()
-    return holder
 
 
 __all__ = ["CARDS_AT_ONCE", "AlbumCard", "CoverCards", "CoverSources"]

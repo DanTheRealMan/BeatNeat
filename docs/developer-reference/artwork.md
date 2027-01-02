@@ -2,6 +2,23 @@
 
 ## Cover choice
 
+The read-only operation `artwork.album_covers` takes the exact `key` returned by
+`library.albums.list`. Use `POST /v1/artwork/album-covers`, MCP `artwork_album_covers` or
+`beatneat automation call artwork.album_covers --input-file album.json` with
+`{"key":"artist\u001falbum"}`. Current facts group the renditions. Each group gives a
+source path and digest for its largest copy. Each song retains its exact size and active
+review flags. Check `complete` and `without_picture` before reporting missing covers.
+
+`ui.cover_chooser.CoverChooser` takes a service factory and a snapshot of the settings.
+Call `load_album(key)` on the desktop or pass `set_album(document, previews)` with
+previews keyed by digest. Connect `activity` to the activity line, `changed` to refresh
+the host's preview, `settings_changed` to save changed preferences and `all_settings`
+to open Settings. Read `choice` and `target_paths()` together. Revalidate decisions
+and exact bytes before any preview. An online thumbnail is only a preview.
+The chooser has no authority to record decisions or write files. The two pixel settings
+control different things. `albums_small_cover_min_pixels` labels small covers and
+`reviewed_cover_min_pixels` sets the preferred minimum for writing.
+
 The portable v118 fields `artwork_selection` and `artwork_replacement` belong to Writing
 covers. They do not grant embedding, network access or permission to change a locked field.
 The original ranked mode remains the default. High confidence requires both the existing

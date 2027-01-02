@@ -16,8 +16,10 @@ from sqlalchemy.orm import Session
 
 from beatneat.application.audio_origins import AudioOrigins, ScannedFile
 from beatneat.application.duplicate_copies import AuditSettings
+from beatneat.application.inbox_rules import inner_folders, may_work_on
 from beatneat.application.intake_inbox import IntakeFile, discover_intake_files, settled_file
 from beatneat.application.sound_marks import counted_file, note_in
+from beatneat.application.standing_permission import running_grant
 from beatneat.config import UserSettings
 from beatneat.db.intake_repository import IntakeRepository, IntakeVerdict, intake_membership
 from beatneat.db.inventory_scope import library_files, normalize_path
@@ -37,6 +39,10 @@ if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
 
 RUN: Final = "library.intake.run"
+NOT_ALLOWED: Final = (
+    "The permission of this Inbox folder doesn't cover these songs, or it doesn't count any more. "
+    "BeatNeat left them as they are."
+)
 VERDICT_LABELS: Final = {
     "new": "New to the library",
     "better_copy": "Better than the matching library copy",
@@ -68,9 +74,16 @@ def require_full_auto_scope(
     service: AutomationService, paths: Sequence[Path], settings: UserSettings
 ) -> None:
     """Protect both unscanned arrivals and inbox entries from a folder later removed."""
+    paths = [path.expanduser().absolute() for path in paths]
+    # Nobody confirmed the run of an Inbox folder with a permission. So it works on exactly the
+    # songs of that folder, while the permission counts, whatever is allowed for other runs.
+    if running_grant() is not None:
+        with service.session_factory() as session:
+            if may_work_on(paths, session):
+                return
+        raise ValueError(NOT_ALLOWED)
     if settings.intake_full_auto:
         return
-    paths = [path.expanduser().absolute() for path in paths]
     roots = _roots(settings)
     message = "Full Auto is off for intake files. Use Review or enable Full Auto for the inbox."
     if any(_under_roots(str(path), roots) for path in paths):
@@ -80,6 +93,17 @@ def require_full_auto_scope(
         repository = IntakeRepository(session)
         if any(repository.entries(batch) for batch in batched(keys, _BATCH)):
             raise ValueError(message)
+
+
+def require_own_songs(service: AutomationService, paths: Sequence[Path], folder: Path) -> None:
+    """The check of an Inbox folder that only prepares looks at its own songs and at no others."""
+
+    with service.session_factory() as session:
+        inner = [Path(library_key(path)) for path in inner_folders(folder, session)]
+    mine = Path(library_key(folder))
+    for path in (Path(library_key(path)) for path in paths):
+        if not path.is_relative_to(mine) or any(path.is_relative_to(other) for other in inner):
+            raise ValueError(NOT_ALLOWED)
 
 
 def submit_scheduled_intake(service: AutomationService, scheduled_for: datetime) -> str | None:

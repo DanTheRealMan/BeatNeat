@@ -270,8 +270,10 @@ def test_the_inbox_action_opens_the_intake_folders_setting(
         window, "_open_documented_setting", lambda tab, name: opened.append((tab, name))
     )
     inbox = window.review_page.intake_inbox
-    inbox.empty_state._act()
-    assert opened == [("library", "intakeFoldersEdit")]
+    for button in (inbox.manage, inbox.first):  # the empty Inbox's own button, since 0.9.13
+        opened.clear()
+        button.click()
+        assert opened == [("library", "intakeFoldersEdit")]
 
 
 def test_damaged_files_waits_for_its_read(qtbot: Any) -> None:

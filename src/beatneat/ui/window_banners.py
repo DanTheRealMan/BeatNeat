@@ -64,6 +64,8 @@ DEFAULT_DANGER_PERCENT: Final = 5
 CACHE_SPACE_CHECK_MS: Final = 10 * 60 * 1000
 
 WRITER_KEY: Final = "writer"
+# 0.9.13: the notice of a failed database backup, whatever the language of its title.
+BACKUP_PROBLEM: Final = "problem:backup"
 CACHE_SPACE_KEY: Final = "cache-space"
 WRITE_REFUSED_KEY: Final = "write-refused"
 TAKEOVER_KEY: Final = "writer-takeover"

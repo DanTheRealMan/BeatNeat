@@ -233,6 +233,8 @@ def test_connector_and_indent_geometry(
     window: MainWindow, qapp: QApplication, theme: str, size: tuple[int, int]
 ) -> None:
     apply_appearance(qapp, theme, "medium")
+    # 0.9.13: beside the wide menu; a small window's own menu is narrow and leaves more room.
+    window.main_menu.set_choice("wide")
     window.resize(*size)
     workspace = window.settings_workspace
     page = _open(workspace, "identification")
@@ -285,6 +287,7 @@ def test_status_tiles_cap_at_four_link_and_turn_two_by_two(
     page = _open(workspace, "identification")
     strip = page.findChild(StatusStrip)
     assert strip is not None
+    window.main_menu.set_choice("wide")  # see above
     window.resize(1080, 680)
     qtbot.waitUntil(lambda: workspace.narrow, timeout=5000)
     assert strip.columns == 2
@@ -354,6 +357,7 @@ def test_tab_order_reaches_tiles_after_the_header_then_rows_as_before(window: Ma
         while not (widget.isVisible() and widget.focusPolicy() & Qt.FocusPolicy.TabFocus):
             widget = widget.nextInFocusChain()
         chain.append(widget)
+    assert chain.pop(0) is workspace.try_rules_link
     tiles = len(strip.tiles)
     assert chain[:tiles] == strip.tiles
     divider = workspace.column_dividers("identification")

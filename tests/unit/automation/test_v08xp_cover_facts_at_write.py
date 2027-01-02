@@ -400,7 +400,7 @@ def test_a_failed_inspection_is_out_of_the_cover_facts_scope(
 
 
 def test_the_setting_profiles_v71_and_v70_profiles_import_without_it(tmp_path: Path) -> None:
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v118"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v119"
     assert set(V08XP_PROFILE_FIELDS) == {"cover_facts_at_write"}
     assert UserSettings().cover_facts_at_write == "record"
     with pytest.raises(ValueError):
@@ -454,6 +454,7 @@ def test_the_setting_profiles_v71_and_v70_profiles_import_without_it(tmp_path: P
         | _settings_profile.V0990_PROFILE_FIELDS
         | _settings_profile.V09100_PROFILE_FIELDS
         | _settings_profile.V0911_PROFILE_FIELDS
+        | _settings_profile.V0913_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

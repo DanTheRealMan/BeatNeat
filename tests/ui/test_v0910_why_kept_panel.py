@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import pytest
@@ -368,14 +368,28 @@ def test_the_cards_use_the_panels_short_reasons(qtbot: Any, factory: SessionFact
 def test_a_large_group_makes_only_the_cards_it_shows(qtbot: Any, factory: SessionFactory) -> None:
     page = _page(qtbot, factory)
     page.resize(1100, 760)
+    page.show_compared(True)
     page.show()
     page.comparison.show_group(group_view(CASES["thirty"](), format_duration=str))
     _settled()
     cards = page.comparison.cards
     assert len(cards) == 30
     assert sum(card.built for card in cards) < 6
-    # A card that is asked for is whole.
-    assert cards[-1].values["File"].text() and cards[-1].built
+    # Select a deferred copy through the list, even when the rows have been sorted.
+    last = cards[-1]
+    assert not last.built
+    table = page.comparison.copy_table
+    row = next(i for i in range(table.rowCount()) if table.item(i, 0).toolTip() == last.copy.path)
+    table.setCurrentCell(row, 0)
+    _settled()
+    assert last.built and last.isVisible()
+    path = PureWindowsPath(last.copy.path)
+    name = last.findChild(QLabel, "duplicateCopyFile")
+    folder = last.findChild(QLabel, "duplicateCopyHeading")
+    assert name.isVisible() and name.text() == path.name
+    assert folder.isVisible() and folder.text() == " / ".join(path.parts[-3:-1])
+    assert name.toolTip() == folder.toolTip() == last.copy.path
+    assert sum(card.built for card in cards) < 6
 
 
 def test_an_empty_choice_shows_no_panel(qtbot: Any) -> None:

@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Tag and name operations](tag-and-name-operations.md) · Next: [Playback operations](playback-operations.md)
 
-The 56 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 60 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -23,6 +23,10 @@ The 56 operations of this area, generated from the code like the rest of the [op
 | [`library.sound.recipes`](#op-library-sound-recipes) | read-only |  | — | List the saved recipes of the Sound workshop: `id`, `name`, `chain`, `version`, `changed_at` and `note` (why a recipe can't be read). |
 | [`library.sound.recipes.save`](#op-library-sound-recipes-save) | writes database |  | — | Save a recipe. |
 | [`library.sound.recipes.delete`](#op-library-sound-recipes-delete) | writes database |  | — | Delete a saved recipe. |
+| [`library.split_album.find`](#op-library-split_album-find) | read-only |  | — | Look for albums that are one long file with a cue sheet. |
+| [`library.split_album.preview`](#op-library-split_album-preview) | writes database |  | — | Show the songs of an album in one file as they would be written, and keep exactly that for one confirmed write. |
+| [`library.split_album.execute`](#op-library-split_album-execute) | writes media and database | yes | `preview_id` | Write the songs of one `library.split_album.preview` as new FLAC files. |
+| [`library.split_album.undo`](#op-library-split_album-undo) | writes media and database | yes | `operation_id` | Undo the split of an album. |
 | [`library.convert_formats.plan`](#op-library-convert_formats-plan) | read-only |  | — | Count selected tracks, one album, a folder tree or a filtered Library before conversion. |
 | [`library.convert_formats.preview`](#op-library-convert_formats-preview) | writes database |  | — | Preview format, quality, location and recovery for the counted scope. |
 | [`library.convert_formats.execute`](#op-library-convert_formats-execute) | writes media and database | yes | `preview_id` | Submit the conversion matching `confirmation_id`. |
@@ -315,6 +319,90 @@ No song is changed.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_sound_recipes_delete` · HTTP `POST /v1/library/sound/recipes/delete`
   · terminal `automation call library.sound.recipes.delete`.
+
+</details>
+
+<a id="op-library-split_album-find"></a>
+<details>
+<summary><code>library.split_album.find</code>: Look for albums that are one long file with a cue sheet.</summary>
+
+- **Arguments:** *`folder`*. `folder` (without it the whole Library). Only FLAC and WAV files of ten
+  minutes or more are looked at, and only their headers and sheets are read.
+- **Result:** `items` with `path`, `artist`, `album`, `seconds`, `sheet`, `song_count`, `reason`
+  (why the sheet doesn't fit, else null) and `split_run_id` (a split of this file that can still be
+  undone), `ready_count`, `refused_count`, `without_sheet_count`, `out_of_reach_count` (such files
+  that the last scan or this search could not reach), `gone_count` (no longer there), `total` and
+  `stopped`. As a run it has progress and Cancel.
+- **Safety:** read-only.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_split_album_find` · HTTP `POST /v1/library/split-album/find` ·
+  terminal `automation call library.split_album.find`.
+
+</details>
+
+<a id="op-library-split_album-preview"></a>
+<details>
+<summary><code>library.split_album.preview</code>: Show the songs of an album in one file as they would be written, and keep exactly that for one confirmed write.</summary>
+
+- **Arguments:** `path`, *`album`*, *`encoding`*, *`folder`*, *`move_original`*, *`separate_intro`*,
+  *`sheet`*, *`songs`*. `path` (a FLAC or WAV of the Library); optional `sheet` (a `key` of
+  `sheets`), `encoding` (one of `encodings`, when the letters are wrong), `folder` for the songs,
+  `album` (`album`, `album_artist`, `date`, `genre`; an empty text leaves the value out), `songs`
+  (`number` with `title`, `artist` or `file_name`), `separate_intro` (make the sound before the
+  first song a song numbered 0, false keeps it with the first song) and `move_original` (moves the
+  big file and its sheet to managed recovery after all songs are written; both false unless given).
+- **Result:** `songs` (show the last song's `note` if present. An unusually long last song may mean
+  the list ends early. This does not block the split), `album`, `intro_seconds`, `separate_intro`,
+  `gaps` (the sheet marks silence outside the file, so no silence is added), `differences` (where
+  the file's tags and the sheet disagree), `left_behind` (tags that no song gets), `encoding`
+  (`sure` false: BeatNeat guessed the letters, so show them to the person), `named_in_sheet` (the
+  sheet names the file differently), `new_bytes`, `free_bytes`, `move_original` (`possible`,
+  `chosen` and the `reason` why not), `split_run_id` and `split_songs` (a split of this file that
+  can still be undone, and its files), `plex_playlist_songs` (how many of those songs BeatNeat last
+  saw in Plex playlists locally, null if unknown, warn that Undo loses their places), and a one-use
+  `confirmation_id`, or null with the `reason` why it can't be split.
+- **Safety:** reads one file and saves a plan.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_split_album_preview` · HTTP `POST /v1/library/split-album/preview` ·
+  terminal `automation call library.split_album.preview`.
+
+</details>
+
+<a id="op-library-split_album-execute"></a>
+<details>
+<summary><code>library.split_album.execute</code>: Write the songs of one <code>library.split_album.preview</code> as new FLAC files.</summary>
+
+- **Arguments:** `confirmation_id`. `confirmation_id`. The big file is only read. Each song is cut
+  at the exact sample, and before the first one gets its place, all of them joined together must
+  give exactly the samples of the big file. All songs are written or none: Cancel, a failure or the
+  end of the program takes them all back.
+- **Result:** `items` with `operation_id`, `number`, `path`, `state` and `message`,
+  `completed_count`, `total`, `stopped`, `original` (`state` is `stays`, `moved` or `gone`, with a
+  `message`) and `split_run_id` for the Undo.
+- **Safety:** confirmed media writes with Undo.
+- **Effect:** writes media and database; uses the network; an execute echoes its preview's
+  `preview_id`.
+- **Interfaces:** MCP `library_split_album_execute` · HTTP `POST /v1/library/split-album/execute` ·
+  terminal `automation call library.split_album.execute`.
+
+</details>
+
+<a id="op-library-split_album-undo"></a>
+<details>
+<summary><code>library.split_album.undo</code>: Undo the split of an album.</summary>
+
+- **Arguments:** `run_id`. `run_id` (`split_run_id` of the write, or the id of its run). The big
+  file and its cue sheet come back first if the split had moved them. Then the new songs go to
+  managed recovery. A song that was changed since, or that a playlist plays, stays, with the reason.
+- **Result:** `items` with `path`, `state` (`UNDONE` is done) and `message`, `undone_count`,
+  `failed_count`, `waiting_count` (songs still to try), `total`, `stopped` and `still_in_recovery`
+  (the big file or its sheet when it can't go back now: `path` and `message`). As a run it has
+  progress, Pause and Cancel.
+- **Safety:** checks each file and moves it to managed recovery.
+- **Effect:** writes media and database; uses the network; an execute echoes its preview's
+  `operation_id`.
+- **Interfaces:** MCP `library_split_album_undo` · HTTP `POST /v1/library/split-album/undo` ·
+  terminal `automation call library.split_album.undo`.
 
 </details>
 

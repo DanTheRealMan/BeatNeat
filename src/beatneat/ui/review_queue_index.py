@@ -718,6 +718,13 @@ class ReviewQueueIndex:
         wanted = {os.path.normcase(path.absolute()) for path in paths}
         return sorted(found[key] for key in wanted if key in found)
 
+    def loaded_record(self, record_id: int) -> ReviewQueueItem | None:
+        """A Library paint must never build a large lookup table."""
+        if self._position_by_record is None and len(self.items) > 256:
+            return None
+        position = self.position_by_record().get(record_id)
+        return None if position is None else self.items[position]
+
     def position_by_record(self, *, yield_gil: Callable[[], None] | None = None) -> dict[int, int]:
         """Each row's queue index by its inventory record id (the last row of a record)."""
 

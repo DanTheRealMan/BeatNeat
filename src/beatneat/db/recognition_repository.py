@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from beatneat.application.mutation_plan import PathIdentity
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import InventoryRecordModel
+from beatneat.db.moved_places import earlier_files
 from beatneat.domain.pipeline import IdentificationState
 
 _HELD_USD_SPENDING = """
@@ -177,21 +178,30 @@ class RecognitionRepository:
     def read_evidence(self, track: RecognitionTrack) -> RecognitionEvidence | None:
         row = self._session.execute(
             text("""
-                SELECT r.state, r.charged, r.title, r.artist, a.cost_microunits, a.currency
+                SELECT r.state, r.charged, r.title, r.artist, a.cost_microunits, a.currency,
+                       a.source_path, a.source_modified_time_ns, a.source_sha256
                 FROM track_recognition_attempts a
                 LEFT JOIN track_recognition_results r USING (track_id, track_discovered_at)
                 WHERE a.track_id = :track_id AND a.track_discovered_at = :discovered_at
-                    AND a.source_path = :path AND a.source_size_bytes = :size
-                    AND a.source_modified_time_ns = :mtime AND a.provider = 'audd_prepaid'
+                    AND a.source_size_bytes = :size AND a.provider = 'audd_prepaid'
                 """),
-            {
-                **track.key(),
-                "path": str(track.path),
-                "size": track.size_bytes,
-                "mtime": track.modified_time_ns,
-            },
+            {**track.key(), "size": track.size_bytes},
         ).one_or_none()
         if row is None:
+            return None
+        same_place = (row.source_path, row.source_modified_time_ns) == (
+            str(track.path),
+            track.modified_time_ns,
+        )
+        if not same_place and not any(
+            old.record == track.track_id
+            and old.current_time == track.modified_time_ns
+            and old.path == row.source_path
+            and old.modified == row.source_modified_time_ns
+            and old.digest == row.source_sha256
+            and old.size == track.size_bytes
+            for old in earlier_files(self._session, [normalize_path(track.path)])
+        ):
             return None
         return RecognitionEvidence(
             provider="AudD",

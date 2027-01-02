@@ -111,6 +111,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.ui import review_messages as words
+from beatneat.ui.action_icons import set_action_icon
 from beatneat.ui.apply_summary import (
     ApplySummary,
     ChangeDetail,
@@ -131,6 +132,7 @@ from beatneat.ui.apply_summary_view import (
 from beatneat.ui.change_names import file_names
 from beatneat.ui.closing import accepted, window_closing
 from beatneat.ui.deferred_layout import deferred_layout_timer
+from beatneat.ui.duplicate_approval import RemovalCards, add_figures, show_cards
 from beatneat.ui.filename_path_table import fill_paths
 from beatneat.ui.help_panel import KeyHint
 from beatneat.ui.help_topics import KeyHintSpec
@@ -331,6 +333,9 @@ class WriteConfirmationSpec:
     filename_notes: tuple[str, ...] | None = None
     # List every omission in an open, scrollable panel for a creation with no before/after rows.
     show_details: bool = False
+    removal_cards: RemovalCards | None = None
+    revise_label: str = ""
+    revise: Callable[[], None] | None = None
     # 0.9.9: the heading over what each row names, when that is no track ("Artist").
     item_heading: str = ""
     other_files_name: str = OTHER_FILES
@@ -935,7 +940,7 @@ class WriteConfirmationPanel(QFrame):
         self._pace: float | None = None
         self.band = QFrame()
         self.band.setObjectName("writeConfirmationBand")
-        self.band.setProperty("confirmKind", spec.kind)
+        self.band.setProperty("confirmKind", "write" if spec.removal_cards else spec.kind)
         band = QHBoxLayout(self.band)
         band.setContentsMargins(16, 12, 16, 12)
         band.setSpacing(16)
@@ -957,6 +962,8 @@ class WriteConfirmationPanel(QFrame):
                 band.addWidget(figure, 0, Qt.AlignmentFlag.AlignVCenter)
                 self.figures.append((value, caption))
                 self.figure_boxes.append(figure)
+        if spec.removal_cards:
+            add_figures(band, spec.removal_cards)
         self.summary_label = _label(spec.summary, "writeConfirmationSummary", "body")
         self.summary_label.setProperty("confirmKind", spec.kind)
         self.summary_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -1047,7 +1054,13 @@ class WriteConfirmationPanel(QFrame):
             self.show_all_button = button
             self._toggles.addWidget(button)
         outer.addLayout(self._toggles)
-        outer.addLayout(self._list_box, int(spec.filename_notes is not None))
+        if spec.removal_cards:
+            show_cards(outer, spec.removal_cards)
+            self.duplicate_details = QWidget()
+            self.duplicate_details.setLayout(self._list_box)
+            self.duplicate_details.hide()
+        else:
+            outer.addLayout(self._list_box, int(spec.filename_notes is not None))
         if self.mode == "single":
             self.care_list = CareList()
         # 0.8.17: the covers the user pre-reviews, with a checkbox per track.
@@ -1217,6 +1230,10 @@ class WriteConfirmationPanel(QFrame):
         self.steps_label.hide()
         outer.addWidget(self.steps_label)
         self.steps_toggle.toggled.connect(self._show_steps)
+        if spec.removal_cards:
+            self.duplicate_toggle = self.steps_toggle
+            self.steps_toggle.toggled.connect(self.duplicate_details.setVisible)
+            outer.addWidget(self.duplicate_details)
         if scroll_body and spec.filename_notes is None:
             # 0.8.65: extra height goes below the content, never above the title.
             outer.addStretch(1)
@@ -1262,6 +1279,10 @@ class WriteConfirmationPanel(QFrame):
         self.unchanged_label.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
+        self.revise_button = QPushButton(spec.revise_label, self)
+        self.revise_button.setAutoDefault(False)
+        self.revise_button.setVisible(spec.revise is not None and interactive)
+        footer.addWidget(self.revise_button)
         footer.addWidget(self.unchanged_label, 1)
         self.key_hint = KeyHint(KeyHintSpec(("Ctrl", "Enter"), spec.button_label))
         self.key_hint.setObjectName("writeConfirmationKeyHint")
@@ -1282,6 +1303,9 @@ class WriteConfirmationPanel(QFrame):
         self.confirm_button = QPushButton(spec.button_label)
         self.confirm_button.setObjectName("confirmWriteButton")
         self.confirm_button.setProperty("kind", "primary" if spec.kind == "change" else spec.kind)
+        if spec.removal_cards:
+            self.confirm_button.setProperty("writeAction", spec.kind == "remove")
+            set_action_icon(self.revise_button, "back", size=14)
         self.confirm_button.setAutoDefault(False)
         self.confirm_button.setDefault(False)
         self.confirm_button.setAccessibleName(spec.button_label)
@@ -1897,6 +1921,9 @@ class StructuredWriteDialog(QDialog):
         self.panel = WriteConfirmationPanel(spec, self, scroll_body=True, plex_after_write=plex)
         layout.addWidget(self.panel)
         self.panel.cancel_button.clicked.connect(self.reject)
+        if spec.revise is not None:
+            self.panel.revise_button.clicked.connect(self.reject)
+            self.panel.revise_button.clicked.connect(spec.revise)
         self.panel.confirm_button.clicked.connect(self.accept)
         self._shortcuts = []
         for sequence in CONFIRM_KEYS:
@@ -1920,7 +1947,8 @@ class StructuredWriteDialog(QDialog):
 
     def _wanted_size(self, parent: QWidget | None) -> tuple[int, int]:
         available = screen_geometry(self, parent)
-        width = DIALOG_WIDTH
+        cards = self.spec.removal_cards
+        width = (900 if cards.groups > 1 else 860) if cards else DIALOG_WIDTH
         review = self.panel.cover_review
         content = review.widget() if review is not None else None
         if review is not None and content is not None and self.panel.candidate_cards:

@@ -116,9 +116,10 @@ def test_calibrated_figures_use_the_same_threshold_as_the_meters(
     )
     panel = window.review_workspace.why_panel
     assert [figure.text() for figure in panel.compact_figures] == [
-        "90% · Needs review",
+        "Match confidence 90%",
         "",
     ]
+    assert panel.compact_figures[0].accessibleName().endswith("90%, Needs review")
     panel.heading_row.click()
     assert panel.song_meter.value.text() == "90%"
     assert panel.album_meter.isHidden()
@@ -145,7 +146,9 @@ def test_only_whole_figures_fit_in_the_title(
     assert panel.shown is not None
     meter = panel.shown.overall_confidence
     assert meter is not None
-    assert song.text() == f"{meter.value} · {meter.word}"
+    assert panel.shown.warning
+    assert song.text() == f"Match confidence {meter.value}"
+    assert song.accessibleName() == f"{meter.label} {meter.value}, {meter.word}"
     assert album.text() == ""
     QApplication.processEvents()
     widths = (720, 350, 245)

@@ -59,8 +59,9 @@ def test_an_old_key_opens_a_tool_of_the_shared_page_with_its_filters(
     window.navigation.setCurrentRow(Workspace.LIBRARY)
     window.tools_wiring.open_tool_window("old_ids")
 
-    page = window.tools_workspace.run_page
-    assert window.navigation.currentRow() == Workspace.TOOLS
+    page = window.tools_workspace.current_moved_page()
+    assert window.navigation.currentRow() == Workspace.ACTIVITY
+    assert "release_ids" not in window.tools_workspace.rows
     assert page.adapter is ADAPTERS["release_ids"]
     assert page.query()["folder"] == "C:/Music"
 
@@ -147,6 +148,33 @@ def test_check_files_again_opens_the_integrity_check_at_the_older_verdicts(
     page = window._integrity_check_page
     assert page is not None and page.isVisibleTo(window.tools_workspace)
     assert page.cards.value() == OUTDATED and not page.running
+
+
+def test_review_still_opens_lost_approvals_and_back_returns_to_review(window: MainWindow) -> None:
+    window.navigation.setCurrentRow(Workspace.REVIEW)
+    window.review_workspace.filters_rail.restore_button.click()
+    assert window.navigation.currentRow() == Workspace.REVIEW
+    tools = window.tools_workspace
+    assert tools.place()[0] == "tool:rolled_back_approvals"
+    tools.current_moved_page().back_button.click()
+    assert window.review_workspace.pages.currentIndex() == 0
+    assert window.navigation.currentRow() == Workspace.REVIEW
+
+
+@pytest.mark.parametrize("key", ["audio_trim", "audio_leveling"])
+def test_activity_reaches_the_same_workshop_part_and_back_returns(
+    window: MainWindow, key: str
+) -> None:
+    from beatneat.ui.sound_trim import SoundTrim
+    from beatneat.ui.sound_workshop import SoundLeveling
+
+    window.navigation.setCurrentRow(Workspace.ACTIVITY)
+    window.tools_wiring.open_tool(key)
+    tools = window.tools_workspace
+    page = tools.pages.currentWidget()
+    assert isinstance(page, SoundTrim if key == "audio_trim" else SoundLeveling)
+    page.header.back_button.click()
+    assert window.navigation.currentRow() == Workspace.ACTIVITY
 
 
 def test_an_unknown_key_opens_nothing(window: MainWindow) -> None:

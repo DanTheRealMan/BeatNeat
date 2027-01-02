@@ -134,6 +134,7 @@ from beatneat.domain.folder_trust import trusted_folder
 from beatneat.domain.genre_policy import GenrePolicy
 from beatneat.domain.genre_values import split_genre_values
 from beatneat.domain.identification import (
+    INBOX_WRITE_PROVIDER,
     KEPT_RELEASE_PROVIDER,
     MANUAL_VALUES_NOTE_KIND,
     MANUAL_VALUES_PROVIDER,
@@ -242,7 +243,7 @@ class ReviewDecisionRecord:
     proposed_album: str | None
     confidence_score: float
     decided_at: datetime
-    origin: Literal["manual", "full_auto"] = "manual"
+    origin: Literal["manual", "full_auto", "inbox"] = "manual"
     proposed_date: str | None = None
     proposed_genre: str | None = None
     proposed_composer: str | None = None
@@ -2473,6 +2474,8 @@ class IdentificationReviewRepository:
                 ReviewDecisionModel.inventory_record_id == inventory.id,
                 ReviewDecisionModel.candidate_id == candidate_id,
                 ReviewDecisionModel.decision == "approved",
+                # The Inbox notes its own write of the same proposal. That is no approval.
+                ReviewDecisionModel.provider != INBOX_WRITE_PROVIDER,
             )
             .order_by(ReviewDecisionModel.sequence.desc())
             .limit(1)
@@ -2502,6 +2505,7 @@ class IdentificationReviewRepository:
                 decision.inventory_record_id == inventory.id,
                 decision.candidate_id == candidate.id,
                 decision.decision == "approved",
+                decision.provider != INBOX_WRITE_PROVIDER,
             )
             .order_by(decision.sequence.desc())
             .limit(1)
@@ -2634,6 +2638,7 @@ class IdentificationReviewRepository:
                 decision.inventory_record_id == used.inventory_record_id,
                 decision.candidate_id == used.candidate_id,
                 decision.decision == "approved",
+                or_(decision.provider != INBOX_WRITE_PROVIDER, decision.id == used.id),
             )
             .order_by(decision.sequence.desc())
             .limit(1)
@@ -2658,6 +2663,27 @@ class IdentificationReviewRepository:
         )
         return values, model.proposed_lyrics, self.decision_clears(model.id)
 
+    def inbox_proposal(
+        self, path: Path, candidate_id: str
+    ) -> tuple[
+        InventoryRecordModel, list[IdentificationCandidateModel], IdentificationCandidateModel
+    ]:
+        """Check the exact proposal again at authorization and after the verified write.
+
+        Either nobody decided yet, or the person approved this very proposal and it still waits
+        to be written.
+        """
+        inventory = self._required_inventory(path)
+        candidates = self._current_candidates(inventory)
+        chosen = next((row for row in candidates if row.id == candidate_id), None)
+        selected = [row.id for row in candidates if row.status == "selected"]
+        if chosen is None or (inventory.review_state, chosen.status, selected) not in (
+            (ReviewState.REQUIRED.value, "proposed", []),
+            (ReviewState.APPROVED.value, "selected", [candidate_id]),
+        ):
+            raise ValueError("Identification proposal is no longer actionable")
+        return inventory, candidates, chosen
+
     def mark_decision_applied(self, path: Path, *, decision_id: str) -> bool:
         """Consume an approval using only its immutable durable decision identity.
 
@@ -2670,6 +2696,21 @@ class IdentificationReviewRepository:
         )
         if decision is None or decision.candidate_id is None:
             raise ValueError("Apply decision does not identify an approved candidate.")
+        if decision.provider == INBOX_WRITE_PROVIDER:
+            if decision.origin != "full_auto" or decision.candidate_id.startswith("inbox:"):
+                return False
+            inventory, candidates, chosen = self.inbox_proposal(path, decision.candidate_id)
+            if decision.inventory_record_id != inventory.id or decision.decision != "approved":
+                raise ValueError("Identification proposal is no longer actionable")
+            # Select and consume together. A failed staging write cannot leave an approval.
+            inventory.review_state = ReviewState.APPROVED.value
+            for candidate in candidates:
+                if candidate.status == "proposed":
+                    candidate.status = "selected" if candidate == chosen else "rejected"
+            self.mark_candidate_applied(
+                ReviewDecisionTarget(path, chosen.id), decision_id=decision_id
+            )
+            return True
         if decision.provider in TRANSACTION_ONLY_PROVIDERS and decision.decision == "approved":
             # 0.7.46: an artist-name unification (0.7.50: a release-identity repair) consumes no
             # research candidate; the decision authorizes exactly one file Apply
@@ -3103,6 +3144,7 @@ class IdentificationReviewRepository:
                     ReviewDecisionModel.inventory_record_id == inventory.id,
                     ReviewDecisionModel.candidate_id == selected.id,
                     ReviewDecisionModel.decision == "approved",
+                    ReviewDecisionModel.provider != INBOX_WRITE_PROVIDER,
                 )
                 .order_by(ReviewDecisionModel.sequence.desc())
                 .limit(1)
@@ -4122,7 +4164,7 @@ class IdentificationReviewRepository:
 @functools.cache
 def _approval_values_of_candidates() -> TextClause:
     """The newest approval of each given candidate (one JSON parameter): the values a queue row
-    reads, in ``QueueApprovalValues``'s order."""
+    reads, in ``QueueApprovalValues``'s order. The Inbox's note of its own write is none."""
 
     return text("""
             SELECT decision.id, decision.candidate_id, decision.proposed_title,
@@ -4135,9 +4177,10 @@ def _approval_values_of_candidates() -> TextClause:
                 SELECT latest.sequence
                 FROM review_decisions AS latest INDEXED BY ix_review_decisions_candidate
                 WHERE latest.candidate_id = wanted.value AND latest.decision = 'approved'
+                  AND latest.provider != :inbox
                 ORDER BY latest.sequence DESC LIMIT 1
             )
-            """)
+            """).bindparams(inbox=INBOX_WRITE_PROVIDER)
 
 
 def _queue_statement(
@@ -5047,8 +5090,13 @@ def _review_decision_record(model: ReviewDecisionModel) -> ReviewDecisionRecord:
         decision = "kept_unresolved"
     else:
         raise ValueError("Persisted Review decision has an unsupported value.")
-    origin: Literal["manual", "full_auto"]
-    origin = "full_auto" if model.origin == "full_auto" else "manual"
+    origin: Literal["manual", "full_auto", "inbox"]
+    # Historical Inbox receipts predate explicit automatic origin. Their provider is definitive.
+    origin = (
+        "inbox"
+        if model.provider == INBOX_WRITE_PROVIDER
+        else ("full_auto" if model.origin == "full_auto" else "manual")
+    )
     kept_fields, date_choice = _review_choices(model)
     return ReviewDecisionRecord(
         id=model.id,

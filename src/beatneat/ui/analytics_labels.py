@@ -20,7 +20,7 @@ from beatneat.ui import review_messages as words
 
 _TABS = {
     "overview": (words.ANALYTICS_TAB_OVERVIEW, words.ANALYTICS_DESCRIPTION_OVERVIEW),
-    "collection": (words.ANALYTICS_TAB_COLLECTION, words.ANALYTICS_DESCRIPTION_COLLECTION),
+    "collection": (words.ANALYTICS_GROWTH, words.ANALYTICS_DESCRIPTION_COLLECTION),
     "formats": (words.ANALYTICS_TAB_FORMATS, words.ANALYTICS_DESCRIPTION_FORMATS),
     "lengths": (words.ANALYTICS_TAB_LENGTHS, words.ANALYTICS_DESCRIPTION_LENGTHS),
     "time": (words.ANALYTICS_TAB_TIME, words.ANALYTICS_DESCRIPTION_TIME),

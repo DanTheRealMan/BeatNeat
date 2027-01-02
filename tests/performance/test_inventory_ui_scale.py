@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt
 from sqlalchemy import text
+from sqlalchemy.engine import Engine
 
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui.inventory_table_model import InventoryTableModel
@@ -17,10 +18,8 @@ from beatneat.ui.inventory_table_model import InventoryTableModel
 pytestmark = pytest.mark.performance
 
 
-def test_inventory_model_pages_and_globally_sorts_three_hundred_thousand_records(
-    tmp_path: Path,
-) -> None:
-    engine = create_database(tmp_path / "inventory-scale.sqlite3")
+def seed_inventory(engine: Engine) -> None:
+    """Fill an isolated library with 300,000 generated records."""
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -58,6 +57,13 @@ def test_inventory_model_pages_and_globally_sorts_three_hundred_thousand_records
                 """
             )
         )
+
+
+def test_inventory_model_pages_and_globally_sorts_three_hundred_thousand_records(
+    tmp_path: Path,
+) -> None:
+    engine = create_database(tmp_path / "inventory-scale.sqlite3")
+    seed_inventory(engine)
     session_factory = create_session_factory(engine)
 
     tracemalloc.start()

@@ -14,6 +14,75 @@ share the operations, so one table serves all three.
 The tables come from the generated [operation reference](../automation.md#operation-reference), with
 `scripts/interface_changes.py`.
 
+## 0.9.13
+
+All 656 operation names still work. The 32 additions bring the catalog to 688.
+Several Tools tasks now share one page. Scripts keep using their separate operations.
+
+- **Breaking response change.** `library.intake.run` can now write media if the person
+  has given permission for that folder in the desktop app. It returns a run record.
+  Use `run_id` to follow the run and check `status` before reading `result.count`,
+  `result.folders` and `result.cancelled`. Remove dependencies on `media_changed`,
+  `scope_count` and `verdicts`. For individual songs use `library.intake.arrivals.list`.
+  See [Inbox](../automation/library.md#inbox).
+- **Kept copies.** Supply the same `kept_paths` at preview and execution. Check
+  `changed_groups` and `left_out_groups` before confirming a removal.
+- **Playlists.** Keep `addition_id` from the result or Activity to preview Undo of
+  the entries that still match. A nightly copy cannot accept additions.
+- **Albums in one file.** `library.split_album.find` lists long FLAC and WAV files with a cue sheet,
+  `.preview` shows the songs, `.execute` writes them all or none, and `.undo` takes them back.
+- `library.convert_formats.undo` refuses a single song of a split. Undo the whole split.
+- **A music folder that moved:** `library.moved_folder.*` finds it, compares the two places, takes
+  the songs over and undoes that. Read
+  [A music folder that moved](../automation/library.md#a-music-folder-that-moved).
+- **After a takeover,** `duplicates.restore` and `library.duplicates.restore` answer with the `path`
+  where the song is now. An Undo of a change from before the takeover is refused, and the message
+  names the new folder. `history.activity` says so in `undo_unavailable_reason`.
+- **During a takeover or its Undo,** every other write answers `writer_busy` (HTTP 503 with
+  `Retry-After`), and the message says how long it takes.
+
+| Operation | New arguments | New fields and values |
+|---|---|---|
+| `artwork.album_covers` (new operation) | `key` (needed) |  |
+| `history.activity` |  | `addition_id`, `undo_unavailable_reason` |
+| `library.albums.why_split` (new operation) | `title` (needed) | `ambiguous`, `away`, `changed`, `cures`, `differences`, `leave`, `plex`, `reasons`, `saved`, `songs`, `splits`, `suggestion`, `tracks` |
+| `library.duplicates.exclusions.remember` | `kept_paths` |  |
+| `library.duplicates.remove.batches.execute` | `kept_paths` |  |
+| `library.duplicates.remove.batches.preview` | `kept_paths` | `changed_groups`, `left_out_groups`, `remove_paths` |
+| `library.duplicates.remove.execute` | `kept_paths` |  |
+| `library.duplicates.remove.preview` | `kept_paths` | `changed_groups`, `left_out_groups` |
+| `library.intake.answer.execute` (new operation) | `confirmation_id` (needed) | `message`, `status` |
+| `library.intake.answer.preview` (new operation) | `keep` (needed), `song` (needed), `tags` (needed) | `confirmation_id`, `effects`, `incoming`, `library`, `status`, `target` |
+| `library.intake.arrivals.list` (new operation) | `by_run`, `folder`, `limit`, `offset`, `state` | `answer`, `compare_path`, `items`, `library_path`, `path`, `question`, `total` |
+| `library.intake.folders.list` (new operation) |  | `allowed`, `arrived_today`, `asks`, `choices`, `count`, `ended`, `folder`, `given`, `given_at`, `items`, `name`, `new`, `none`, `now`, `own`, `permission`, `problem`, `songs`, `withdrawn`, `works_by_itself` |
+| `library.intake.folders.update` (new operation) | `choices` (needed), `folder` (needed) | `allowed`, `asks`, `ended`, `given`, `given_at`, `name`, `new`, `none`, `now`, `own`, `permission`, `problem`, `saved`, `withdrawn`, `works_by_itself` |
+| `library.intake.pause` (new operation) | `folder` (needed) | `paused` |
+| `library.intake.permission.preview` (new operation) | `folder` (needed) | `asks`, `given_in`, `key`, `may`, `never`, `new`, `problem`, `text` |
+| `library.intake.permission.withdraw` (new operation) | `folder` (needed) | `allowed`, `asks`, `choices`, `ended`, `given`, `given_at`, `name`, `new`, `none`, `now`, `own`, `permission`, `problem`, `withdrawn`, `works_by_itself` |
+| `library.intake.resume` (new operation) | `folder` (needed) | `paused` |
+| `library.intake.run` | `folder` | `folders`, `result`, `run_id`, `status`, `media_changed` (**breaking:** gone), `scope_count` (**breaking:** gone), `verdicts` (**breaking:** gone) |
+| `library.intake.status` (new operation) |  | `filed`, `folders`, `progress`, `removed`, `total`, `waits` |
+| `library.intake.undo.execute` (new operation) | `confirmation_id` (needed) | `count`, `left`, `status` |
+| `library.intake.undo.preview` (new operation) | `run_id` (needed), `song` | `confirmation_id`, `items`, `left`, `status` |
+| `library.moved_folder.compare` (new operation) | `new_folder` (needed), `old_folder` (needed), `depth` | `changed`, `claimed`, `compared`, `comparing`, `counts`, `empty`, `extra`, `full`, `gone`, `links`, `missing`, `move_id`, `names`, `old_place`, `out_of_reach`, `record`, `same`, `same_folder`, `sample`, `state`, `still_there`, `unproven`, `unreadable`, `unsure`, `waiting` |
+| `library.moved_folder.find` (new operation) |  | `empty`, `folder`, `folders`, `found`, `gone`, `looked_for`, `may_be_disconnected`, `out_of_reach`, `places`, `state`, `unsure` |
+| `library.moved_folder.forget` (new operation) | `move_id` (needed) | `forgotten` |
+| `library.moved_folder.songs` (new operation) | `move_id` (needed), `after`, `limit`, `outcomes` | `new_path`, `next_after`, `old_path`, `outcome`, `proof`, `reason`, `record_id`, `songs`, `taken` |
+| `library.moved_folder.status` (new operation) | `move_id` | `moves`, `taken_at`, `undone_at` |
+| `library.moved_folder.takeover.execute` (new operation) | `confirmation_id` (needed), `move_id` (needed), `old_folder_is_gone` | `backup`, `elsewhere`, `left_out`, `left_out_songs`, `notes`, `path`, `reason`, `settings`, `state`, `taken`, `writer_busy` |
+| `library.moved_folder.takeover.preview` (new operation) | `move_id` (needed), `old_folder_is_gone` | `all`, `alone`, `backup`, `blockers`, `can_take_over`, `confirmation_id`, `elsewhere`, `folder`, `free_bytes`, `left_out`, `made_already`, `notes`, `path`, `program`, `saved_folders`, `seconds`, `settings`, `size_bytes`, `songs`, `text`, `undos_lost` |
+| `library.moved_folder.undo.execute` (new operation) | `confirmation_id` (needed), `move_id` (needed) | `backup`, `state`, `writer_busy` |
+| `library.moved_folder.undo.preview` (new operation) | `move_id` (needed) | `backup`, `blockers`, `can_undo`, `changed_songs`, `confirmation_id`, `made_already`, `saved_folders`, `seconds`, `settings`, `songs` |
+| `library.selection.summary` (new operation) | `excluded_ids`, `filter`, `ids` |  |
+| `library.split_album.execute` (new operation) | `confirmation_id` (needed) | `completed_count`, `gone`, `items`, `message`, `moved`, `number`, `operation_id`, `original`, `path`, `split_run_id`, `state`, `stays`, `stopped`, `total` |
+| `library.split_album.find` (new operation) | `folder` | `album`, `artist`, `gone_count`, `items`, `out_of_reach_count`, `path`, `ready_count`, `reason`, `refused_count`, `seconds`, `sheet`, `song_count`, `split_run_id`, `stopped`, `total`, `without_sheet_count` |
+| `library.split_album.preview` (new operation) | `path` (needed), `album`, `encoding`, `folder`, `move_original`, `separate_intro`, `sheet`, `songs` | `album_artist`, `artist`, `chosen`, `confirmation_id`, `date`, `differences`, `encodings`, `file_name`, `free_bytes`, `gaps`, `genre`, `intro_seconds`, `key`, `left_behind`, `named_in_sheet`, `new_bytes`, `note`, `number`, `plex_playlist_songs`, `possible`, `reason`, `sheets`, `split_run_id`, `split_songs`, `sure`, `title` |
+| `library.split_album.undo` (new operation) | `run_id` (needed) | `UNDONE`, `failed_count`, `items`, `message`, `path`, `split_run_id`, `state`, `still_in_recovery`, `stopped`, `total`, `undone_count`, `waiting_count` |
+| `playlists.songs.add.execute` (new operation) | `confirmation_id` (needed) | `added`, `addition_id`, `playlist_id`, `status` |
+| `playlists.songs.add.preview` (new operation) | `program` (needed), `device`, `folder`, `name`, `paths`, `playlist_id`, `run_id` | `already`, `confirmation_id`, `new`, `playlists`, `unknown`, `unknown_paths` |
+| `playlists.songs.add.undo.execute` (new operation) | `confirmation_id` (needed) | `addition_id`, `gone_paths`, `moved_paths`, `status`, `taken_back` |
+| `playlists.songs.add.undo.preview` (new operation) | `addition_id` (needed) | `confirmation_id`, `gone_paths`, `moved_paths`, `remove` |
+
 ## 0.9.12
 
 No operation, argument or field is gone.

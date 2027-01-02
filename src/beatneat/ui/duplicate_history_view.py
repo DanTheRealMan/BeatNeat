@@ -1,13 +1,20 @@
 """Journal first. A fresh comparison of past decisions is a separate view."""
 
+from datetime import UTC
+from pathlib import PureWindowsPath
+
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -15,30 +22,38 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.db.duplicate_removal_history import PAGE, Removal, removal_page
-from beatneat.messages import display_number
+from beatneat.messages import display_date, display_number
 from beatneat.ui import messages_duplicates as msg
+from beatneat.ui import messages_duplicates as text
+from beatneat.ui.action_icons import action_icon
 from beatneat.ui.duplicates_presenter import trash_label
 from beatneat.ui.journal_time import journal_time_text
 from beatneat.ui.local_choices import Choice, PageChoices, Read, Suggestions
+from beatneat.ui.page_controls import PageControls
 from beatneat.ui.search_clear import enable_search_clear
-from beatneat.ui.table_fit import explain_cut_titles
+from beatneat.ui.storage_sizes import storage_size
+from beatneat.ui.table_fit import TableFit, TableFitter, explain_cut_titles
 
 
 def location(row: Removal) -> str:
     words = []
-    if row.available:
-        words.append(msg.DUP_HISTORY_FOLDER())
-    if row.recycled:
-        words.append(msg.DUP_HISTORY_BIN(trash=trash_label()))
     if row.restored:
         words.append(
-            msg.DUP_HISTORY_RESTORED()
-            if row.restored == row.count
-            else msg.DUP_HISTORY_PART(done=row.restored, left=len(row.available))
+            "✓ "
+            + (
+                msg.DUP_HISTORY_RESTORED()
+                if row.restored == row.count
+                else text.DUP_BACK_RESTORED(count=row.restored)
+            )
         )
-    if len(row.available) + row.recycled + row.restored < row.count:
-        words.append(msg.DUP_HISTORY_UNKNOWN())
-    return " · ".join(words)
+    if row.available:
+        words.append("↶ " + text.DUP_BACK_READY(count=len(row.available)))
+    if row.recycled:
+        words.append(text.DUP_BACK_BIN(count=row.recycled, trash=trash_label()))
+    missing = row.count - row.restored - row.recycled - len(row.available)
+    if missing > 0:
+        words.append(text.DUP_BACK_MISSING(count=missing))
+    return "   ".join(words)
 
 
 class RemovalHistory(QWidget):
@@ -79,14 +94,23 @@ class RemovalHistory(QWidget):
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(max(42, self.fontMetrics().height() + 20))
         header = self.table.horizontalHeader()
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self._fitter = TableFitter(self.table, TableFit(elastic={1: 5}))
+        self._expanded: int | None = None
+        self.table.cellClicked.connect(self._toggle)
+        self._expand_key = QShortcut(QKeySequence(Qt.Key.Key_Space), self.table)
+        self._expand_key.setContext(Qt.ShortcutContext.WidgetShortcut)
+        self._expand_key.activated.connect(lambda: self._toggle(self.table.currentRow(), 0))
+        header.sectionPressed.connect(self._collapse)
         header.setSortIndicator(-1, Qt.SortOrder.DescendingOrder)
         self.table.setSortingEnabled(True)
-        for column, width in enumerate((170, 300, 92, 190)):
+        for column, width in enumerate((192, 300, 74, 254)):
             self.table.setColumnWidth(column, max(width, header.sectionSizeHint(column)))
         self.table.setColumnWidth(
             4, max(112, self.fontMetrics().horizontalAdvance(msg.DUP_HISTORY_UNDO()) + 64)
         )
+        self.table.setShowGrid(False)
         explain_cut_titles(header)
         layout.addWidget(self.table, 1)
         pager = QHBoxLayout()
@@ -101,6 +125,90 @@ class RemovalHistory(QWidget):
         self.show_rows([], False, 0)
         self.empty.clear()
 
+    def _collapse(self) -> None:
+        if self._expanded is not None:
+            index, self._expanded = self._expanded, None
+            self.table.removeRow(index + 1)
+            item = self.table.item(index, 0)
+            if item is not None:
+                item.setIcon(action_icon("forward", size=14))
+            self.table.setSortingEnabled(True)
+
+    def _toggle(self, index: int, column: int) -> None:
+        if index < 0 or column == 4:
+            return
+        item = self.table.item(index, 0)
+        if item is None:
+            return
+        row = item.data(Qt.ItemDataRole.UserRole)
+        close = index == self._expanded
+        self._collapse()
+        if close or not isinstance(row, Removal) or not row.files:
+            return
+        index = item.row()
+        self._expanded = index
+        self.table.setSortingEnabled(False)
+        item.setIcon(action_icon("caret-down", size=14))
+        pos = index + 1
+        self.table.insertRow(pos)
+        self.table.setSpan(pos, 0, 1, 5)
+        scroll = QScrollArea(self.table)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setAccessibleName(text.DUP_BACK_FILES())
+        self.table.setCellWidget(pos, 0, scroll)
+        self._files(scroll, row, pos, 0)
+
+    def _files(
+        self, scroll: QScrollArea, row: Removal, pos: int, offset: int, size: int = PAGE
+    ) -> None:
+        details = QWidget(scroll)
+        grid = QGridLayout(details)
+        grid.setContentsMargins(36, 4, 12, 4)
+        grid.setVerticalSpacing(0)
+        for column, share in enumerate((34, 27, 12, 23)):
+            grid.setColumnStretch(column, share)
+        height = max(34, self.fontMetrics().height() + 12)
+        for i, file in enumerate(row.files[offset : offset + size]):
+            path = PureWindowsPath(file.path)
+            if file.restored_at:
+                date = file.restored_at
+                local = (date if date.tzinfo else date.replace(tzinfo=UTC)).astimezone()
+                state = "✓ " + msg.DUP_HISTORY_RESTORED() + " " + display_date(local.date())
+            elif file.operation in row.available:
+                state = "↶ " + text.DUP_BACK_FOLDER()
+            elif file.destination == "windows_recycle_bin":
+                state = msg.DUP_HISTORY_BIN(trash=trash_label())
+            else:
+                state = msg.DUP_HISTORY_UNKNOWN()
+            for j, value in enumerate(
+                (
+                    path.name,
+                    " / ".join(path.parent.parts[-2:]),
+                    storage_size(file.size) if file.size is not None else "—",
+                    state,
+                )
+            ):
+                label = QLabel(details)
+                label.setTextFormat(Qt.TextFormat.PlainText)
+                label.setWordWrap(True)
+                label.setText(value)
+                label.setToolTip(file.path if j < 2 else value)
+                label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+                label.setMinimumHeight(height)
+                grid.addWidget(label, i, j)
+        if len(row.files) > size or size != PAGE:
+            pager = PageControls()
+            pager.set_state(offset // size, size, len(row.files))
+            pager.page_size_changed.connect(lambda size: self._files(scroll, row, pos, 0, size))
+            pager.page_requested.connect(
+                lambda page: self._files(scroll, row, pos, page * size, size)
+            )
+            grid.addWidget(pager, size, 0, 1, 4)
+        scroll.setWidget(details)
+        scroll.verticalScrollBar().setValue(0)
+        self.table.setRowHeight(pos, min(5, len(row.files)) * height + 14)
+
     def _find(self, query: str) -> Read:
         factory = getattr(self.window(), "_session_factory", None)
 
@@ -114,8 +222,7 @@ class RemovalHistory(QWidget):
                     (
                         journal_time_text(row.at),
                         ", ".join(row.songs),
-                        *row.available.values(),
-                        location(row),
+                        *(file.path for file in row.files),
                     )
                 )
                 key = row.at.isoformat() + "|" + str(row.songs)
@@ -141,6 +248,8 @@ class RemovalHistory(QWidget):
         self.older.setVisible(more)
         # Install every song and its Undo button together before applying the user's sort.
         self.table.setSortingEnabled(False)
+        self._expanded = None
+        self.table.clearSpans()
         self.table.setRowCount(0)
         self.table.setRowCount(len(rows))
         for i, row in enumerate(rows):
@@ -150,6 +259,24 @@ class RemovalHistory(QWidget):
             ):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
+                if j == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, row)
+                    item.setIcon(action_icon("forward", size=14))
+                    item.setData(
+                        Qt.ItemDataRole.AccessibleTextRole, value + " " + text.DUP_BACK_FILES()
+                    )
+                if j == 3:
+                    width = self.table.columnWidth(3) - 20
+                    self.table.setRowHeight(
+                        i,
+                        max(
+                            42,
+                            self.fontMetrics()
+                            .boundingRect(0, 0, width, 500, int(Qt.TextFlag.TextWordWrap), value)
+                            .height()
+                            + 12,
+                        ),
+                    )
                 self.table.setItem(i, j, item)
                 if (
                     j == 1
@@ -159,15 +286,17 @@ class RemovalHistory(QWidget):
                 ):
                     target = item
             if row.available:
-                label = msg.DUP_HISTORY_UNDO()
-                if len(row.available) < row.count:
-                    label = msg.DUP_HISTORY_UNDO_COUNT(count=len(row.available))
+                label = (text.DUP_BACK_OTHER if row.restored else text.DUP_BACK_UNDO)(
+                    count=len(row.available)
+                )
                 undo = QPushButton(label, self.table)
                 undo.setMinimumHeight(24)
                 undo.setAccessibleName(f"{undo.text()} {names}")
                 undo.clicked.connect(lambda checked=False, row=row: self.undo.emit(row.available))
                 self.table.setCellWidget(i, 4, undo)
-                self.table.setRowHeight(i, max(42, undo.sizeHint().height() + 4))
+                self.table.setRowHeight(
+                    i, max(self.table.rowHeight(i), undo.sizeHint().height() + 4)
+                )
                 self.table.setColumnWidth(
                     4, max(self.table.columnWidth(4), undo.sizeHint().width() + 8)
                 )

@@ -12,6 +12,19 @@ from beatneat.db.engine import create_database, create_session_factory
 pytestmark = pytest.mark.performance
 
 
+def _load_the_readers(folder: Path) -> None:
+    """Load the code of every kind of entry, so that the search below measures only the search.
+
+    The first read of a process loads about 150 modules. That took four fifths of the measured
+    time. A database of its own keeps the long history below unread until it is measured.
+    """
+    engine = create_database(folder / "empty.sqlite3")
+    try:
+        assert not read_activity(create_session_factory(engine), query="", offset=0).entries
+    finally:
+        engine.dispose()
+
+
 def test_oldest_of_three_hundred_thousand_events(tmp_path: Path) -> None:
     engine = create_database(tmp_path / "activity.sqlite3")
     factory = create_session_factory(engine)
@@ -32,6 +45,7 @@ def test_oldest_of_three_hundred_thousand_events(tmp_path: Path) -> None:
                 FROM numbers CROSS JOIN steps
             """)
         song_index(factory).update(factory)
+        _load_the_readers(tmp_path)
         start = perf_counter()
         (oldest,) = read_activity(factory, query="folder000001", offset=0).entries
         elapsed = perf_counter() - start

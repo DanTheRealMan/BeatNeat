@@ -165,6 +165,10 @@ class AudioOriginRepository:
         ):
             try:
                 begun, done = _details(first), _details(last)
+                if begun.get("split") is not None:
+                    # 0.9.13: one song of an album in one file. It is no copy of that file, and
+                    # none of the two makes the other superfluous.
+                    continue
                 source_bytes = begun["source_bytes"]
                 target = str(begun["target"])
                 sound = _sound(begun)

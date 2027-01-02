@@ -32,11 +32,40 @@ ALL_KINDS = (*repair_bench.KINDS, *repair_bench.MORE_KINDS)
 DONE = {"REPAIRED", "CONVERTED"}
 
 
+def test_encoded_samples_are_made_once_and_written_to_independent_files(tmp_path: Path) -> None:
+    calls: list[Path] = []
+    samples: dict[str, bytes] = {}
+
+    def generate(target: Path) -> Path:
+        calls.append(target)
+        return repair_bench.dh.write(target, target.suffix.encode())
+
+    for kind in ("flac", "mp2", "mp4"):
+        name = f"song.{kind}"
+        one = repair_bench.sample_file(tmp_path / "one" / name, kind, generate, samples)
+        original = one.read_bytes()
+        one.write_bytes(b"changed")
+        two = repair_bench.sample_file(tmp_path / "two" / name, kind, generate, samples)
+        assert two.read_bytes() == original == f".{kind}".encode()
+        assert one.read_bytes() == b"changed"
+    assert len(calls) == len(samples) == 3
+
+
+@pytest.fixture(scope="module")
+def encoded_samples() -> dict[str, bytes]:
+    return {}
+
+
 @pytest.fixture(params=ALL_KINDS)
 def bench(
-    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    encoded_samples: dict[str, bytes],
 ) -> Iterator[Bench]:
-    with repair_bench.opened(str(request.param), tmp_path, monkeypatch) as made:
+    with repair_bench.opened(
+        str(request.param), tmp_path, monkeypatch, samples=encoded_samples
+    ) as made:
         yield made
 
 

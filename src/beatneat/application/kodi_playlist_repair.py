@@ -138,7 +138,7 @@ def _verified_target(target: Path, size: int, modified: int) -> bool:
     return stat.S_ISREG(info.st_mode) and (info.st_size, info.st_mtime_ns) == (size, modified)
 
 
-_MOVE_REASONS = ("apply", "filename_rename", "superseded_row")
+_MOVE_REASONS = ("apply", "filename_rename", "superseded_row", "folder_moved")
 
 
 def moved_songs(session: Session, missing: set[str]) -> dict[str, set[str]]:
@@ -179,7 +179,7 @@ def _previous_song(
 ) -> tuple[_Move | None, str]:
     track = InventoryRecordModel
     key = normalize_path(path)
-    reasons = ("apply", "filename_rename") if renamed_only else _MOVE_REASONS
+    reasons = ("apply", "filename_rename", "folder_moved") if renamed_only else _MOVE_REASONS
     history = inventory_path_history.c
     matches = session.execute(
         select(

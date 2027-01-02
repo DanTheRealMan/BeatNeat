@@ -25,6 +25,7 @@ from beatneat.application.settings_profile import (
     V0910_PROFILE_FIELDS,
     V09100_PROFILE_FIELDS,
     V0911_PROFILE_FIELDS,
+    V0913_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
@@ -42,7 +43,7 @@ def test_current_profile_lists_leveling_options_and_preserves_them_from_v89(tmp_
     target = tmp_path / "profile.json"
     service.export(default, target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v118"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v119"
     expected = {
         "audio_leveling_method": "tags",
         "audio_leveling_mode": "track",
@@ -82,6 +83,7 @@ def test_current_profile_lists_leveling_options_and_preserves_them_from_v89(tmp_
         | V0990_PROFILE_FIELDS
         | V09100_PROFILE_FIELDS
         | V0911_PROFILE_FIELDS
+        | V0913_PROFILE_FIELDS
     ):
         del document["settings"][field]
     document["schema"] = "mp3-cleaner-settings-profile-v89"
@@ -123,6 +125,7 @@ def test_the_aac_gain_choice_is_portable_and_an_older_profile_keeps_the_current_
         | V0990_PROFILE_FIELDS
         | V09100_PROFILE_FIELDS
         | V0911_PROFILE_FIELDS
+        | V0913_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["preserved_on_import"].remove("mood_review_low_confidence")

@@ -44,30 +44,37 @@ class TestShard:
 # the automation part, whose two workers reached 3.4 of a Linux runner slot's 5 GiB in one
 # process pair and took 64 of the local matrix's 82 minutes.
 _COMMON_SHARDS = (
-    TestShard("unit", "parallel-unit", 2),
-    TestShard("unit-automation-1", "parallel-unit", 2, 0, 2, "unit-automation"),
-    TestShard("unit-automation-2", "parallel-unit", 2, 1, 2, "unit-automation"),
     TestShard("unit-rest", "parallel-unit", 3),
     TestShard("integration", "parallel-integration", 2),
     TestShard("stateful-1", "serial-stateful", 0, 0, 2),
     TestShard("stateful-2", "serial-stateful", 0, 1, 2),
 )
 
-QT_COUNTS = {"private": 5, "public": 8}
+QT_COUNTS = {"private": 5, "public": 11}
 
 
-def _layout(count: int) -> tuple[TestShard, ...]:
-    return _COMMON_SHARDS + tuple(
-        TestShard(f"qt-{index + 1}", "serial-qt", 0, index, count) for index in range(count)
+def _layout(layout: str) -> tuple[TestShard, ...]:
+    qt = QT_COUNTS[layout]
+    automation = 3 if layout == "public" else 2
+    return (
+        TestShard("unit", "parallel-unit", 2),
+        *(
+            TestShard(
+                f"unit-automation-{i + 1}", "parallel-unit", 2, i, automation, "unit-automation"
+            )
+            for i in range(automation)
+        ),
+        *_COMMON_SHARDS,
+        *(TestShard(f"qt-{i + 1}", "serial-qt", 0, i, qt) for i in range(qt)),
     )
 
 
 # The local release matrix and both private runner modes use the same five Qt groups.
-TEST_SHARDS = _layout(QT_COUNTS["private"])
+TEST_SHARDS = _layout("private")
 
 
 def shards_for_layout(layout: str) -> tuple[TestShard, ...]:
-    return TEST_SHARDS if layout == "private" else _layout(QT_COUNTS[layout])
+    return TEST_SHARDS if layout == "private" else _layout(layout)
 
 
 STATEFUL_MARKERS = (

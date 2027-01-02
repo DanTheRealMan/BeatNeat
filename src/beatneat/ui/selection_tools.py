@@ -21,6 +21,7 @@ SONG_TOOLS: Final = FILE_AUDITS | {
     "plex_sync",
     "playlists",
     "sound_workshop",
+    "split_album",
     "plex_sidecars",
     "research",
     "cover_only",

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -148,10 +148,12 @@ class DuplicateRecoveryEventStore:
         details: dict[str, object] | None = None,
         occurred_at: datetime | None = None,
         fields_set: Iterable[str] | None = None,
+        asked: Callable[[Session], None] | None = None,
     ) -> DuplicateRecoveryEvent:
         """``fields_set`` (0.8.64, bus 0122): the tag fields the operation set in the file it
         put back (``application/media_fields_set``), recorded on its terminal event; a
-        managed restore sets none."""
+        managed restore sets none. ``asked`` (0.9.13) raises in this transaction when the change
+        may not happen: then nothing is recorded."""
 
         _validate_operation_id(operation_id)
         payload: dict[str, object] = {
@@ -201,6 +203,8 @@ class DuplicateRecoveryEventStore:
             )
             session.add(model)
             session.flush()
+            if asked is not None:
+                asked(session)
             return _event(model)
 
     def list_recent(

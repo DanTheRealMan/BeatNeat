@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from beatneat.ui import messages_folder_trust
 from beatneat.ui import messages_full_auto as auto
+from beatneat.ui import messages_inbox as inbox
 from beatneat.ui import messages_pages as pages
 from beatneat.ui import messages_settings as places
 from beatneat.ui import messages_write_safety as safety
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
     from beatneat.ui.settings_layout import SettingsGroup, SettingsSection, SettingsSubgroup
 
 _GROUPS = {
+    "inbox": inbox.INBOX_HEADING,
     "covers": places.GROUP_COVERS,
     "plex": places.GROUP_PLEX,
     "identification": words.SETTINGS_GROUP_IDENTIFICATION,
@@ -52,6 +54,8 @@ _SECTIONS = {
 }
 
 _FIELDS = {
+    "plex_music_nfo_enabled": words.TOOL_NFO_TITLE,
+    "main_menu_form": places.MENU_LABEL,
     "audio_leveling_target_lufs": places.TOOL_AUDIO_TARGET,
     "loudness_tags_reference_lufs": places.TOOL_PLAYBACK,
     "backup_directory": auto.RECOVERY,
@@ -137,6 +141,11 @@ _FIELDS = {
 }
 
 _CHOICES = {
+    ("main_menu_form", "accessible"): places.MENU_LABEL,
+    ("main_menu_form", "tooltip"): places.MENU_TIP,
+    ("main_menu_form", "fit_window"): places.MENU_FIT,
+    ("main_menu_form", "wide"): places.MENU_WIDE,
+    ("main_menu_form", "narrow"): places.MENU_NARROW,
     ("plex_sync_mode", "prepare"): words.CONTENT_PREPARE,
     **{("tranche_filename_collisions", key): msg for key, msg in safety.NAME_CHOICES.items()},
     ("external_edit_response", "accessible"): safety.EDIT_LABEL,

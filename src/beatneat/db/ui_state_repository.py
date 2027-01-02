@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final, Literal
@@ -1472,6 +1473,55 @@ class MoodViewRepository:
             self._session.add(model)
         model.value = json.dumps(
             {"view": state.view, "as_table": state.as_table}, separators=(",", ":")
+        )
+        model.updated_at = datetime.now(UTC)
+
+
+TOOLS_VIEW_KEY: Final = "ui-tools-view-v1"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolsView:
+    """The findings card and folded groups. Never store findings or search terms here."""
+
+    open: bool = False
+    folded: tuple[str, ...] = ()
+
+
+def _folded(keys: Sequence[object]) -> tuple[str, ...]:
+    return tuple(
+        dict.fromkeys(key for key in keys if isinstance(key, str) and _is_short_identifier(key))
+    )[:_MAX_TOOLS]
+
+
+class ToolsViewRepository:
+    """One preference document. The caller owns write access and the transaction."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def load(self) -> ToolsView:
+        model = self._session.get(AppSettingModel, TOOLS_VIEW_KEY)
+        if model is None:
+            return ToolsView()
+        try:
+            document = json.loads(model.value)
+        except (TypeError, ValueError, RecursionError):
+            return ToolsView()
+        if not isinstance(document, dict):
+            return ToolsView()
+        keys = document.get("folded")
+        return ToolsView(
+            document.get("open") is True, _folded(keys) if isinstance(keys, list) else ()
+        )
+
+    def save(self, view: ToolsView) -> None:
+        model = self._session.get(AppSettingModel, TOOLS_VIEW_KEY)
+        if model is None:
+            model = AppSettingModel(key=TOOLS_VIEW_KEY)
+            self._session.add(model)
+        model.value = json.dumps(
+            {"open": view.open, "folded": _folded(view.folded)}, separators=(",", ":")
         )
         model.updated_at = datetime.now(UTC)
 

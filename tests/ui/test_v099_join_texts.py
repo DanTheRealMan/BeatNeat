@@ -15,7 +15,7 @@ from beatneat.ui.decode_verify_dialog import DecodeVerifyPage
 from beatneat.ui.plex_sidecars_page import PlexSidecarsPage
 from beatneat.ui.settings_captions import field_caption, group_caption, section_caption
 from beatneat.ui.settings_layout import GROUPS_BY_KEY, placement
-from beatneat.ui.tool_catalog import TOOL_GROUPS
+from beatneat.ui.tool_catalog import TOOL_GROUPS, TOOLS_BY_KEY
 from beatneat.ui.tool_shell import ToolShell
 from beatneat.ui.tool_texts import tool_text
 from beatneat.ui.tool_words import tool_description, tool_name
@@ -182,12 +182,14 @@ def test_every_word_of_the_tools_list_has_a_translation() -> None:
     with using_catalog(load_catalog("pseudo")):
         untranslated = [
             english
-            for group in TOOL_GROUPS
             for english, shown in (
-                (group.name, tool_name(group.key, group.name)),
-                (group.note, tool_text(group.note)),
-                *((tool.name, tool_name(tool.key, tool.name)) for tool in group.tools),
-                *((tool.what, tool_description(tool.key, tool.what)) for tool in group.tools),
+                *((group.name, tool_name(group.key, group.name)) for group in TOOL_GROUPS),
+                *((group.note, tool_text(group.note)) for group in TOOL_GROUPS),
+                *((tool.name, tool_name(tool.key, tool.name)) for tool in TOOLS_BY_KEY.values()),
+                *(
+                    (tool.what, tool_description(tool.key, tool.what))
+                    for tool in TOOLS_BY_KEY.values()
+                ),
             )
             if english and shown == english
         ]

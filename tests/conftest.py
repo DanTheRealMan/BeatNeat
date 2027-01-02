@@ -156,6 +156,8 @@ _REAL_MIGRATION_MODULES = frozenset(
         "test_pipeline_persistence.py",
         "test_plex_music_nfo_migration.py",
         "test_plex_field_locks_migration.py",
+        "test_moved_music_folder_migration.py",
+        "test_inbox_migration.py",
         "test_plex_playlist_recipes_migration.py",
         "test_playlist_versions_kept_migration.py",
         "test_playlist_file_events_migration.py",
@@ -283,6 +285,8 @@ _REAL_MIGRATION_MODULES = frozenset(
         "test_comparison_decisions_migration.py",
         "test_proven_flac_decodes_migration.py",
         "test_v0911_proof_upgrades.py",
+        "test_v0913_duplicate_entries.py",
+        "test_playlist_additions_migration.py",
     }
 )
 

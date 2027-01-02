@@ -433,8 +433,11 @@ class FfmpegCodec:
         *,
         sample_bits: int,
         is_cancelled: Callable[[], bool] | None = None,
+        also: Callable[[bytes], None] | None = None,
     ) -> PcmDigest:
-        """Decode a file's first audio stream to interleaved little-endian PCM and hash it."""
+        """Decode a file's first audio stream to interleaved little-endian PCM and hash it.
+
+        0.9.13: ``also`` gets each piece of the same samples, for a digest over several files."""
 
         availability = self._require()
         codec, raw_format = _pcm_format(sample_bits)
@@ -455,7 +458,7 @@ class FfmpegCodec:
             raw_format,
             "pipe:1",
         ]
-        return self._digest(command, path, is_cancelled=is_cancelled)
+        return self._digest(command, path, is_cancelled=is_cancelled, also=also)
 
     def _digest(
         self,
@@ -463,6 +466,7 @@ class FfmpegCodec:
         input_path: Path,
         *,
         is_cancelled: Callable[[], bool] | None,
+        also: Callable[[bytes], None] | None = None,
     ) -> PcmDigest:
         digest = hashlib.md5(usedforsecurity=False)
         count = 0
@@ -471,6 +475,8 @@ class FfmpegCodec:
             nonlocal count
             digest.update(chunk)
             count += len(chunk)
+            if also is not None:
+                also(chunk)
 
         completed = self._run(
             command,

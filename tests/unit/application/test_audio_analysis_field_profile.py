@@ -25,6 +25,7 @@ from beatneat.application.settings_profile import (
     V0910_PROFILE_FIELDS,
     V09100_PROFILE_FIELDS,
     V0911_PROFILE_FIELDS,
+    V0913_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
@@ -50,7 +51,7 @@ def test_current_profile_carries_analyzed_field_policies(tmp_path: Path) -> None
     profiles.export(source, target)
 
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v118"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v119"
     assert [document["settings"][field] for field in _FIELDS] == [
         "strong_evidence_only",
         "never_change",
@@ -67,7 +68,7 @@ def test_v93_import_preserves_current_analyzed_field_policies(tmp_path: Path) ->
     document["preserved_on_import"] = [  # before v101: no Mood review switch
         field for field in document["preserved_on_import"] if field != "mood_review_low_confidence"
     ]
-    for field in (
+    for field in {
         *_FIELDS,
         "plex_music_nfo_enabled",
         "startup_screen",
@@ -93,7 +94,8 @@ def test_v93_import_preserves_current_analyzed_field_policies(tmp_path: Path) ->
         *V0990_PROFILE_FIELDS,
         *V09100_PROFILE_FIELDS,
         *V0911_PROFILE_FIELDS,
-    ):
+        *V0913_PROFILE_FIELDS,
+    }:  # a setting can stand in the lists of two versions
         document["settings"].pop(field)
     target.write_text(json.dumps(document), encoding="utf-8")
     current = UserSettings(field_policy_bpm="never_change", field_policy_initial_key="propose")

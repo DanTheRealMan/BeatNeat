@@ -87,8 +87,8 @@ def test_only_two_digit_track_numbers_from_one_to_ninety_nine() -> None:
 
 def test_cannot_discard_audio_before_the_first_song() -> None:
     sheet = b"FILE A.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:01\nTRACK 02 AUDIO\nINDEX 01 00:00:02"
-    with pytest.raises(ValueError):
-        plan_cue_segments(sheet, source_name="A.wav", sample_rate=44_100, total_samples=44_100)
+    songs = plan_cue_segments(sheet, source_name="A.wav", sample_rate=44_100, total_samples=44_100)
+    assert [(song.start_sample, song.end_sample) for song in songs] == [(0, 1176), (1176, 44100)]
 
 
 def test_flac_declaration_cannot_describe_a_wave_file() -> None:
@@ -109,21 +109,15 @@ def test_flac_declaration_cannot_describe_a_wave_file() -> None:
         ('"Side A.flac"', '"Side A.wav"'),
         ('"Side A.flac"', '"../Side A.flac"'),
         ("WAVE", "MP3"),
-        ("WAVE", 'WAVE\nFILE "Side A.flac" WAVE'),
         ("TRACK 02 AUDIO", 'FILE "More.flac" WAVE\nTRACK 02 AUDIO'),
         ("TRACK 02 AUDIO", "TRACK 02 MODE1/2352"),
         ("TRACK 02 AUDIO", "TRACK 03 AUDIO"),
         ("TRACK 02 AUDIO", "TRACK 01 AUDIO"),
-        ("TRACK 02 AUDIO", "TRACK 02 AUDIO\nPREGAP 00:00:01"),
-        ("TRACK 02 AUDIO", "TRACK 02 AUDIO\nPOSTGAP 00:00:01"),
-        ("TRACK 02 AUDIO", "TRACK 02 AUDIO\nINDEX 00 00:00:01"),
         ("TRACK 02 AUDIO", "TRACK 02 AUDIO\nFLAGS PRE"),
         ("TRACK 02 AUDIO", "TRACK 02 AUDIO\nTITLE One\nTITLE Two"),
-        ("TRACK 02 AUDIO", 'TRACK 02 AUDIO\nPERFORMER " "'),
         ("TRACK 02 AUDIO", 'TRACK 02 AUDIO\nTITLE "Unclosed'),
         ("INDEX 01 00:01:01", ""),
         ("INDEX 01 00:01:01", "INDEX 01 00:01:01\nINDEX 01 00:01:02"),
-        ("INDEX 01 00:01:01", "INDEX 01 00:01:01\nINDEX 02 00:01:02"),
         ("00:00:00", "00:00:01"),
         ("00:00:01", "00:00:00"),
         ("00:00:01", "00:01:02"),
@@ -131,7 +125,6 @@ def test_flac_declaration_cannot_describe_a_wave_file() -> None:
         ("00:01:01", "00:60:00"),
         ("00:01:01", "00:01.01"),
         ("00:01:01", "00:01:01 ignored"),
-        ("00:01:01", "00:01:01\nUNKNOWN"),
         ("00:01:01", "00:01:01\x00"),
         ("00:01:01", "00:01:01\x0b"),
     ],
@@ -204,3 +197,25 @@ def test_no_rounding_or_cut_at_or_beyond_the_end(rate: int, total: int) -> None:
 def test_unreadable_or_single_song_sheet_is_not_a_split(data: bytes) -> None:
     with pytest.raises(ValueError):
         plan_cue_segments(data, source_name="Side A.flac", sample_rate=44_100, total_samples=90_013)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("WAVE", 'WAVE\nFILE "Side A.flac" WAVE'),
+        ("TRACK 02 AUDIO", "TRACK 02 AUDIO\nINDEX 00 00:00:01"),
+        ("TRACK 02 AUDIO", "TRACK 02 AUDIO\nPREGAP 00:00:01"),
+        ("TRACK 02 AUDIO", "TRACK 02 AUDIO\nPOSTGAP 00:00:01"),
+        ("TRACK 02 AUDIO", 'TRACK 02 AUDIO\nPERFORMER " "'),
+        ("INDEX 01 00:01:01", "INDEX 01 00:01:01\nINDEX 02 00:01:02"),
+        ("00:01:01", "00:01:01\nUNKNOWN"),
+    ],
+)
+def test_extra_details_do_not_change_any_cut(old: str, new: str) -> None:
+    def cuts(text: str) -> tuple[CueSegment, ...]:
+        return plan_cue_segments(
+            text.encode(), source_name="Side A.flac", sample_rate=44_100, total_samples=5_000_000
+        )
+
+    assert old in _SHEET
+    assert cuts(_SHEET.replace(old, new)) == cuts(_SHEET)

@@ -327,6 +327,18 @@ class _ConnectionRow(QWidget):
             self.username.textChanged.connect(lambda _text: self.changed.emit())
             detail_rows.addWidget(self.username)
 
+        self.playlist_user: QLineEdit | None = None
+        if server in {"jellyfin", "emby"}:
+            from beatneat.ui.messages_playlist_additions import ADD_USER
+
+            self.playlist_user = QLineEdit()
+            self.playlist_user.setObjectName(f"{server}PlaylistUser")
+            self.playlist_user.setAccessibleName(f"{name} {ADD_USER()}")
+            self.playlist_user.setPlaceholderText(ADD_USER())
+            self.playlist_user.setMinimumHeight(24)
+            self.playlist_user.textChanged.connect(lambda _text: self.changed.emit())
+            detail_rows.addWidget(self.playlist_user)
+
         self.cover_file: WrappingCheckBox | None = None
         if navidrome:
             self.cover_file = WrappingCheckBox("Save approved album covers as files")
@@ -420,6 +432,8 @@ class _ConnectionRow(QWidget):
         self._mappings = [_mapping_values(mapping) for mapping in connection.mappings]
         self.enabled.setChecked(connection.enabled)
         self.url.setText(connection.url)
+        if self.playlist_user is not None and isinstance(connection, MediaServerConnection):
+            self.playlist_user.setText(connection.playlist_user_id)
         if self.username is not None and isinstance(
             connection, NavidromeConnection | KodiConnection
         ):
@@ -435,6 +449,8 @@ class _ConnectionRow(QWidget):
             "url": self.url.text(),
             "mappings": self._mappings,
         }
+        if self.playlist_user is not None:
+            result["playlist_user_id"] = self.playlist_user.text().strip()
         if self.username is not None:
             result["username"] = self.username.text()
         if self.cover_file is not None:

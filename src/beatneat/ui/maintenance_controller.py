@@ -28,7 +28,8 @@ import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -42,6 +43,7 @@ from beatneat.application.database_maintenance import (
     BackupDestination,
     DatabaseBackupCancelled,
     DatabaseBackupReceipt,
+    DatabaseBackupRecord,
     DatabaseMaintenanceError,
     DatabaseRestoreCancelled,
     PendingRestore,
@@ -89,10 +91,11 @@ from beatneat.providers.credentials import (
     keyring_target,
     store_keyring_secret,
 )
+from beatneat.ui import messages_acoustid_link as link
 from beatneat.ui import messages_pages as words
+from beatneat.ui import messages_settings as tasks
 from beatneat.ui import thread_lifetime
 from beatneat.ui.acoustid_link_dialog import (
-    CONNECT_ACOUSTID_ACCOUNT,
     AcoustIdLinkDialog,
     AcoustIdLinkService,
     ask_acoustid_user_key,
@@ -101,11 +104,13 @@ from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.background_workers import MaintenanceWorker, ScanCancellationToken
 from beatneat.ui.messages_tools_shared import PLEX_ANSWER_UNREADABLE
 from beatneat.ui.notices import show_notice
+from beatneat.ui.page_parts import show_part
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.settings_credentials import CredentialStatusLabel, writable_reference
 from beatneat.ui.shell_banners import BannerAction
-from beatneat.ui.storage_sizes import storage_size
+from beatneat.ui.storage_sizes import storage_size, two_sizes
 from beatneat.ui.update_checks import ManualCheckFailure
+from beatneat.ui.window_banners import BACKUP_PROBLEM
 from beatneat.ui.window_jobs import JobController, JobControls, WindowJob
 from beatneat.ui.window_text import format_bytes, local_time_text, safe_status_error
 
@@ -209,6 +214,7 @@ class MaintenanceController(JobController):
         self._backup_check.succeeded.connect(self._backup_destination_checked)
         self._backup_check.failed.connect(self._backup_destination_failed)
         self._backup_destination: Path | None = None
+        self._verified_at: datetime | None = None
         self._restore_copies: tuple[UnusedRestoreCopy, ...] = ()
         self._restore_copy_notice = ""
         self._restore_copy_runner = TaskRunner(self)
@@ -453,7 +459,7 @@ class MaintenanceController(JobController):
     @Slot()
     def connect_acoustid_account(self) -> None:
         if reason := self.begin_acoustid_connection():
-            self._window._show_operation_warning(CONNECT_ACOUSTID_ACCOUNT, reason)
+            self._window._show_operation_warning(link.ACOUSTID_LINK_TITLE(), reason)
 
     def setup_connection_problem(self, application_key: str) -> str:
         if reason := self._acoustid_link_blocker():
@@ -736,6 +742,7 @@ class MaintenanceController(JobController):
         restore_reason = reason or self._database_access_blocker(restore=True)
         available = self._window._database_maintenance is not None
         controls.database_backup_button.setEnabled(available and not backup_reason)
+        controls.backup_failure.retry.setEnabled(available and not backup_reason)
         controls.database_restore_button.setEnabled(available and not restore_reason)
         controls.database_maintenance_blocked.setText(restore_reason)
         controls.database_maintenance_blocked.setVisible(bool(restore_reason))
@@ -838,7 +845,7 @@ class MaintenanceController(JobController):
                 self._window.settings_controls.database_maintenance_status.setText(
                     "Database restore staged · restart to validate, rescue current state, and apply"
                     if pending is not None
-                    else "Database maintenance · no restore scheduled"
+                    else tasks.NO_RESTORE()
                 )
         report_available = bool(
             self._window._crash_report_store is not None
@@ -852,7 +859,7 @@ class MaintenanceController(JobController):
                 "Local crash report available · messages, locals, credentials, "
                 "and full paths excluded"
                 if report_available
-                else "No local crash report is present"
+                else tasks.NO_CRASH()
             )
 
     def refresh_unused_restore_copies(self) -> None:
@@ -955,6 +962,7 @@ class MaintenanceController(JobController):
             return
         destination = Path(selected)
         self._backup_destination = destination
+        show_part(self._window.settings_controls.database_maintenance_status, True)
         self._window.settings_controls.database_maintenance_status.setText(
             f"Checking the backup destination · {destination}"
         )
@@ -968,14 +976,37 @@ class MaintenanceController(JobController):
         self._backup_check.start("backup_destination", check)
         self.refresh_busy_controls()
 
+    @property
+    def checking_destination(self) -> bool:
+        return self._backup_destination is not None
+
+    def show_verified_backup(self, record: DatabaseBackupRecord, path: Path | None = None) -> None:
+        """Home may finish reading an earlier receipt after this window verified a new copy."""
+        if self._verified_at is not None and record.completed_at <= self._verified_at:
+            return
+        self._verified_at = record.completed_at
+        label = self._window.settings_controls.backup_verified
+        text = tasks.LAST_VERIFIED(
+            time=local_time_text(record.completed_at), size=storage_size(record.size_bytes)
+        )
+        label.setText("✓  " + text + (f" · {path}" if path is not None else ""))
+        show_part(label, True)
+
+    def _backup_failed(self, detail: str) -> None:
+        controls = self._window.settings_controls
+        controls.database_maintenance_status.setText(f"{words.BACKUP_FAILED()} · {detail}")
+        controls.database_maintenance_status.hide()
+        controls.backup_failure.report(local_time_text(datetime.now(UTC)), detail)
+        self._window.job_surface_controller.strip_jobs.failed(tasks.DATABASE_COPY(), detail)
+
     @Slot(str, str)
     def _backup_destination_failed(self, _phase: str, message: str) -> None:
         destination = self._backup_destination
         self._backup_destination = None
         if destination is not None:
             message = _backup_problem(destination, RuntimeError())
-            self._window.settings_controls.database_maintenance_status.setText(message)
-            self._window._show_operation_warning(words.BACKUP_FAILED(), message)
+            self._backup_failed(message)
+            self._window._show_operation_warning(words.BACKUP_FAILED(), message, key=BACKUP_PROBLEM)
         self.refresh_busy_controls()
 
     @Slot(str, object)
@@ -984,21 +1015,26 @@ class MaintenanceController(JobController):
         service = self._window._database_maintenance
         self.refresh_busy_controls()
         if isinstance(result, _MaintenanceFailure):
-            self._window.settings_controls.database_maintenance_status.setText(result.detail)
-            self._window._show_operation_warning(words.BACKUP_FAILED(), result.detail)
+            self._backup_failed(result.detail)
+            self._window._show_operation_warning(
+                words.BACKUP_FAILED(), result.detail, key=BACKUP_PROBLEM
+            )
             return
         if destination is None or service is None or not isinstance(result, BackupDestination):
             return
         if self._database_maintenance_blocked(restore=False):
             return
         if result.available_bytes < result.required_bytes:
+            needed, free = two_sizes(result.required_bytes, result.available_bytes)
             message = words.BACKUP_LOW_SPACE(
                 folder=str(destination.parent),
-                needed=format_bytes(result.required_bytes),
-                free=format_bytes(result.available_bytes),
+                needed=needed,
+                free=free,
             )
-            self._window.settings_controls.database_maintenance_status.setText(message)
-            self._window._show_operation_warning("Backup destination has too little space", message)
+            self._backup_failed(message)
+            self._window._show_operation_warning(
+                "Backup destination has too little space", message, key=BACKUP_PROBLEM
+            )
             return
         warnings = []
         if result.same_volume:
@@ -1072,6 +1108,7 @@ class MaintenanceController(JobController):
     @Slot()
     def _schedule_database_restore(self) -> None:
         service = self._window._database_maintenance
+        show_part(self._window.settings_controls.database_maintenance_status, True)
         if service is None or self._database_maintenance_blocked(restore=True):
             return
         selected, _filter = QFileDialog.getOpenFileName(
@@ -1622,6 +1659,12 @@ class MaintenanceController(JobController):
                 elapsed_seconds=time.monotonic() - self.job.started_at,
             )
         elif isinstance(result, DatabaseBackupReceipt):
+            self._window.settings_controls.backup_failure.hide()
+            show_part(self._window.settings_controls.database_maintenance_status, True)
+            self.show_verified_backup(
+                DatabaseBackupRecord(datetime.now(UTC), result.size_bytes, result.schema_revision),
+                result.path,
+            )
 
             def open_folder() -> None:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.path.parent)))
@@ -1768,9 +1811,16 @@ class MaintenanceController(JobController):
         elif self._maintenance_action == "update":
             self._window.settings_controls.update_check_status.setText(f"{title} · {detail}")
             self._window._update_scheduler.reschedule()
-        self._window.job_surface_controller.strip_jobs.finished(title, detail)
+        if self._maintenance_action == "backup":
+            self._backup_failed(detail)
+        else:
+            self._window.job_surface_controller.strip_jobs.failed(title, detail)
+        # 0.9.13: the main menu names a failed backup with the age of the last one.
+        show = self._window._show_operation_failure
+        if self._maintenance_action == "backup":
+            show = partial(show, key=BACKUP_PROBLEM)
         if recorded:
-            self._window._show_operation_failure(
+            show(
                 title,
                 detail,
                 actions=(
@@ -1786,7 +1836,7 @@ class MaintenanceController(JobController):
                 if self._maintenance_action == "cache_prune"
                 else "beside the maintenance control in Settings"
             )
-            self._window._show_operation_failure(title, f"{detail} See the result {location}.")
+            show(title, f"{detail} See the result {location}.")
 
     @Slot()
     def _on_maintenance_thread_finished(self) -> None:

@@ -281,13 +281,14 @@ def recovery_copy_facts(path: Path, size: int) -> tuple[Path, int, int, int, int
     return path, info.st_size, info.st_mtime_ns, info.st_dev, info.st_ino
 
 
-def _discard_abandoned_stage(event: PlexNfoEvent) -> None:
+def _discard_abandoned_stage(event: PlexNfoEvent, *, folder: Path | None = None) -> None:
     """Retry cleanup only with the recorded file ID, exact name and planned bytes."""
     try:
         plan = PlaylistFilePlan.deserialize(event.plan_document)
         operation = event.operation_id
         if (
             plan.purpose == "recipe"
+            or (folder is not None and plan.target.parent != folder)
             or plan.target_key != event.target_key
             or not re.fullmatch(r"[0-9a-f]{32}", operation)
         ):
@@ -297,20 +298,35 @@ def _discard_abandoned_stage(event: PlexNfoEvent) -> None:
             [plan.target, platform_paths.managed_path(plan.backup_root)]
         ):
             return
+        expected: tuple[int, str] | None
         if event.phase == "PREPARED":
             stage = _proof(event, "stage", _stage_path(plan, operation, "stage"))
             expected = plan.size_bytes, plan.sha256
+        elif event.phase == "ABORTED" and "kept_stage" not in event.details:
+            stage = _proof(event, "unfinished_stage", _stage_path(plan, operation, "stage"))
+            # The exclusive writer proved the prefix against its payload before recording it.
+            if not 0 <= stage.identity.size_bytes <= plan.size_bytes:
+                return
+            expected = (
+                (plan.size_bytes, plan.sha256)
+                if stage.identity.size_bytes == plan.size_bytes
+                else None
+            )
         elif event.phase == "UNDO_PREPARED" and plan.existing is not None:
             stage = _proof(event, "restore", _undo_stage_path(plan, event))
             original = plan.existing.identity
             expected = original.size_bytes, original.sha256_hex
         else:
             return
-        if (stage.identity.size_bytes, stage.identity.sha256_hex) != expected:
+        if (
+            expected is not None
+            and (stage.identity.size_bytes, stage.identity.sha256_hex) != expected
+        ):
             return
         info = stage.identity.path.lstat()
         if (
             info.st_nlink != 1
+            or stage.inode <= 0
             or (info.st_dev, info.st_ino) != (stage.device, stage.inode)
             # A playlist that was there and is gone: this can be its last copy in the folder.
             # A stopped new playlist never was there.
@@ -341,7 +357,14 @@ class PlaylistFileTransactions(ReviewedSidecarTransactions[PlaylistFilePlan]):
         closed = super()._advance(event, phase, details)
         if phase in {"ABORTED", "UNDO_ABORTED"} and event.phase in {"PREPARED", "UNDO_PREPARED"}:
             _discard_abandoned_stage(event)
+        elif phase == "ABORTED" and "unfinished_stage" in closed.details:
+            _discard_abandoned_stage(closed)
         return closed
+
+    def clear_abandoned_stages(self, folder: Path) -> None:
+        """Retry only closed changes in the folder of a confirmed export."""
+        for event in abandoned_playlist_stages(self._factory):
+            _discard_abandoned_stage(event, folder=folder)
 
     def recover_pending(self) -> int:
         """0.9.11: also ends what an earlier start had to leave open because another program had

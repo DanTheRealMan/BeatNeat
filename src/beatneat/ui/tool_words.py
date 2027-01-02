@@ -6,7 +6,9 @@ from datetime import datetime
 
 from beatneat.application.tool_states import ToolState
 from beatneat.messages import Message, viewing_draft
+from beatneat.ui import messages_tools_audio as audio
 from beatneat.ui import review_messages as m
+from beatneat.ui.tool_places import GROUP_NAMES, group_keys
 from beatneat.ui.tool_texts import tool_text
 
 _CATALOG: dict[str, tuple[Message, Message]] = {
@@ -45,6 +47,7 @@ _CATALOG: dict[str, tuple[Message, Message]] = {
         m.TOOLS_CATALOG_DECODE_VERIFY_DESCRIPTION,
     ),
     "sound_workshop": (m.SOUND_TITLE, m.SOUND_DESCRIPTION),
+    "split_album": (m.SPLIT_TITLE, m.SPLIT_WHAT),
     "audio_leveling": (
         m.TOOLS_CATALOG_AUDIO_LEVELING_NAME,
         m.TOOLS_CATALOG_AUDIO_LEVELING_DESCRIPTION,
@@ -64,20 +67,34 @@ _CATALOG: dict[str, tuple[Message, Message]] = {
 }
 
 
-# The groups of the list that have no text of their own among the tools' words.
-_GROUPS: dict[str, Message] = {
-    "plex": m.DIR_SERVERS,
-    "covers": m.DIR_COVERS,
-    "review": m.DIR_RESEARCH,
-    "health": m.DIR_HEALTH,
-    "tags": m.TOOLS_CATALOG_TAGS_NAME,
-    "audio": m.DIR_AUDIO,
-}
+def guide_labels(key: str) -> tuple[Message, Message]:
+    if key == "repair_files":
+        return audio.REPAIR_FILES_NAME, audio.REPAIR_FILES_SUBTITLE
+    return _CATALOG[key]
+
+
+def guide_groups(*, display: bool = False) -> tuple[tuple[str, str], ...]:
+    """The guide follows the directory, including tasks that share one line."""
+
+    def label(message: Message) -> str:
+        return message() if display else message.text
+
+    names = {key: pair[0] for key, pair in _CATALOG.items()}
+    names.update(integrity=audio.INTEGRITY_CHECK_NAME, repair_files=audio.REPAIR_FILES_NAME)
+    return tuple(
+        (
+            label(title),
+            ", ".join(
+                label(names[key]) for key in group_keys(group, listed=True) if key != "duplicates"
+            ),
+        )
+        for group, title in GROUP_NAMES.items()
+    )
 
 
 def tool_name(key: str, original: str) -> str:
     labels = _CATALOG.get(key)
-    name = labels[0] if labels else _GROUPS.get(key)
+    name = labels[0] if labels else GROUP_NAMES.get(key)
     return name() if name is not None and original == name.text else tool_text(original)
 
 

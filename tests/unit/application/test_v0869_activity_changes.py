@@ -20,6 +20,7 @@ from beatneat.application.activity_changes import (
 )
 from beatneat.application.activity_feed import read_activity
 from beatneat.automation.service import AutomationService
+from beatneat.db.playlist_additions import Additions
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 
 _SQLITE_READ = 20
@@ -47,7 +48,8 @@ def _tables_read(service: AutomationService) -> set[str]:
     read: set[str] = set()
 
     def allow(action: int, table: str | None, *_rest: object) -> int:
-        if action == _SQLITE_READ and table and not table.startswith("sqlite_"):
+        # ``json_each`` only unpacks a list of this program. It keeps nothing.
+        if action == _SQLITE_READ and table and not table.startswith(("sqlite_", "json_each")):
             read.add(table)
         return _SQLITE_OK
 
@@ -106,6 +108,22 @@ def test_nothing_new_gives_the_same_answer(library: Any) -> None:
     assert _numbers(service) == _numbers(service)
 
 
+def test_the_notes_of_the_inbox_run_change_no_row(library: Any) -> None:
+    """The run saves how far each song is, several times a second. No list shows that."""
+
+    service, _items = library
+    insert = text("INSERT INTO app_settings (key, value, updated_at) VALUES (:key, '{}', :at)")
+    before = _numbers(service)
+    with service.session_factory.begin() as session:
+        session.execute(insert, {"key": "inbox.song.made-up", "at": "2031-01-01 00:00:00"})
+    assert _numbers(service) == before
+    for key in ("inboxes", "a-setting"):
+        with service.session_factory.begin() as session:
+            session.execute(insert, {"key": key, "at": f"2032-01-0{len(key)} 00:00:00"})
+        assert _numbers(service) != before
+        before = _numbers(service)
+
+
 def test_every_change_gives_another_answer(library: Any, tmp_path: Path) -> None:
     service, items = library
     seen = [_numbers(service)]
@@ -130,6 +148,17 @@ def test_every_change_gives_another_answer(library: Any, tmp_path: Path) -> None
         session.execute(
             text("UPDATE scan_jobs SET files_completed = 0, updated_at = '2031-01-01 00:00:00'")
         )
+    changed()
+    # 0.9.13: songs added to a playlist, begun and then checked, and their Undo.
+    history, addition = Additions(service.session_factory), "c" * 32
+    plan = {"request": {"program": "plex"}, "name": "Set", "items": ["7"], "before": []}
+    history.begin(addition, plan, lambda _session: None)
+    changed()
+    history.bind(addition, "4", "stable")
+    changed()
+    history.finish(addition, "4", "added", [("1", "7")])
+    changed()
+    history.begin("d" * 32, {**plan, "undo_of": addition, "remove": ["1"]}, lambda _session: None)
     changed()
 
 

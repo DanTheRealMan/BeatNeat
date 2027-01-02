@@ -41,6 +41,7 @@ from beatneat.application.metadata_mutation import (
     capture_file_identity,
     receipt_from_event,
 )
+from beatneat.application.move_folders import MoveFolders
 from beatneat.application.mutation_plan import (
     CompanionFolderDeparture,
     CompanionMove,
@@ -232,17 +233,18 @@ def move_apply_companions(
             manifest.target_path.parent,
             departing=(manifest.source.path,),
         )
+    folders = MoveFolders([manifest.library_root])
     for move in moves:
         if move.copy:
             if reverse:
-                completed.append(_retire_album_copy(move, backup_root, operation_id))
+                completed.append(_retire_album_copy(move, backup_root, operation_id, folders))
             else:
                 require_album_copy_destination(move.target_path.parent, published=published)
                 completed.append(_publish_album_copy(move, backup_root, operation_id))
                 published.append(move.target_path)
             continue
         planned = _reverse_move(move) if reverse else move
-        FilenameRenameService._move_member(planned, operation_id=operation_id)
+        FilenameRenameService._move_member(planned, operation_id=operation_id, folders=folders)
         completed.append(planned)
     if copies and not reverse:
         require_album_copy_destination(manifest.target_path.parent, published=published)
@@ -336,12 +338,16 @@ def require_planned_companions(
 
 
 def compensate_companion_moves(
-    completed: Sequence[CompletedMove], *, operation_id: str, failure: Exception
+    completed: Sequence[CompletedMove],
+    *,
+    operation_id: str,
+    library_root: Path,
+    failure: Exception,
 ) -> bool:
     """Reverse this invocation's proven moves. Preserve both sides of an ambiguous effect."""
 
     return FilenameRenameService._restore_moves(
-        reversed(completed), operation_id=operation_id
+        reversed(completed), operation_id=operation_id, folders=MoveFolders([library_root])
     ) and not _requires_recovery(failure)
 
 
@@ -416,8 +422,9 @@ def recover_companion_layout(
                 _clear_own_copy(rename_stage(name, operation_id), move.source, intact=occupied)
             if at_target == original:
                 pending.append(move if at_target else _reverse_move(move))
+        folders = MoveFolders([manifest.library_root])
         for move in pending:
-            FilenameRenameService._move_member(move, operation_id=operation_id)
+            FilenameRenameService._move_member(move, operation_id=operation_id, folders=folders)
         require_companion_layout(
             manifest, at_target=at_target, allow_restored_predecessors=allow_restored_predecessors
         )

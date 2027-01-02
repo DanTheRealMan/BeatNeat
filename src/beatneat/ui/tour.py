@@ -193,13 +193,13 @@ class TourStepPopover(QFrame):
     def show_step(self, step: TourStep, position: int, total: int) -> None:
         self.count.setText(f"Step {position + 1} of {total}")
         self.title.setText(step.title)
-        self.body.setText(step.body)
+        self.body.setText(step.displayed_body())
         self.back_button.setEnabled(position > 0)
         last = position + 1 >= total
         self.next_button.setText("Finish" if last else "Next")
         self.next_button.setToolTip("Finish the tour." if last else "The next stop.")
         self.setAccessibleName(f"Tour step {position + 1} of {total}: {step.title}")
-        self.setAccessibleDescription(step.body)
+        self.setAccessibleDescription(self.body.text())
         self.adjustSize()
 
 

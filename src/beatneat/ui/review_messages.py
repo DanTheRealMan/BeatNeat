@@ -14,6 +14,7 @@ from beatneat.ui.messages_tools_audio import *  # noqa: F403
 from beatneat.ui.messages_tools_listening import *  # noqa: F403
 from beatneat.ui.messages_tools_plex import *  # noqa: F403
 from beatneat.ui.messages_tools_shared import *  # noqa: F403
+from beatneat.ui.messages_tools_split import *  # noqa: F403
 from beatneat.ui.messages_tools_tags import *  # noqa: F403
 
 # setup
@@ -3215,6 +3216,65 @@ NAV_KEYS = Message(
     "Shortcut hint for all visible workspaces. Keep the Ctrl key.",
     fields={"last": "number"},
 )
+NAV_JOBS = Message(
+    "nav.jobs",
+    "{n} job running",
+    "Spoken after Activity in the main menu while jobs run in this window.",
+    plural="{n} jobs running",
+    fields={"n": "number"},
+)
+NAV_ONLY_READS = Message(
+    "nav.only_reads",
+    "this window is read-only",
+    "Spoken after Home in the main menu, inside a sentence, so it starts small.",
+)
+NAV_COPY_DAYS = Message(
+    "nav.copy_days",
+    "Last copy {n} day old",
+    "Second line of the box that says the database backup failed: the age of the newest copy.",
+    plural="Last copy {n} days old",
+    fields={"n": "number"},
+)
+NAV_COPY_TODAY = Message(
+    "nav.copy_today",
+    "Last copy less than a day old",
+    "Second line of the box that says the database backup failed. Keep it short.",
+)
+NAV_WINDOW_WRITES = Message(
+    "nav.window_writes",
+    "Another window is writing",
+    "Why this window is read-only, in the narrow box of the main menu. Keep it short.",
+)
+NAV_COMPUTER_WRITES = Message(
+    "nav.computer_writes",
+    "Another computer is writing",
+    "Why this window is read-only, in the narrow box of the main menu. Keep it short.",
+)
+NAV_SERVER_WRITES = Message(
+    "nav.server_writes",
+    "The server is writing",
+    "Why this window is read-only: the background server. Narrow box, keep it short.",
+)
+NAV_OTHER_WRITES = Message(
+    "nav.other_writes",
+    "Another program is writing",
+    "Why this window is read-only: another BeatNeat process. Narrow box, keep it short.",
+)
+NAV_SAFE_MODE = Message(
+    "nav.safe_mode",
+    "Safe Mode is on",
+    "Why this window is read-only, in the narrow box of the main menu.",
+)
+NAV_FINISHING = Message(
+    "nav.finishing",
+    "Finishing the last changes",
+    "Why this window is still read-only: startup checks interrupted changes. Keep it short.",
+)
+NAV_NOTICE_TIP = Message(
+    "nav.notice_tip",
+    "Opens Home at Configuration and health, with a button for each.",
+    "Last line of the tooltip of the main menu's problem box.",
+)
 NAV_ASSISTANT_DESCRIPTION = Message(
     "nav.assistant_description",
     "Opens or closes the Assistant panel beside the current workspace.",
@@ -3341,7 +3401,7 @@ HOME_LAST_SCAN = Message(
 )
 HOME_INBOX = Message(
     "home.inbox",
-    "{count} in intake inbox",
+    "{count} in Inbox",
     "Home header and status line.",
     fields={"count": "number"},
 )
@@ -3631,7 +3691,7 @@ HOME_INDEXED = Message(
 )
 HOME_INTAKE = Message(
     "home.intake",
-    "{count} in intake",
+    "{count} in Inbox",
     "Home library figures.",
     fields={"count": "number"},
 )
@@ -3875,7 +3935,7 @@ HOME_CHECK_AGAIN = Message(
 )
 HOME_OPEN_INTAKE = Message(
     "home.open_intake",
-    "Open intake",
+    "Open Inbox",
     "Home decision stages and queues.",
 )
 HOME_OPEN_CHECKUP = Message(
@@ -4031,12 +4091,12 @@ HOME_MEASURED = Message(
 )
 HOME_IN_INTAKE = Message(
     "home.in_intake",
-    "in intake",
+    "in Inbox",
     "Home decision stages and queues.",
 )
 HOME_INTAKE_DETAIL = Message(
     "home.intake_detail",
-    "new files in Review's intake inbox",
+    "new files in Review's Inbox",
     "Home decision stages and queues.",
 )
 HOME_CHECKED = Message(
@@ -5805,7 +5865,7 @@ HOME_FEWER_SCHEDULED = Message(
 )
 HOME_NEXT_SCHEDULED = Message(
     "home.next_scheduled",
-    "Next scheduled: {name} {day} at {time}",
+    "Next {day} at {time} · {name}",
     "Home running jobs and schedule.",
     fields={"name": "text", "day": "text", "time": "text"},
 )
@@ -6132,7 +6192,7 @@ HOME_MANIFEST = Message(
 )
 HOME_INTAKE_CHECK = Message(
     "home.intake_check",
-    "Intake check",
+    "Inbox check",
     "Home scheduled checks and running estimates.",
 )
 HOME_APPLICATION_CHECK = Message(
@@ -7387,8 +7447,7 @@ DETAIL_PATH_HINT = Message(
 )
 DETAIL_NO_PROPOSALS = Message(
     "detail.no_proposals",
-    "No identification proposals are available because no fingerprinting or provider lookup has "
-    "produced candidate evidence for review.",
+    "Scan your music and let BeatNeat identify it, then its proposals wait here.",
     "Review evidence drawer and proposal details. E is the keyboard shortcut.",
 )
 DETAIL_EMPTY = Message(
@@ -22128,7 +22187,7 @@ TOOLS_CHECK_REASON = Message(
 )
 TOOLS_CHECK_REFIT_TIP = Message(
     "tools.check.refit_tip",
-    "From the newest accuracy report in Analytics > Accuracy.",
+    "From the newest accuracy report in Analytics > Quality > Accuracy.",
     "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
 )
 TOOLS_CHECK_TITLE = Message(
@@ -37547,12 +37606,6 @@ ANALYTICS_SECTIONS = Message(
     "Analytics sections",
     "Analytics. A tab, chart heading or filter. Keep user tags and file patterns intact.",
 )
-ANALYTICS_SCOPE = Message(
-    "analytics.scope",
-    "The filters apply to the Library's tracks; this tab's over-time, change, Plex and "
-    "provider figures cover the whole library.",
-    "Analytics. A tab, chart heading or filter. Keep user tags and file patterns intact.",
-)
 ANALYTICS_ERROR = Message(
     "analytics.error",
     "Analytics error",
@@ -37623,11 +37676,6 @@ ANALYTICS_ACCURACY_TAB = Message(
 ANALYTICS_ACCURACY_DESCRIPTION = Message(
     "analytics.accuracy_description",
     "How often confident proposals were right in your latest decisions, and the model's history.",
-    "Analytics. A tab, chart heading or filter. Keep user tags and file patterns intact.",
-)
-ANALYTICS_ACCURACY_SCOPE = Message(
-    "analytics.accuracy_scope",
-    "The filters do not apply here: the report measures your decisions in Review.",
     "Analytics. A tab, chart heading or filter. Keep user tags and file patterns intact.",
 )
 ANALYTICS_EXPLORER_TAB = Message(
@@ -50558,7 +50606,7 @@ QUEUE_DAMAGED = Message(
 )
 QUEUE_INTAKE = Message(
     "review.queue.intake",
-    "Intake inbox",
+    "Inbox",
     "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
 )
 QUEUE_SAVE = Message(

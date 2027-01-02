@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
+from datetime import date as calendar_date
+from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -14,10 +17,13 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
+    QWidget,
 )
 
 from beatneat.db.ui_state_repository import ListLayoutState
+from beatneat.messages import display_date
 from beatneat.ui import messages_duplicates as msg
 from beatneat.ui.list_layout_store import layout_store
 from beatneat.ui.local_choices import Choice, PageChoices, Read, Suggestions
@@ -40,10 +46,10 @@ class DuplicateExclusionsDialog(QDialog):
     def __init__(self, window: MainWindow, *, changed: Callable[[], None]) -> None:
         super().__init__(window)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowTitle("Saved pairs")
-        self.setAccessibleName("Pairs marked Not duplicates")
+        self.setWindowTitle(msg.DUP_TICK_PAIRS())
+        self.setAccessibleName(msg.DUP_TICK_PAIRS())
         self.setObjectName("duplicateExclusionsDialog")
-        self.resize(780, 380)
+        self.resize(860, 430)
         self._window = window
         self._changed = changed
         self._offset = 0
@@ -54,14 +60,19 @@ class DuplicateExclusionsDialog(QDialog):
         self._runner = TaskRunner(self)
 
         layout = QVBoxLayout(self)
-        note = QLabel("Forget a pair to let a future comparison consider those copies again.")
+        layout.setContentsMargins(22, 18, 22, 16)
+        layout.setSpacing(10)
+        heading = QLabel(msg.DUP_TICK_PAIRS(), self)
+        heading.setProperty("typeStyle", "title")
+        layout.addWidget(heading)
+        note = QLabel(msg.DUP_ASK_INTRO())
         note.setWordWrap(True)
         layout.addWidget(note)
         self._pages = PageChoices()
         self._wanted: str | None = None
         self.search = QLineEdit(self)
-        self.search.setPlaceholderText(msg.DUP_FIND_PAIR())
-        self.search.setAccessibleName(msg.DUP_FIND_PAIR())
+        self.search.setPlaceholderText(msg.DUP_ASK_FIND())
+        self.search.setAccessibleName(msg.DUP_ASK_FIND())
         enable_search_clear(self.search)
         self._finder = Suggestions(
             self.search, self._find, self._jump, delay=75, reuse_read=True, existing=True
@@ -70,6 +81,17 @@ class DuplicateExclusionsDialog(QDialog):
         self.pairs = QListWidget()
         self.pairs.setAccessibleName("Saved pairs, their paths when saved and how they are matched")
         self.pairs.setObjectName("duplicateExclusionsList")
+        labels = QHBoxLayout()
+        labels.setContentsMargins(14, 0, 14, 0)
+        for label in (msg.DUP_ASK_FILES(), msg.DUP_ASK_SAVED()):
+            head = QLabel(label)
+            head.setProperty("typeStyle", "caption")
+            labels.addWidget(head)
+            if labels.count() == 1:
+                labels.addStretch()
+        layout.addLayout(labels)
+        self.pairs.setSpacing(0)
+        self.pairs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.pairs.itemSelectionChanged.connect(self._update_buttons)
         layout.addWidget(self.pairs, 1)
         self.status = QLabel()
@@ -81,8 +103,11 @@ class DuplicateExclusionsDialog(QDialog):
         self.pager.page_size_changed.connect(self._change_page_size)
         layout.addWidget(self.pager)
         actions = QHBoxLayout()
-        actions.addStretch(1)
-        self.forget = QPushButton("Forget this pair")
+        foot = QLabel(msg.DUP_TICK_SAVED())
+        foot.setProperty("typeStyle", "caption")
+        foot.setWordWrap(True)
+        actions.addWidget(foot, 1)
+        self.forget = QPushButton(msg.DUP_TICK_FORGET())
         self.forget.setObjectName("duplicateExclusionsForget")
         # Enter in the search must never forget a pair, also when no pair matches.
         self.forget.setAutoDefault(False)
@@ -94,9 +119,13 @@ class DuplicateExclusionsDialog(QDialog):
         actions.addWidget(self.close_button)
         layout.addLayout(actions)
         self._runner.succeeded.connect(self._succeeded)
-        self._runner.failed.connect(lambda _phase, message: self.status.setText(message))
+        self._runner.failed.connect(lambda _phase, message: self._report(message))
         self._runner.busy_changed.connect(self._update_buttons)
         self._read(0)
+
+    def _report(self, message: str) -> None:
+        self.status.setText(message)
+        self.status.show()
 
     def _find(self, query: str) -> Read:
         create = self._window._create_ui_automation_service
@@ -134,7 +163,7 @@ class DuplicateExclusionsDialog(QDialog):
 
         if self._runner.start("list", work):
             self._offset = offset
-            self.status.setText("Reading saved pairs…")
+            self._report(msg.DUP_ASK_READING())
 
     def _change_page_size(self, size: int) -> None:
         self._page_size = size
@@ -148,7 +177,7 @@ class DuplicateExclusionsDialog(QDialog):
     def _forget(self) -> None:
         item = self.pairs.currentItem()
         if item is None or self._window.writer_lease_controller.change_refused(
-            self.status.setText,
+            self._report,
             action="forget this pair",
             # 0.9.7 review: once this window writes, only the pair clicked, in this window.
             retry=SameClick(self._forget, self._current_pair, "Forget"),
@@ -188,19 +217,55 @@ class DuplicateExclusionsDialog(QDialog):
                 f"{path}\n{_COPY_BASIS[basis]}"
                 for path, basis in zip(pair["paths"], pair["bases"], strict=True)
             )
-            item = QListWidgetItem(copies, self.pairs)
+            paths = [PureWindowsPath(path) for path in pair["paths"]]
+            saved = str(pair.get("remembered_at") or "")[:10]
+            if saved:
+                with contextlib.suppress(ValueError):
+                    saved = display_date(calendar_date.fromisoformat(saved))
+            folders = " · ".join(dict.fromkeys(" / ".join(p.parent.parts[-2:]) for p in paths))
+            heading = f"{paths[0].stem}, {msg.DUP_TICK_FILES(n=len(paths))}"
+            item = QListWidgetItem(self.pairs)
+            entry = QWidget(self.pairs)
+            entry.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            entry.setObjectName("duplicateSavedRow")
+            across = QHBoxLayout(entry)
+            across.setContentsMargins(12, 4, 12, 4)
+            names = QVBoxLayout()
+            names.setSpacing(1)
+            for value, style in ((heading, "bodyStrong"), (folders, "caption")):
+                label = QLabel()
+                label.setTextFormat(Qt.TextFormat.PlainText)
+                label.setText(value)
+                label.setProperty("typeStyle", style)
+                if style == "bodyStrong":
+                    label.setObjectName("savedHeading")
+                label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+                names.addWidget(label)
+            across.addLayout(names, 1)
+            date = QLabel()
+            date.setTextFormat(Qt.TextFormat.PlainText)
+            date.setText(saved)
+            across.addWidget(date)
+            item.setSizeHint(QSize(0, max(54, entry.sizeHint().height())))
+            self.pairs.setItemWidget(item, entry)
+            entry.setAutoFillBackground(False)
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{heading} {saved}\n{copies}")
             item.setData(Qt.ItemDataRole.UserRole, pair["id"])
             item.setToolTip(copies)
             if wanted == str(pair["id"]):
                 self.pairs.setCurrentItem(item)
                 self.pairs.scrollToItem(item)
-        self.status.setText(f"{self._total:,} saved pairs." if self._total else "No saved pairs.")
+        self.status.setVisible(not entries)
+        self.status.setText(msg.DUP_ASK_EMPTY())
+        if self.pairs.currentItem() is None and entries:
+            self.pairs.setCurrentRow(0)
         self._update_buttons()
 
     def _update_buttons(self, _busy: bool = False) -> None:
         available = not self._runner.busy
         self.pager.set_state(self._offset // self._page_size, self._page_size, self._total)
         self.search.setEnabled(available)
+        self.pager.setVisible(self._total > self._page_size)
         self.pager.setEnabled(available)
         self.forget.setEnabled(available and self.pairs.currentItem() is not None)
         self.close_button.setEnabled(available)

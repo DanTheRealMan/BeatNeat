@@ -39,18 +39,18 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "duplicate_copies_compact_threshold": SettingDetails(
         decides=(
-            "Groups below this size show all copy cards in a stack. At this size or larger, "
-            "the middle shows the selected card. The copy list stays on the left."
+            "At this size or larger the middle shows just the selected copy. In smaller "
+            "groups you can compare it with a copy you keep when the window is wide enough."
         ),
         options=(
-            level("2 to 5 copies", "Show the selected card in smaller groups."),
-            level("6 copies", "Stack all cards in groups of five or fewer copies."),
-            level("7 to 30 copies", "Stack all cards in more groups."),
+            level("2 to 5 copies", "Show one copy at a time in smaller groups."),
+            level("6 copies", "Compare two copies side by side in groups of up to five."),
+            level("7 to 30 copies", "Compare two copies side by side in larger groups too."),
         ),
-        default="Six copies. Smaller groups stack all their cards.",
-        interactions="The same display applies while browsing groups and using Step through.",
-        example="With the threshold at six, a three-copy group shows three cards in the middle.",
-        when_to_change="Lower it to compare more groups in a compact view on this computer.",
+        default="Six copies. In smaller groups the kept copy can stay in view.",
+        interactions="A narrow window always shows one copy at a time.",
+        example="With the threshold at six, select the third copy to compare it with a keeper.",
+        when_to_change="Lower it to give the selected copy more room.",
         safety="All copies stay available to inspect in either layout.",
         row_only=True,
     ),
@@ -67,10 +67,13 @@ DETAILS: dict[str, SettingDetails] = {
         safety="Proof, complete-album decisions, carries, recovery and confirmation all apply.",
     ),
     "duplicate_copies_remember_exclusions": SettingDetails(
-        decides="Keep a decision to compare two copies separately after you close Duplicates.",
+        decides="Choose whether to remember extra copies and Not duplicates decisions.",
         options=(
-            on("Save new Not duplicates decisions for the two copies you choose."),
-            off("Skip the group without saving a decision when you choose Not duplicates."),
+            on("Remember extra copies by default and save new Not duplicates decisions."),
+            off(
+                "Keep extra copies just this time unless you tick Don\u2019t suggest. "
+                "Skip Not duplicates without saving."
+            ),
         ),
         default="On, so a pair you mark stays separate in later comparisons.",
         interactions=(

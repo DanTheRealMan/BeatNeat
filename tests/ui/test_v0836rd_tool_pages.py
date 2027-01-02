@@ -31,15 +31,15 @@ def _idle(qtbot: Any, page: ToolRunPage, check: Callable[[], bool] = lambda: Tru
 
 
 @pytest.mark.parametrize(
-    ("button", "key"),
+    ("button", "key", "place"),
     [
-        ("artistNamesButton", "artist_names"),
-        ("releaseIdsButton", "release_ids"),
-        ("creditsButton", "credits"),
+        ("artistNamesButton", "artist_names", Workspace.TOOLS),
+        ("releaseIdsButton", "release_ids", Workspace.ACTIVITY),
+        ("creditsButton", "credits", Workspace.ACTIVITY),
     ],
 )
 def test_library_opens_each_tool_on_its_page_without_a_window(
-    qtbot: Any, tmp_path: Path, button: str, key: str
+    qtbot: Any, tmp_path: Path, button: str, key: str, place: Workspace
 ) -> None:
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     window = MainWindow(session_factory)
@@ -47,8 +47,8 @@ def test_library_opens_each_tool_on_its_page_without_a_window(
     found = window.findChild(QPushButton, button)
     assert found is not None and found.accessibleName()
     found.click()
-    assert window.navigation.currentRow() == Workspace.TOOLS
-    page = window.tools_workspace.run_page
+    assert window.navigation.currentRow() == place
+    page = window.tools_workspace.current_moved_page() or window.tools_workspace.run_page
     assert page.adapter is not None and page.adapter.key == key
     assert not page.full_tool_button.isVisibleTo(page)
     filters = page._view.scope_row if on_new_page(page.adapter) else page.filters_row
@@ -72,6 +72,7 @@ def test_library_selection_hints_at_artist_without_widening_file_audits(
     page = window.tools_workspace.run_page
     assert page.filter_value("query") == "The Kingsmen"
     window.tools_wiring.open_tool("release_ids")
+    page = window.tools_workspace.moved_pages["release_ids"]
     # A single selected record can hint at an artist. Only an explicit folder choice
     # may broaden the scope of a file audit, even with Library suggestions available.
     from beatneat.ui.local_lookups import Suggestions
@@ -79,6 +80,7 @@ def test_library_selection_hints_at_artist_without_widening_file_audits(
     assert page.filter_value("folder") == ""
     assert isinstance(page._filter_widgets["folder"].completer(), Suggestions)
     window.tools_wiring.open_tool("credits")
+    page = window.tools_workspace.moved_pages["credits"]
     assert page.filter_value("folder") == ""
     assert isinstance(page._filter_widgets["folder"].completer(), Suggestions)
     window.close()

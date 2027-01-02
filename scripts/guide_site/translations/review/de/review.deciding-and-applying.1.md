@@ -1,12 +1,16 @@
 ## Entscheiden und anwenden
 
+**Cover ansehen** öffnet das Album des ausgewählten Lieds aus der Bibliothek. Bei wenig Platz stehen die Liednamen unter den Bildern. Mit den Pfeilen oder **Überspringen** wechseln Sie zwischen den Alben der Liste. **Zurück zur Liste** führt zum Vorschlag.
+
+**Für dieses Album verwenden** speichert Ihre Auswahl für die angezeigte Anzahl von Liedern. Lieder mit diesem Bild oder einer anderen gespeicherten Wahl bleiben ausgenommen. Ein Lied, dessen Cover Sie behalten haben, können Sie einzeln ankreuzen. **Cover so behalten** merkt sich die aktuellen Cover der Lieder ohne Entscheidung. Prüfen Sie fehlende Angaben zuerst unter Alben. Eine Entscheidung gilt für bis zu 256 Lieder. Sie können sie in den Prüfentscheidungen zurücknehmen. Die Wahl für die Vollautomatik ändert weder Freigaben noch die Schreibauswahl. Vor dem Schreiben prüfen und bestätigen Sie die Vorschau.
+
 **Dateien schreiben** zählt die Dateien im Stapel. „Alle Änderungen anzeigen“ nennt die einzelnen Änderungen und den Speicherort jeder Datei. Die Vorschau zählt neue und ersetzte Cover getrennt.
 
 Sie können Vorschläge freigeben, bevor Sie einen Wiederherstellungsordner wählen. Wartet „Anwenden“ darauf, öffnen Sie unter „Prüfen“ mit **Ordner wählen…** die Einstellung für Wiederherstellungskopien. Kehren Sie für die Vorschau der freigegebenen Änderungen zu „Prüfen“ zurück.
 
 **Schnell entscheiden und Änderungen stapelweise anwenden.** Geben Sie die Vorschläge frei, denen Sie zustimmen. Die Änderungen warten unten unter „Prüfen“ in der bernsteinfarbenen Leiste, bis Sie sie gemeinsam anwenden. Standardmäßig fragt BeatNeat vor dem Schreiben nach.
 
-**Die rechte Spalte** zeigt den ausgewählten Vorschlag. Auf der Karte **Vorschlag** finden Sie direkt unter der Kopfzeile den eingeklappten Bereich **Warum dieser Vorschlag?**. Darunter folgt die Karte mit allen Entscheidungsmöglichkeiten. Die Entscheidungen selbst schreiben nichts in eine Datei. Die Kurzinfo jeder Schaltfläche nennt die zugehörige Taste („Freigeben (A)“). Mit `?` öffnen Sie in der Hilfe die nach Aufgaben gruppierte Tastenübersicht.
+**Die rechte Spalte** zeigt den gewählten Vorschlag. **Dieser Titel** gilt nur für dieses Lied. Ändert sich beim Drücken der Schaltfläche die Auswahl, prüfen Sie den Vorschlag und klicken Sie erneut. Die Kurzinfo jeder Schaltfläche nennt die zugehörige Taste („Freigeben (A)“). Mit `?` öffnen Sie in der Hilfe die nach Aufgaben gruppierte Tastenübersicht.
 
 | Bedienelement | Taste | Funktion |
 |---|---|---|
@@ -26,7 +30,7 @@ Mit `J` wechseln Sie zum nächsten, mit `P` zum vorherigen Vorschlag. Mit `/` du
 
 `U` **nimmt die Entscheidung zurück**. Ein freigegebener, noch nicht geschriebener Vorschlag ist wieder offen. BeatNeat bietet die zugehörigen Kandidaten erneut an. Werte, die Sie bei der Prüfung selbst eingegeben haben, bleiben zurückgestellt. Die Freigabe bleibt unter „Aktivität“ dokumentiert, berechtigt aber nicht mehr zum Anwenden. Es wird nichts in die Datei geschrieben. Über Terminal, HTTP-API und MCP verwenden Sie `review.unapprove`.
 
-**Die Leiste zum Anwenden.** Solange freigegebene Änderungen noch nicht geschrieben sind, sehen Sie am unteren Rand von „Prüfen“ eine bernsteinfarbene Leiste. Sie zeigt „3 Änderungen freigegeben“, die Auswirkungen („Tags in 3 Dateien · 1 neuer Dateiname · 2 Dateien in Albumordner verschieben“), **3 ansehen** (Status „Freigegeben“, die Liste zeigt nur die freigegebenen Änderungen) und **3 Änderungen anwenden…** (auch mit `Ctrl+Enter`). Dies ist der einzige bernsteinfarbene Bereich unter „Prüfen“. Mit beiden Sicherungseinstellungen können Sie den gesamten abgeschlossenen Stapel unter „Aktivität“ rückgängig machen.
+**Die Leiste zum Anwenden.** Solange freigegebene Änderungen noch nicht geschrieben sind, sehen Sie am unteren Rand von „Prüfen“ eine bernsteinfarbene Leiste. Sie zeigt „**Freigegebene Dateien**: 3 bereit zum Schreiben“, die Auswirkungen („Tags in 3 Dateien · 1 neuer Dateiname · 2 Dateien in Albumordner verschieben“), **3 ansehen** (Status „Freigegeben“, die Liste zeigt nur die freigegebenen Änderungen) und **3 Änderungen anwenden…** (auch mit `Ctrl+Enter`). Dies ist der einzige bernsteinfarbene Bereich unter „Prüfen“. Mit beiden Sicherungseinstellungen können Sie den gesamten abgeschlossenen Stapel unter „Aktivität“ rückgängig machen.
 
 - Wenn Sie ein Lied freigegeben haben, klicken Sie einmal auf **Anwenden**. „Prüfen“ wartet, bis der Vorschlag geladen ist, auch wenn sich die Liste aktualisiert. Ändert sich in der Zwischenzeit Ihre Auswahl oder einer der Vorschläge, bricht „Prüfen“ den gesamten Vorgang ab und bittet Sie, die Lieder erneut auszuwählen.
 - Wenden Sie alle freigegebenen Lieder mit einer der beiden Sicherungseinstellungen gemeinsam an. Die Bestätigung nennt die Anzahl der Kopien und ihren geschätzten Platzbedarf. Ist genug Platz frei, können Sie die Grenzen nur für diesen Durchgang erhöhen.

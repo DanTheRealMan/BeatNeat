@@ -67,6 +67,11 @@ PAST_SWAP_SAMPLES_DESKTOP_ONLY: Final = (
     "through library.duplicates.reaudit. Recovery audio is available through the desktop player."
 )
 
+INBOX_LIMIT_DESKTOP_ONLY: Final = (
+    "Only the desktop can confirm the displayed songs above a folder's daily limit. "
+    "The other interfaces can list the arrivals but cannot grant permission."
+)
+
 RECOGNITION_APPROVAL_DESKTOP_ONLY: Final = (
     "Sending an excerpt requires completing playback of its exact bytes and granting "
     "permission in the desktop dialog. Calling clients can read attributed evidence through "

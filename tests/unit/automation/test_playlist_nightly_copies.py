@@ -92,6 +92,28 @@ def _tick_box(service: AutomationService, name: str = "Road", on: bool = True) -
     return str(copy["copy_id"])
 
 
+def test_folder_move_keeps_the_choice_but_cannot_redirect_renewal(
+    service: AutomationService, music: Path, road: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.moved_folder_world import remember, take_over_folder
+
+    monkeypatch.setattr("os.listdrives", lambda: [], raising=False)
+    service.update_settings({"backup_directory": str(music.parent / "Recovery")})
+    service.invoke("library.scan", {"roots": [str(music)]})
+    remember(service, *(music / name for name in set(FOUR)))
+    copy_id = _tick_box(service)
+    before = road.read_bytes()
+    moved = music.with_name("Moved")
+    music.rename(moved)
+    take_over_folder(service, music, moved)
+    (row,) = _list(service)["copies"]
+    assert row["copy_id"] == copy_id and row["every_night"] is True
+    assert row["blocked"]["code"] == "copy_moved"
+    assert _renew(service)["code"] == "copy_moved"
+    assert (moved / road.name).read_bytes() == before
+    assert not music.exists()
+
+
 def _renew(service: AutomationService, **more: Any) -> dict[str, Any]:
     """Renew the only ticked copy, and how that ended."""
 

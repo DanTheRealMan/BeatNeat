@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from beatneat.ui.mood_page import MoodPage
     from beatneat.ui.sound_samples_panel import SoundSamplesPanel
     from beatneat.ui.sound_workshop import SoundWorkshop, WorkshopPage
+    from beatneat.ui.split_album_page import SplitAlbumPage
     from beatneat.ui.tempo_key_workbench import TempoKeyWorkbench
     from beatneat.ui.tool_model import ToolAdapter
     from beatneat.ui.tool_server_service import ToolService
@@ -129,6 +130,7 @@ def measuring_page[Page: MeasuringPage](wiring: ToolsWiring, kind: type[Page], k
         workspace._page_service_factory,
         confirm=workspace._confirm,
         session_factory=window._session_factory,
+        parent=workspace.pages,
     )
     _wire_measuring_page(wiring, page)
     setattr(workspace, kept, page)
@@ -194,6 +196,11 @@ def open_sound_workshop(
     window = wiring._window
     paths, count = (named, len(named)) if named else wiring._selected_audio_scope()
     shop = _sound_workshop(wiring)
+    switching = (
+        origin == Workspace.TOOLS
+        and window.navigation.currentRow() == Workspace.TOOLS
+        and window.tools_workspace.pages.currentWidget() in shop.pages.values()
+    )
     if origin != Workspace.TOOLS:
         window.navigation.setCurrentRow(origin)
     shop.open_selection(
@@ -203,20 +210,21 @@ def open_sound_workshop(
         step=step,
         marked=origin == Workspace.TOOLS,
         explicit=bool(named),
+        switching=switching,
+        revision=window.inventory_model.inventory_revision,
     )
+    from beatneat.domain.sound_chain import StepKind
+    from beatneat.ui.guide_tasks import TASK_TOPICS
 
-
-def prepare_sound_steps(wiring: ToolsWiring) -> None:
-    """Build the hidden controls in an idle turn. Selection and reads wait for the click."""
-    workspace = wiring._window.tools_workspace
-    if workspace._sound_workshop is None and not workspace._closed:
-        shop = _sound_workshop(wiring)
-        page = shop.steps
-        # Hidden in so many words: Qt shows a child that nobody hid together with its parent, and
-        # the workshop lay over the list of tools until it got its place among the pages.
-        page.hide()
-        page.setParent(workspace.pages)
-        page.add_scope(shop.head)
+    shop.page.help_topic = (
+        {
+            StepKind.SAVE: "lossless-conversion",
+            StepKind.LOUDNESS: TASK_TOPICS["audio_leveling"],
+            StepKind.CUT: "trim-songs",
+        }.get(step, TASK_TOPICS["sound_workshop"])
+        if step is not None
+        else TASK_TOPICS["sound_workshop"]
+    )
 
 
 def _sound_workshop(wiring: ToolsWiring) -> SoundWorkshop:
@@ -243,8 +251,14 @@ def _sound_workshop(wiring: ToolsWiring) -> SoundWorkshop:
 
     def steps() -> SoundSteps:
         page = measuring_page(wiring, SoundSteps, "_sound_steps_page")
-        if page.listening is None:
-            page.set_listening(_listening(wiring))
+
+        def listen() -> None:
+            panel = _listening(wiring)
+            page.set_listening(panel)
+            # It came after the page: its buttons get their icons now.
+            workspace.widgets_built.emit(panel)
+
+        page.bring_listening = listen
         return page
 
     shop = workspace._sound_workshop = SoundWorkshop(
@@ -362,6 +376,40 @@ def open_mood(wiring: ToolsWiring, *, named: tuple[Path, ...] = ()) -> None:
     page.open_selection(paths, window._user_settings, selection_count=count)
 
 
+def open_split_album(
+    wiring: ToolsWiring, origin: Workspace = Workspace.TOOLS, *, named: tuple[Path, ...] = ()
+) -> None:
+    """0.9.13: Split albums into songs. With one file from Library it opens on that album."""
+
+    page = _split_album_page(wiring)
+    if origin != Workspace.TOOLS:
+        wiring._window.navigation.setCurrentRow(origin)
+    wiring.show_tool_form(page)
+    if named:
+        page.open_selection(named)
+
+
+def _split_album_page(wiring: ToolsWiring) -> SplitAlbumPage:
+    from beatneat.ui.split_album_page import SplitAlbumPage
+
+    window = wiring._window
+    window.lazy_pages.ensure(Workspace.TOOLS)
+    workspace = window.tools_workspace
+    if workspace._split_album_page is not None:
+        return workspace._split_album_page
+    page = SplitAlbumPage(
+        workspace._page_service_factory,
+        confirm=workspace._confirm,
+        session_factory=window._session_factory,
+    )
+    page.wrote.connect(lambda: workspace._wrote(page.key))
+    page.activity_requested.connect(lambda: window._open_apply_history())
+    window.register_tool_job(page.job)
+    # The workspace closes this page with the window, and asks it whether it writes.
+    workspace._split_album_page = page
+    return page
+
+
 def open_mood_readings(wiring: ToolsWiring) -> None:
     """0.9.10: every saved mood reading, from Review's Mood measurements. Back returns there."""
 
@@ -410,6 +458,7 @@ AUDIO_OPENERS: Final[dict[str, Callable[..., object]]] = {
     "decode_verify": open_decode_verify,
     "loudness_tags": lambda wiring: wiring.open_loudness_dialog(),
     "sound_workshop": open_sound_workshop,
+    "split_album": open_split_album,
     "audio_leveling": lambda wiring: wiring.open_audio_leveling(),
     "audio_leveling_tags": lambda wiring: wiring.open_audio_leveling(method="tags"),
     "audio_trim": lambda wiring: wiring.open_audio_trim(),

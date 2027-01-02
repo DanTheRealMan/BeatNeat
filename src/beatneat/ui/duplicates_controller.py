@@ -54,6 +54,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.application.duplicate_history import verified_page
 from beatneat.application.removal_playlists import PlaylistRemovalChoice
 from beatneat.audio.media import read_media_embedded_front_cover
 from beatneat.automation.duplicate_compare_checkpoint import (
@@ -64,7 +65,7 @@ from beatneat.automation.duplicate_copy_operations import (
     MAX_WAVEFORM_FILES,
     warm_plan_reads,
 )
-from beatneat.db.duplicate_removal_history import Removal, removal_page
+from beatneat.db.duplicate_removal_history import Removal
 from beatneat.db.repositories import normalize_path
 from beatneat.domain.duplicate_copies import group_id as plan_group_id
 from beatneat.domain.user_frames import normalized_rating
@@ -72,11 +73,13 @@ from beatneat.installation_guard import check_installation_admission
 from beatneat.logging import diagnostic_event
 from beatneat.messages import Message, display_number, display_time, inline_field, viewing_draft
 from beatneat.ui import duplicates_compare_dialogs as compare_dialogs
+from beatneat.ui import messages_duplicates as ticks
 from beatneat.ui import review_messages as msg
 from beatneat.ui import thread_lifetime
 from beatneat.ui.action_availability import read_only_reason
 from beatneat.ui.background_workers import ScanCancellationToken
 from beatneat.ui.change_names import file_result
+from beatneat.ui.duplicate_approval import RemovalCards
 from beatneat.ui.duplicate_history_view import location
 from beatneat.ui.duplicate_preferences import KeeperPreferences, keeper_key
 from beatneat.ui.duplicate_refusals import display_reasons
@@ -85,9 +88,12 @@ from beatneat.ui.duplicate_why import copy_key
 from beatneat.ui.duplicates_presenter import (
     REMOVAL_DESTINATION_LABELS,
     byte_check_text,
+    combined_size,
     group_view,
+    list_entry,
     megabytes,
     plays,
+    quality_text,
     removal_destination,
     removal_destination_summary,
     removal_preview_refusal,
@@ -98,10 +104,10 @@ from beatneat.ui.duplicates_presenter import (
     video_tracks_left_out,
     video_tracks_unknown,
 )
-from beatneat.ui.duplicates_workspace import DuplicatesWorkspace
+from beatneat.ui.duplicates_workspace import GROUP_ID_ROLE, DuplicatesWorkspace
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.image_decode import decode_to_fit
-from beatneat.ui.job_controls import tool_job, track_progress
+from beatneat.ui.job_controls import JobControlBar, tool_job, track_progress
 from beatneat.ui.messages_duplicates import (
     DUP_CHOICES_LEFT,
     DUP_CHOICES_RESUME,
@@ -123,6 +129,7 @@ from beatneat.ui.restored_songs_words import (
     kept_copies_keep_values,
     restored_songs_words,
 )
+from beatneat.ui.storage_sizes import removal_size
 from beatneat.ui.tool_status_line import ago
 from beatneat.ui.window_jobs import ITEM_LOOP, JobControls, JobState
 from beatneat.ui.worker_delivery import WorkerLifetime
@@ -695,13 +702,98 @@ class _Plan:
     recovery_revision: int = 0
     # 0.9.11: the ticked copies that the person made themselves.
     remove_own: tuple[str, ...] = ()
+    kept: tuple[str, ...] = ()
+    checked: tuple[str, ...] = ()
+    songs: tuple[tuple[str, ...], ...] = ()
+    revision: int = 0
+    remember: bool = False
 
 
 def _own_options(plans: Iterable[_Plan]) -> dict[str, Any]:
     """The preview's and the removal's argument for the person's own copies, when some go."""
 
+    plans = tuple(plans)
     paths = [Path(path) for path in dict.fromkeys(it for plan in plans for it in plan.remove_own)]
-    return {"remove_own_copies": paths} if paths else {}
+    options = {"remove_own_copies": paths} if paths else {}
+    kept = [Path(path) for plan in plans for path in plan.kept]
+    if kept:
+        options["kept_paths"] = kept
+    return options
+
+
+def _matches_ticks(preview: Mapping[str, Any], plans: Sequence[_Plan]) -> bool:
+    """Reject stale, enlarged or incomplete plans, even after a nested dialog."""
+    # Step through can leave an entire changed group out. A partial album cannot go.
+    listed = {copy_key(p) for p in _listed_paths(preview)}
+    included = [p for p in plans if any(copy_key(path) in listed for path in p.paths)]
+    expected = {copy_key(path) for plan in included for path in plan.checked}
+    # One preview can cover several songs. Each must keep one of its own files.
+    songs: dict[str, frozenset[str]] = {}
+    for plan in included:
+        for paths in plan.songs or (plan.paths,):
+            song = frozenset(copy_key(path) for path in paths)
+            songs.update(dict.fromkeys(song, song))
+    removed: list[str] = []
+    for group in _entries(preview.get("groups")):
+        going = [copy_key(path) for path in group.get("remove_paths", ())]
+        staying = {copy_key(path) for path in _kept_paths(group)}
+        if not going or not staying or staying & expected:
+            return False
+        song = songs.get(going[0], frozenset())
+        if not staying <= song or not set(going) <= song:
+            return False
+        if any(
+            member.get("kept") and copy_key(str(member.get("path") or "")) in expected
+            for member in _entries(group.get("members"))
+        ):
+            return False
+        removed.extend(going)
+    return (
+        bool(expected)
+        and set(removed) == expected
+        and len(removed) == len(expected) == preview.get("files_removed")
+    )
+
+
+def _read_going(service: Any, plans: Sequence[_Plan]) -> list[Any]:
+    """The copies that go, read while they are there, for the choices to remember. Undo brings
+    them back. Without them the choice covers the copies that stay, as before."""
+    going: list[Any] = []
+    for plan in plans:
+        going.append(())
+        if plan.remember and plan.kept:
+            with suppress(Exception):
+                going[-1] = service.duplicate_exclusion_evidence(
+                    paths=[Path(p) for p in plan.checked]
+                )
+    return going
+
+
+def _save_survivors(
+    service: Any, result: Mapping[str, Any], plans: Sequence[_Plan], going: Sequence[Any]
+) -> None:
+    """A receipt, never the prediction, determines which files are still there."""
+    if result.get("files_failed") or result.get("status") != "completed":
+        return
+    gone = {
+        copy_key(str(entry["path"]))
+        for group in _entries(result.get("groups"))
+        if group.get("status") == "removed"
+        for entry in _entries(group.get("removed"))
+        if entry.get("path")
+    }
+    for plan, before in zip(plans, going, strict=True):
+        if (
+            not plan.remember
+            or not plan.kept
+            or gone & {copy_key(p) for p in plan.paths} != {copy_key(p) for p in plan.checked}
+        ):
+            continue
+        service.remember_duplicate_exclusion(
+            paths=[Path(p) for p in plan.paths if copy_key(p) not in gone],
+            kept_paths=[Path(p) for p in plan.kept],
+            gone=before,
+        )
 
 
 def _window_of(parent: QObject | None) -> QObject | None:
@@ -808,6 +900,26 @@ class DuplicatesController(QObject):
                 "control",
             )
         }
+        self._history_cancel = threading.Event()
+        self.history_job = tool_job(
+            workspace,
+            "duplicate_history",
+            ticks.DUP_BACK_CHECK(),
+            busy=lambda: self._slots["history"].thread is not None,
+            controls=JobControls(stop=True, discard_read=True),
+            on_stop=self._history_cancel.set,
+            window=_window_of(parent),
+            anchor=workspace.progress_bar,
+        )
+        self.detail_job = tool_job(
+            workspace,
+            "duplicates_detail",
+            ticks.DUP_TICK_READING(),
+            busy=lambda: self._slots["detail"].thread is not None,
+            controls=JobControls(),
+            window=_window_of(parent),
+            anchor=workspace.progress_bar,
+        )
         self.plex_facts_job = tool_job(
             workspace,
             "duplicate_plex_facts",
@@ -942,6 +1054,10 @@ class DuplicatesController(QObject):
         # The user's choices per group: the copy kept instead, the copies kept too.
         self._choices: dict[str, str] = {}
         self._choice_revision = 0
+        self._revisions: dict[str, int] = {}
+        self._remember: dict[str, bool] = {}
+        self._asked: set[str] = set()
+        self._changed_since_preview: set[str] = set()
         self._unchecked: dict[str, set[str]] = {}
         # 0.9.11: the ticked copies of a group that the person made (they are never ticked by
         # themselves).
@@ -977,6 +1093,7 @@ class DuplicatesController(QObject):
         workspace.tool_requested.connect(hooks.open_tool)
         comparison.keep_chosen.connect(self.choose_keep)
         comparison.remove_toggled.connect(self.set_remove)
+        comparison.remember.clicked.connect(self._remember_changed)
         comparison.byte_check_requested.connect(self.check_bytes)
         comparison.analyse_requested.connect(self.analyse_current_group)
         comparison.remove_requested.connect(self.remove)
@@ -1015,6 +1132,7 @@ class DuplicatesController(QObject):
         self._cover_timer.stop()
         self._byte_recheck_timer.stop()
         self._waveform_cancel.set()
+        self._history_cancel.set()
         self.plex_facts_job.request_cancel()
         self.pattern_job.shutdown()
         self._filters_read_pending = False
@@ -1063,6 +1181,8 @@ class DuplicatesController(QObject):
         slot.generation = self._generation
         slot.on_done = on_done
         slot.on_failed = on_failed
+        if kind == "detail":
+            self.detail_job.begin(None)
         thread = QThread(self)
         job = _Job(slot.generation, work, kind)
         job.moveToThread(thread)
@@ -1110,6 +1230,12 @@ class DuplicatesController(QObject):
             self._show_busy()
         if self._closed:
             return
+        if kind in {"history", "detail"}:
+            job = self.history_job if kind == "history" else self.detail_job
+            if isinstance(job.bar, JobControlBar):
+                job.bar.refresh()
+        if kind == "write":
+            self.write_job.label = msg.DUP_JOBS_REMOVE()
         if kind == "write" and self._slots["audit"].thread is None:
             self._workspace.set_progress(None)
         if kind == "audit":
@@ -1167,6 +1293,12 @@ class DuplicatesController(QObject):
         def done(result: object) -> None:
             if slot.queued is not None:
                 return
+            if result is None or self._history_cancel.is_set():
+                self._last_removal = None
+                self._show_last()
+                page.removals.show_rows([], False, 0)
+                page.removals.empty.setText(ticks.DUP_BACK_CANCELLED())
+                return
             rows, more = cast(tuple[list[Removal], bool], result)
             page.removals.show_rows(rows, more, offset)
             if not offset:
@@ -1180,7 +1312,21 @@ class DuplicatesController(QObject):
             page.removals.empty.setText(msg.DUP_HISTORY_FAILED())
             page.set_status("", error=msg.DUP_HISTORY_FAILED())
 
-        self._run("history", lambda: removal_page(factory, offset), done, failed)
+        page.removals.table.hide()
+        if not offset:
+            self._last_removal = None
+            self._show_last()
+        self._history_cancel.clear()
+        self.history_job.begin(None)
+        report = self.history_job.relay(self).report
+        self._run(
+            "history",
+            lambda: verified_page(
+                factory, offset, cancelled=self._history_cancel.is_set, progress=report
+            ),
+            done,
+            failed,
+        )
 
     def _show_last(self) -> None:
         page = self._workspace
@@ -2236,6 +2382,10 @@ class DuplicatesController(QObject):
         if replace and not saved:
             # A comparison replaces the temporary checkboxes, never a keeper preference.
             self._unchecked.clear()
+            self._remember.clear()
+            self._asked.clear()
+            self._changed_since_preview.clear()
+            self._revisions.clear()
             self._own.clear()
             self._plans.clear()
             self._skipped_groups.clear()
@@ -2254,7 +2404,9 @@ class DuplicatesController(QObject):
             else datetime.now().astimezone()
         )
         self._page_offset = offset if snapshot else None
-        self._saved_pager.setVisible(snapshot)
+        single = snapshot and matching <= self._saved_page_size
+        self._saved_pager.setProperty("singlePage", single)
+        self._saved_pager.setVisible(snapshot and not single)
         if snapshot:
             self._saved_pager.set_state(
                 offset // self._saved_page_size, self._saved_page_size, matching
@@ -2537,6 +2689,23 @@ class DuplicatesController(QObject):
         ]
         return {**item, "members": members, "kept_by": "you", "kept_path": chosen}
 
+    def _display_choices(self, item: Mapping[str, Any]) -> Mapping[str, Any]:
+        group = item["group_id"]
+        if not (
+            self._unchecked.get(group)
+            or self._own.get(group)
+            or group in self._choices
+            or self._revisions.get(group)
+        ):
+            return item
+        updated = self._shown_item(group) or item
+        chosen = (
+            set(self._candidates(updated)) - self._unchecked.get(group, set())
+        ) | self._own.get(group, set())
+        members = [{**m, "kept": m["path"] not in chosen} for m in _entries(updated.get("members"))]
+        size = combined_size(m.get("size_bytes") for m in members if not m["kept"])
+        return {**updated, "members": members, "bytes_freed": size, "removable": bool(chosen)}
+
     def _show(self, group: str) -> None:
         item = self._shown_item(group)
         if item is None:
@@ -2556,7 +2725,13 @@ class DuplicatesController(QObject):
             selected_preview = plan.preview
             preview_group = self._preview_group(plan, item)
             plex_status = self._plex_status(plan.preview)
-        self._workspace.summary_label.setText(summary_text(self._items, selected_preview))
+        display = [self._display_choices(row) for row in self._items]
+        self._workspace.summary_label.setText(summary_text(display, selected_preview))
+        for index, shown_row in enumerate(display):
+            if shown_row is not self._items[index]:
+                self._workspace.update_plan(
+                    index, shown_row, bool(self._unchecked.get(shown_row["group_id"]))
+                )
         view = group_view(
             item,
             format_duration=self._hooks.format_duration,
@@ -2565,6 +2740,31 @@ class DuplicatesController(QObject):
             refusal_messages=display_reasons,
             unchecked=frozenset(self._unchecked.get(group, set())),
             ticked=frozenset(ticked),
+        )
+        unchecked = self._unchecked.get(group, set())
+        related = self._related(group)
+        album_paths = (
+            tuple(path for row in related for path in self._candidates(row))
+            if view.album_decided and planned
+            else ()
+        )
+        follows = ""
+        if selected_preview:
+            rows, _, _ = follow_rows(selected_preview)
+            follows = "\n".join(
+                f"{row.track} · {row.field} · {row.before} → {row.after}" for row in rows[:6]
+            )
+        elif current and planned:
+            follows = ticks.DUP_TICK_READING()
+        view = replace(
+            view,
+            remember=self._remember.get(group, False),
+            bytes_freed=combined_size([self._display_choices(item).get("bytes_freed")]),
+            keep_all=bool(unchecked and current is None and all(copy.keep for copy in view.copies)),
+            changed=group in self._changed_since_preview,
+            album_paths=album_paths,
+            follows=follows,
+            unticked=frozenset(unchecked),
         )
         if self._waveforms and self._waveform_group == group:
             view = replace(
@@ -2596,7 +2796,9 @@ class DuplicatesController(QObject):
             and not self.write_running()
             and (reason := self._hooks.write_refusal(ask=False))
         ):
-            view = replace(view, removable=False, open_album_override=False, note=reason)
+            view = replace(
+                view, removable=False, keep_all=False, open_album_override=False, note=reason
+            )
         if group in self._choices:
             view = replace(view, note=f"{view.note} {msg.DUP_RELEASE_CHOICE()}".strip())
         comparison = self._workspace.comparison
@@ -2623,7 +2825,7 @@ class DuplicatesController(QObject):
             key = (copy_key(copy.path), copy.cover_revision)
             if artwork := self._cover_cache.get(key):
                 self._cover_cache.move_to_end(key)
-                card.set_cover(artwork.image, artwork.words)
+                card.set_cover(artwork.image, artwork.words, artwork.width * artwork.height)
             else:
                 pending.append((key, copy.path))
         return pending
@@ -2684,54 +2886,66 @@ class DuplicatesController(QObject):
                 return entry
         return None
 
-    def _plan_for(self, group: str) -> _Plan | None:
-        """The paths and the kept copy a removal of ``group`` names now (None: nothing to do)."""
+    def _related(self, group: str) -> list[Mapping[str, Any]]:
+        item = self._shown_item(group)
+        if not item:
+            return []
+        cluster = item.get("album_cluster_id")
+        if cluster and item.get("album_rule") in {"whole_album", "album_vs_album"}:
+            return [
+                item,
+                *(
+                    other
+                    for other in self._items
+                    if other.get("album_cluster_id") == cluster and other["group_id"] != group
+                ),
+            ]
+        return [item]
 
-        item = self.item(group)
-        if item is None:
+    @staticmethod
+    def _candidates(item: Mapping[str, Any]) -> tuple[str, ...]:
+        return tuple(
+            str(m["path"])
+            for m in _entries(item.get("members"))
+            if not m.get("kept") and not m.get("own_copy_of") and m.get("path")
+        )
+
+    def _plan_for(self, group: str) -> _Plan | None:
+        related = self._related(group)
+        if not related:
             return None
-        unchecked = {normalize_path(path) for path in self._unchecked.get(group, set())}
-        named = [
-            str(member.get("path"))
-            for member in _entries(item.get("members"))
-            if normalize_path(str(member.get("path"))) not in unchecked
-        ]
+        item = related[0]
+        named = [str(m["path"]) for m in _entries(item.get("members"))]
         if len(named) < 2:
             return None
-        cluster = item.get("album_cluster_id")
         paths = list(named)
-        if cluster:
-            # The whole albums the rule decides together are named in full, so the plan sees
-            # every copy of them; only this group is selected (``group_ids``), and a losing album
-            # it touches is taken in whole by the plan itself (``album_extended``).
-            for other in self._items:
-                if other is not item and other.get("album_cluster_id") == cluster:
-                    sibling = other["group_id"]
-                    if (
-                        self._unchecked.get(sibling)
-                        or self._own.get(sibling)
-                        or sibling in self._choices
-                    ):
-                        return None
-                    paths.extend(
-                        str(member.get("path")) for member in _entries(other.get("members"))
-                    )
+        checked = list(self._candidates(item))
+        for other in related[1:]:
+            sibling = other["group_id"]
+            if self._unchecked.get(sibling) or self._own.get(sibling) or sibling in self._choices:
+                return None
+            paths.extend(str(m["path"]) for m in _entries(other.get("members")))
+            checked.extend(self._candidates(other))
+        kept = tuple(path for path in named if path in self._unchecked.get(group, ()))
+        own = tuple(path for path in named if path in self._own.get(group, ()))
+        checked = [path for path in checked if path not in kept] + list(own)
+        if not checked or len(checked) >= len(paths):
+            return None
         plan_id = plan_group_id(normalize_path(Path(path)) for path in named)
-        group_ids: tuple[str, ...] | None = (plan_id,)
         chosen = self._choices.get(group)
-        keep: Mapping[str, Path] | None = None
-        if chosen:
-            keep = {plan_id: Path(chosen)}
         return _Plan(
             paths=tuple(dict.fromkeys(paths)),
-            keep=keep,
-            group_ids=group_ids,
+            keep={plan_id: Path(chosen)} if chosen else None,
+            group_ids=(plan_id,),
             recovery_revision=self._recovery_revision,
-            remove_own=tuple(
-                path
-                for path in named
-                if normalize_path(path) in {normalize_path(it) for it in self._own.get(group, ())}
+            remove_own=own,
+            checked=tuple(checked),
+            songs=tuple(
+                tuple(str(m["path"]) for m in _entries(row.get("members"))) for row in related
             ),
+            kept=kept,
+            remember=bool(kept and self._remember.get(group, False)),
+            revision=self._revisions.get(group, 0),
         )
 
     def recovery_settings_changed(self) -> None:
@@ -2805,7 +3019,7 @@ class DuplicatesController(QObject):
             self._workspace.set_status(msg.DUP_ACTIONS_NOTHING(), error=msg.DUP_KEEP_BLOCKED())
             return
         if self._choices.get(group, "") != path:
-            self._choice_revision += 1
+            self._edited(group)
         if path:
             self._choices[group] = path
             self._unchecked.setdefault(group, set()).discard(path)
@@ -2815,21 +3029,53 @@ class DuplicatesController(QObject):
         self._show(group)
         self._detail_timer.start()
 
+    def _edited(self, group: str) -> None:
+        self._choice_revision += 1
+        self._revisions[group] = self._choice_revision
+        if group in self._asked:
+            self._changed_since_preview.add(group)
+        self._plans.pop(group, None)
+
+    def _remember_changed(self, checked: bool) -> None:
+        if group := self._workspace.selected_group_id():
+            self._remember[group] = checked
+            self._edited(group)
+            self._show(group)
+            self._detail_timer.start()
+
     def set_remove(self, path: str, remove: bool) -> None:
         group = self._workspace.selected_group_id()
         if group is None:
             return
-        members = _entries((self.item(group) or {}).get("members"))
-        if any(entry.get("path") == path and entry.get("own_copy_of") for entry in members):
-            changed = self._own.setdefault(group, set())
-            include = remove
+        related = self._related(group)
+        if not related:
+            return
+        item = related[0]
+        members = _entries(item.get("members"))
+        own = any(m.get("path") == path and m.get("own_copy_of") for m in members)
+        if own:
+            marked = self._own.setdefault(group, set())
+            if (path in marked) == remove:
+                return
+            (marked.add if remove else marked.discard)(path)
+            self._edited(group)
         else:
-            changed = self._unchecked.setdefault(group, set())
-            include = not remove
-        if (path in changed) != include:
-            self._choice_revision += 1
-            (changed.add if include else changed.discard)(path)
-        self._plans.pop(group, None)
+            if not item.get("removable") or not any(
+                path in self._candidates(row) for row in related
+            ):
+                return
+            for row in related:
+                key = str(row["group_id"])
+                paths = (
+                    self._candidates(row)
+                    if len(related) > 1
+                    or row.get("album_rule") in {"whole_album", "album_vs_album"}
+                    else (path,)
+                )
+                marked = self._unchecked.setdefault(key, set())
+                (marked.difference_update if remove else marked.update)(paths)
+                self._remember.setdefault(key, self._hooks.remember_exclusions())
+                self._edited(key)
         self._show(group)
         self._detail_timer.start()
 
@@ -3040,6 +3286,9 @@ class DuplicatesController(QObject):
         view = self._workspace.comparison.view
         if view is None or not view.copies:
             return
+        if action == "tick":
+            self._workspace.comparison.toggle_current()
+            return
         if action in {"play", "switch"}:
             if action == "switch":
                 self._step_listen = (self._step_listen + 1) % len(view.copies)
@@ -3198,7 +3447,7 @@ class DuplicatesController(QObject):
             self._workspace.set_status(msg.DUP_ACTIONS_NOTHING(), error=msg.DUP_KEEP_BLOCKED())
             return
         if self._choices.get(group) != old_choice:
-            self._choice_revision += 1
+            self._edited(group)
         if old_choice is None:
             self._choices.pop(group, None)
         else:
@@ -3299,6 +3548,9 @@ class DuplicatesController(QObject):
             return
         if self.protected_removal(preview):
             return
+        if not _matches_ticks(preview, [plan for _, plan in decisions]):
+            self._workspace.set_status(msg.DUP_ACTIONS_PLAN_AGAIN())
+            return
         left = _files_left(paths, preview)
         if left is None:
             self._workspace.set_status(msg.DUP_ACTIONS_PLAN_AGAIN())
@@ -3314,7 +3566,9 @@ class DuplicatesController(QObject):
             return
         if self.protected_removal(preview):
             return
-        if not self._steps_current(decisions):
+        if not self._steps_current(decisions) or not _matches_ticks(
+            preview, [plan for _, plan in decisions]
+        ):
             return
 
         options = {
@@ -3323,13 +3577,18 @@ class DuplicatesController(QObject):
         }
 
         def work() -> object:
-            return self._hooks.service_factory().execute_duplicate_copies_removal(
+            service = self._hooks.service_factory()
+            chosen = [plan for _, plan in decisions]
+            going = _read_going(service, chosen)
+            result = service.execute_duplicate_copies_removal(
                 paths=[Path(path) for path in paths],
                 group_ids=named,
                 keep=keep or None,
                 confirmation_id=str(confirmation),
                 **options,
             )
+
+            return self._with_survivors(service, result, chosen, going)
 
         self._run("write", work, self._pattern_removed, self._write_failed)
 
@@ -3394,14 +3653,40 @@ class DuplicatesController(QObject):
             return
 
         def work() -> object:
-            return self._hooks.service_factory().preview_duplicate_copies_batches(
+            edited_groups: list[tuple[str, tuple[str, ...]]] = []
+            albums: set[str] = set()
+            siblings: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
+
+            def exclude(row: Mapping[str, Any]) -> bool:
+                edited = choices.excludes(row)
+                cluster = row.get("album_cluster_id")
+                if edited and cluster:
+                    albums.add(cluster)
+                if (edited or cluster) and row.get("removable") and row.get("pattern") == pattern:
+                    title, _ = list_entry(row, artist_only=True)
+                    entry = (title, tuple(str(m["path"]) for m in _entries(row["members"])))
+                    if cluster:
+                        siblings.setdefault(cluster, []).append(entry)
+                    else:
+                        edited_groups.append(entry)
+                return edited
+
+            result = self._hooks.service_factory().preview_duplicate_copies_batches(
                 pattern=pattern,
                 pilot=pilot,
                 comparison_id=snapshot,
                 progress=self._pattern_progress,
                 is_cancelled=self._pattern_stop.is_set,
-                exclude_group=choices.excludes if choices.any() else None,
+                exclude_group=exclude if choices.any() else None,
             )
+            for cluster in albums:
+                edited_groups.extend(siblings.get(cluster, []))
+            return {
+                **result,
+                "_edited": tuple(title + "\n" + "\n".join(paths) for title, paths in edited_groups),
+                "_held": {copy_key(p) for _, paths in edited_groups for p in paths},
+                "_titles": [name for name, _ in edited_groups[:4]],
+            }
 
         def done(result: object) -> None:
             self._slots["write"].queued = lambda: self._confirm_pattern(
@@ -3447,9 +3732,17 @@ class DuplicatesController(QObject):
         confirmation = preview.get("confirmation_id")
         skipped = int(preview.get("groups_set_aside") or 0)
         stay = DUP_CHOICES_STAY(n=skipped) if skipped else ""
+        names = preview.get("_titles") or []
+        if names:
+            stay += " " + ", ".join(names) + ("…" if skipped > len(names) else "")
+        held = set(preview.get("_held") or ())
+        held.update(copy_key(p) for paths in choices.unchecked.values() for p in paths)
+        show = self._file_list(preview.get("_edited") or (), edited=True)
         if not isinstance(confirmation, str) or not confirmation:
             if skipped and preview.get("pattern_groups") == 0:
                 self._workspace.set_status(f"{msg.DUP_ACTIONS_NOTHING()} {stay}")
+                if show:
+                    self._hooks.announce(stay, "", view=show, view_label=ticks.DUP_TICK_SHOW())
                 return
             message = str(preview.get("headline") or msg.DUP_ACTIONS_NO_GROUPS())
             self._workspace.set_status(msg.DUP_ACTIONS_NOTHING(), error=message)
@@ -3463,6 +3756,7 @@ class DuplicatesController(QObject):
             not removed
             or len(listed) != groups
             or removed != preview.get("files_removed")
+            or any(copy_key(p) in held for row in listed for p in row.get("remove_paths", ()))
             or left is None
         ):
             self._workspace.set_status(msg.DUP_ACTIONS_NOTHING(), error=msg.DUP_ACTIONS_AGAIN())
@@ -3478,6 +3772,8 @@ class DuplicatesController(QObject):
         if self.protected_removal(details):
             return
         spec = removal_confirmation(details, scope=scope, show_kept=True, left=left)
+        if show:
+            spec = replace(spec, revise_label=ticks.DUP_TICK_SHOW(), revise=show)
         batches = deepcopy(preview["batches"])
         if not self._hooks.confirm(spec):
             self._workspace.set_status(msg.DUP_ACTIONS_CANCELLED())
@@ -3518,15 +3814,17 @@ class DuplicatesController(QObject):
         self.write_job.on_stop = None
         self._write_failed(message)
 
-    def _file_list(self, paths: Sequence[str]) -> Callable[[], None] | None:
+    def _file_list(
+        self, paths: Sequence[str], *, edited: bool = False
+    ) -> Callable[[], None] | None:
         """Keep a long receipt on the notification even after the comparison changes."""
-        if len(paths) <= 5:
+        if not paths or (not edited and len(paths) <= 5):
             return None
 
         def show() -> None:
             dialog = QDialog(self._workspace)
             dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            dialog.setWindowTitle(msg.CHANGE_FILE_LIST())
+            dialog.setWindowTitle(ticks.DUP_TICK_LIST() if edited else msg.CHANGE_FILE_LIST())
             column = QVBoxLayout(dialog)
             files = QPlainTextEdit(dialog)
             files.setObjectName("duplicateResultFiles")
@@ -3545,6 +3843,8 @@ class DuplicatesController(QObject):
         self.write_job.controls = JobControls()
         self.write_job.on_stop = None
         outcome = _mapping(result)
+        if outcome.get("remember_failed"):
+            self._hooks.announce(ticks.DUP_TICK_FAILED(), msg.DUP_ACTIONS_HISTORY())
         count = int(outcome.get("files_removed") or 0)
         if not count:
             self._workspace.set_status(
@@ -3586,11 +3886,67 @@ class DuplicatesController(QObject):
             )
         self.refresh_after_scan()
 
+    def _keep_all(self, group: str) -> None:
+        related = self._related(group)
+        if not related or self._slots["write"].thread is not None:
+            return
+        revision = self._choice_revision
+        choices = []
+        for item in related:
+            key = item["group_id"]
+            paths = [Path(m["path"]) for m in _entries(item.get("members"))]
+            unchecked = self._unchecked.get(key, set())
+            if not unchecked or set(self._candidates(item)) != unchecked or self._own.get(key):
+                return
+            choices.append(paths)
+
+        def advance(_result: object) -> None:
+            if self._workspace.selected_group_id() != group or revision != self._choice_revision:
+                return
+            names = {row["group_id"] for row in related}
+            view = self._workspace.group_list
+            for offset in range(1, view.model().rowCount()):
+                index = view.model().index(
+                    (view.currentIndex().row() + offset) % view.model().rowCount(), 0
+                )
+                if index.data(GROUP_ID_ROLE) not in names:
+                    view.setCurrentIndex(index)
+                    break
+            self._workspace.set_status(
+                msg.DUP_ACTIONS_SAVED() if remember else ticks.DUP_KEPT_ALL()
+            )
+
+        remember = self._remember.get(group, False)
+        if not remember:
+            advance(None)
+            return
+        if refusal := self._hooks.write_refusal(ask=True):
+            self._workspace.set_status(msg.DUP_ACTIONS_NOT_SAVED(), error=refusal)
+            return
+        if revision != self._choice_revision or group != self._workspace.selected_group_id():
+            return
+
+        def work() -> None:
+            service = self._hooks.service_factory()
+            for paths in choices:
+                service.remember_duplicate_exclusion(paths=paths)
+
+        def failed(message: str) -> None:
+            self._workspace.set_status(msg.DUP_ACTIONS_NOT_SAVED(), error=message)
+
+        self.write_job.label = msg.DUP_ACTIONS_SAVING()
+        if self._run("write", work, advance, failed):
+            self._workspace.set_status(msg.DUP_ACTIONS_SAVING())
+
     def remove(self, *, allow_other_albums: bool = False) -> None:
         """Plan and check recovery space immediately before asking for removal."""
 
         group = self._workspace.selected_group_id()
         if group is None:
+            return
+        view = self._workspace.comparison.view
+        if view and view.group_id == group and view.keep_all:
+            self._keep_all(group)
             return
         refusal = self._hooks.write_refusal(ask=True)
         if refusal:
@@ -3635,6 +3991,9 @@ class DuplicatesController(QObject):
             if plan.recovery_revision != self._recovery_revision:
                 self._workspace.set_status(msg.DUP_ACTIONS_RECOVERY())
                 return
+            if self._plan_for(group) != replace(plan, allow_other_albums=False):
+                self._workspace.set_status(ticks.DUP_TICK_CHANGED())
+                return
             plan.preview = _mapping(result)
             self._plans[group] = plan
             if self._workspace.selected_group_id() == group:
@@ -3646,6 +4005,7 @@ class DuplicatesController(QObject):
             self._workspace.set_status(msg.DUP_ACTIONS_NOTHING(), error=message)
 
         if self._run("write", work, done, failed):
+            self.write_job.label = msg.DUP_ACTIONS_PLAN()
             self._workspace.set_status(msg.DUP_ACTIONS_PLAN())
 
     @Slot(int, int, str)
@@ -3708,8 +4068,20 @@ class DuplicatesController(QObject):
             return
         if self.protected_removal(preview):
             return
+        if not _matches_ticks(preview, [plan]):
+            self._workspace.set_status(msg.DUP_ACTIONS_PLAN_AGAIN())
+            return
+        self._asked.add(group)
+        self._changed_since_preview.discard(group)
         confirmation_spec = removal_confirmation(
-            preview, scope=msg.DUP_ACTIONS_ALBUMS() if plan.allow_other_albums else ""
+            preview,
+            scope=msg.DUP_ACTIONS_ALBUMS() if plan.allow_other_albums else "",
+            show_kept=True,
+        )
+        confirmation_spec = replace(
+            confirmation_spec,
+            revise_label=ticks.DUP_TICK_CHANGE(),
+            revise=self._workspace.comparison.copy_table.setFocus,
         )
         if not self._hooks.confirm(confirmation_spec):
             self._workspace.set_status(msg.DUP_ACTIONS_NO_CHANGES())
@@ -3728,6 +4100,15 @@ class DuplicatesController(QObject):
             return
         if self.protected_removal(preview):
             return
+        current = self._plan_for(group)
+        if (
+            self._workspace.selected_group_id() != group
+            or current is None
+            or replace(current, allow_other_albums=plan.allow_other_albums) != plan
+            or not _matches_ticks(preview, [plan])
+        ):
+            self._workspace.set_status(ticks.DUP_TICK_CHANGED())
+            return
         confirmation = str(preview["confirmation_id"])
         options = playlist_removal_arguments(preview)
         total = int(preview.get("files_removed") or 0)
@@ -3735,7 +4116,9 @@ class DuplicatesController(QObject):
         self._show_removal_progress(0, total, "")
 
         def work() -> object:
-            return self._hooks.service_factory().execute_duplicate_copies_removal(
+            service = self._hooks.service_factory()
+            going = _read_going(service, [plan])
+            result = service.execute_duplicate_copies_removal(
                 progress=self.removal_progressed.emit,
                 paths=[Path(path) for path in plan.paths],
                 confirmation_id=confirmation,
@@ -3746,10 +4129,23 @@ class DuplicatesController(QObject):
                 **options,
             )
 
+            return self._with_survivors(service, result, [plan], going)
+
         if not self._run(
             "write", work, lambda result: self._removed(group, result), self._write_failed
         ):
             self._workspace.set_status(msg.DUP_ACTIONS_WAIT())
+
+    @staticmethod
+    def _with_survivors(
+        service: Any, result: Mapping[str, Any], plans: Sequence[_Plan], going: Sequence[Any]
+    ) -> Mapping[str, Any]:
+        try:
+            _save_survivors(service, result, plans, going)
+        except Exception:
+            # Saving is separate from the already journalled removal. Keep its Undo.
+            return {**result, "remember_failed": True}
+        return result
 
     def _removed(self, group: str, result: object) -> None:
         document = _mapping(result)
@@ -3789,6 +4185,10 @@ class DuplicatesController(QObject):
             for name in names:
                 self._choices.pop(name, None)
                 self._unchecked.pop(name, None)
+                self._remember.pop(name, None)
+                self._asked.discard(name)
+                self._changed_since_preview.discard(name)
+                self._revisions.pop(name, None)
                 self._own.pop(name, None)
                 self._plans.pop(name, None)
             self._workspace.set_groups(
@@ -3801,7 +4201,10 @@ class DuplicatesController(QObject):
             # The visible rows may be only one page, or filtered. The new comparison publishes
             # the full pattern counts to All waiting, the tab and the navigation badge together.
             self.refresh_after_copies_changed()
-        if companion_failed:
+        if document.get("remember_failed"):
+            self._workspace.set_status(ticks.DUP_TICK_FAILED())
+            self._hooks.announce(ticks.DUP_TICK_FAILED(), msg.DUP_ACTIONS_HISTORY())
+        elif companion_failed:
             self._workspace.set_status(
                 msg.DUP_ACTIONS_COPIES(n=removed, companions=companion_summary),
                 error=msg.DUP_ACTIONS_COMPANIONS_FAILED(),
@@ -4159,18 +4562,33 @@ def follow_rows(preview: Mapping[str, Any]) -> tuple[list[ChangeRow], bool, bool
     return rows, has_plex, has_playlist
 
 
+def _short_location(path: str) -> str:
+    file = PureWindowsPath(path)
+    parts = file.parts[1:] if file.anchor else file.parts
+    return " / ".join(parts[-3:])
+
+
 def removal_confirmation(
     preview: Mapping[str, Any], *, scope: str = "", show_kept: bool = False, left: int = 0
 ) -> WriteConfirmationSpec:
     """The one confirmation of a duplicate removal (kind ``remove``), from its preview."""
 
     groups = _entries(preview.get("groups"))
+    sample: list[tuple[str, str, str, str]] = []
+    stays: list[str] = []
     removed = int(preview.get("files_removed") or 0)
     title = removal_title(removed)
     destinations = _mapping(preview.get("removal_destinations"))
     companions = _entries(preview.get("companions"))
     rows: list[ChangeRow] = []
     for group in groups:
+        members = (
+            {str(m.get("path")): m for m in _entries(group.get("members"))}
+            if len(sample) < 6
+            else {}
+        )
+        if len(groups) == 1:
+            stays.extend(str(p) for p in _kept_paths(group))
         if show_kept:
             for path in _kept_paths(group):
                 rows.append(
@@ -4183,6 +4601,21 @@ def removal_confirmation(
                     )
                 )
         for path in group.get("remove_paths") or []:
+            if len(sample) < 6:
+                member = members.get(str(path), {})
+                size = member.get("size_bytes")
+                sample.append(
+                    (
+                        str(path),
+                        _short_location(str(path)),
+                        " ".join(quality_text(member).split(" · ")[:2])
+                        if member
+                        else msg.DUP_PROOF_UNMEASURED(),
+                        removal_size(size)
+                        if type(size) is int and size >= 0
+                        else msg.DUP_PROOF_UNMEASURED(),
+                    )
+                )
             rows.append(
                 ChangeRow(
                     PureWindowsPath(str(path)).name,
@@ -4212,11 +4645,17 @@ def removal_confirmation(
         problems.append(str(notice))
     if capacity.get("low_disk_warning") and capacity_message:
         problems.append(capacity_message)
-    from beatneat.ui.window_text import format_bytes
 
+    total = combined_size([preview.get("bytes_freed")])
+    amount = (
+        removal_size(total, include_rounded=True)
+        if total is not None
+        else msg.DUP_PROOF_UNMEASURED()
+    )
     summary = msg.DUP_CONFIRM_SUMMARY(
-        size=format_bytes(int(preview.get("bytes_freed") or 0)),
-        destinations=removal_destination_summary(preview),
+        size=amount,
+        destinations=removal_destination_summary(preview)
+        or msg.ANALYTICS_CHART_COUNTS_COPIES(n=removed),
     )
     if proposals := int(preview.get("proposals_removed") or 0):
         summary += " " + DUP_REVIEW_BEFORE(n=proposals)
@@ -4257,6 +4696,17 @@ def removal_confirmation(
         undo.append(msg.DUP_CONFIRM_UNDO_TRASH(trash=trash_label()))
     return WriteConfirmationSpec(
         title=title,
+        removal_cards=RemovalCards(
+            removed,
+            len(groups),
+            amount,
+            tuple(sample),
+            "\n".join(_short_location(p) for p in stays),
+            "\n".join(
+                f"{r.track} · {r.field} · {r.before or '—'} → {r.after or '—'}" for r in along[:6]
+            )
+            or " ".join(undo),
+        ),
         eyebrow=(
             msg.DUP_CONFIRM_LOCATIONS(first=locations[0], second=locations[1])
             if len(locations) == 2

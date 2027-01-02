@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from scripts.trial import (
+    answers,
     checklist,
     demo_music,
     isolation,
@@ -68,6 +69,24 @@ def folder(tmp_path: Path) -> Path:
 
 
 # -- the walls' rules ------------------------------------------------------------------------------
+
+
+def test_the_trial_offers_no_drives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from beatneat.application import moved_folder_finder
+    from beatneat.providers import http
+
+    monkeypatch.setattr(moved_folder_finder, "connected_drives", lambda: ("outside",))
+    monkeypatch.setattr(moved_folder_finder, "volume_answers", lambda _root: False)
+    monkeypatch.setenv(isolation.ENV_DATA, str(tmp_path))
+    monkeypatch.setattr(isolation, "active", lambda: SimpleNamespace(data=tmp_path))
+    monkeypatch.setattr(http.UrllibTransport, "send", http.UrllibTransport.send)
+    monkeypatch.setattr(http.RateLimiter, "acquire", http.RateLimiter.acquire)
+    answers.install(tmp_path)
+    assert moved_folder_finder.connected_drives() == ()
+    assert moved_folder_finder.volume_answers(moved_folder_finder.volume_root(tmp_path))
+    assert not moved_folder_finder.volume_answers(Path("Another volume"))
 
 
 def test_the_trial_writes_in_its_data_folder_only(walls: isolation.Walls, tmp_path: Path) -> None:

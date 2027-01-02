@@ -26,7 +26,7 @@ def test_reviewed_metadata_is_explicit_and_portable() -> None:
     profiles = SettingsProfileService()
     chosen = UserSettings.model_validate({KEY: "suggest"})
     profile = profiles.portable_document(chosen)
-    assert profile["schema"] == "mp3-cleaner-settings-profile-v118"
+    assert profile["schema"] == "mp3-cleaner-settings-profile-v119"
     assert profiles.preview_document(profile, defaults).settings == chosen
     with pytest.raises(ValueError):
         UserSettings.model_validate({KEY: "yes"})

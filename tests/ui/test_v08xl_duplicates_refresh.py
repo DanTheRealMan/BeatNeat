@@ -274,7 +274,8 @@ class FakeService:
 
     def preview_duplicate_copies_removal(self, **options: Any) -> dict[str, Any]:
         self.calls.append(("preview", options))
-        group = self._preview(options["paths"], options.get("keep"))
+        requested = [path for path in options["paths"] if path not in options.get("kept_paths", ())]
+        group = self._preview(requested, options.get("keep"))
         if group.get("album_rule") == "whole_album" and options.get("keep"):
             return {
                 "confirmation_id": None,
@@ -304,7 +305,8 @@ class FakeService:
 
     def execute_duplicate_copies_removal(self, **options: Any) -> dict[str, Any]:
         self.calls.append(("execute", options))
-        group = self._preview(options["paths"], options.get("keep"))
+        requested = [path for path in options["paths"] if path not in options.get("kept_paths", ())]
+        group = self._preview(requested, options.get("keep"))
         return {
             "status": "completed",
             "run_id": RUN_ID,
@@ -389,7 +391,7 @@ def test_the_comparison_names_each_copy_in_plain_words() -> None:
     assert view.why.title == "Why this copy is kept"
     assert view.why.reason(KEPT) == "It's in the folder of its own album."
     assert kept.reason == view.why.reason(KEPT)
-    assert summary_text([_group()]) == ("1 group · 9.4 MB could be freed")
+    assert summary_text([_group()]) == ("1 group · 9.40 MB could be freed")
     assert tags_text({"title": "x", "artist": "y", "tag_status": "written"}) == (
         "title and artist only · reviewed"
     )
@@ -467,15 +469,15 @@ def test_duplicates_lists_groups_and_compares_the_selected_copies(
     workspace = window.duplicates_workspace
     comparison = workspace.comparison
 
-    assert workspace.summary_label.text().startswith("1 group · 9.4 MB could be freed")
+    assert workspace.summary_label.text().startswith("1 group · 9.40 MB could be freed")
     assert (
         f"1 copy to the {TRASH} · 1 copy to the recovery folder" in workspace.summary_label.text()
     )
     assert workspace.group_list.currentIndex().row() == 0
     cards = comparison.cards
     assert [card.copy.tag for card in cards] == [KEEP_RANKED, REMOVE, REMOVE]
-    _settle(qtbot, lambda: comparison.cards[0].values["Plex"].text() == "4 stars · 18 plays")
-    assert comparison.cards[1].values["Plex"].text() == "no rating · 3 plays"
+    _settle(qtbot, lambda: comparison.cards[0].copy.plex == "4 stars · 18 plays")
+    assert comparison.cards[1].copy.plex == "no rating · 3 plays"
     assert comparison.cards[1].copy.plex_difference == "3 plays carry to the kept copy"
     assert comparison.remove_button.text() == "Remove 2 copies…"
     assert comparison.remove_button.property("kind") == "remove"
@@ -493,11 +495,11 @@ def test_sorting_a_duplicate_page_preserves_the_current_group(window: MainWindow
 
     assert workspace.group_list.model().index(0, 6).data() == "12.4 MB"
     workspace.group_list.sortByColumn(6, Qt.SortOrder.AscendingOrder)
-    assert workspace.group_list.model().index(0, 6).data() == "9.4 MB"
+    assert workspace.group_list.model().index(0, 6).data() == "9.40 MB"
     assert workspace.selected_group_id() == large["group_id"]
 
     workspace.set_groups([large, small], more=True, keep_selection=large["group_id"])
-    assert workspace.group_list.model().index(0, 6).data() == "9.4 MB"
+    assert workspace.group_list.model().index(0, 6).data() == "9.40 MB"
     assert workspace.selected_group_id() == large["group_id"]
 
     workspace.group_list.sortByColumn(-1, Qt.SortOrder.AscendingOrder)
@@ -664,13 +666,13 @@ def test_clearing_remove_this_copy_keeps_it_out_of_the_removal(
 
     def previewed_two() -> bool:
         previews = [options for name, options in service.calls if name == "preview"]
-        return len(previews[-1]["paths"]) == 2
+        return previews[-1].get("kept_paths") == [Path(DOWNLOAD)]
 
     _settle(qtbot, previewed_two)
     _settle(qtbot, lambda: not window.duplicates_controller.busy())
 
     paths = [options for name, options in service.calls if name == "preview"][-1]["paths"]
-    assert [str(path).replace("\\", "/") for path in paths] == [KEPT, COMPILATION]
+    assert set(paths) - {Path(DOWNLOAD)} == {Path(KEPT), Path(COMPILATION)}
     assert comparison.remove_button.text() == "Remove 1 copy…"
 
 
@@ -770,9 +772,7 @@ def test_check_the_bytes_match_reads_the_group_copies(
     assert comparison.byte_result_label.text().startswith("2 of 3 copies are byte-identical")
 
 
-def test_the_page_stacks_small_groups_at_narrow_and_wide_sizes(
-    window: MainWindow, qtbot: Any
-) -> None:
+def test_the_page_pins_a_keeper_when_there_is_room(window: MainWindow, qtbot: Any) -> None:
     window.show()
     qtbot.waitExposed(window)
     _drive(window, qtbot, [_group()])
@@ -782,7 +782,12 @@ def test_the_page_stacks_small_groups_at_narrow_and_wide_sizes(
         QApplication.processEvents()
         assert comparison.copy_table.isVisible()
         assert comparison.cards_layout.direction() == QBoxLayout.Direction.TopToBottom
-        assert all(isinstance(card, CopyCard) and card.isVisible() for card in comparison.cards)
+        _settle(qtbot, lambda: comparison._wide_pair == (comparison.width() >= 398))
+        assert all(isinstance(card, CopyCard) for card in comparison.cards)
+        assert comparison.grid.right.path == COMPILATION
+        assert comparison.cards[1].isVisible()
+        assert comparison.cards[0].isVisible() == (comparison.width() >= 398)
+        assert not comparison.cards[2].isVisible()
 
 
 def test_replacing_a_page_selects_and_renders_its_choice_once(window: MainWindow) -> None:
@@ -872,7 +877,8 @@ def test_remove_plans_first_when_the_plan_is_stale(
     _settle(qtbot, lambda: any(call[0] == "execute" for call in service.calls))
 
     execute = next(options for name, options in service.calls if name == "execute")
-    assert [str(path).replace("\\", "/") for path in execute["paths"]] == [KEPT, COMPILATION]
+    assert execute["kept_paths"] == [Path(DOWNLOAD)]
+    assert set(execute["paths"]) - set(execute["kept_paths"]) == {Path(KEPT), Path(COMPILATION)}
 
 
 # -- one copy per format class; the rail's count -----------------------------------------------
@@ -1445,7 +1451,8 @@ def test_large_comparison_opens_the_selected_copys_full_evidence(
     assert not any(action == "execute" for action, _ in service.calls)
     comparison.set_compact_threshold(7)
     assert comparison.copy_table.isVisible()
-    assert not any(card.isHidden() for card in comparison.cards)
+    assert comparison.grid.shown == [comparison.cards[0], comparison.cards[5]]
+    assert comparison.grid.left.path == KEPT
 
 
 def test_step_through_can_remember_and_undo_a_not_duplicates_decision(

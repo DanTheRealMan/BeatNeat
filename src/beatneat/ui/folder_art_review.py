@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 from mutagen import MutagenError
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 
 from beatneat.application.album_artwork_cohort import AlbumArtworkCohortService
@@ -34,14 +33,15 @@ from beatneat.db.engine import SessionFactory
 from beatneat.domain.cover_facts import (
     MATCH_DISTANCE,
     PictureFact,
-    hash_distance,
+    matching_hashes,
     picture_fact,
     picture_groups,
 )
 from beatneat.messages import display_number
 from beatneat.providers.reviewer_artwork import ReviewerArtworkError, read_reviewer_image_file
 from beatneat.ui import review_messages as words
-from beatneat.ui.image_decode import decode_image, encode_image
+from beatneat.ui.cover_views import dimensions, thumbnail
+from beatneat.ui.image_decode import decode_image
 from beatneat.ui.tool_common import entries
 from beatneat.ui.tool_model import ToolRow
 
@@ -75,7 +75,7 @@ class FolderPicture:
 
     @property
     def size(self) -> str:
-        return f"{display_number(self.fact[2])} \u00d7 {display_number(self.fact[3])} px"
+        return dimensions(self.fact[2], self.fact[3])
 
     @property
     def pixels(self) -> int:
@@ -342,24 +342,12 @@ def _larger_copy(old: FolderPicture, new: FolderPicture) -> bool:
         new.pixels > old.pixels
         and before is not None
         and after is not None
-        and hash_distance(before, after) <= MATCH_DISTANCE
+        and matching_hashes(before, after, distance=MATCH_DISTANCE)
     )
 
 
 def encode_thumbnail(data: bytes, side: int) -> bytes | None:
-    """Make a bounded display rendition on the audit thread."""
-    # 0.8.65: decoded without the interpreter lock in Qt's image locks (ui/image_decode).
-    image = decode_image(data)
-    if image.isNull():
-        return None
-    if max(image.width(), image.height()) > side:
-        image = image.scaled(
-            side,
-            side,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-    return encode_image(image, b"jpeg", 85) or None
+    return thumbnail(data, side)
 
 
 def _picture(

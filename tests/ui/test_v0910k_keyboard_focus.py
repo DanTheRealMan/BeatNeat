@@ -46,7 +46,7 @@ from beatneat.ui.genres_time_style import tokens_of
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.mood_songs import FIELDS, MoodSongs, song_of
 from beatneat.ui.navigation_map import Workspace
-from beatneat.ui.review_rail import ReviewDecidedProgress, ReviewFiltersRail
+from beatneat.ui.review_rail import ReviewDecidedProgress, ReviewFiltersRail, ReviewStateSegment
 from beatneat.ui.theme import stylesheet_for_theme
 from beatneat.ui.tool_catalog import ADAPTERS
 from beatneat.ui.tool_chips import CountChip, CountChips
@@ -139,6 +139,13 @@ def _search(qtbot: Any, hub: Any, words: str) -> Any:
     hub.page.finder.setFocus()
     QTest.keyClicks(hub.page.finder, words)
     results = hub.page.results
+    qtbot.waitUntil(lambda: hub.page._query == words)
+    assert len(results.rows) > 2, [match.key for match in results.matches]
+    assert all(row.isVisible() for row in results.rows), [
+        match.key
+        for match, row in zip(results.matches, results.rows, strict=True)
+        if not row.isVisible()
+    ]
     qtbot.waitUntil(lambda: len(results.rows) > 2 and results.rows[-1].isVisible())
     return results
 
@@ -542,12 +549,25 @@ def test_every_step_opens_on_its_first_step_and_closes_on_the_button(qtbot: Any)
 # Names and kinds of controls ---------------------------------------------------------------------
 
 
+def test_empty_review_shows_one_count_even_when_all_the_buttons_fit(qtbot: Any) -> None:
+    segment = ReviewStateSegment()
+    qtbot.addWidget(segment)
+    segment.resize(1400, 60)
+    segment.set_current("decide")
+    segment.set_counts({})
+    assert segment.strip.isHidden()
+    assert segment.menu.currentText() == "To decide 0"
+    segment.set_counts({"state:approved": 1})
+    assert not segment.strip.isHidden()
+    assert segment.buttons["approved"].text() == "Approved 1"
+
+
 def test_the_rail_of_review_has_a_name_for_each_entry(qtbot: Any) -> None:
     rail, progress = ReviewFiltersRail(), ReviewDecidedProgress()
     qtbot.addWidget(rail)
     qtbot.addWidget(progress)
     names = [spoken(button) for button in (*rail.list_buttons.values(), *rail.entries.values())]
-    assert all(names) and {"Your decisions", "Intake inbox"} <= {*names}
+    assert all(names) and {"Your decisions", "Inbox"} <= {*names}
     assert spoken(progress.bar) == progress.accessibleName()
 
 

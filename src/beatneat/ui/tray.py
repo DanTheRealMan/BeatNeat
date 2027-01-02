@@ -41,7 +41,9 @@ from beatneat.application.service_control import (
     State,
     View,
 )
+from beatneat.ui import messages_tray as msg
 from beatneat.ui import review_messages as words
+from beatneat.ui.activity_jobs import job_name
 from beatneat.ui.notices import dismiss_notice, show_notice
 from beatneat.ui.thread_lifetime import release_worker, start_worker
 from beatneat.ui.tray_icon import badge as badge
@@ -70,46 +72,46 @@ type Action = (
 type Dispatch = Callable[[Action, View], None]
 
 _HEADINGS = {
-    "occupied": "Another program has this address",
-    "unreachable": "Can't reach the server",
-    "down": "The server stopped unexpectedly",
-    "starting": "Starting the server…",
-    "stopped": "Server stopped",
-    "attention": "Check interrupted work in BeatNeat",
-    "update": "An update is waiting",
-    "stopping": "Stopping safely…",
-    "working": "Server working",
-    "ready": "Server running",
+    "occupied": msg.TRAY_OCCUPIED,
+    "unreachable": msg.TRAY_UNREACHABLE,
+    "down": msg.TRAY_DOWN,
+    "starting": msg.TRAY_STARTING,
+    "stopped": msg.TRAY_STOPPED,
+    "attention": msg.TRAY_ATTENTION,
+    "update": msg.TRAY_UPDATE,
+    "stopping": msg.TRAY_STOPPING,
+    "working": msg.TRAY_WORKING,
+    "ready": msg.TRAY_RUNNING,
 }
 _ALERTS = frozenset({"occupied", "unreachable", "down", "attention", "update"})
 
 
-def progress_text(done: int, total: int, eta: int | None) -> tuple[str, str]:
-    count = f"{done:,} of {total:,}"
+def progress_text(done: int, total: int, eta: int | None) -> tuple[str, int, str | None]:
+    count = msg.TRAY_COUNT(done=done, total=total)
     percent = min(100, 100 * done // total)
     if eta is None:
-        return count, f"{percent}% · estimating time left"
+        return count, percent, None
     minutes = (eta + 59) // 60
-    left = f"{minutes:,} min" if minutes > 1 else "about a minute"
-    return count, f"{percent}% · {left} left"
+    left = msg.TRAY_MINUTES(minutes=minutes) if minutes > 1 else msg.TRAY_MINUTE()
+    return count, percent, left
 
 
 UPDATE_HELP = (
-    "After an update, close this icon and open it again.",
-    "If the server still runs the earlier version, restart it.",
+    msg.TRAY_REOPEN,
+    msg.TRAY_OLDER,
 )
 
 
 def lines(view: View, *, split_progress: bool = False) -> list[str]:
     """Only the names and counts approved for the local display, including its tooltip."""
-    text = [_HEADINGS[view.state]]
+    text = [_HEADINGS[view.state]()]
     if view.newer_library:
         notice = words.DIALOG_NEWER_LIBRARY()
         text.extend(wrap(notice, width=40) if split_progress else [notice])
     if view.state == "occupied":
-        text.append("Another user or app may be running it. You can only watch.")
+        text.append(msg.TRAY_WATCH())
     elif view.state == "unreachable":
-        text.extend(UPDATE_HELP)
+        text.extend(message() for message in UPDATE_HELP)
     observed = view.observation
     if observed is None:
         return text
@@ -117,37 +119,42 @@ def lines(view: View, *, split_progress: bool = False) -> list[str]:
     if status.starting:
         text.append(status.starting)
     if status.writing:
-        text.append("Writing files")
+        text.append(msg.TRAY_WRITING())
     elif status.writer == "window":
-        text.append("The window makes the changes")
+        text.append(msg.TRAY_WINDOW())
     elif status.writer == "another":
-        text.append("Another program makes the changes")
+        text.append(msg.TRAY_ANOTHER())
     job = status.work
     if job.job:
+        name = job_name(job.job)
         if job.total and job.done is not None:
-            progress, estimate = progress_text(job.done, job.total, job.eta_seconds)
+            progress, percent, left = progress_text(job.done, job.total, job.eta_seconds)
             if split_progress:
-                text.extend((job.job, progress))
+                text.extend((name, progress))
             else:
-                text.append(f"{job.job}: {progress}")
-            text.append(estimate)
+                text.append(f"{name}: {progress}")
+            text.append(
+                msg.TRAY_ESTIMATING(percent=percent)
+                if left is None
+                else msg.TRAY_LEFT(percent=percent, left=left)
+            )
         else:
-            text.append(job.job)
+            text.append(name)
     counts = [
         label
         for count, label in (
-            (job.running if job.running > 1 else 0, f"{job.running:,} running"),
-            (job.waiting, f"{job.waiting:,} waiting"),
-            (job.paused, f"{job.paused:,} paused"),
+            (job.running if job.running > 1 else 0, msg.TRAY_ACTIVE(running=job.running)),
+            (job.waiting, msg.TRAY_WAITING(waiting=job.waiting)),
+            (job.paused, msg.TRAY_PAUSED(paused=job.paused)),
         )
         if count
     ]
     if counts:
         text.append(" · ".join(counts))
     if observed.instance.origin == "scheduler":
-        text.append("Use Task Scheduler to make changes")
+        text.append(msg.TRAY_SCHEDULER())
     if observed.instance.origin == "terminal":
-        text.append("Start it again from the terminal")
+        text.append(msg.TRAY_TERMINAL())
     return text
 
 
@@ -155,7 +162,7 @@ class Menu(QMenu):
     """Keep action objects stable while progress changes under a keyboard selection."""
 
     def __init__(self, *, dispatch: Dispatch) -> None:
-        super().__init__("BeatNeat status")
+        super().__init__(msg.TRAY_STATUS())
         self.setAccessibleName(self.title())
         self.setStyleSheet("QMenu::item { min-height: 24px; }")
         self._reposition = QTimer(self)
@@ -167,33 +174,33 @@ class Menu(QMenu):
         for action in self.details:
             action.setEnabled(False)
         self.addSeparator()
-        self.panel = self.addAction("Show status panel")
+        self.panel = self.addAction(msg.TRAY_PANEL())
         self.panel.setVisible(False)
-        self.desktop = self._action("Open BeatNeat", "desktop")
-        self.health = self._action("Health and logs", "health")
+        self.desktop = self._action(msg.TRAY_OPEN(), "desktop")
+        self.health = self._action(msg.TRAY_HEALTH(), "health")
         self.health.setVisible(False)
-        self.review = self._action("Open Review in the browser", "review")
+        self.review = self._action(msg.TRAY_REVIEW(), "review")
         self.addSeparator()
-        self.start = self._action("Start server", "start")
-        self.stop = self._action("Stop server", "stop")
-        self.restart = self._action("Restart server", "restart")
-        self.keep = self._action("Keep running", "keep")
-        self.refresh = self._action("Check again", "refresh")
-        self.mirror_menu = self.addMenu("MusicBrainz on this computer")
+        self.start = self._action(msg.TRAY_START(), "start")
+        self.stop = self._action(msg.TRAY_STOP(), "stop")
+        self.restart = self._action(msg.TRAY_RESTART(), "restart")
+        self.keep = self._action(msg.TRAY_KEEP(), "keep")
+        self.refresh = self._action(msg.TRAY_AGAIN(), "refresh")
+        self.mirror_menu = self.addMenu(msg.TRAY_MIRROR())
         self.mirror_state = ""
         self.mirror_line = self.mirror_menu.addAction("")
         self.mirror_line.setEnabled(False)
-        self.mirror_start = self.mirror_menu.addAction("Start MusicBrainz")
-        self.mirror_stop = self.mirror_menu.addAction("Stop MusicBrainz")
-        self.mirror_check = self.mirror_menu.addAction("Check MusicBrainz again")
-        self.mirror_settings = self.mirror_menu.addAction("MusicBrainz settings…")
+        self.mirror_start = self.mirror_menu.addAction(msg.TRAY_MIRROR_START())
+        self.mirror_stop = self.mirror_menu.addAction(msg.TRAY_MIRROR_STOP())
+        self.mirror_check = self.mirror_menu.addAction(msg.TRAY_MIRROR_CHECK())
+        self.mirror_settings = self.mirror_menu.addAction(msg.TRAY_MIRROR_SETTINGS())
         self.mirror_start.triggered.connect(lambda: self._choose("mirror-start"))
         self.mirror_stop.triggered.connect(lambda: self._choose("mirror-stop"))
         self.mirror_check.triggered.connect(lambda: self._choose("mirror-check"))
         self.mirror_settings.triggered.connect(lambda: self._choose("mirror-config"))
         self.mirror_menu.menuAction().setVisible(False)
         self.addSeparator()
-        self.quiet = self.addAction("Quiet until I close this icon")
+        self.quiet = self.addAction(msg.TRAY_QUIET())
         self.quiet.setCheckable(True)
         self.close_icon = self._action(words.SETTINGS_ACTION_CLOSE_ICON(), "close")
         self.update_view(self.view)
@@ -241,7 +248,7 @@ class Menu(QMenu):
         self.mirror_stop.setVisible(mirror.allowed and self.view.can_start)
         self.mirror_stop.setEnabled(self.view.can_start)
         self.mirror_settings.setText(
-            "MusicBrainz settings…" if mirror.allowed else "Allow BeatNeat to start and stop it…"
+            msg.TRAY_MIRROR_SETTINGS() if mirror.allowed else msg.TRAY_ALLOW()
         )
 
     def _choose(self, action: Action) -> None:
@@ -254,20 +261,20 @@ class Menu(QMenu):
         self.dispatch(action, view)
 
     def choose_stop(self, restart: bool) -> Command | None:
-        verb = "restart" if restart else "stop"
+
         box = show_notice("box")
-        box.setWindowTitle("Restart server" if restart else "Stop server")
-        box.setText(f"When should the server {verb}?")
-        box.setInformativeText(
-            "It will finish the file in progress and take no new changes. "
-            "A job that can't pause will finish first. This may take several minutes."
+        box.setWindowTitle(msg.TRAY_RESTART() if restart else msg.TRAY_STOP())
+        box.setText(msg.TRAY_ASK_RESTART() if restart else msg.TRAY_ASK_STOP())
+        box.setInformativeText(msg.TRAY_FINISH())
+        pause = box.addButton(
+            msg.TRAY_PAUSE_RESTART() if restart else msg.TRAY_PAUSE_STOP(),
+            QMessageBox.ButtonRole.ActionRole,
         )
-        pause = box.addButton(f"Pause work and {verb}", QMessageBox.ButtonRole.ActionRole)
         after = box.addButton(
-            "Restart after this job" if restart else "Stop after this job",
+            msg.TRAY_AFTER_RESTART() if restart else msg.TRAY_AFTER_STOP(),
             QMessageBox.ButtonRole.AcceptRole,
         )
-        keep = box.addButton("Keep running", QMessageBox.ButtonRole.RejectRole)
+        keep = box.addButton(msg.TRAY_KEEP(), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(keep)
         box.setEscapeButton(keep)
         box.exec()
@@ -293,8 +300,8 @@ class Menu(QMenu):
         self.keep.setVisible(view.can_cancel)
         observed = view.observation
         busy = observed and observed.status.busy
-        self.stop.setText("Stop server…" if busy else "Stop server")
-        self.restart.setText("Restart server…" if busy else "Restart server")
+        self.stop.setText(msg.TRAY_STOP_MENU() if busy else msg.TRAY_STOP())
+        self.restart.setText(msg.TRAY_RESTART_MENU() if busy else msg.TRAY_RESTART())
         self.review.setVisible(bool(observed and observed.status.review_port))
         self.review.setEnabled(
             bool(
@@ -315,7 +322,7 @@ class StatusWindow(QWidget):
 
     def __init__(self, menu: Menu) -> None:
         super().__init__()
-        self.setWindowTitle("BeatNeat status")
+        self.setWindowTitle(msg.TRAY_STATUS())
         self.setAccessibleName(self.windowTitle())
         from beatneat.ui.fonts import register_bundled_fonts
         from beatneat.ui.theme import THEME_TOKENS, resolve_theme, stylesheet_for_theme
@@ -350,7 +357,7 @@ class StatusWindow(QWidget):
         title = QHBoxLayout()
         title.setSpacing(12)
         self.mark = QLabel()
-        self.heading = QLabel("Checking the server…")
+        self.heading = QLabel(msg.TRAY_CHECKING())
         self.heading.setProperty("typeStyle", "heading")
         self.heading.setTextFormat(Qt.TextFormat.PlainText)
         self.heading.setWordWrap(True)
@@ -363,7 +370,7 @@ class StatusWindow(QWidget):
         self.summary.hide()
         layout.addWidget(self.summary)
         self.progress = QProgressBar()
-        self.progress.setAccessibleName("Job progress")
+        self.progress.setAccessibleName(msg.TRAY_PROGRESS())
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(10)
         self.progress.hide()
@@ -541,7 +548,7 @@ class Presenter(QObject):
             tray.activated.connect(self._clicked)
             tray.messageClicked.connect(self.show_status)
         else:
-            self.menu.close_icon.setText("Close status…")
+            self.menu.close_icon.setText(msg.TRAY_CLOSE_MENU())
             self.menu.quiet.setVisible(False)
             self.menu.health.setVisible(True)
             self.window = StatusWindow(self.menu)
@@ -552,7 +559,7 @@ class Presenter(QObject):
 
     def start(self, *, start_server: bool = False) -> None:
         if self.tray is not None:
-            self.tray.setToolTip("BeatNeat · Checking the server…")
+            self.tray.setToolTip(msg.TRAY_CHECKING_TIP())
             self.tray.setIcon(badge("starting", dark=taskbar_dark()))
             self.tray.show()
         elif self.window is not None:
@@ -735,16 +742,16 @@ class Presenter(QObject):
             self._quit()
             return
         box = show_notice("box")
-        box.setWindowTitle("BeatNeat status")
-        box.setText("Close BeatNeat status?")
-        box.setInformativeText("Closing status leaves the server and its work running.")
-        close = box.addButton("Close status", QMessageBox.ButtonRole.AcceptRole)
+        box.setWindowTitle(msg.TRAY_STATUS())
+        box.setText(msg.TRAY_ASK_CLOSE())
+        box.setInformativeText(msg.TRAY_CLOSE_EFFECT())
+        close = box.addButton(msg.TRAY_CLOSE(), QMessageBox.ButtonRole.AcceptRole)
         stop = (
-            box.addButton("Stop server and close", QMessageBox.ButtonRole.ActionRole)
+            box.addButton(msg.TRAY_STOP_CLOSE(), QMessageBox.ButtonRole.ActionRole)
             if choice.can_stop and not self.pending
             else None
         )
-        keep = box.addButton("Keep open", QMessageBox.ButtonRole.RejectRole)
+        keep = box.addButton(msg.TRAY_KEEP_OPEN(), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(keep)
         box.exec()
         if box.clickedButton() is close:
@@ -895,7 +902,7 @@ class Presenter(QObject):
                     )
                     self._notified = True
                 elif self._notified and view.state in {"ready", "working"}:
-                    show_notice("tray", self.tray, "BeatNeat", "The server is running again.")
+                    show_notice("tray", self.tray, "BeatNeat", msg.TRAY_BACK())
                     self._notified = False
             if not defer:
                 self._notice_state = view.state

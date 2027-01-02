@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import sys
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import isfinite
 from pathlib import PurePosixPath, PureWindowsPath
@@ -25,6 +25,7 @@ from beatneat.messages import Message, display_number, load_catalog, using_catal
 from beatneat.ui import review_messages as msg
 from beatneat.ui.duplicate_ranking_text import origin_text, sound_text
 from beatneat.ui.duplicate_why import WhyView, ahead_sentence, copy_key, decided_words, why_view
+from beatneat.ui.storage_sizes import storage_size
 
 KEEP_RANKED: Final = "Keep · best copy"
 KEEP_CHOSEN: Final = "Keep · your choice"
@@ -55,11 +56,20 @@ def _entries(value: object) -> list[Mapping[str, Any]]:
     )
 
 
+def combined_size(values: Iterable[object]) -> int | None:
+    """An incomplete sum could understate how much space the files take."""
+    total = 0
+    for value in values:
+        if type(value) is not int or value < 0:
+            return None
+        total += value
+    return total
+
+
 def megabytes(value: object) -> str:
-    number = value if isinstance(value, int | float) and not isinstance(value, bool) else 0
-    if number >= 1_000_000_000:
-        return f"{display_number(number / 1_000_000_000, decimals=1)} GB"
-    return f"{display_number(number / 1_000_000, decimals=1)} MB"
+    if not isinstance(value, int | float) or isinstance(value, bool) or value < 0:
+        return msg.DUP_PROOF_UNMEASURED()
+    return storage_size(value)
 
 
 def _path_parts(path: str) -> tuple[str, ...]:
@@ -349,8 +359,9 @@ def stars(rating: object) -> str:
 
 
 def plays(count: object) -> str:
-    number = count if isinstance(count, int) and not isinstance(count, bool) else 0
-    return msg.DUP_PROOF_NO_PLAYS() if number == 0 else msg.DUP_PROOF_PLAYS(n=number)
+    if type(count) is not int or count < 0:
+        return msg.DUP_PROOF_UNMEASURED()
+    return msg.DUP_PROOF_NO_PLAYS() if count == 0 else msg.DUP_PROOF_PLAYS(n=count)
 
 
 def not_removable_text(item: Mapping[str, Any], messages: Mapping[str, str]) -> str:
@@ -397,6 +408,16 @@ class CopyView:
     reason: str = ""
     cover_revision: int | None = None
     encoding_facts: tuple[tuple[str, str], ...] = ()
+    quality_short: str = ""
+    tags_short: str = ""
+    rate: str = ""
+    sound: str = ""
+    errors: str = ""
+    quality_score: int | None = None
+    tags_score: int | None = None
+    plex_score: tuple[float, int] | None = None
+    size_score: int | None = None
+    sound_score: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -413,10 +434,16 @@ class GroupView:
     note: str = ""
     # The whole-album rule decided the group: another copy cannot be chosen.
     album_decided: bool = False
-    bytes_freed: int = 0
+    bytes_freed: int | None = None
     album_cluster_id: str | None = None
     paths: tuple[str, ...] = field(default=())
     open_album_override: bool = False
+    remember: bool = False
+    keep_all: bool = False
+    changed: bool = False
+    album_paths: tuple[str, ...] = ()
+    follows: str = ""
+    unticked: frozenset[str] = frozenset()
 
 
 def plex_words(
@@ -453,6 +480,34 @@ def plex_words(
     return msg.DUP_PLEX_UNKNOWN()
 
 
+def _plex_score(
+    path: str, data: Sequence[Mapping[str, Any]], status: str | None
+) -> tuple[float, int] | None:
+    if status in {"off", "plex_off", "not_configured", "unreadable"}:
+        return None
+    for carry in data:
+        target = _mapping(carry.get("plex_target"))
+        sources = _entries(_mapping(carry.get("plex")).get("sources"))
+        for item in (target, *sources):
+            source = carry.get("target_path") if item is target else item.get("path")
+            if copy_key(str(source or "")) == copy_key(path) and (
+                item is target or item.get("rating_key")
+            ):
+                rating, count = item.get("user_rating"), item.get("view_count")
+                if isinstance(rating, int | float) and isinstance(count, int):
+                    return (float(rating), count)
+    return None
+
+
+def _sound(decoded: Mapping[str, Any]) -> str:
+    values = []
+    if cutoff := decoded.get("cutoff_hz"):
+        values.append(msg.DUP_PROOF_LIMIT(cutoff=display_number(float(cutoff) / 1000, decimals=1)))
+    if (dynamic := decoded.get("dynamic_range_db")) is not None:
+        values.append(f"DR {display_number(float(dynamic), decimals=1)} dB")
+    return " · ".join(values)
+
+
 def decoded_summary(member: Mapping[str, Any]) -> str:
     quality = _mapping(member.get("quality"))
     decoded = _mapping(_mapping(quality.get("profile")).get("decoded"))
@@ -461,8 +516,9 @@ def decoded_summary(member: Mapping[str, Any]) -> str:
     words: list[str] = []
     if cutoff := decoded.get("cutoff_hz"):
         words.append(msg.DUP_PROOF_LIMIT(cutoff=display_number(float(cutoff) / 1000, decimals=1)))
-    errors = int(decoded.get("decode_errors") or 0)
-    words.append(msg.DUP_PROOF_ERRORS(n=errors) if errors else msg.DUP_PROOF_NO_ERRORS())
+    errors = decoded.get("decode_errors")
+    if isinstance(errors, int):
+        words.append(msg.DUP_PROOF_ERRORS(n=errors) if errors else msg.DUP_PROOF_NO_ERRORS())
     if (level := decoded.get("loudness_lufs")) is not None:
         words.append(f"{display_number(float(level), decimals=1)} LUFS")
     if (dynamic := decoded.get("dynamic_range_db")) is not None:
@@ -608,6 +664,22 @@ def group_view(
             plex_notes.append(msg.DUP_PROOF_CARRY_STARS(rating=stars(rating)))
         plex_difference = " · ".join(plex_notes)
         revision = member.get("modified_time_ns")
+        decoded = _mapping(profile.get("decoded"))
+        errors = decoded.get("decode_errors")
+        sample = member.get("sample_rate") or header.get("sample_rate")
+        size = member.get("size_bytes")
+        state, place, reviewed = _tag_facts(member)
+        tags = state()
+        if reviewed:
+            tags += " · " + msg.DUP_PROOF_VERIFIED()
+        elif place:
+            tags += " · " + place()
+        quality = quality_text(member)
+        short_quality = quality.split(" · ")[0]
+        if lossless or _bitrate(member):
+            short_quality = " · ".join(quality.split(" · ")[:2])
+        elif not _made_from(member):
+            short_quality += " · " + msg.DUP_PROOF_UNMEASURED()
         copies.append(
             CopyView(
                 path=path,
@@ -615,7 +687,22 @@ def group_view(
                 tag=tag,
                 heading=copy_heading(path),
                 file=file_name(path),
-                quality=quality_text(member),
+                quality=quality,
+                quality_short=short_quality,
+                tags_short=tags,
+                rate=f"{_metric(sample / 1000)} kHz"
+                if isinstance(sample, int | float) and sample > 0
+                else "",
+                sound=_sound(decoded),
+                errors=(msg.DUP_PROOF_ERRORS(n=errors) if errors else msg.DUP_PROOF_NO_ERRORS())
+                if isinstance(errors, int)
+                else "",
+                quality_score=_bitrate(member) if not lossless and _bitrate(member) else None,
+                sound_score=-errors if isinstance(errors, int) else None,
+                tags_score=4 * int(reviewed)
+                + sum(bool(member.get(k)) for k in ("artist", "title", "album")),
+                plex_score=_plex_score(path, user_data, plex_status),
+                size_score=-size if isinstance(size, int) and size > 0 else None,
                 length=length_text(member, format_duration),
                 tags=tags_text(member),
                 cover=covers.get(key, "…"),
@@ -646,7 +733,15 @@ def group_view(
         )
     if mixed_formats:
         note = f"{note} {msg.DUP_BY_EAR()}".strip()
-    copies.sort(key=lambda copy: (copy_key(copy.path) != copy_key(best), not copy.keep))
+    # A tick must not change a copy's number, even if the preview omits it.
+    order = {copy_key(str(m.get("path"))): i for i, m in enumerate(_entries(item.get("members")))}
+    copies.sort(
+        key=lambda copy: (
+            copy_key(copy.path) != copy_key(best),
+            copy.removable,
+            order.get(copy_key(copy.path), len(order)),
+        )
+    )
     lead = next(
         (member for member in _entries(item.get("members")) if member.get("kept")),
         _entries(item.get("members"))[0] if _entries(item.get("members")) else {},
@@ -663,7 +758,7 @@ def group_view(
         removable=removable,
         note=note,
         album_decided=str(item.get("album_rule") or "") in {"whole_album", "album_vs_album"},
-        bytes_freed=int(source.get("bytes_freed") or 0),
+        bytes_freed=combined_size([source.get("bytes_freed")]),
         album_cluster_id=item.get("album_cluster_id") or None,
         paths=tuple(str(member.get("path") or "") for member in _entries(item.get("members"))),
     )
@@ -717,7 +812,9 @@ def group_table_cells(item: Mapping[str, Any]) -> tuple[str, ...]:
         ", ".join(removed) or msg.DUP_PROOF_NONE(),
         decided_words(item),
         msg.DUP_PAGE_READ_PREVIEW() if removed else msg.DUP_PROOF_NONE(),
-        megabytes(item.get("bytes_freed")) if removed else msg.DUP_PROOF_NONE(),
+        megabytes(item.get("bytes_freed"))
+        if removed and item.get("bytes_freed") != 0
+        else msg.DUP_PROOF_NONE(),
     )
 
 
@@ -822,7 +919,7 @@ def summary_text(
     """The groups shown and, when ready, the selected removal's destinations."""
 
     count = len(items)
-    freed = sum(int(item.get("bytes_freed") or 0) for item in items if item.get("removable"))
+    freed = combined_size(item.get("bytes_freed") for item in items if item.get("removable"))
     summary = msg.DUP_INFO_GROUPS(n=count, size=megabytes(freed))
     if preview is not None and (destinations := removal_destination_summary(preview)):
         summary += " · " + msg.DUP_INFO_SELECTED(destinations=destinations)
@@ -865,6 +962,7 @@ __all__ = [
     "CopyView",
     "GroupView",
     "byte_check_text",
+    "combined_size",
     "copy_heading",
     "group_view",
     "list_entry",

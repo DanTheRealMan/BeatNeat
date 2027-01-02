@@ -156,6 +156,60 @@ def known_arguments(operation: str) -> Mapping[str, Any] | None:
     return found
 
 
+def required_value_message(field: str) -> str:
+    from beatneat.ui.messages_tools_shared import CALL_VALUE_REQUIRED
+
+    return CALL_VALUE_REQUIRED(field=field)
+
+
+def call_value(operation: str, field: str | int) -> bool:
+    """Fields whose missing or unusable value is a bad request on both HTTP routes."""
+
+    if operation.startswith("library.intake."):
+        return field in {
+            "folder",
+            "choices",
+            "run_id",
+            "song",
+            "keep",
+            "tags",
+            "confirmation_id",
+            "state",
+        }
+    if operation.startswith("playlists.songs.add."):
+        return True
+    if operation.startswith("library.moved_folder."):
+        return field in {"old_folder", "new_folder", "move_id", "confirmation_id"}
+    if operation in {
+        "library.duplicates.exclusions.remember",
+        "library.duplicates.remove.preview",
+        "library.duplicates.remove.execute",
+        "library.duplicates.remove.batches.preview",
+        "library.duplicates.remove.batches.execute",
+    }:
+        return field in {"paths", "kept_paths", "batches", "confirmation_id"}
+    return (operation, field) in {
+        ("artwork.album_covers", "key"),
+        ("library.albums.why_split", "title"),
+        ("library.split_album.preview", "path"),
+        ("library.split_album.execute", "confirmation_id"),
+        ("library.split_album.undo", "run_id"),
+    }
+
+
+def _empty_value(operation: str, name: str, value: object) -> bool:
+    if isinstance(value, str):
+        return not value.strip()
+    if name == "choices":
+        return not value
+    if isinstance(value, (list, tuple)):
+        if not value:
+            # No extra keeps is valid for a removal. A supplied selection must name files.
+            return name != "kept_paths" or operation == "library.duplicates.exclusions.remember"
+        return any(isinstance(item, str) and not item.strip() for item in value)
+    return False
+
+
 def check_arguments(operation: str, arguments: object) -> None:
     """Refuse (:class:`ArgumentRefused`) what ``operation`` doesn't know or can't read.
 
@@ -168,6 +222,24 @@ def check_arguments(operation: str, arguments: object) -> None:
     problems = tuple(islice(_problems(schema, arguments, ()), _SHOWN_PROBLEMS))
     if problems:
         raise ArgumentRefused(operation, problems)
+    if isinstance(arguments, Mapping):
+        for name, value in arguments.items():
+            if (
+                value is not None
+                and call_value(operation, name)
+                and _empty_value(operation, name, value)
+            ):
+                raise ArgumentRefused(
+                    operation,
+                    [
+                        ArgumentProblem(
+                            WRONG_KIND,
+                            (name,),
+                            required_value_message(name),
+                            http_type="value_error",
+                        )
+                    ],
+                )
 
 
 def check_names(target: str, names: Iterable[str], known: Iterable[str]) -> None:

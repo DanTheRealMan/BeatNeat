@@ -666,7 +666,8 @@ class TrackMenuController(WindowController):
         pending: FilteredPaths | None = None,
     ) -> TrackMenuItem:
         from beatneat.ui.selection_tools import SONG_TOOLS
-        from beatneat.ui.tool_catalog import TOOL_GROUPS
+        from beatneat.ui.tool_catalog import TOOLS_BY_KEY
+        from beatneat.ui.tool_places import GROUP_NAMES, group_keys
         from beatneat.ui.tool_words import tool_name
 
         selected = tuple(paths)
@@ -697,26 +698,32 @@ class TrackMenuController(WindowController):
         }
         by_key = {item.key: item for item in mirrors}
         children: list[TrackMenuItem] = []
-        for group in TOOL_GROUPS:
-            section = tool_name(group.key, group.name)
-            for tool in group.tools:
-                key = tool.key
+        for group, heading in GROUP_NAMES.items():
+            section = heading()
+            for key in group_keys(group, listed=False):
                 if key not in SONG_TOOLS:
                     continue
+                tool = TOOLS_BY_KEY[key]
                 if not count and key == "plex_playlists":
                     # The list's own action can import its filter without selected songs.
                     continue
                 action = aliases.get(key, key)
-                item = by_key.get(action) or TrackMenuItem(action, PLAY, "", partial(launch, key))
-                if key == "plex_sidecars" and count != 1:
-                    item = replace(item, enabled=False, tooltip=words.LIBRARY_MENU_ONE())
+                trigger = partial(launch, key)
+                item = by_key.get(action) or TrackMenuItem(action, PLAY, "", trigger)
+                if key == "plex_sidecars":
+                    if entries:
+                        item = self.album_sidecars(entries)
+                    elif count != 1:
+                        item = replace(item, enabled=False, tooltip=words.LIBRARY_MENU_ONE())
+                    elif not self._window._user_settings.plex_music_nfo_enabled:
+                        item = replace(item, enabled=False, tooltip=words.LIBRARY_SIDECAR_OFF())
                 children.append(
                     replace(
                         item,
                         tool_key=key,
                         text=tool_name(key, tool.name),
                         section=section,
-                        trigger=partial(launch, key),
+                        trigger=item.trigger if entries and key == "plex_sidecars" else trigger,
                     )
                 )
                 section = ""
@@ -975,6 +982,8 @@ class TrackMenuController(WindowController):
                     changes="files",
                 )
             ),
+            # It starts with the album of the first song that is selected, and writes nothing.
+            mirror(page.why_split_button, key="why_split", group=TAGS),
             mirror(page.lyrics_button, key="lyrics", group=TAGS),
             self._server_item(
                 mirror(
@@ -1011,6 +1020,7 @@ class TrackMenuController(WindowController):
                 )
             ),
             self._plex_nfo_item(paths),
+            self._add_to_playlist(paths, pending=pending),
             self._plex_playlist_item(paths, origin=Workspace.LIBRARY, pending=pending),
             self._server_item(
                 mirror(
@@ -1088,7 +1098,15 @@ class TrackMenuController(WindowController):
         present = [item for item in items if item is not None]
         tools = self._song_tools(paths, mirrors=present, pending=pending)
         moved = {item.key for item in tools.children}
-        common = {"identify", "edit_tags", "rename", "recycle", "local_lyrics", "release_fill"}
+        common = {
+            "add_to_playlist",
+            "identify",
+            "edit_tags",
+            "rename",
+            "recycle",
+            "local_lyrics",
+            "release_fill",
+        }
         first = [
             item
             for item in present
@@ -1162,6 +1180,56 @@ class TrackMenuController(WindowController):
             trigger=open_sidecars,
             enabled=configured,
             single=True,
+        )
+
+    def _add_to_playlist(
+        self,
+        paths: Sequence[Path],
+        *,
+        albums: Sequence[Any] = (),
+        pending: FilteredPaths | None = None,
+    ) -> TrackMenuItem:
+        from beatneat.ui import messages_inbox as inbox
+        from beatneat.ui.add_to_playlist import AddToPlaylist
+        from beatneat.ui.inbox_settings import context
+
+        selected = tuple(paths)
+        entries = tuple(albums)
+        count = pending.count if pending else sum(a.tracks for a in entries) or len(selected)
+
+        def opened(files: tuple[Path, ...]) -> None:
+            if not files or len(files) != count:
+                self._status(words.LIBRARY_MENU_SOME())
+                return
+            window = self._window
+            dialog = AddToPlaylist(
+                files, context(window), window._create_ui_automation_service, window
+            )
+            dialog.exec()
+            if dialog.receipt:
+                window.activity_workspace.show_inbox_runs(
+                    [dialog.receipt],
+                    window._create_ui_automation_service,
+                    writable=dialog.ctx.may_write,
+                )
+
+        def launch() -> None:
+            if entries:
+                self._window.albums_controller.read_paths(entries, "tool", opened=opened)
+            elif pending:
+                self._with_paths(pending, opened)
+            else:
+                opened(selected)
+
+        return TrackMenuItem(
+            key="add_to_playlist",
+            group=PLEX,
+            text=inbox.INBOX_ADD_LIST(),
+            trigger=launch,
+            tooltip=inbox.INBOX_ADD_LIST(),
+            enabled=bool(count),
+            changes="records",
+            writer_blocker=self.server_change_blocker,
         )
 
     def _plex_playlist_item(
@@ -1529,6 +1597,7 @@ class TrackMenuController(WindowController):
                 )
             ),
             self.plex_sync_paths_item(paths),
+            self._add_to_playlist(paths),
             self._plex_playlist_item(paths, origin=Workspace.REVIEW),
             self._plex_nfo_item(paths, origin=Workspace.REVIEW),
             self.last_change_undo_item(paths),
@@ -1538,6 +1607,7 @@ class TrackMenuController(WindowController):
         from beatneat.ui import messages_pages as pages
 
         common = {
+            "add_to_playlist",
             "play",
             "stop",
             "open_folder",
@@ -1671,6 +1741,44 @@ class TrackMenuController(WindowController):
 
     # -- the Albums view -----------------------------------------------------------------------
 
+    def album_sidecars(self, albums: Sequence[Any]) -> TrackMenuItem:
+        """Use the selected album's own tracks, never the previous Library selection."""
+        window = self._window
+        entries = tuple(albums)
+        settings = window._user_settings
+        enabled = len(entries) == 1 and settings.plex_music_nfo_enabled and settings.plex_enabled
+        if len(entries) != 1:
+            hint = words.LIBRARY_ALBUM_JUST_ONE
+        elif not settings.plex_music_nfo_enabled:
+            hint = words.LIBRARY_SIDECAR_OFF
+        elif not settings.plex_enabled:
+            hint = words.SETUP_PLEX_OFF
+        else:
+            hint = words.LIBRARY_SIDECAR_TIP
+
+        def opened(paths: tuple[Path, ...]) -> None:
+            if (
+                paths
+                and len(paths) == entries[0].tracks
+                and len({path.parent for path in paths}) == 1
+            ):
+                window.tools_wiring.open_plex_sidecars_for_track(paths[0], origin=Workspace.LIBRARY)
+            else:
+                self._status(words.LIBRARY_MENU_ONE())
+
+        def show() -> None:
+            if enabled:
+                window.albums_controller.read_paths(entries, "tool", opened=opened)
+
+        return TrackMenuItem(
+            "plex_music_sidecars",
+            PLEX,
+            words.LIBRARY_SIDECARS(),
+            show,
+            enabled=enabled,
+            tooltip=hint(),
+        )
+
     def albums_menu(self) -> TrackMenuSpec | None:
         window = self._window
         view = window.albums_view
@@ -1691,6 +1799,7 @@ class TrackMenuController(WindowController):
             ),
             mirror(view.show_in_review_button, key="show_in_review", group=PLAY),
             self._album_copy_item(entries),
+            self._add_to_playlist((), albums=entries),
             mirror(view.research_button, key="research", group=IDENTIFY, changes="records"),
             mirror(view.identify_button, key="identify", group=IDENTIFY, changes="records"),
             mirror(
@@ -1713,6 +1822,7 @@ class TrackMenuController(WindowController):
             ),
             mirror(view.recycle_button, key="recycle", group=FILES, changes="files"),
             mirror(view.sync_plex_button, key="sync_plex", group=PLEX, changes="records"),
+            self.album_sidecars(entries),
         ]
         items.append(self._song_tools((), albums=entries))
         return TrackMenuSpec("albums", count, items)
@@ -1738,6 +1848,7 @@ class TrackMenuController(WindowController):
             ),
             mirror(more.get("show_in_review"), key="show_in_review", group=PLAY),
             self._album_copy_item(entries[:1]),
+            self._add_to_playlist((), albums=entries[:1]),
             mirror(details.research_button, key="research", group=IDENTIFY, changes="records"),
             mirror(more.get("identify"), key="identify", group=IDENTIFY, changes="records"),
             mirror(details.main_cover_button, key="main_cover", group=COVERS, changes="files"),
@@ -1750,6 +1861,7 @@ class TrackMenuController(WindowController):
                 text=words.LIBRARY_ALBUM_ART(),
             ),
             mirror(more.get("sync_plex"), key="sync_plex", group=PLEX, changes="records"),
+            self.album_sidecars(entries[:1]),
         ]
         items.append(self._song_tools((), albums=entries[:1]))
         return TrackMenuSpec("albumDetails", 1, items)
@@ -1809,6 +1921,7 @@ class TrackMenuController(WindowController):
             self.stop_item(),
             None if kept is None else self.open_folder_item([Path(kept.copy.path)]),
             self.show_in_library_item(paths, source="Duplicates"),
+            self._add_to_playlist(paths),
             self.copy_paths_item(paths),
             *self._keep_items(comparison.keep_menu.actions()),
             mirror(comparison.byte_check_button, key="byte_check", group=FILES),
@@ -1844,6 +1957,7 @@ class TrackMenuController(WindowController):
                 self.stop_item(),
                 self.open_folder_item([path]),
                 self.show_in_library_item([path], source="Duplicates"),
+                self._add_to_playlist([path]),
                 self.copy_paths_item([path]),
                 *[
                     mirror(action, key="keep_this", group=TAGS, text=words.LIBRARY_KEEP_INSTEAD())
@@ -1917,7 +2031,7 @@ class TrackMenuController(WindowController):
 
     # -- a tool's results ----------------------------------------------------------------------
 
-    def attach_tool_run(self, page: ToolRunPage) -> None:
+    def attach_tool_run(self, page: ToolRunPage, name: str = "toolRun") -> None:
         """A tool's results: the row's file (tools whose rows are files) and its values."""
 
         from beatneat.ui.tool_inspector import InspectorAction
@@ -1958,7 +2072,7 @@ class TrackMenuController(WindowController):
                 return None
             return TrackMenuSpec("toolRun", 1, items)
 
-        self._install("toolRun", table, provider)
+        self._install(name, table, provider)
 
         def pane(row: ToolRow) -> list[InspectorAction]:
             """0.9.9: Play and Show in Library in the detail pane of a redesigned page."""

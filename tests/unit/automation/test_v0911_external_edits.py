@@ -15,7 +15,11 @@ from tests.unit.automation.test_v08xp2_genre_repair import (
     _tagged,
 )
 
-from beatneat.application.settings_profile import V0911_PROFILE_FIELDS, SettingsProfileService
+from beatneat.application.settings_profile import (
+    V0911_PROFILE_FIELDS,
+    V0913_PROFILE_FIELDS,
+    SettingsProfileService,
+)
 from beatneat.application.uat_seed import seed_synthetic_uat
 from beatneat.automation.api import SettingsUpdateRequest
 from beatneat.automation.audio_repair_operations import AudioRepairOperations
@@ -58,11 +62,11 @@ def test_profile_keeps_earlier_choices_and_does_not_grant_permission() -> None:
     assert getattr(UserSettings(), FIELD, None) == "skip"
     current = UserSettings.model_validate({FIELD: "ask"})
     document = profiles.portable_document(current)
-    assert document["schema"].endswith("-v118")
+    assert document["schema"].endswith("-v119")
     assert document["settings"][FIELD] == "ask"
     assert profiles.preview_document(document, UserSettings()).settings == current
     document["schema"] = "mp3-cleaner-settings-profile-v117"
-    for field in V0911_PROFILE_FIELDS:
+    for field in V0911_PROFILE_FIELDS | V0913_PROFILE_FIELDS:
         del document["settings"][field]
     chosen = UserSettings.model_validate({FIELD: "rescan"})
     assert profiles.preview_document(document, chosen).settings == chosen

@@ -98,6 +98,7 @@ from beatneat.ui.action_icons import NO_ACTION_ICON, set_action_icon
 from beatneat.ui.analytics_labels import display_result, heading, metric_title, note
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.documentation_rendering import theme_tokens
+from beatneat.ui.page_parts import show_part
 from beatneat.ui.storage_sizes import storage_size
 from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.table_widgets import (
@@ -1873,6 +1874,14 @@ class LoadingVeil(QWidget):
 
 
 # ---- the card -----------------------------------------------------------------------------------
+def _scope_label(owner: QWidget) -> QLabel:
+    label = QLabel(words.ANALYTICS_WHOLE_LIBRARY(), owner)
+    label.setObjectName("chartScope")
+    label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    label.hide()
+    return label
+
+
 class ChartCard(QFrame):
     """A chart in its frame: title, subtitle, Table toggle, Export, legend, note and drill link.
 
@@ -1894,6 +1903,7 @@ class ChartCard(QFrame):
         parent: QWidget | None = None,
         *,
         save_path: Callable[[str, str], Path | None] | None = None,
+        tiles: StatRow | None = None,
     ) -> None:
         super().__init__(parent)
         self.metric_id = metric
@@ -1938,11 +1948,17 @@ class ChartCard(QFrame):
         self.export_button.setMenu(menu)
         header.addWidget(self.export_button)
         layout.addLayout(header)
-        self.subtitle_label = QLabel()
+        description = QHBoxLayout()
+        description.setSpacing(8)
+        self.scope_label = _scope_label(self)
+        description.addWidget(self.scope_label)
+        self.subtitle_label = QLabel(self)
         self.subtitle_label.setObjectName("chartCardSubtitle")
         self.subtitle_label.setWordWrap(True)
         self.subtitle_label.hide()
-        layout.addWidget(self.subtitle_label)
+        description.addWidget(self.subtitle_label, 1)
+        description.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        layout.addLayout(description)
         # The chart and its table; only the one shown takes height.
         self.stack = QWidget()
         self.stack.setObjectName("chartCardBody")
@@ -1955,6 +1971,11 @@ class ChartCard(QFrame):
         self.view.selection_opened.connect(self.open_selection)
         self.view.menu_requested.connect(self.show_menu)
         body.addWidget(self.view)
+        self._tiles = tiles
+        if tiles is not None:
+            self.view.hide()
+            body.addWidget(tiles)
+            tiles.drill_requested.connect(self.drill_requested)
         # 0.8.35 (part QA): the table is built and filled when it is first shown (``table``):
         # a card built a table widget and an item per row of every figure it was given, hidden
         # behind its chart (the larger part of opening Analytics).
@@ -2041,14 +2062,24 @@ class ChartCard(QFrame):
             self._sync_table()
         return self._table
 
+    def set_scope(self, whole_library: bool) -> None:
+        show_part(self.scope_label, whole_library)
+        self.setAccessibleDescription(self.scope_label.text() if whole_library else "")
+        if self._tiles is not None:
+            self._tiles.set_scope(whole_library)
+
     def set_result(self, result: MetricResult) -> None:
         self._result = result
         self.view.set_result(result)
+        if self._tiles is not None:
+            self._tiles.set_result(result)
         result = self.view.result or result
         self.title_label.setText(result.title)
         self.setAccessibleName(result.title)
         self.subtitle_label.setText(result.subtitle)
-        self.subtitle_label.setVisible(bool(result.subtitle))
+        if self._tiles is not None:
+            self.title_label.setToolTip(result.subtitle)
+        show_part(self.subtitle_label, bool(result.subtitle) and self._tiles is None)
         if self._table is not None:
             self._table.set_result(self._result)
             self._sync_table()
@@ -2056,7 +2087,7 @@ class ChartCard(QFrame):
         self.note_label.setText(result.note)
         # An empty chart says its note in its own place; the foot does not repeat it.
         self.note_label.setVisible(bool(result.note) and not result.empty)
-        label = result.drill_label or str((result.drill or {}).get("label", ""))
+        label = result.drill_label or note(str((result.drill or {}).get("label", "")))
         self.drill_button.setText(label)
         self.drill_button.setAccessibleName(label)
         self.drill_button.setToolTip(
@@ -2068,7 +2099,7 @@ class ChartCard(QFrame):
         self.set_loading(False)
 
     def show_table(self, table: bool) -> None:
-        self.view.setVisible(not table)
+        show_part(self._tiles if self._tiles is not None else self.view, not table)
         if table or self._table is not None:
             self.table.setVisible(table)
         self.table_button.setText(
@@ -2270,6 +2301,9 @@ def _ask_save_path(parent: QWidget) -> Callable[[str, str], Path | None]:
 # ---- stat tiles ---------------------------------------------------------------------------------
 # A tile is at least this wide (scaled by the font) before its row adds a column.
 TILE_MIN_WIDTH: Final = 150
+# Leave room for labels and values in a pair of charts and two rows of library totals
+# until the page itself is wide enough for three charts and six totals across.
+WIDE_CHARTS_WIDTH: Final = 1280
 MAX_TILE_COLUMNS: Final = 6
 
 
@@ -2325,6 +2359,8 @@ class StatTile(QFrame):
         self.label.setObjectName("statTileLabel")
         self.label.setWordWrap(True)
         layout.addWidget(self.label)
+        self.scope_label = _scope_label(self)
+        layout.addWidget(self.scope_label, 0, Qt.AlignmentFlag.AlignLeft)
         self.value = _ValueLabel(value)
         self.value.setObjectName("statTileValue")
         layout.addWidget(self.value)
@@ -2373,9 +2409,12 @@ class StatRow(QWidget):
 
     drill_requested = Signal(object)
 
-    def __init__(self, metric: str, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, metric: str, parent: QWidget | None = None, *, compact: bool = False
+    ) -> None:
         super().__init__(parent)
         self.metric_id = metric
+        self._compact = compact
         self.setObjectName("statRow")
         self.setProperty("metric", metric)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
@@ -2399,6 +2438,18 @@ class StatRow(QWidget):
     def columns(self) -> int:
         return self._columns
 
+    def set_scope(self, whole_library: bool) -> None:
+        for tile in self.tiles:
+            show_part(tile.scope_label, whole_library)
+            tile.setAccessibleDescription(
+                " ".join(
+                    filter(
+                        None, (tile.scope_label.text() if whole_library else "", tile.detail.text())
+                    )
+                )
+            )
+        self._even_heights()
+
     def set_result(self, result: MetricResult) -> None:
         self._result = result
         result = display_result(result)
@@ -2412,6 +2463,10 @@ class StatRow(QWidget):
             tile = StatTile(
                 row.label, format_value(row.values[0], row.unit or result.unit), row.detail, self
             )
+            if self._compact:
+                tile_layout = tile.layout()
+                if tile_layout is not None:
+                    tile_layout.setContentsMargins(2, 2, 2, 2)
             if row.drill is not None:
                 drill = row.drill
                 tile.set_clickable(
@@ -2428,8 +2483,11 @@ class StatRow(QWidget):
             return count
         scale = max(0.8, self.fontMetrics().height() / 16.0)
         spacing = self._layout.horizontalSpacing()
-        fit = int((max(1, self.width()) + spacing) // (TILE_MIN_WIDTH * scale + spacing))
+        minimum_width = 100 if self._compact else TILE_MIN_WIDTH
+        fit = int((max(1, self.width()) + spacing) // (minimum_width * scale + spacing))
         fit = max(2, min(MAX_TILE_COLUMNS, count, fit))
+        if self.metric_id == "library_kpis" and self.width() < WIDE_CHARTS_WIDTH:
+            fit = min(fit, 3)
         minimum = max(tile.minimumSizeHint().width() for tile in self.tiles)
         while fit > 1 and minimum * fit + spacing * (fit - 1) > self.width():
             fit -= 1
@@ -2683,6 +2741,7 @@ class MeterList(QWidget):
 __all__ = [
     "MAX_TILE_COLUMNS",
     "TILE_MIN_WIDTH",
+    "WIDE_CHARTS_WIDTH",
     "ChartCard",
     "ChartLegend",
     "ChartTable",

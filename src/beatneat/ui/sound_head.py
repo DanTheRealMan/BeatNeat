@@ -39,6 +39,7 @@ from beatneat.ui import messages_tools_audio as captions
 from beatneat.ui import review_messages as labels
 from beatneat.ui.action_icons import install_menu_painting, paint_state_glyph
 from beatneat.ui.focus_order import one_tab_stop
+from beatneat.ui.page_parts import show_with_page
 from beatneat.ui.sound_words import (
     FIRST,
     MARK_WORDS,
@@ -77,7 +78,7 @@ class SoundMarkLabel(QLabel):
 
     def set_mark(self, mark: SoundMark | None) -> None:
         self.mark = mark
-        self.setVisible(mark is not None)
+        show_with_page(self, mark is not None)
         if mark is None:
             return
         name, tip = MARK_WORDS[mark]
@@ -145,7 +146,6 @@ class GoalCard(_Card):
         self.column.addStretch(1)
         mark = chain_mark(goal.chain)
         self.mark = SoundMarkLabel(mark)
-        self.mark.setVisible(mark is not None)
         self.add_label(self.mark, Qt.AlignmentFlag.AlignLeft)
         self.setAccessibleName(goal.name)
         said = (goal.note, MARK_WORDS[mark][0]() if mark is not None else "")
@@ -270,7 +270,7 @@ class SoundHead(QWidget):
 
         self.goal_cards = self._fill(self._goal_grid, self.goal_cards, goals)
         self.goal, self.chain, self.open_step = None, SoundChain(), None
-        self.start.show()
+        show_with_page(self.start, True)
         self.work.hide()
 
     def set_recipes(self, recipes: Sequence[Goal], problem: str = "") -> None:
@@ -295,7 +295,7 @@ class SoundHead(QWidget):
             card = cards[goal.key] = GoalCard(goal)
             card.clicked.connect(lambda _on=False, chosen=goal: self.goal_chosen.emit(chosen))
             _layout(grid).addWidget(card)
-            card.show()  # now, not in the next turn: it may get the focus
+            show_with_page(card, True)  # now, not in the next turn: it may get the focus
         return cards
 
     # The sentence and the steps -------------------------------------------------------------------

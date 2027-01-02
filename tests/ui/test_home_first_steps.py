@@ -74,7 +74,8 @@ def test_late_snapshot_cannot_replace_current_pipeline_counts(qtbot, size):
         for name, n in (("fingerprinted", ready), ("identified", found)):
             card = home._figures._cards[name]
             assert card.bar.value() == round(n * 1000 / total)
-            assert card.detail.text() == f"{n:,} of {total:,}"
+            assert card.figure.text() == f"{n:,}"
+            assert card.detail.text().startswith(f"of {total:,} · {total - n:,} left")
         assert perf_counter() - start < 2
 
 

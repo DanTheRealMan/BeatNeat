@@ -116,7 +116,7 @@ def _control_text(node: ast.AST) -> Iterator[str]:
             "{" + ast.unparse(n.value) + "}" if isinstance(n, ast.FormattedValue) else _text(n)
             for n in node.values
         )
-    elif ast.unparse(node) not in {"step.title", "step.body", "tool_tip"}:
+    elif ast.unparse(node) not in {"step.title", "step.body", "step.displayed_body()", "tool_tip"}:
         yield _text(node)
 
 
@@ -131,6 +131,26 @@ def _tour_controls() -> Iterator[str]:
         elif name in {"QLabel", "QCheckBox", "setText", "setToolTip", "setAccessibleName"}:
             # Skip steps read per stop and the tooltip already read at each _button call.
             yield from _control_text(call.args[0])
+
+
+def _tour_body(node: ast.AST) -> str:
+    """Read the same English declaration as the tour without importing Qt."""
+    match node:
+        case ast.Attribute(ast.Attribute(ast.Name(module), name), "text") if module in (
+            "messages_pages",
+            "messages_help_routes",
+        ):
+            (source,) = (
+                item.value.args[1]
+                for item in _module(module).body
+                if isinstance(item, ast.Assign)
+                and ast.unparse(item.targets[0]) == name
+                and isinstance(item.value, ast.Call)
+                and ast.unparse(item.value.func) == "Message"
+            )
+            return _text(source)
+        case _:
+            return _text(node)
 
 
 def _tour() -> dict[str, str]:
@@ -155,7 +175,8 @@ def _tour() -> dict[str, str]:
     for step in definitions[0].elts:
         if not isinstance(step, ast.Call) or ast.unparse(step.func) != "TourStep":
             raise ValueError("Unexpected item in TOUR_STEPS")
-        key, _, title, body = map(_text, step.args)
+        key, _, title = map(_text, step.args[:3])
+        body = _tour_body(step.args[3])
         if "app.tour." + key in result:
             raise ValueError(f"Duplicate tour stop {key}")
         extras = [] if result else list(dict.fromkeys(_tour_controls()))

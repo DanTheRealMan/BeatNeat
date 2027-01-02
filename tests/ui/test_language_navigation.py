@@ -6,9 +6,10 @@ from typing import Any
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QListWidget, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QListWidget
 
 from beatneat.messages import load_catalog, using_catalog
+from beatneat.ui.main_menu import MainMenu
 from beatneat.ui.navigation_map import (
     NAV_COUNT_ROLE,
     NAV_ENTRIES,
@@ -60,25 +61,16 @@ def test_collapsed_rail_keeps_the_latest_count_and_tooltip(qtbot: Any, language:
 
     with using_catalog(load_catalog(language)):
         register_bundled_fonts()
-        view = QListWidget()
-        panel = QWidget()
+        panel = MainMenu(lambda _: QIcon())
         panel.setStyleSheet(appearance_stylesheet("midnight", "large"))
-        collapse = QPushButton(panel)
-        collapse.setObjectName("navigationCollapseButton")
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(collapse)
-        panel.show()
-        qtbot.addWidget(view)
         qtbot.addWidget(panel)
-        rail = NavigationRail(view, lambda _: QIcon())
+        panel.show()
+        view, rail, collapse = panel.list, panel.rail, panel.button
         view.setCurrentRow(Workspace.DUPLICATES)
         window = SimpleNamespace(
+            main_menu=panel,
             navigation=view,
-            navigation_panel=panel,
             navigation_rail=rail,
-            navigation_collapse_button=collapse,
-            _navigation_expanded_width=rail.needed_width(),
             workspace_stack=SimpleNamespace(currentIndex=view.currentRow),
             lazy_pages=SimpleNamespace(is_built=lambda _: False),
         )
@@ -89,14 +81,16 @@ def test_collapsed_rail_keeps_the_latest_count_and_tooltip(qtbot: Any, language:
         label = item.text()
         tooltip = item.toolTip()
         JobSurfaceController.toggle_navigation_panel(surface)
-        assert not item.text() and item.toolTip() == f"{label}\n{tooltip}"
+        # 0.9.13: the narrow menu keeps the names, so the row keeps its words.
+        assert panel.narrow
+        assert item.text() == label and item.toolTip() == f"{label}\n{tooltip}"
         assert item.data(NAV_COUNT_ROLE) == 3 and rail.count(Workspace.DUPLICATES) == 3
         if language != "en":
             assert collapse.accessibleName() != "Expand workspace menu"
             assert "past removal" not in tooltip
             assert panel.width() >= collapse.sizeHint().width()
         else:
-            assert panel.width() == 76
+            assert panel.width() == rail.needed_width(narrow=True) < 100
             assert tooltip.endswith("1 group of copies and 2 past removals waiting.")
         wiring._duplicate_counts = (2, 1)
         ToolsWiring.apply_duplicates_menu(wiring)

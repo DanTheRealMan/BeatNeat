@@ -94,6 +94,8 @@ from beatneat.ui.tool_server_service import continue_run
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
 if TYPE_CHECKING:
+    from PySide6.QtWidgets import QWidget
+
     from beatneat.automation.service import AutomationService
     from beatneat.ui.folder_art_panel import FolderArtworkPanel
     from beatneat.ui.tool_header import Touch
@@ -384,8 +386,10 @@ class FolderArtworkTool:
         write_blocker: Callable[[Sequence[Path]], str | None] | None = None,
         *,
         recursive: Callable[[], bool] = lambda: True,
+        cover_read_line: Callable[[], QWidget] | None = None,
         ensure_removal_location: Callable[[Sequence[Path]], bool] | None = None,
     ) -> None:
+        self.cover_read_line = cover_read_line
         self._recursive = recursive
         self.write_blocker = write_blocker
         self._ensure_removal_location = ensure_removal_location

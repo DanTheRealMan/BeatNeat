@@ -75,6 +75,7 @@ from beatneat.installation_guard import (
 )
 from beatneat.logging import diagnostic_event
 from beatneat.ui import messages_pages as words
+from beatneat.ui import review_messages as short
 from beatneat.writing_authority import this_job_changes_files
 
 DESKTOP_WRITER_KIND: Final = "desktop app"
@@ -714,6 +715,21 @@ def read_only_title(record: LeaseHolder | None) -> str:
             else "Read-only: BeatNeat on another computer is writing"
         )
     return "Read-only: another BeatNeat process is writing"
+
+
+def menu_writer_text(record: LeaseHolder | None) -> str:
+    """Who is writing, in the few words the main menu has room for (0.9.13)."""
+
+    if record is None:
+        return short.NAV_OTHER_WRITES()
+    if record.kind in {_API_SERVER_KIND, _MCP_SERVER_KIND}:
+        return short.NAV_SERVER_WRITES()
+    if record.kind != DESKTOP_WRITER_KIND:
+        return short.NAV_OTHER_WRITES()
+    import socket
+
+    here = record.host.casefold() == socket.gethostname().casefold()
+    return short.NAV_WINDOW_WRITES() if here else short.NAV_COMPUTER_WRITES()
 
 
 def read_only_details(holder: str | None) -> str:

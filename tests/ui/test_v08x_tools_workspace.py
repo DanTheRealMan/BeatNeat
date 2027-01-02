@@ -419,21 +419,22 @@ def test_the_list_maps_every_tool_into_groups_with_badges(
         tools = window.tools_workspace
         assert window.workspace_stack.currentWidget() is tools
         assert [group.name for group in TOOL_GROUPS] == [
-            "Covers and art",
-            "Tags and names",
-            "Research and Review",
-            "File health and recovery",
-            "Duplicates and audio",
-            "Plex and media servers",
+            "Covers, names and genres",
+            "Files and sound",
+            "Songs and albums",
+            "Plex and players",
         ]
-        assert set(tools.rows) == set(TOOLS_BY_KEY)
-        # The list shows without a switch: its first group is open, the button opens the rest.
-        assert tools.groups["covers"].open and not tools.groups["plex"].open
+        assert set(tools.rows) == set(tool.key for group in TOOL_GROUPS for tool in group.tools)
+        # All four start open. The group command acts on all four at once.
+        assert all(group.open for group in tools.groups.values())
         tools.list_page.fold_button.click()
+        assert not any(group.open for group in tools.groups.values())
         tools.list_page.fold_button.click()
         assert all(group.open for group in tools.groups.values())
         # Network Plex tools remain hidden, but local sidecars and other settings are reachable.
-        assert tools.rows["plex_sidecars"].isVisibleTo(tools)
+        tools._finder.setText("Plex music sidecars")
+        assert tools.list_page.results.rows[0].isVisibleTo(tools)
+        tools._finder.clear()
         assert tools.rows["media_servers"].isVisibleTo(tools)
         assert not tools.rows["plex_sync"].isVisibleTo(tools)
         assert tools.list_page.plex_note.isVisibleTo(tools)
@@ -473,8 +474,9 @@ def test_format_conversion_and_integrity_open_their_tool_pages(
     qtbot.addWidget(window)
     try:
         window.navigation.setCurrentRow(int(Workspace.TOOLS))
-        assert window.tools_workspace.rows["lossless"].touches == ("files",)
-        window.tools_workspace.rows["lossless"].open_button.click()
+        window.tools_workspace._finder.setText("Format conversion")
+        assert window.tools_workspace.list_page.results.matches[0].opens == "lossless"
+        window.tools_workspace.rows["sound_workshop"].open_button.click()
         # 0.9.11: the Sound workshop does it, with its goal chosen.
         conversion = window.tools_workspace.pages.currentWidget()
         assert isinstance(conversion, SoundSteps)
@@ -510,7 +512,8 @@ def test_fingerprint_look_alikes_returns_to_the_workspace_it_opened_from(
     try:
         window.navigation.setCurrentRow(Workspace.TOOLS)
         tools = window.tools_workspace
-        tools.rows["look_alikes"].open_button.click()
+        tools._finder.setText("Fingerprint look-alikes")
+        tools.list_page.results.rows[0].click()
         page = window.look_alikes_controller.page
         assert page is not None and tools.pages.currentWidget() is page
         back = page.header.back_button
@@ -558,9 +561,10 @@ def test_audio_leveling_opens_from_tools_and_loudness_tags_remain_available(
         tools = window.tools_workspace
         monkeypatch.setattr(tools, "_wrote", reported.append)
 
-        leveling = tools.rows["audio_leveling"]
-        for key in ("audio_leveling", "tempo_key"):
-            assert tools.rows[key].badge.text() == "Never run"
+        tools._finder.setText("Audio leveling")
+        leveling = tools.rows["sound_workshop"]
+        for row in (leveling, tools.rows["tempo_key"]):
+            assert row.badge.text() == "Never run"
         leveling.open_button.click()
         page = tools.pages.currentWidget()
         assert isinstance(page, LevelingWorkbench)
@@ -585,7 +589,7 @@ def test_audio_leveling_opens_from_tools_and_loudness_tags_remain_available(
         assert "loudness_tags" not in tools.rows
         result = tools.list_page.results.matches[0]
         assert (result.name, result.what) == (
-            "Loudness tags",
+            "Sound workshop · Loudness tags (was Audio leveling)",
             "Opens Audio leveling with Tags only chosen",
         )
         qtbot.keyClick(finder, Qt.Key.Key_Return)

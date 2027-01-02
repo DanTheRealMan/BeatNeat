@@ -358,6 +358,8 @@ class ReviewFieldsController(WindowController):
             now = grid_widget(layout, 0, NOW_COLUMN)
             keep = row.findChild(QCheckBox)
             kept = keep is not None and keep.isChecked()
+            if isinstance(proposed_value, ReviewComparisonLabel):
+                proposed_value.set_kept(changed and kept)
             if marker is not None:
                 marker.setVisible(changed)
             if isinstance(now, QLabel):
@@ -1314,6 +1316,9 @@ class ReviewFieldsController(WindowController):
     def review_date_choice(self, candidate: CandidateRecord) -> str | None:
         if self._date_candidate_id != candidate.id:
             return None
+        return self.visible_date_choice()
+
+    def visible_date_choice(self) -> str | None:
         if self._window.review_page.lock_date_field_checkbox.isChecked():
             return None
         if self._date_choices is not None and not self._date_choices.isHidden():
@@ -1368,7 +1373,7 @@ class ReviewFieldsController(WindowController):
         combo.blockSignals(False)
         keep = self._window.review_page.lock_date_field_checkbox
         combo.setEnabled(not keep.isChecked() and keep.property("policyLocked") is not True)
-        combo.show()
+        combo.setVisible(not keep.isChecked())
 
     def refresh_review_field_presentation(
         self, item: ReviewQueueItem, candidate: CandidateRecord
@@ -1458,7 +1463,9 @@ class ReviewFieldsController(WindowController):
         page.current_genre_value.setVisible(not current_genres)
         page.proposed_genre_chips.set_genres(proposed_genres)
         page.proposed_genre_chips.setVisible(
-            bool(proposed_genres) and page.proposed_genre_value.property("changed") is True
+            bool(proposed_genres)
+            and page.proposed_genre_value.property("changed") is True
+            and not page.lock_genre_field_checkbox.isChecked()
         )
         page.proposed_genre_chips.setEnabled(not page.lock_genre_field_checkbox.isChecked())
         page.proposed_genre_chips.set_approved(
@@ -1481,7 +1488,7 @@ class ReviewFieldsController(WindowController):
                 f'{escape(note)} <a href="restore">{escape(review_text.QUEUE_RESTORE_GENRES())}</a>'
             )
         page.review_genre_choice_note.setVisible(no_genres_selected)
-        if proposed_genres:
+        if proposed_genres and not page.lock_genre_field_checkbox.isChecked():
             page.proposed_genre_value.hide()
         proposed_album = album
         title, artist, album, effective_album_artist, album_date = self.effective_review_values(
@@ -1613,7 +1620,12 @@ class ReviewFieldsController(WindowController):
         if self._summary_removals:
             removals = removal_summary(self._summary_removals)
             summary = f"{summary} {removals}" if self._summary_fields or others else removals
-        self._window.review_page.review_proposal_summary.setText(
+        page = self._window.review_page
+        page.show_tag_rows()
+        kept = sum(value.property("proposalKept") is True for _, value, _ in page.tag_rows[:-1])
+        if kept:
+            summary = f"{summary} {choices.KEPT_COUNT(n=kept)}"
+        page.review_proposal_summary.setText(
             self._window.review_selection.applied_summary or summary
         )
 

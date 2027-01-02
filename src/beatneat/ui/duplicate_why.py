@@ -21,6 +21,7 @@ from beatneat.domain.duplicate_albums import path_key
 from beatneat.domain.duplicate_copies import OTHER_FOLDERS
 from beatneat.domain.source_damage import DURATION_HEADER_CODE, TRUNCATED_FRAME_CODE
 from beatneat.messages import Message, display_number
+from beatneat.ui import messages_duplicates as ticks
 from beatneat.ui import review_messages as msg
 from beatneat.ui.duplicate_ranking_text import sound_text, step_value
 
@@ -780,6 +781,7 @@ class _Group:
             Copy(member, known.get(copy_key(str(member.get("path") or "")))) for member in members
         ]
         self.by_key = {copy.key: copy for copy in self.copies}
+        self.place_of = {key: place for place, key in enumerate(known)}
         self.best = copy_key(kept_path)
         self.yours = kept_by == "you"
         self.unchecked = frozenset(copy_key(path) for path in unchecked)
@@ -1126,6 +1128,14 @@ class _Group:
     def view(self) -> WhyView:
         stays = list(self.copies) if self.held else self.stays
         goes = [] if self.held else self.goes
+        # Leave extra keeps in their original positions among the proposed removals: a plan can
+        # name them last.
+        if self.unchecked:
+            stays = [copy for copy in stays if copy.key not in self.unchecked]
+            goes = sorted(
+                (copy for copy in self.copies if copy in goes or copy.key in self.unchecked),
+                key=lambda copy: self.place_of.get(copy.key, len(self.place_of)),
+            )
         stays.sort(key=lambda copy: (copy.key != self.best, not copy.kept))
         kept = []
         for copy in stays:
@@ -1133,6 +1143,9 @@ class _Group:
             kept.append(self._copy(copy, icon, badge, reason, None))
         removed = []
         for copy in goes:
+            if copy.key in self.unchecked:
+                removed.append(self._copy(copy, "yours", "", ticks.DUP_TICK_STAYS(), None))
+                continue
             reason, evidence = self._removed(copy)
             removed.append(self._copy(copy, "remove", "", reason, evidence))
         count = len(kept)
@@ -1152,6 +1165,12 @@ class _Group:
             captions=captions,
             reasons={
                 **{copy_key(copy.path): copy.reason for copy in (*kept, *removed)},
+                # Clearing a tick changes the plan, not the ranking in the comparison.
+                **{
+                    copy.key: self._removed(copy)[0]
+                    for copy in goes
+                    if copy.key in self.unchecked and copy.stage in STAGES and not self.album
+                },
             },
         )
 

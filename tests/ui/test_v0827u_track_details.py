@@ -199,6 +199,12 @@ def test_library_details_keep_labels_on_their_values(
     panel = workspace.track_details
     assert panel.isVisible()
     assert panel.fields[0] == ("Full path", str(path))
-    assert _lines(panel.rows()[0][1]) >= 4
+    assert panel.full_path.isHidden()
+    panel.expand_path.click()
+    panel.all_details.click()
+    qtbot.waitUntil(lambda: panel.full_path.isVisible() and panel._grid_host.isVisible())
+    QApplication.processEvents()
+    assert panel.full_path.value == str(path)
+    assert _lines(panel.full_path) >= 4
     assert_labels_on_their_values(panel)
     window.close()

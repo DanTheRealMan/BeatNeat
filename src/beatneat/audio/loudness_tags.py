@@ -85,6 +85,35 @@ def read_loudness_tags(
     return {name: tuple(values) for name, values in found.items()}
 
 
+def apply_id3_levels(tags: Any, values: Mapping[str, str], names: frozenset[str]) -> None:
+    from mutagen.id3 import TXXX
+
+    for key in list(tags):
+        if key.startswith("TXXX:") and key[5:].upper() in names:
+            del tags[key]
+    for name, value in values.items():
+        tags.add(cast(Any, TXXX)(encoding=0, desc=name, text=[value]))
+
+
+def apply_container_levels(
+    tags: Any, format_key: str, values: Mapping[str, str], names: frozenset[str]
+) -> None:
+    if format_key == "mp4":
+        from mutagen.mp4 import MP4FreeForm
+
+        for key in list(tags.keys()):
+            if key.startswith(_MP4_PREFIX) and key[len(_MP4_PREFIX) :].upper() in names:
+                del tags[key]
+        for name, value in values.items():
+            tags[f"{_MP4_PREFIX}{name}"] = [cast(Any, MP4FreeForm)(value.encode("utf-8"))]
+    else:
+        for key in list(tags.keys()):
+            if key.upper() in names:
+                del tags[key]
+        for name, value in values.items():
+            tags[name] = value if format_key == "ape" else [value]
+
+
 def _write_id3(
     path: Path,
     values: Mapping[str, str],
@@ -92,18 +121,12 @@ def _write_id3(
     scope: WriteScope,
     keep_artist_list_version: bool,
 ) -> None:
-    from mutagen.id3 import TXXX
-
     tags = _load_tags_for_rewrite(path)
     song_artists.keep_id3_version(tags, keep_artist_list_version)
     stored = _stored_tag_bytes(path)
     keep_unparsed_frames(tags, stored, scope)
     keep_empty_text_frames(tags, stored, scope)
-    for key in list(tags):
-        if key.startswith("TXXX:") and key[5:].upper() in names:
-            del tags[key]
-    for name, value in values.items():
-        tags.add(cast(Any, TXXX)(encoding=0, desc=name, text=[value]))
+    apply_id3_levels(tags, values, names)
     version = _safe_output_version(tags)
     store_values_exactly(tags, version)
     trailer = tag_preservation.id3v1_trailer(path, strict=True)
@@ -139,20 +162,7 @@ def _write_container(
     if audio.tags is None:
         audio.add_tags()
     tags = audio.tags
-    if format_key == "mp4":
-        from mutagen.mp4 import MP4FreeForm
-
-        for key in list(tags.keys()):
-            if key.startswith(_MP4_PREFIX) and key[len(_MP4_PREFIX) :].upper() in names:
-                del tags[key]
-        for name, value in values.items():
-            tags[f"{_MP4_PREFIX}{name}"] = [cast(Any, MP4FreeForm)(value.encode("utf-8"))]
-    else:
-        for key in list(tags.keys()):
-            if key.upper() in names:
-                del tags[key]
-        for name, value in values.items():
-            tags[name] = value if format_key == "ape" else [value]
+    apply_container_levels(tags, format_key, values, names)
 
     if format_key == "ape":
         from beatneat.audio.ape_media import _save_keeping_id3v1

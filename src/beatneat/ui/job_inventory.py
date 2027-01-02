@@ -269,6 +269,8 @@ TOOL_JOBS: Final[tuple[tuple[str, str], ...]] = (
     ("sound_workshop", "ui/sound_steps.py"),
     ("sound_leveling", "ui/sound_workshop.py"),
     ("audio_trim", "ui/audio_trim_page.py"),
+    # 0.9.13: the search, the write and the Undo of the page.
+    ("split_album", "ui/split_album_page.py"),
     ("tempo_key", "ui/tempo_key_workbench.py"),
     ("mood", "ui/mood_page.py"),
     # 0.8.23: the remaining windows.
@@ -289,6 +291,8 @@ TOOL_JOBS: Final[tuple[tuple[str, str], ...]] = (
     # a paused one, kept on disk, shows while its dialog is closed and after a restart.
     ("unreadable_removal", "ui/unreadable_files_dialog.py"),
     ("duplicate_swaps", "ui/duplicate_swaps_dialog.py"),
+    # 0.9.13: the comparison of a moved music folder, its takeover and Undo, as operation runs.
+    ("moved_folder", "ui/moved_folder_dialog.py"),
 )
 
 

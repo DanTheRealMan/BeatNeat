@@ -1928,6 +1928,11 @@ def _intent_stage_reason(staged: Path, manifest: MutationManifest) -> str | None
             stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400
         ):
             return None
+        if manifest.managed_values.inbox is not None and metadata.st_size:
+            # An Inbox write can fit entirely in existing padding. Its title and artist
+            # are labels, so the release verifier below cannot prove this copy incomplete.
+            # Without a PREPARED digest leave it and the original for inspection.
+            return None
         if metadata.st_size <= manifest.source.size_bytes:
             return "not_larger_than_source"
         if not _staged_copy_verifies(staged, manifest):

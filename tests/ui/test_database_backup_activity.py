@@ -18,6 +18,7 @@ from beatneat.ui.database_size import open_make_smaller_dialog
 from beatneat.ui.home_workspace import RunningJob
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.shell_banners import BannerAction
+from beatneat.ui.window_banners import BACKUP_PROBLEM
 
 
 @pytest.fixture
@@ -309,6 +310,11 @@ def test_low_disk_space_refuses_before_creating_a_backup(
     )
     assert not target.exists()
     assert not window.maintenance_controller.job.active()
+    assert window.job_surface_controller.strip_jobs.label.text().startswith("Failed ")
+    controls = window.settings_controls
+    assert not controls.backup_failure.isHidden()
+    assert "Choose a folder with more room" in controls.backup_failure.reason.text()
+    assert controls.backup_verified.isHidden()
 
 
 def test_read_only_backup_sends_both_activity_events_to_the_writer(
@@ -398,7 +404,10 @@ def test_backup_failure_without_an_activity_writer_points_to_settings(
     )
     failures: list[tuple[str, tuple[BannerAction, ...]]] = []
 
-    def show(_title: str, detail: str, *, actions: tuple[BannerAction, ...] = ()) -> None:
+    def show(
+        _title: str, detail: str, *, actions: tuple[BannerAction, ...] = (), key: str = ""
+    ) -> None:
+        assert key == BACKUP_PROBLEM  # 0.9.13: the main menu names a failed backup
         failures.append((detail, actions))
 
     monkeypatch.setattr(window, "_show_operation_failure", show)
@@ -407,6 +416,51 @@ def test_backup_failure_without_an_activity_writer_points_to_settings(
     detail, actions = failures[0]
     assert "Settings" in detail and not actions
     assert "failed verification" in window.settings_controls.database_maintenance_status.text()
+    qtbot.waitUntil(lambda: not window.maintenance_controller.job.active())
+    assert window.job_surface_controller.strip_jobs.label.text().startswith("Failed ")
+    assert "failed verification" in window.settings_controls.backup_failure.reason.text()
+
+
+def test_failure_survives_other_refreshes_until_a_new_verified_copy(
+    window: MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    controller = window.maintenance_controller
+    controls = window.settings_controls
+    window.settings_workspace.open_group("updates")
+    controller._maintenance_action = "backup"
+    first = database_maintenance.DatabaseBackupReceipt(tmp_path / "first", 1024, "a" * 64, "1")
+    controller._on_maintenance_finished(first)
+    controller._show_maintenance_failure("Copy did not verify.")
+    controller._refresh_maintenance_status()
+    assert not controls.backup_failure.isHidden()
+    assert "Database backup failed" in controls.backup_failure.heading.text()
+    assert "Copy did not verify" in controls.backup_failure.reason.text()
+    assert "Last verified backup" in controls.backup_verified.text()
+    assert "first" in controls.backup_verified.text()
+    controls.backup_failure.details.click()
+    details = controls.backup_failure.findChild(QMessageBox)
+    assert details is not None and "Copy did not verify" in details.informativeText()
+    details.close()
+    choices = []
+
+    def decline(*args: object, **kwargs: object) -> tuple[str, str]:
+        choices.append(True)
+        return "", ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", decline)
+    controls.backup_failure.retry.click()
+    assert choices and not controls.backup_failure.isHidden()
+    second = database_maintenance.DatabaseBackupReceipt(tmp_path / "second", 2048, "b" * 64, "1")
+    controller._on_maintenance_finished(second)
+    controller._maintenance_action = None
+    assert controls.backup_failure.isHidden()
+    from datetime import UTC, datetime
+
+    controller.show_verified_backup(
+        database_maintenance.DatabaseBackupRecord(datetime(2000, 1, 1, tzinfo=UTC), 1024, "1")
+    )
+    assert "second" in controls.backup_verified.text()
+    assert "first" not in controls.backup_verified.text()
 
 
 def test_restore_records_staging_and_leaves_the_running_database_in_place(

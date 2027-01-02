@@ -105,12 +105,16 @@ def test_documentation_grows_with_the_window_and_uses_the_room_for_tables(
     average = max(1, workspace.fontMetrics().averageCharWidth())
     expected = [
         min(width - 124, chars * average)
-        for width, chars in zip(columns, (90, 140, 140), strict=True)
+        for width, chars in zip(columns, (90, 90, 90), strict=True)
     ]
     assert all(
         abs(actual - target) <= 2 for actual, target in zip(summaries, expected, strict=True)
     )
-    assert summaries[0] + 120 < summaries[1] <= summaries[2]
+    assert summaries[0] <= summaries[1] == summaries[2] < tables[2]
+    workspace.set_width_mode("wide")
+    qtbot.waitUntil(lambda: summary.width() == 140 * average)
+    workspace.set_width_mode("automatic")
+    qtbot.waitUntil(lambda: summary.width() == 90 * average)
 
     workspace.contents_toggle.click()
     qtbot.waitUntil(lambda: workspace._content.width() > columns[-1])

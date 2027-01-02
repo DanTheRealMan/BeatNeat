@@ -37,7 +37,15 @@ from beatneat.db.engine import create_database
 # The real upgrades, never a copy of the finished tables.
 pytestmark = pytest.mark.real_migrations
 BEFORE = "0203_proven_flac_decodes"
-STEPS = ("0204_playlist_versions_kept", "0205_long_playlist_files", "0206_plex_field_locks")
+STEPS = (
+    "0204_playlist_versions_kept",
+    "0205_long_playlist_files",
+    "0206_plex_field_locks",
+    "0209_moved_music_folders",
+    "0210_inbox",
+    "0212_playlist_additions",
+    "0213_duplicate_entries",
+)
 # What a start writes for itself, not a person's history.
 OWN = {"alembic_version", "sqlite_sequence", "sqlite_stat1", "sqlite_stat4"}
 

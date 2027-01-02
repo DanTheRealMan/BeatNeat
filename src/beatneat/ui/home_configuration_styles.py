@@ -27,6 +27,20 @@ _CARD: Final = Template(
         background: transparent;
         border: 0;
     }
+    QFrame#homeConfiguration QFrame#homeConfigurationReady {
+        background: $raised;
+        border: 1px solid $line;
+        border-radius: $panel_radius;
+    }
+    QFrame#homeConfiguration QLabel#homeConfigurationReadyTitle {
+        color: $text;
+        font-family: $family_display;
+        font-size: $font_heading;
+        font-weight: 600;
+    }
+    QFrame#homeConfiguration QFrame#homeConfigurationReady QFrame#homeConfigurationNeed:hover {
+        border-color: $accent;
+    }
     QFrame#homeConfiguration QFrame#homeConfigurationNeeds {
         background: $danger_bg;
         border: 1px solid $danger;
@@ -203,6 +217,12 @@ _NEED_ROWS: Final = Template(
         color: $danger;
         font-size: $font_label;
         font-weight: 600;
+    }
+    $scope QLabel#homeConfigurationNeedTile[tone="ready"] {
+        background: $raised;
+        color: $muted;
+        border: 0;
+        border-radius: $control_radius;
     }
     $scope QLabel#homeConfigurationNeedTile[tone="need"] {
         background: $surface;

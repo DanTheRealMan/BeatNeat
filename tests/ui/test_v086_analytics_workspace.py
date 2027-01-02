@@ -13,15 +13,18 @@ from __future__ import annotations
 import csv
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QFrame,
     QHeaderView,
     QLabel,
     QPushButton,
+    QTabBar,
     QTableWidget,
     QWidget,
 )
@@ -40,7 +43,7 @@ from beatneat.application.library_analytics import (
 from beatneat.application.library_statistics import LibraryStatisticsService
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.domain.analytics import AnalyticsFilters, AnalyticsSlice
-from beatneat.ui.analytics_workspace import AnalyticsWorkspace
+from beatneat.ui.analytics_workspace import AnalyticsSection, AnalyticsWorkspace
 from beatneat.ui.charts import ChartCard, StatRow
 from beatneat.ui.help_topics import TOPIC_KEYS, WORKSPACE_TOPICS, help_topic
 from beatneat.ui.home_health import NO_SNAPSHOT, HomeHealthPanel, short_trend, trend_text
@@ -107,15 +110,41 @@ def test_analytics_has_its_rail_row_help_topic_keys_and_tour_stop(window: MainWi
     assert keys.index("activity-filters") < keys.index("analytics") < keys.index("settings")
 
 
+def test_overview_and_genres_share_the_width_at_1440(window: MainWindow, qtbot: Any) -> None:
+    window.navigation.setCurrentRow(Workspace.ANALYTICS)
+    workspace = window.analytics_workspace
+    overview = workspace.page("overview")
+    totals = overview.stat_rows["library_kpis"]
+    # Each grid lays out its cards on a separate turn after its width changes.
+    qtbot.waitUntil(
+        lambda: (
+            overview.grid.width() > 1000
+            and totals.width() > 1000
+            and (overview.grid.columns(), totals.columns()) == (2, 3)
+        )
+    )
+    workspace.show_tab("genres")
+    grid = workspace.page("genres").grid
+    qtbot.waitUntil(lambda: grid.width() > 1000 and grid.columns() == 2)
+    assert all(card.width() > grid.width() * 0.45 for card in grid.cards())
+
+
 def test_every_tab_reads_and_shows_its_figures_with_no_amber(window: MainWindow) -> None:
     window.navigation.setCurrentRow(Workspace.ANALYTICS)
     workspace = window.analytics_workspace
     assert workspace.current_tab() == "overview"
-    assert [workspace.tab_bar.tabText(index) for index in range(workspace.tab_bar.count())][2] == (
-        "Formats && quality"
-    )
+    assert [workspace.tab_bar.tabText(index) for index in range(workspace.tab_bar.count())] == [
+        "Overview",
+        "Collection",
+        "Quality",
+        "Genre explorer",
+        "Changes and services",
+    ]
     for tab in TABS:
         workspace.show_tab(tab.tab)
+        if tab.tab == "formats":
+            assert workspace.page_bar.tabText(1) == "Formats && quality"
+            assert workspace.page_bar.tabText(0) == "Growth and storage"
         page = workspace.page(tab.tab)
         shown = {**page.cards, **page.stat_rows}
         assert set(shown) == set(tab.metrics), tab.tab
@@ -138,6 +167,155 @@ def test_every_tab_reads_and_shows_its_figures_with_no_amber(window: MainWindow)
     assert [
         widget for widget in workspace.findChildren(QWidget) if widget.property("kind") == "write"
     ] == []
+
+
+def test_group_links_read_only_the_requested_page_and_remember_it(qtbot: Any) -> None:
+    reads: list[str] = []
+
+    def read(tab: str, filters: AnalyticsFilters) -> AnalyticsResult:
+        reads.append(tab)
+        return AnalyticsResult((), filters, datetime.now(UTC), 0)
+
+    class Panel(QWidget):
+        def shown(self) -> None:
+            reads.append(self.objectName())
+
+    accuracy = Panel(objectName="accuracy")
+    section = AnalyticsSection(
+        "genre_explorer",
+        "Genre explorer",
+        "Explore",
+        lambda parent: Panel(parent, objectName="genre_explorer"),
+    )
+    workspace = AnalyticsWorkspace(
+        read,
+        lambda: FilterOptions((), (), None),
+        background=lambda: False,
+        accuracy_panel=accuracy,
+        sections=(section,),
+    )
+    qtbot.addWidget(workspace)
+    groups = {
+        "overview": ("overview",),
+        "collection": ("genres", "artists", "collection", "formats", "lengths", "time"),
+        "quality": ("accuracy", "health"),
+        "genre_explorer": ("genre_explorer",),
+        "changes_and_services": ("providers", "changes", "plex"),
+    }
+    assert not reads
+    workspace.workspace_shown()
+    expected = []
+    for group, pages in groups.items():
+        for page in pages:
+            workspace.show_tab(page)
+            workspace.show_tab(page)
+            expected.append(page)
+            assert reads == expected
+            assert workspace.current_tab() == page
+            assert workspace.tab_bar.tabData(workspace.tab_bar.currentIndex()) == group
+            assert workspace.page_bar.isVisibleTo(workspace) == (len(pages) > 1)
+            if len(pages) > 1:
+                assert workspace.page_bar.tabData(workspace.page_bar.currentIndex()) == page
+    for index in (1, 2, 4, 0):
+        workspace.tab_bar.setCurrentIndex(index)
+        assert workspace.current_tab() == list(groups.values())[index][-1]
+    assert reads == expected
+    workspace.shutdown()
+
+
+def test_returning_to_a_pending_page_does_not_queue_a_second_read(qtbot: Any) -> None:
+    release = Event()
+    reads = []
+
+    def read(tab: str, filters: AnalyticsFilters) -> AnalyticsResult:
+        reads.append(tab)
+        release.wait(5)
+        return AnalyticsResult((), filters, datetime.now(UTC), 0)
+
+    workspace = AnalyticsWorkspace(read, lambda: FilterOptions((), (), None))
+    qtbot.addWidget(workspace)
+    try:
+        workspace.show_tab("artists")
+        qtbot.waitUntil(lambda: bool(reads))
+        workspace.show_tab("health")
+        workspace.show_tab("artists")
+        workspace.workspace_shown()
+        release.set()
+        qtbot.waitUntil(lambda: not workspace.reading)
+        assert reads == ["artists"]
+    finally:
+        release.set()
+        workspace.shutdown()
+
+
+def test_activity_names_the_page_being_read(window: MainWindow, qtbot: Any) -> None:
+    window.navigation.setCurrentRow(Workspace.ANALYTICS)
+    workspace = window.analytics_workspace
+    release = Event()
+    workspace._background = lambda: True
+
+    def read(tab: str, filters: AnalyticsFilters) -> AnalyticsResult:
+        release.wait(5)
+        return AnalyticsResult((), filters, datetime.now(UTC), 0)
+
+    workspace._read_tab = read
+    try:
+        workspace.show_tab("formats")
+        strip = window.job_surface_controller.strip_jobs
+        strip.refresh()
+        assert strip.label.isVisibleTo(window)
+        assert "Formats & quality" in strip.text()
+    finally:
+        release.set()
+        qtbot.waitUntil(lambda: not workspace.reading)
+    strip.refresh()
+    assert not strip.label.isVisibleTo(window) or "Formats & quality" not in strip.text()
+
+
+def test_group_keyboard_and_wrap(qtbot: Any) -> None:
+    workspace = AnalyticsWorkspace(
+        lambda _, filters: AnalyticsResult((), filters, datetime.now(UTC), 0),
+        lambda: FilterOptions((), (), None),
+        background=lambda: False,
+    )
+    qtbot.addWidget(workspace)
+    workspace.resize(830, 650)
+    workspace.show()
+    groups = workspace.tab_bar
+    groups.setFocus()
+    QTest.keyClick(groups, Qt.Key.Key_Right)
+    assert workspace.current_tab() == "collection"
+    QTest.keyClick(groups, Qt.Key.Key_Tab)
+    qtbot.waitUntil(workspace.page_bar.hasFocus)
+    assert workspace.page_bar.accessibleName() and groups.accessibleName()
+    QTest.keyClick(workspace.page_bar, Qt.Key.Key_Right)
+    assert workspace.current_tab() == "formats"
+    QTest.keyClick(workspace.page_bar, Qt.Key.Key_Left)
+    assert workspace.current_tab() == "collection"
+    workspace.page_bar.parentWidget().setFixedWidth(340)
+    qtbot.waitUntil(
+        lambda: (
+            len([b for b in workspace.findChildren(QTabBar, "analyticsPageBar") if b.isVisible()])
+            > 1
+        )
+    )
+    visible = [
+        bar.tabData(i)
+        for bar in workspace.findChildren(QTabBar, "analyticsPageBar")
+        if bar.isVisible()
+        for i in range(bar.count())
+        if bar.isTabVisible(i)
+    ]
+    assert visible == ["collection", "formats", "lengths", "time", "genres", "artists"]
+    for page in visible[1:]:
+        QTest.keyClick(workspace.focusWidget(), Qt.Key.Key_Right)
+        assert workspace.current_tab() == page
+        focused = workspace.focusWidget()
+        assert isinstance(focused, QTabBar) and focused.isTabVisible(focused.currentIndex())
+    workspace.page_bar.parentWidget().setFixedWidth(780)
+    qtbot.waitUntil(lambda: workspace.page_bar.isTabVisible(5))
+    assert workspace.current_tab() == "artists"
+    workspace.shutdown()
 
 
 def test_a_bar_opens_exactly_its_tracks_in_library_with_a_named_chip(
@@ -178,12 +356,13 @@ def test_the_filters_scope_the_figures_and_their_drill_downs(
     assert workspace.clear_filters_button.isVisibleTo(workspace)
     assert workspace.genres_button.text() == "Genres: rock"
     assert workspace.folders_button.text() == "Folders: 1 chosen"
-    # Overview shows changes per month, which the filters do not scope: a note says so.
-    assert workspace.scope_note.isVisibleTo(workspace)
+    assert not workspace.scope_note.isVisibleTo(workspace)
+    assert not workspace.page("overview").cards["changes_by_month"].scope_label.isHidden()
     kpis = workspace.page("overview").stat_rows["library_kpis"].result
     assert kpis is not None
     tracks = int(kpis.rows[0].values[0] or 0)
     assert 0 < tracks < TRACKS
+    assert workspace.track_count.text() == f"{tracks} tracks"
     card = _card(window, "tracks_by_decade")
     assert card.result is not None
     index = 0

@@ -262,8 +262,8 @@ uv run --offline python scripts/trial/setup.py --to C:\Temp\BeatNeat-trial --wor
   plans. They verify the source and backup, stage the image and publish only to a vacant path.
   Undo retires the verified created file into managed recovery. If interrupted publication
   leaves ambiguous paths, recovery preserves the files for inspection.
-- Startup runs the packaged Alembic migrations to `0206_plex_field_locks`
-  (173 revisions). A process that holds the writer lease then marks stale scan jobs and research runs
+- Startup runs the packaged Alembic migrations to `0213_duplicate_entries`
+  (177 revisions). A process that holds the writer lease then marks stale scan jobs and research runs
   interrupted and recovers incomplete artwork, file, batch and lossless-conversion transactions
   and their projections before the writable main window is built. A desktop that starts read-only
   leaves recovery to the lease holder.
@@ -1385,8 +1385,8 @@ rail order.
 | Duplicates | `Ctrl+4` | `ui/duplicates_workspace.py` builds the group list and side-by-side `DuplicateComparison`. More opens Fingerprint look-alikes (`ui/look_alikes_page.py`) in Tools. `ui/duplicates_controller.py` runs the copy audit, preview, byte verification, confirmed removal and restore off the GUI thread. `ui/look_alikes_controller.py` runs the look-alikes page's check, removal, byte check and Undo. |
 | Tools | `Ctrl+5` | `ui/tools_workspace.py`: the maintenance tools in groups (`ui/tool_catalog.py`, every existing tool mapped to Plex, Tags and names or Audio files; `ui/tools_open_*.py`, what each group's tools open) with a state badge each (`application/tool_states.py`, read off the GUI thread; a tool's last audit from Tools is interface state, `ui-tool-audits-v1`). Converted tools fill the one reusable five-step page (`ui/tool_run.py`: Audit, Review results, Preview, Apply through the structured confirmation, Undo) through a `ToolAdapter` that calls the shared automation service; the others open their existing window or Library action. |
 | Activity | `Ctrl+6` | `ui/activity_workspace.py` and `ui/activity_wiring.py`: one row per thing done, grouped by `application/activity_feed.py` over `db/activity_repository.py` and the journals (by transaction, batch, run and decision group), read off the GUI thread; Undo through the window's existing Undo paths (or a tool's Undo operation) and the structured confirmation, Revoke (`review.unapprove`), Resume scan, the interrupted-changes banner on the recovery report, and the former History workspace (`ui/history_workspace.py`) as its **All journal entries** page with the former drawer's table as **Recent jobs**. `history.activity` and `history.activity.detail` return the same rows. |
-| Analytics | `Ctrl+7` | `ui/analytics_workspace.py`: the filter row, eleven tabs and their figures as stat tiles and chart cards (`ui/charts.py`: QPainter charts from the `chart_*` tokens with table views, tooltips, keyboard focus and CSV/PNG export). The figures come from `application/library_analytics.py`, read off the GUI thread per tab; a bar's drill-down opens Library with `InventoryFilter.analytics` (`domain/analytics.py`), whose SQL is the chart's own (`db/analytics_expressions.py`). Automation clients read them with `analytics.metrics`, `analytics.catalog` and `analytics.tracks`. |
-| Settings | `Ctrl+8` | `ui/settings_workspace.py`: the profile card and category rail of 14 categories (Library and scanning, Identification and research, Albums and releases, Tags and names, Covers and art, Duplicates, Audio and formats, Plex and media servers, AI providers, Automation, Plugins, Backups and recovery, Appearance, and Updates and diagnostics), each group's essentials first and the rest under Advanced, search, and the save bar of unsaved changes (old → new, Discard, Save). `ui/settings_layout.py` is the one table that places every setting; `ui/settings_rehome.py` moves the rows the former tab forms build into their groups; `ui/settings_tracking.py` keeps the save bar and the "Changed from profile" marks current; `ui/settings_columns.py` gives each group's forms one names column (half of the width until the user drags its `ColumnDivider`, remembered as `ui-settings-columns-v1`) and caps every control's width; `application/settings_presets.py` holds the starting profiles. Environment readiness and the setup guide (`ui/first_run.py`) head Library and scanning. |
+| Analytics | `Ctrl+7` | `ui/analytics_workspace.py`: the filter row, five tabs with thirteen views and their figures as stat tiles and chart cards (`ui/charts.py`: QPainter charts from the `chart_*` tokens with table views, tooltips, keyboard focus and CSV/PNG export). The figures come from `application/library_analytics.py`, read off the GUI thread per tab; a bar's drill-down opens Library with `InventoryFilter.analytics` (`domain/analytics.py`), whose SQL is the chart's own (`db/analytics_expressions.py`). Automation clients read them with `analytics.metrics`, `analytics.catalog` and `analytics.tracks`. |
+| Settings | `Ctrl+8` | `ui/settings_workspace.py`: the profile card and category rail of 15 categories (Library and scanning, Inbox, Identification and research, Albums and releases, Tags and names, Covers and art, Duplicates, Audio and formats, Plex and media servers, AI providers, Automation, Plugins, Backups and recovery, Appearance, and Updates and diagnostics), each group's essentials first and the rest under Advanced, search, and the save bar of unsaved changes (old → new, Discard, Save). `ui/settings_layout.py` is the one table that places every setting; `ui/settings_rehome.py` moves the rows the former tab forms build into their groups; `ui/settings_tracking.py` keeps the save bar and the "Changed from profile" marks current; `ui/settings_columns.py` gives each group's forms one names column (half of the width until the user drags its `ColumnDivider`, remembered as `ui-settings-columns-v1`) and caps every control's width; `application/settings_presets.py` holds the starting profiles. Environment readiness and the setup guide (`ui/first_run.py`) head Library and scanning. |
 | Research | (contextual) | Bounded Research, launched from Library or Review; a hidden rail row. |
 | Documentation | `Ctrl+9` | The integrated, declarative in-app reference (the full guide): the rail's last row, below Settings (0.8.61), and Help's **Open the full guide**, the documentation links and `MainWindow.show_documentation` (all through `NavigationController.go_to_workspace`). `F1` and `?` open the Help side panel (`ui/guidance.py`). |
 
@@ -1428,14 +1428,15 @@ rail order.
   - The rail's count chips (Review's waiting proposals, Duplicates' groups) show only when
     nonzero. Navigation changes presentation only and never changes operation scope or authority.
 - **Completion messages and notifications.** `ui/toast.py` (`ToastHost`, object name `toastHost`)
-  shows a finished job's message above the Activity strip: 8 s, paused on hover or focus, at most
-  three, announced to assistive technology; its Undo calls the window's existing Undo slot and so
-  its confirmation. `ui/desktop_notifications.py` also sends a Windows notification
+  reserves space above the Activity strip for one message at a time. Hover or keyboard focus
+  pauses the eight-second timer. A failed Full Auto write stays until dismissed, with later failures
+  waiting in order. The Full Auto results page already shows the counts, so only failures also get
+  a message there. Assistive technology announces messages. Undo uses the existing confirmation.
+  `ui/desktop_notifications.py` also sends a Windows notification
   (`QSystemTrayIcon.showMessage`) when a job of at least 30 s finishes while the window is not
   active and `windows_notifications` allows it. A job's run time comes from the mark
-  `thread_lifetime.start_worker` records on its thread. Errors never become completion
-  messages; 0.8.62: a new failure in the Needs you list also shows a short danger-toned message
-  in the same stack that opens the list at it (`ui/needs_you_messages.py`).
+  `thread_lifetime.start_worker` records on its thread. A new failure in the Needs you list
+  also shows a short message that opens the list at it (`ui/needs_you_messages.py`).
 - **Banners**. `ui/shell_banners.py` (`BannerArea`, object name
   `shellBannerArea`) sits below the top bar across the window; `ui/window_banners.py`
   (`WindowBanners`) fills it from the window's states (read-only, the cache volume, problems from

@@ -656,7 +656,7 @@ Small, personal, non-commercial use only. Read the Last.fm API terms at https://
 
 **What it decides.** When the Albums view calls an album's cover small. The album's cover is the picture most of its tracks embed (when two pictures are equally common, the larger one); it is Small cover when its shorter side is under this many pixels. The sizes come from the cover facts, read once per track in the background, so the Small cover filter stays disabled until they are read.
 
-The Needs attention filter includes Small cover albums once the facts exist, and the Albums list reports the same state. It is a setting of its own: Reviewed covers: preferred minimum size decides what the writer accepts, this one only what the Albums view flags.
+The Needs attention filter includes Small cover albums once the facts exist, and the Albums list reports the same state. It is a setting of its own: Reviewed covers: preferred minimum size decides what the writer accepts, this one only what the Albums view flags. Review uses the same size for the Small label in the album cover chooser.
 
 **Choices and their effect**
 
@@ -867,7 +867,7 @@ The Needs attention filter includes Small cover albums once the facts exist, and
 
 **Example.** An album of 12 new MP3s is scanned: with Record the Albums view shows at once whether their covers are small or mixed; with Off it says covers were read for 0 of 12 tracks until the Read cover facts job runs.
 
-**Works with other settings.** Cover facts: files read at once sets how the separate job reads the files a scan did not record (FLAC, M4A and other formats, and files scanned with this off).
+**Works with other settings.** Cover facts: files read at once sets how the separate job reads the files a scan did not record (FLAC, M4A and other formats, and files scanned with this off). After a scan, BeatNeat reads the rest when idle. It waits on battery power or during a full-screen game. You can also choose Read the rest now in Folder artwork.
 
 **When to change it.** Choose Off when scans must be as fast as possible, for example a first scan of a very large library whose covers are 3,000 pixels.
 
@@ -1477,7 +1477,7 @@ Discovery reads the group's dated official editions (one cached MusicBrainz brow
 <details>
 <summary><b>Reviewed covers: keep the bytes</b> · <code>full_auto_reviewed_cover_store</code> · default: On</summary>
 
-**What it decides.** Whether BeatNeat keeps the bytes of the reviewed covers it fetched and accepted in the reviewed-cover store (the `reviewed-covers` folder in the data folder, by SHA-256, at most 2 GB with the oldest removed first) and uses them later. Read by Full Auto's preview (the Full Auto preview), by every write that resolves a reviewed cover (Full Auto, the cover write, the cover-only write, the confirmed cover retry) and by cover embed preview, on every interface and also while Full Auto Process is off.
+**What it decides.** Whether BeatNeat keeps the bytes of the reviewed covers it fetched and accepted in the reviewed-cover store (the `reviewed-covers` folder in the data folder, by SHA-256, at most 2 GB with the oldest removed first) and uses them later. Read by Full Auto's preview (the Full Auto preview), by every write that resolves a reviewed cover (Full Auto, the cover write, the cover-only write, the confirmed cover retry) and by cover embed preview, on every interface and also while Full Auto Process is off. Review needs this store to save a picture from the album or Saved covers as an album choice.
 
 **Choices and their effect**
 

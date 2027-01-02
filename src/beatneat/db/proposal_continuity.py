@@ -158,6 +158,7 @@ def current_candidate() -> ColumnElement[bool]:
 
 def kept_filenames(session: Session, paths: Mapping[int, Path]) -> set[int]:
     """A tool leaving a path alone is not a choice about the name of that file."""
+    from beatneat.db.moved_places import earlier_places
     from beatneat.db.undone_applies import undone_candidates
 
     kept: set[int] = set()
@@ -171,21 +172,24 @@ def kept_filenames(session: Session, paths: Mapping[int, Path]) -> set[int]:
                 Decision.origin == "manual",
                 Decision.decision == "approved",
                 Decision.keep_current_filename.is_(True),
-                Decision.path == Song.path,
                 current_candidate(),
             )
             .with_only_columns(
                 Candidate.id,
                 Song.id,
                 Song.path,
+                Decision.path,
                 Candidate.status,
                 Song.review_state,
                 maintain_column_froms=True,
             )
         )
         applied: dict[str, int] = {}
-        for candidate, key, path, status, state in session.execute(choices):
-            if path != str(paths[key]):
+        found = session.execute(choices).all()
+        # 0.9.13: also at the place that the song had before its folder moved.
+        earlier = earlier_places(session, {key: path for _candidate, key, path, *_rest in found})
+        for candidate, key, path, decided_at, status, state in found:
+            if path != str(paths[key]) or decided_at not in earlier[key]:
                 continue
             if status == "selected" and state == "approved":
                 kept.add(key)

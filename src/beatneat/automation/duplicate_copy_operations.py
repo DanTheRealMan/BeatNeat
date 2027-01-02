@@ -202,7 +202,11 @@ from beatneat.db.duplicate_copies_repository import (
     DUPLICATE_COPIES_CANDIDATE_PREFIX,
     record_duplicate_carry_decision,
 )
-from beatneat.db.duplicate_exclusion_repository import DuplicateExclusionStore, ExcludedPair
+from beatneat.db.duplicate_exclusion_repository import (
+    DuplicateExclusionStore,
+    ExcludedCopy,
+    ExcludedPair,
+)
 from beatneat.db.duplicate_recovery_repository import (
     DuplicateRecoveryEventStore,
     payload_path,
@@ -322,6 +326,15 @@ def _digest(value: object) -> str:
     return hashlib.sha256(
         json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode()
     ).hexdigest()
+
+
+def _kept_keys(paths: Sequence[Path], requested: set[str]) -> set[str]:
+    from beatneat.ui.messages_duplicates import DUP_KEEP_FILES
+
+    keys = {normalize_path(_absolute(path)) for path in paths}
+    if len(keys) != len(paths) or not keys <= requested:
+        raise ValueError(DUP_KEEP_FILES.text)
+    return keys
 
 
 def _absolute(path: Path) -> Path:
@@ -452,7 +465,7 @@ class PlannedGroup:
             # 0.7.98 part A: bound only when present, so other confirmations are unchanged.
             authority["user_data"] = carries
         by_album = self.item.album_rule not in {None, "per_track"}
-        if by_album or "chosen" in self.detail:
+        if by_album or "chosen" in self.detail or "kept_paths" in self.detail:
             # 0.7.66: the album decision is bound too: which copies stay, which copy each removed
             # copy is removed for, and every whole album's fate with its files. 0.9.10: so is a
             # person's decision in Fingerprint look-alikes.
@@ -492,6 +505,98 @@ class PlannedGroup:
         # 0.7.98 part A.
         document["user_data"] = [carry.document() for carry in self.user_data]
         return document
+
+
+def _protect_copies(
+    groups: list[PlannedGroup], auditor: DuplicateCopiesAuditor, protected: set[str], *, bulk: bool
+) -> dict[str, Any]:
+    """Apply extra keeps before calculating any transfers, capacities or destinations."""
+    from beatneat.ui import messages_duplicates as words
+
+    touched: dict[str, list[str]] = {}
+    omitted: dict[str, str] = {}
+    changed: list[dict[str, Any]] = []
+    left_out: list[dict[str, Any]] = []
+    albums_held: set[str] = set()
+    for group in groups:
+        item = group.item
+        names = [
+            member.row.path for member in item.members if member.row.normalized_path in protected
+        ]
+        if not names:
+            continue
+        if len(names) > 30:
+            raise ValueError(words.DUP_KEEP_FILES.text)
+        touched[group.group_id] = names
+        extra = [member for member in item.removed if member.row.normalized_path in protected]
+        if not bulk and not extra:
+            continue
+        if item.album_rule in {"whole_album", "album_vs_album"}:
+            albums_held.update(item.album_unit_ids)
+            omitted[group.group_id] = words.DUP_KEPT_ALBUM.text
+        elif bulk:
+            omitted[group.group_id] = words.DUP_KEPT_GROUP.text
+        elif len(extra) == len(item.removed):
+            omitted[group.group_id] = words.DUP_KEPT_ALL.text
+        else:
+            for member in extra:
+                if member.ranked is None:
+                    raise ValueError(words.DUP_KEEP_AGAIN.text)
+                member.ranked = replace(
+                    member.ranked,
+                    kept=True,
+                    successor=None,
+                    decided_by="chosen",
+                    deciding_stage="chosen",
+                    quality_reason=None,
+                    decided_against=None,
+                    repair=None,
+                )
+                member.because = words.DUP_KEPT_HERE.text
+                if member.album_decision:
+                    member.album_decision = replace(
+                        member.album_decision, kept=True, successor=None, code="per_track_kept"
+                    )
+            group.detail["kept_paths"] = names
+            auditor.conclude(item)
+            changed.append(
+                {
+                    "group_id": group.group_id,
+                    "kept_paths": names,
+                    "reason": words.DUP_KEPT_HERE.text,
+                }
+            )
+    if sum(map(len, touched.values())) != len(protected):
+        raise ValueError(words.DUP_KEEP_FILES.text)
+    if albums_held:
+        # Album decisions are linked across tracks. A connected album stays intact.
+        pending = list(albums_held)
+        by_unit: dict[str, list[PlannedGroup]] = {}
+        for group in groups:
+            for unit in group.item.album_unit_ids:
+                by_unit.setdefault(unit, []).append(group)
+        while pending:
+            for group in by_unit.get(pending.pop(), []):
+                omitted[group.group_id] = words.DUP_KEPT_ALBUM.text
+                for unit in group.item.album_unit_ids:
+                    if unit not in albums_held:
+                        albums_held.add(unit)
+                        pending.append(unit)
+    for group in groups:
+        if group.group_id in omitted:
+            left_out.append(
+                {
+                    "group_id": group.group_id,
+                    "paths": [m.row.path for m in group.item.members],
+                    "kept_paths": touched.get(group.group_id, []),
+                    "reason": omitted[group.group_id],
+                }
+            )
+    groups[:] = [group for group in groups if group.group_id not in omitted]
+    return {
+        "changed_groups": [entry for entry in changed if entry["group_id"] not in omitted],
+        "left_out_groups": left_out,
+    }
 
 
 def retained_copies(group: PlannedGroup) -> list[RetainedCopy]:
@@ -729,15 +834,19 @@ class DuplicateCopyOperations:
             "next_offset": following if following < total else None,
         }
 
-    def remember_exclusion(self, paths: Sequence[Path]) -> dict[str, Any]:
-        self._require_exclusions_writer()
-        requested = {normalize_path(_absolute(path)) for path in paths}
-        if len(paths) != 2 or len(requested) != 2:
-            raise ValueError("Choose two different copies to keep apart.")
-        factory = self._service.session_factory
-        rows = load_rows(factory, paths=[_absolute(path) for path in paths])
-        if {row.normalized_path for row in rows} != requested:
-            raise ValueError("Both copies must be in the current Library.")
+    def exclusion_evidence(
+        self, paths: Sequence[Path], rows: Sequence[CopyRow] | None = None
+    ) -> tuple[ExcludedCopy, ...]:
+        """What a saved choice recognises these files by. They are read, nothing is saved."""
+
+        if rows is None:
+            rows = load_rows(
+                self._service.session_factory, paths=[_absolute(path) for path in paths]
+            )
+        if {row.normalized_path for row in rows} != {
+            normalize_path(_absolute(path)) for path in paths
+        }:
+            raise ValueError("Every copy must be in the current Library.")
         limit = AuditSettings.from_user_settings(self._settings()).max_hashed_bytes
         if sum(row.size_bytes for row in rows) > limit:
             raise ValueError("These copies exceed the comparison's hashing limit.")
@@ -755,9 +864,49 @@ class DuplicateCopyOperations:
             if evidence is None:
                 raise ValueError("These copies exceed the comparison's hashing limit.")
             sources.append(evidence)
-        first, second = sources
-        pair, created = DuplicateExclusionStore(factory).remember(first, second)
-        return {**pair.document(), "created": created}
+        return tuple(sources)
+
+    def remember_exclusion(
+        self,
+        paths: Sequence[Path],
+        *,
+        kept_paths: Sequence[Path] | None = None,
+        gone: Sequence[ExcludedCopy] = (),
+    ) -> dict[str, Any]:
+        """Keep copies of one group apart. ``gone``: the copies of the group that a confirmed
+        removal has just taken, read before it (``exclusion_evidence``). The choice covers them
+        too, so it still holds when Undo brings them back."""
+
+        from beatneat.ui.messages_duplicates import DUP_APART_FILES, DUP_KEEP_FILES
+
+        self._require_exclusions_writer()
+        requested = {normalize_path(_absolute(path)) for path in paths}
+        if not 2 <= len(paths) <= 30 or len(requested) != len(paths):
+            raise ValueError(DUP_APART_FILES.text)
+        kept = _kept_keys(paths if kept_paths is None else kept_paths, requested)
+        if not kept:
+            raise ValueError(DUP_KEEP_FILES.text)
+        factory = self._service.session_factory
+        rows = load_rows(factory, paths=[_absolute(path) for path in paths])
+        sources = [*self.exclusion_evidence(paths, rows), *gone]
+        settings = AuditSettings.from_user_settings(self._settings())
+        # The removal proved the whole group. Two copies may match only through one that went.
+        if not gone and (len(paths) > 2 or kept_paths is not None):
+            # Check membership independently of earlier saves so overlapping decisions and
+            # retries can still be verified. No album expansion or external files.
+            auditor = DuplicateCopiesAuditor(
+                factory, settings, history=TagHistory(factory, narrow=True)
+            )
+            if not any(
+                item.status == "copies" and len(item.members) == len(paths)
+                for item in auditor.audit_cluster(sorted(rows, key=lambda row: row.normalized_path))
+            ):
+                raise ValueError(DUP_APART_FILES.text)
+        entry, created = DuplicateExclusionStore(factory).remember_group(
+            sources,
+            {copy.lookup_key for copy in sources if normalize_path(Path(copy.path)) in kept},
+        )
+        return {**entry.document(), "created": created}
 
     def forget_exclusion(self, exclusion_id: str) -> dict[str, Any]:
         self._require_exclusions_writer()
@@ -1529,6 +1678,8 @@ class DuplicateCopyOperations:
         allow_playlist_files: bool = True,
         chosen_groups: Sequence[ChosenGroup] | None = None,
         remove_own_copies: Sequence[Path] = (),
+        kept_paths: Sequence[Path] = (),
+        omit_kept_groups: bool = False,
     ) -> dict[str, Any]:
         if chosen_groups is not None:
             # 0.9.10: a person decided these groups in Fingerprint look-alikes. No rule forms,
@@ -1540,6 +1691,7 @@ class DuplicateCopyOperations:
                 or held_paths
                 or allow_other_albums
                 or remove_own_copies
+                or kept_paths
             ):
                 raise ValueError("Chosen groups name their files themselves.")
             if len(chosen_groups) > MAX_REMOVE_GROUPS:
@@ -1563,6 +1715,9 @@ class DuplicateCopyOperations:
         }
         if not set(own_copies) <= set(requested) - held:
             raise ValueError("remove_own_copies names only files of paths.")
+        protected = (
+            _kept_keys(kept_paths, set(requested) - held - set(own_copies)) if kept_paths else set()
+        )
         # 0.8.10: the kept copy the user chose, per group id.
         chosen_keep = _keep_choices(keep, requested=set(requested), held=held)
         user_settings = self._settings()
@@ -1735,6 +1890,9 @@ class DuplicateCopyOperations:
                     "remove_own_copies names a file that is no copy of yours beside its song in "
                     f"these groups, or the last file of its group: {left[0]}"
                 )
+        changes = (
+            _protect_copies(groups, auditor, protected, bulk=omit_kept_groups) if protected else {}
+        )
         roots = None
         backup_root = settings_backup_root(user_settings)
         for group in groups:
@@ -1847,6 +2005,10 @@ class DuplicateCopyOperations:
             **companions.authority(),
             **local_playlists.authority(),
         }
+        if protected:
+            authority["kept_paths"] = sorted(protected)
+            if omit_kept_groups:
+                authority["omit_kept_groups"] = True
         if held:
             # 0.7.87: bound only when present, so every other confirmation is unchanged.
             authority["held_paths"] = sorted(held)
@@ -1878,6 +2040,7 @@ class DuplicateCopyOperations:
             "missing_group_ids": missing_ids,
             "refused_files": refused_files,
             "chosen_refused": chosen_refused,
+            "keep_changes": changes,
             "held_paths": [str(requested[key]) for key in sorted(held)],
             "authority": authority,
             "confirmation_id": (
@@ -1928,7 +2091,9 @@ class DuplicateCopyOperations:
                 reason, path = left_out[video.key], video.path
             elif problem is not None:
                 reason, path = problem.reason, problem.path
-            elif any(file.key not in row_of for file in chosen.files):
+            elif any(file.key not in row_of for file in chosen.files) or auditor.has_saved_pair(
+                [row_of[file.key] for file in chosen.files]
+            ):
                 reason, path = "not_a_group", chosen.stays[0].path
             else:
                 accepted.append(chosen)
@@ -2163,6 +2328,8 @@ class DuplicateCopyOperations:
         allow_playlist_files: bool = True,
         chosen: Sequence[ChosenGroup] | None = None,
         remove_own_copies: Sequence[Path] = (),
+        kept_paths: Sequence[Path] = (),
+        omit_kept_groups: bool = False,
     ) -> dict[str, Any]:
         """Plan the named files' groups and bind the plan into a confirmation id (read-only).
 
@@ -2195,6 +2362,8 @@ class DuplicateCopyOperations:
 
         planned = self._plan(
             remove_own_copies=remove_own_copies,
+            kept_paths=kept_paths,
+            omit_kept_groups=omit_kept_groups,
             paths=paths,
             group_ids=group_ids,
             synchronize_plex=synchronize_plex,
@@ -2304,6 +2473,7 @@ class DuplicateCopyOperations:
         return {
             "confirmation_id": planned["confirmation_id"],
             "preview_id": planned["confirmation_id"],
+            **planned["keep_changes"],
             "groups": group_documents,
             "companions": companions.document(),
             "companion_refusal": companions.refusal,
@@ -2400,6 +2570,8 @@ class DuplicateCopyOperations:
         expected_retirement_paths: set[str] | None = None,
         chosen: Sequence[ChosenGroup] | None = None,
         remove_own_copies: Sequence[Path] = (),
+        kept_paths: Sequence[Path] = (),
+        omit_kept_groups: bool = False,
         _room: BatchReservation | None = None,
     ) -> dict[str, Any]:
         """Re-plan, refuse on change, carry metadata, remove copies, synchronize Plex.
@@ -2443,6 +2615,8 @@ class DuplicateCopyOperations:
             allow_playlist_files=batch_run_id is None or expected_local_playlists is not None,
             chosen_groups=chosen,
             remove_own_copies=remove_own_copies,
+            kept_paths=kept_paths,
+            omit_kept_groups=omit_kept_groups,
         )
         local_playlists = cast(PlaylistRemovalPlan, planned["local_playlists"])
         if expected_local_playlists is not None and (
@@ -3574,7 +3748,8 @@ class DuplicateCopyOperations:
                 continue
             restored.append(
                 {
-                    "path": details.get("path"),
+                    # 0.9.13: where it is back, also when its music folder moved.
+                    "path": result["receipt"]["path"],
                     "operation_id": operation_id,
                     "restore_operation_id": result.get("operation_id"),
                     **restore_notice(result),

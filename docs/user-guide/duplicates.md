@@ -8,8 +8,8 @@ Two tools deal with duplicate files, and neither deletes anything permanently:
   choose. It groups files only with proof that they are the same recording, carries playlist
   entries, ratings, plays and reviewed tags to the copy it keeps, and moves the other copies to
   recoverable storage after your confirmation. Choose a pattern to preview many groups at once.
-  **Library > More > Open Duplicates** and the Tools shortcut open this workspace.
-- **Tools > Audio files > Fingerprint look-alikes** puts tracks that share a fingerprint side by
+  **Library > More > Tags and names > Open Duplicates** and the Tools shortcut open this workspace.
+- **Duplicates > Songs that sound alike** puts tracks that share a fingerprint side by
   side, so you can listen and decide copy by copy. It suggests a copy to keep and marks nothing by
   itself. **Duplicates > More > Fingerprint look-alikes…** opens the same page.
 
@@ -348,17 +348,19 @@ The re-audit uses today's ranking and proof: a copy whose only finding BeatNeat 
 losslessly (a cut-short last frame, a wrong length header) is no reason to keep a clearly worse
 copy, and a removal proven only by the same reviewed recording is checked against the copies'
 fingerprints. The removals made for one kept copy are judged together, so only the best removed
-copy comes back. Track and album comparisons follow kept copies through later renames and
-duplicate removals, even when you compare a single earlier run. If a different file took over a
+copy comes back. Track and album comparisons follow kept copies through later renames, verified
+folder moves and duplicate removals, even when you compare a single earlier run. If a different file took over a
 path, the comparison stops at that point. When several past whole albums lead to the same
 current album, the comparison proposes at most one of them for restoration. The current album
 stays whole if any of its tracks lacks a replacement. A restored copy with a repairable finding
 is repaired as part of the swap.
 
 Open **Past removals** in Duplicates to see each removal, newest first. The list shows the time,
-song file names, number of copies and where they went. If some copies are already back, the
-list counts those restored and those still available for Undo. **Undo…** checks the recovery copies and
-shows what can go back before you confirm. Files in the Recycle Bin must be restored there.
+song names, number of copies and where they went. Click a row or press Space to see the file
+names, folders, sizes and restore dates. BeatNeat checks each recovery copy against its recorded
+size and contents. Only verified copies count as available. Cancel between files to stop the
+check. Reopen **Past removals** to check the copies again. **Undo** shows what can go back
+before you confirm. Restore files in the Recycle Bin from there.
 The latest removal also stays above the groups after a restart until you undo it or remove more copies.
 
 Select **What would BeatNeat keep today?** and **Compare again** to check earlier removals. The table
@@ -617,7 +619,7 @@ rows sit below the duplicate-copies rows on **Settings > Duplicates > Comparing 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/duplicates-midnight.png">
-  <img src="../images/duplicates-daylight.png" alt="The Duplicates workspace after Compare copies. The groups and their copies are on the left, the small group's cards are stacked in the middle, and the right side says why each copy stays or goes." width="900">
+  <img src="../images/duplicates-daylight.png" alt="The Duplicates workspace after Compare copies. The groups and their copies are on the left, the comparison is in the middle, and the right side says why each copy stays or goes." width="900">
 </picture>
 
 <sub>Duplicates after <b>Compare copies</b>, using synthetic tracks and cover artwork.</sub>
@@ -710,6 +712,14 @@ when saved, see how it is
 matched and forget a pair. Clear **Remember Not duplicates decisions** to skip unfamiliar
 groups without keeping a decision.
 
+An automation tool can save one choice for 2 to 30 copies. For example, you can keep a
+concert recording apart and still compare the other copies. Forgetting the entry undoes
+the whole choice. Files stay where they are.
+
+You can also keep extra copies just for one removal. If you keep a track that would leave
+with a whole album, that album stays together. A batch leaves edited groups out for you
+to check separately. If you change your choices, preview again before you confirm.
+
 Choose **Show 30-second waveforms** to compare peak levels over the first 30 seconds of the
 copies in a group. Each waveform appears beside **Play** on its card. The time and level scales
 are the same for every copy. Large groups measure up to nine copies per click. A copy that cannot
@@ -721,9 +731,12 @@ removal decision.
   Up and Down move through the focused list. Drag the divider between the lists or between the
   columns to make room. Divider positions, group columns and rows per page are remembered
   on this computer, including after a read-only session.
-- **Show compact comparison from** sets how many copies fit in the stacked comparison. Below
-  the threshold, the middle shows every copy in order. Select a row on the left to mark and
-  scroll to its card. Groups at or above the threshold show the selected copy in the middle.
+- Select a copy on the left or use the arrows above **Compare copies**. The table compares
+  it with a copy you keep. If you keep several formats, use the menu beside **You keep** to
+  change the comparison. This does not change the removal ticks. Bold values show advantages
+  such as more complete tags or a smaller file. Missing measurements do not count as zero.
+  A narrow window shows one copy at a time. **Show compact comparison from** sets the group
+  size at which you see one copy even in a wide window.
 - **Groups of copies** starts with groups that have copies to remove. Choose **Nothing to
   remove** to inspect the rest. If both formats of an album stay, **Review format settings…**
   opens the choice of which formats to keep. Changing that setting affects the entire library.
@@ -760,7 +773,22 @@ removal decision.
   use the same scale across groups. Lossless fills the bar, and lossy formats use their
   bit rate. Differences such as a shorter recording or a compilation cover appear beside
   the matching fact.
-  Clear **Remove this copy** to keep that copy too.
+  Untick **Remove this copy** to keep that copy too. The same tick appears under **Plan**
+  and **Remove**. Only files with a red tick are proposed for removal. The round tick
+  means **Keep**. Space changes the selected file’s tick. In **Step through**, use **T**
+  instead. Space plays the song. The same keys are listed in Help.
+- The number of files and the space you could free change as you tick or untick files.
+  **What follows** checks playlists, stars and plays again. Each copy you keep retains
+  its own places, stars and plays. With whole albums, untick one song to keep the album.
+- Clear every removal tick to **Keep both files** or keep all the files and move on.
+  No music file changes. Clear **Don’t suggest** to keep the extra copies just this time.
+  Otherwise BeatNeat saves your choice when you keep all or after the other copies have
+  been removed. In **Saved pairs**, choose **Forget this entry** to undo that choice.
+- Check **Files that go**, **Files that stay** and **What follows** before you confirm.
+  **How this is done** opens the complete list of locations and changes, including for a
+  removal of many files. Use **Change the list** in the last preview to return to the ticks. After a change
+  you see the new list before confirming. When you remove many copies at once, BeatNeat
+  leaves out groups you edited. Use **Show these groups** to check them separately.
 - **Why this copy is kept** says why each copy stays or goes:
   - **Keep** lists the copies that stay, with a badge: **Best copy**, the best of another kind
     (**Best MP3**), **Your choice** or **Whole album**.
@@ -809,7 +837,7 @@ removal decision.
 ## Fingerprint look-alikes
 
 Tracks with the same acoustic fingerprint. You listen to the copies side by side and choose which
-one stays. Open it from **Tools > Audio files > Fingerprint look-alikes** or
+one stays. Open it from **Duplicates > Songs that sound alike** or
 **Duplicates > More > Fingerprint look-alikes…**. **Back** returns to where you came from.
 
 1. **Scope.** Start with **Entire Library** or choose **Selected in Library** or a **Folder**.
@@ -869,10 +897,10 @@ your library that were not compared. A look-alike could be one of them.
 - A check you cancel says **The check did not finish** and how many groups it read.
 - When you change the scope or your library changes, the answer is out of date and the page says so.
 - A check of another scope takes the marks off groups that are no longer listed, and says how many.
-- The Tools list shows the last check of the **Entire Library**. A check of a part leaves it alone.
+- The comparison shows the last check of the **Entire Library**. A check of a part leaves it alone.
 
 A double-click on **Sounds like N others** in Library shows only the copies of that track. The
-groups you had checked in the tool, and your choices, are there again when you open it from Tools.
+groups you had checked in the tool, and your choices, are there again when you return to **Songs that sound alike**.
 
 ### Keys in a group
 

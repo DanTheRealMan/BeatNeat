@@ -77,6 +77,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 from uuid import uuid4
@@ -102,6 +103,7 @@ from beatneat.application.duplicate_albums import AlbumIndex, album_track
 from beatneat.application.duplicate_copies import AuditSettings, candidate_clusters, load_rows
 from beatneat.application.home_overview import plural
 from beatneat.application.interrupted_restores import RestoreUnfinishedError, plain_failure
+from beatneat.application.moved_restores import removal_as_moved
 from beatneat.application.mutation_plan import _playlists_from_document
 from beatneat.application.plex_check import fold_name
 from beatneat.application.recovery_capacity import RecoveryCapacityAssessment
@@ -117,7 +119,11 @@ from beatneat.application.restored_file import restore_notice
 from beatneat.application.review_recording import FPCALC_MISSING, RECORDING_INCONCLUSIVE
 from beatneat.application.unfinished_carries import said_unfinished, takes_back
 from beatneat.application.video_tracks import VideoTrackIndex
-from beatneat.application.volume_reachability import volume_answers_cached, volume_root
+from beatneat.application.volume_reachability import (
+    volume_answers_cached,
+    volume_root,
+    volume_root_finder,
+)
 from beatneat.automation.batch_failures import THRESHOLD, BatchFailures, policy_settings, unsafe
 from beatneat.automation.duplicate_receipts import (
     batch_group_receipt,
@@ -134,6 +140,7 @@ from beatneat.automation.restore_undo import (
 from beatneat.automation.serialization import jsonable
 from beatneat.db.duplicate_recovery_repository import payload_path
 from beatneat.db.models import DuplicateRecoveryEventModel, InventoryRecordModel
+from beatneat.db.moved_places import MovedPlaces
 from beatneat.db.recording_notice import FullAutoRecordingNotice
 from beatneat.db.repositories import RETIRED_PATH_KEY_MARKER, normalize_path
 from beatneat.domain import duplicate_albums as albums
@@ -244,6 +251,16 @@ def _pattern_preview_detail(preview: Mapping[str, Any]) -> dict[str, Any]:
             for group in preview.get("refused", ())
         ],
     }
+
+
+def _batch_keeps(paths: Sequence[str], protected: set[str]) -> list[Path]:
+    if not protected:
+        return []
+    return [Path(path) for path in paths if normalize_path(_absolute(path)) in protected]
+
+
+def _bulk_keeps(named: Sequence[Path]) -> dict[str, Any]:
+    return {"kept_paths": named, "omit_kept_groups": True} if named else {}
 
 
 def _bound_duplicates_batch(item: Mapping[str, Any]) -> BoundBatch:
@@ -741,7 +758,9 @@ class BatchedOperations:
     def _memory_days(self) -> int:
         return int(self._settings().batch_refusal_memory_days)
 
-    def _transient_refusal(self, item: Mapping[str, Any]) -> bool:
+    def _transient_refusal(
+        self, item: Mapping[str, Any], root_of: Callable[[Path], Path] = volume_root
+    ) -> bool:
         """0.7.93 (sources refused during a NAS outage came back as
         standing refusals although they were readable and unchanged): whether a refusal was
         storage's doing and must not be remembered. A transient network error or a recovery
@@ -770,7 +789,7 @@ class BatchedOperations:
         if not raw:
             return False
         path = Path(raw)
-        if not volume_answers_cached(volume_root(path)):
+        if not volume_answers_cached(root_of(path)):
             return True
         if str(item.get("outcome") or "") != "source_recovery_required":
             return False
@@ -823,6 +842,7 @@ class BatchedOperations:
         paths: Sequence[Path],
         *,
         synchronize_plex: bool = True,
+        kept_paths: Sequence[Path] = (),
         retry_refused: bool = False,
         oversized_components: str | None = None,
         split_groups: str | None = None,
@@ -840,7 +860,11 @@ class BatchedOperations:
         ``attention`` report both with their counts.
         """
 
-        from beatneat.automation.duplicate_copy_operations import DuplicateGroupLimitExceeded
+        from beatneat.automation.duplicate_copy_operations import (
+            DuplicateGroupLimitExceeded,
+            _kept_keys,
+        )
+        from beatneat.ui.messages_duplicates import DUP_KEEP_FILES
 
         if len(paths) < 2:
             raise ValueError("Choose at least two files.")
@@ -859,6 +883,10 @@ class BatchedOperations:
         audit_settings = AuditSettings.from_user_settings(user_settings)
         factory = self._service.session_factory
         requested = {normalize_path(_absolute(path)): _absolute(path) for path in paths}
+        protected = _kept_keys(kept_paths, set(requested)) if kept_paths else set()
+        pending_keeps = protected.copy()
+        left_out_groups: list[dict[str, Any]] = []
+        remove_paths: list[str] = []
         # 0.8.61: the named files with a video track are left out of every batch (Files with a
         # video track in Duplicates = Leave out); each batch's plan checks its files again.
         # 0.8.62 (T0994): a file whose tracks cannot be read is left out too (``unknown``).
@@ -985,6 +1013,10 @@ class BatchedOperations:
             if _cancelled(is_cancelled):
                 return {"cancelled": True, "read_only": True}
             batch = queue.pop(0)
+            named = _batch_keeps(batch.items, protected)
+            if named and batch.split_component is not None:
+                # A partial group cannot establish which of its other files must stay.
+                raise ValueError(DUP_KEEP_FILES.text)
             try:
                 preview = self._service._duplicate_copies().preview(
                     paths=[Path(path) for path in batch.items],
@@ -992,6 +1024,7 @@ class BatchedOperations:
                     held_paths=[Path(path) for path in batch.held],
                     # 0.7.88 (part A): forecast once below instead of walking per batch.
                     recovery_capacity=False,
+                    **_bulk_keeps(named),
                     allow_playlist_files=False,
                 )
             except ValueError as exc:
@@ -1015,6 +1048,8 @@ class BatchedOperations:
                 if halves is not None:
                     queue[:0] = list(halves)
                     continue
+                if named:
+                    raise
                 oversized.append(
                     {
                         "code": (
@@ -1029,6 +1064,12 @@ class BatchedOperations:
                 )
                 continue
             done += len(batch.items)
+            if protected:
+                pending_keeps.difference_update(normalize_path(path) for path in named)
+                left_out_groups.extend(preview.get("left_out_groups", ()))
+                remove_paths.extend(
+                    path for group in preview["groups"] for path in group["remove_paths"]
+                )
             if progress is not None:
                 progress(done, total, f"Previewed {plural(len(batches) + 1, 'batch', 'batches')}")
             if allowed_group_ids is not None and any(
@@ -1095,6 +1136,8 @@ class BatchedOperations:
             batches.append(document)
             if allowed_group_ids is not None:
                 pattern_details.append(_pattern_preview_detail(preview))
+        if pending_keeps:
+            raise ValueError(DUP_KEEP_FILES.text)
         if refusals:
             self.memory.record(DUPLICATES, refusals, max_age_days=self._memory_days())
         summary = oversized_summary(
@@ -1135,6 +1178,7 @@ class BatchedOperations:
             attention.append(str(forecast.get("headline")))
         authority = self._duplicates_authority(
             [_bound_duplicates_batch(item) for item in batches],
+            protected=protected,
             synchronize_plex=synchronize_plex,
         )
         confirmation = plan_digest(authority) if batches else None
@@ -1165,6 +1209,15 @@ class BatchedOperations:
             "read_only": True,
             "confirmation_id": confirmation,
             "preview_id": confirmation,
+            **(
+                {
+                    "left_out_groups": left_out_groups,
+                    "changed_groups": [],
+                    "remove_paths": remove_paths,
+                }
+                if protected
+                else {}
+            ),
             # 0.8.0: the groups skipped as standing refusals, in one line.
             "standing_refusal_summary": standing_document,
             # 0.7.87: what did not fit one batch, first and with its counts (never silent).
@@ -1384,10 +1437,15 @@ class BatchedOperations:
         return list(groups.values())
 
     def _duplicates_authority(
-        self, batches: Sequence[BoundBatch], *, synchronize_plex: bool
+        self,
+        batches: Sequence[BoundBatch],
+        *,
+        synchronize_plex: bool,
+        protected: set[str] | None = None,
     ) -> dict[str, Any]:
         return {
             "operation": "library.duplicates.remove.batches",
+            **({"kept_paths": sorted(protected)} if protected else {}),
             "batches": [batch.authority() for batch in batches],
             "synchronize_plex": bool(synchronize_plex),
             "settings": self._duplicate_settings(),
@@ -1399,6 +1457,7 @@ class BatchedOperations:
         *,
         confirmation_id: str,
         synchronize_plex: bool = True,
+        kept_paths: Sequence[Path] = (),
         is_cancelled: Callable[[], bool] | None = None,
         progress: Callable[[int, int, str], None] | None = None,
         operation_run_id: str | None = None,
@@ -1408,7 +1467,14 @@ class BatchedOperations:
 
         bound = bound_batches(batches)
         synchronize_plex = synchronize_plex and self._settings().plex_sync_mode != "prepare"
-        authority = self._duplicates_authority(bound, synchronize_plex=synchronize_plex)
+        protected = {normalize_path(_absolute(path)) for path in kept_paths}
+        if len(protected) != len(kept_paths):
+            from beatneat.ui.messages_duplicates import DUP_KEEP_FILES
+
+            raise ValueError(DUP_KEEP_FILES.text)
+        authority = self._duplicates_authority(
+            bound, synchronize_plex=synchronize_plex, protected=protected
+        )
         if plan_digest(authority) != confirmation_id:
             raise ValueError(
                 "The batches or the batch settings changed since the plan's preview; nothing "
@@ -1500,6 +1566,7 @@ class BatchedOperations:
                         # 0.7.86: the removed copies' folders are rescanned once after the run.
                         rescan_removed_folders=False,
                         held_paths=[Path(path) for path in batch.held_paths],
+                        **_bulk_keeps(_batch_keeps(batch.paths, protected)),
                     )
             except ValueError as exc:
                 # A preflight ceiling is an ordinary refusal before any backup.
@@ -1835,6 +1902,7 @@ class BatchedOperations:
         batches: list[dict[str, Any]] = []
         failures: list[dict[str, Any]] = []
         refusals: list[Refusal] = []
+        root_of = volume_root_finder()
         done = 0
         for batch in plan.batches:
             if _cancelled(is_cancelled):
@@ -1857,7 +1925,7 @@ class BatchedOperations:
                 continue
             for refusal in cast(list[dict[str, Any]], preview.get("write_refusals") or []):
                 key = normalize_path(Path(str(refusal.get("path"))))
-                if key in identities and not self._transient_refusal(refusal):
+                if key in identities and not self._transient_refusal(refusal, root_of):
                     refusals.append(
                         Refusal(
                             item=key,
@@ -2027,6 +2095,8 @@ class BatchedOperations:
         counts: dict[str, int] = {}
         path_lists: dict[str, list[str]] = {}
         refusals: list[Refusal] = []
+        # Used only for refusal memory, never passed to the batch writer.
+        root_of = volume_root_finder()
         cleared: list[str] = []
         capacity: _CapacityRoom | None = None
         # 0.7.94 (part A, F9): each batch's phase times, summed for the run.
@@ -2178,7 +2248,7 @@ class BatchedOperations:
                 if (
                     item_outcome in FULL_AUTO_REFUSALS
                     and key in identities
-                    and not self._transient_refusal(item)
+                    and not self._transient_refusal(item, root_of)
                 ):
                     refusals.append(
                         Refusal(
@@ -2487,10 +2557,11 @@ class BatchedOperations:
         found: dict[str, dict[str, Any]] = {}
         kinds = ("duplicate_remove", "library_delete")
         model = DuplicateRecoveryEventModel
-        base = select(model.operation_id, model.sequence, model.payload_document).where(
-            model.transaction_kind.in_(kinds), model.event_type == "COMPLETED"
-        )
+        base = select(
+            model.operation_id, model.sequence, model.payload_document, model.occurred_at
+        ).where(model.transaction_kind.in_(kinds), model.event_type == "COMPLETED")
         with self._service.session_factory() as session:
+            places = MovedPlaces(session)
             for first in range(0, len(run_ids), _CHUNK):
                 runs = run_ids[first : first + _CHUNK]
                 statement = base.where(
@@ -2500,15 +2571,19 @@ class BatchedOperations:
                         payload_path("$.details.library_delete_run_id").in_(runs),
                     )
                 )
-                for operation_id, sequence, payload in session.execute(statement):
-                    found[str(operation_id)] = _removal(str(operation_id), int(sequence), payload)
+                for operation_id, sequence, payload, when in session.execute(statement):
+                    found[str(operation_id)] = _removal(
+                        places, str(operation_id), int(sequence), payload, when
+                    )
             ids = [value for value in dict.fromkeys(operation_ids) if value not in found]
             for start in range(0, len(ids), _CHUNK):
                 chunk = ids[start : start + _CHUNK]
-                for operation_id, sequence, payload in session.execute(
+                for operation_id, sequence, payload, when in session.execute(
                     base.where(model.operation_id.in_(chunk))
                 ):
-                    found[str(operation_id)] = _removal(str(operation_id), int(sequence), payload)
+                    found[str(operation_id)] = _removal(
+                        places, str(operation_id), int(sequence), payload, when
+                    )
         return found
 
     def _album_companions(
@@ -2527,17 +2602,18 @@ class BatchedOperations:
         found: dict[str, dict[str, Any]] = {}
         unit_ids = sorted({unit for unit, _run in units})
         with self._service.session_factory() as session:
+            places = MovedPlaces(session)
             for start in range(0, len(unit_ids), _CHUNK):
                 chunk = unit_ids[start : start + _CHUNK]
                 statement = select(
-                    model.operation_id, model.sequence, model.payload_document
+                    model.operation_id, model.sequence, model.payload_document, model.occurred_at
                 ).where(
                     model.transaction_kind.in_(("duplicate_remove", "library_delete")),
                     model.event_type == "COMPLETED",
                     payload_path("$.details.duplicate_album_unit_id").in_(chunk),
                 )
-                for operation_id, sequence, payload in session.execute(statement):
-                    removal = _removal(str(operation_id), int(sequence), payload)
+                for operation_id, sequence, payload, when in session.execute(statement):
+                    removal = _removal(places, str(operation_id), int(sequence), payload, when)
                     if (str(removal.get("album_unit_id")), str(removal.get("run_id"))) in units:
                         found.setdefault(str(operation_id), removal)
         return {key: value for key, value in found.items() if key not in removals}
@@ -3455,9 +3531,12 @@ def _payload_details(payload: object) -> dict[str, Any]:
     return details if isinstance(details, dict) else {}
 
 
-def _removal(operation_id: str, sequence: int, payload: object) -> dict[str, Any]:
-    details = _payload_details(payload)
+def _removal(
+    places: MovedPlaces, operation_id: str, sequence: int, payload: object, removed_at: datetime
+) -> dict[str, Any]:
+    details, left = removal_as_moved(places, _payload_details(payload), removed_at)
     return {
+        **({"playlists_left": left} if left else {}),
         "operation_id": operation_id,
         "sequence": sequence,
         "path": str(details.get("path") or ""),

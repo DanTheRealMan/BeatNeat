@@ -31,6 +31,7 @@ from collections.abc import Callable, Generator
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -67,14 +68,17 @@ from beatneat.application.home_status import (
     recent_decision_weeks,
     timestamp,
 )
+from beatneat.application.job_progress import percent_of
 from beatneat.application.library_analytics import HomeHealth, read_home_health
-from beatneat.application.library_checkup import CheckupSummary, read_checkup_summary
+from beatneat.application.library_checkup import CheckupRunOverview, read_checkup_run_overview
 from beatneat.application.over_long_paths import HealthPaths, health_paths
 from beatneat.application.review_pace import (
     BulkReviewPace,
     ReviewPace,
     recent_review_paces,
 )
+from beatneat.application.tool_findings import ToolFindings
+from beatneat.application.tool_states import ToolState, read_tool_states
 from beatneat.application.unreadable_files import (
     HealthFingerprints,
     health_fingerprint_failures,
@@ -84,18 +88,21 @@ from beatneat.db.engine import SessionFactory, database_path_of
 from beatneat.db.filename_rename_repository import FilenameRenameEventStore
 from beatneat.db.operation_run_repository import OperationRunRepository, RunCard
 from beatneat.db.repositories import RootRepository
+from beatneat.ui import messages_activity, thread_lifetime
 from beatneat.ui import review_messages as msg
-from beatneat.ui import thread_lifetime
 from beatneat.ui.albums_controller import home_counts, home_line
 from beatneat.ui.deferred_layout import DeferredSteps
 from beatneat.ui.desktop_notifications import CompletionNotifier
+from beatneat.ui.desktop_writer import menu_writer_text
 from beatneat.ui.dialog_write_job import duplicate_swaps_job, unreadable_removal_job
 from beatneat.ui.home_cards_wiring import HomeCardsWiring
 from beatneat.ui.home_configuration import (
     COVERAGE_CHECK_DESTINATION,
+    MOVED_FOLDER_DESTINATION,
     RESCAN_DESTINATION,
     configuration_rows,
     coverage_rows,
+    moved_folder_rows,
 )
 from beatneat.ui.home_dashboard import StatusRow, Tone
 from beatneat.ui.home_interface_state import HomeInterfaceStore
@@ -107,6 +114,7 @@ from beatneat.ui.home_run_controls import (
 from beatneat.ui.home_workspace import CHANGE_ROWS_READ, HomeWorkspace, RunningJob
 from beatneat.ui.job_inventory import LONG_JOBS
 from beatneat.ui.library_delete_controller import read_restorable_removals
+from beatneat.ui.menu_notice import menu_notice
 from beatneat.ui.navigation_history import BACK_SHORTCUT, FORWARD_SHORTCUT
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.needs_you_messages import FailureMessages
@@ -114,7 +122,10 @@ from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import Progress, TaskRunner, Work
 from beatneat.ui.shell_banners import split_detail
 from beatneat.ui.toast import FOCUS_SHORTCUT, CompletionMessage, Toast, ToastHost
-from beatneat.ui.tool_catalog import TOOLS_BY_KEY, resolve_tool
+from beatneat.ui.tool_catalog import TOOLS_BY_KEY
+from beatneat.ui.tool_words import tool_name
+from beatneat.ui.tools_checkup import LibraryCheckup, desktop_findings
+from beatneat.ui.tools_list import DUPLICATES_ENTRY
 from beatneat.ui.window_jobs import WindowJob
 
 if TYPE_CHECKING:
@@ -236,6 +247,29 @@ class _HomeAlbumsRead:
 
 
 @dataclass(frozen=True, slots=True)
+class _SavedChecks:
+    """Home can be open before Tools. The worker reads the same facts in that case."""
+
+    states: dict[str, ToolState]
+    overview: CheckupRunOverview
+    approvals: int | None
+    plex: bool
+    sidecars: bool
+    refit: bool
+
+    def findings(self, groups: int | None) -> ToolFindings:
+        result = desktop_findings(
+            self.states,
+            overview=self.overview,
+            plex_enabled=self.plex,
+            tool_enabled=lambda key: key != "plex_sidecars" or self.sidecars,
+            approvals=self.approvals,
+            duplicates=groups,
+        )
+        return replace(result, clear=False) if self.refit else result
+
+
+@dataclass(frozen=True, slots=True)
 class _HomeQualityRead:
     paths: HealthPaths | None
     fingerprints: HealthFingerprints | None
@@ -244,7 +278,7 @@ class _HomeQualityRead:
     decode_line: str | None
     decode_damage: tuple[int, int] | None
     decode_checked: bool
-    checkup: CheckupSummary | None
+    checkup: _SavedChecks | None
     # 0.8.63: the Library tracks an older version of the integrity audit checked.
     outdated: int | None = None
     # 0.8.64: the files the Full decode check found playing with glitches, and the verified files
@@ -269,6 +303,7 @@ class _StatusRead:
     deep_checkup_plex_offer: str | None = None
     # 0.8.59: what each running run works on (paths: this computer's Home only).
     current_items: dict[str, str] = field(default_factory=dict)
+    inbox: tuple[StatusRow, ...] = ()
 
 
 def job_seconds(thread: object) -> float | None:
@@ -314,6 +349,7 @@ class ShellWiring(QObject):
         self._home_timer.setInterval(HOME_POLL_MS)
         self._home_timer.timeout.connect(self.follow_window)
         self._status_runner = TaskRunner(window)
+        self._inbox_needs: tuple[StatusRow, ...] = ()
         self._status_runner.succeeded.connect(self._on_status_read)
         self._status_runner.failed.connect(self._on_status_failed)
         self._status_epoch = 0
@@ -336,6 +372,9 @@ class ShellWiring(QObject):
         self._home_runtime: HomeRuntime | None = None
         self._last_plex_offer_run: str | None = None
         self._past_removals: int | None = None
+        self._saved_checks: _SavedChecks | None = None
+        self._live_checks: LibraryCheckup | None = None
+        self._last_findings: ToolFindings | None = None
         window.banners.area.changed.connect(self._show_home_status)
         # 0.8.62: the Needs you buttons in the other workspaces' title rows count the same rows
         # as Home's card, and their list opens a check's destination as Home does.
@@ -347,6 +386,9 @@ class ShellWiring(QObject):
             needs_you.destination_requested.connect(self._needs_destination)
             needs_you.home_requested.connect(self._needs_open_home)
             self.failure_messages = FailureMessages(needs_you, self.toast_host, self)
+            # 0.9.13: the main menu says the same in its own box.
+            needs_you.changed.connect(self._show_menu_notice)
+            window.main_menu.notice_clicked.connect(self._needs_open_home)
         # 0.8.60: the library coverage needs (roots that need a rescan, a check that is due).
         window.scan_controller.coverage_status_changed.connect(self._show_home_status)
         self.apply_home_settings(window._user_settings, refresh=False)
@@ -422,7 +464,11 @@ class ShellWiring(QObject):
         undo: Callable[[], None] | None = None,
         job: object = None,
         elapsed_seconds: float | None = None,
-    ) -> Toast:
+        operation_id: str | None = None,
+        attention: bool = False,
+        failed: bool = False,
+        on_results_page: bool = False,
+    ) -> Toast | None:
         """A job finished: show its completion message and, when due, a Windows notification.
 
         ``job`` is the job's thread (its run time decides the notification); ``undo`` is the
@@ -433,14 +479,32 @@ class ShellWiring(QObject):
         controller = getattr(self._window, "activity_controller", None)
         if controller is not None:
             controller.mark_stale()
-        toast = self.toast_host.show_message(
-            CompletionMessage(title, detail, view=view, view_label=view_label, undo=undo)
-        )
+        show_run = partial(self.open_change, "", operation_id) if operation_id else None
+        toast = None
+        if failed or not on_results_page:
+            toast = self.toast_host.show_message(
+                CompletionMessage(
+                    title,
+                    detail,
+                    view=view,
+                    view_label=view_label,
+                    undo=undo,
+                    persistent=failed,
+                    tone="danger" if failed else "neutral",
+                )
+            )
         # 0.8.20: the activity strip says what finished, and when.
         surface = getattr(self._window, "job_surface_controller", None)
         strip_jobs = getattr(surface, "strip_jobs", None)
         if strip_jobs is not None:
-            strip_jobs.finished(title, detail)
+            strip_jobs.finished(
+                title,
+                detail,
+                job=job,
+                view=show_run,
+                undo=undo if operation_id else None,
+                attention=attention or failed,
+            )
         seconds = elapsed_seconds if elapsed_seconds is not None else job_seconds(job)
         self.notifier.notify(title, detail, elapsed_seconds=seconds, view=view)
         return toast
@@ -834,8 +898,19 @@ class ShellWiring(QObject):
             runtime = read_home_runtime(session_factory, settings, database)
             current = self._read_current_items(runtime)
             offer = None if quick else self._read_deep_checkup_plex_offer(settings)
+            inbox: tuple[StatusRow, ...] = ()
+            if settings.intake_folders:
+                from beatneat.ui.inbox_progress import home_needs
+
+                service = self._window._create_ui_automation_service()
+                inbox = home_needs(service.invoke("library.intake.status", {})["folders"])
             return _StatusRead(
-                runtime, None, None, deep_checkup_plex_offer=offer, current_items=current
+                runtime,
+                None,
+                None,
+                deep_checkup_plex_offer=offer,
+                current_items=current,
+                inbox=inbox,
             )
         with session_factory() as session:
             roots = tuple(root.path for root in RootRepository(session).list_roots())
@@ -907,6 +982,7 @@ class ShellWiring(QObject):
         self._home_configuration = result.configuration or self._home_configuration
         self._home_providers = result.providers or self._home_providers
         if result.runtime is not None:
+            self._inbox_needs = result.inbox
             # 0.8.59: a queued or running server run is read every 2 s; else rarely.
             interval = HOME_RUN_POLL_MS if self._runs_active() else self._runtime_interval_ms
             if self._runtime_timer.interval() != interval:
@@ -917,6 +993,10 @@ class ShellWiring(QObject):
             )
         if result.configuration is not None:
             self._past_removals = result.past_removals
+            if result.configuration.last_backup is not None:
+                self._window.maintenance_controller.show_verified_backup(
+                    result.configuration.last_backup
+                )
         if self._home_visible():
             self._render_status_read(result)
         else:
@@ -986,7 +1066,9 @@ class ShellWiring(QObject):
                 backup_phase=window.maintenance_controller.backup_phase,
             )
         # 0.8.60: the Library page's coverage notice is a need here.
+        rows += self._inbox_needs
         rows += coverage_rows(window.scan_controller.library_coverage_status)
+        rows += moved_folder_rows(window.scan_controller.missing_folders)
         if self._status_error:
             rows += (
                 StatusRow(
@@ -1046,6 +1128,28 @@ class ShellWiring(QObject):
             # The rows before Home's first read of its checks carry the notices only: the
             # first rows with the checks are what was there at start (no failure message).
             needs_you.set_rows(rows, checks_read=self._home_configuration is not None)
+
+    @Slot()
+    def _show_menu_notice(self) -> None:
+        """0.9.13: what Needs you says, in the main menu's words. Nothing is read here."""
+
+        window = self._window
+        needs_you = window.needs_you
+        if window._safe_mode:
+            writer = msg.NAV_SAFE_MODE()
+        elif window.database_writer_state == "recovering":
+            writer = msg.NAV_FINISHING()
+        else:
+            holder = window.writer_lease_controller._database_writer
+            writer = menu_writer_text(getattr(holder, "holder_record", None))
+        backup = getattr(self._home_configuration, "last_backup", None)
+        last_copy = ""
+        if backup is not None:
+            days = (datetime.now(UTC) - backup.completed_at).days
+            last_copy = msg.NAV_COPY_DAYS(n=days) if days > 0 else msg.NAV_COPY_TODAY()
+        window.main_menu.show_notice(
+            menu_notice(needs_you.rows(), needs_you.summary, writer=writer, last_copy=last_copy)
+        )
 
     def arm_failure_messages(self) -> None:
         """0.8.62: start-up has settled; a new failure in Needs you shows a message from now
@@ -1210,7 +1314,21 @@ class ShellWiring(QObject):
         progress(4, 5, "Reading the last library check-up…")
         checkup = None
         with suppress(OSError, SQLAlchemyError):
-            checkup = read_checkup_summary(factory, settings)
+            from beatneat.ui.tools_workspace import _read_refit, _waiting_approvals
+
+            states = read_tool_states(factory)
+            covers = states.get("cover_facts")
+            overview = read_checkup_run_overview(
+                factory, current_scope_tracks=None if covers is None else covers.scope_tracks
+            )
+            checkup = _SavedChecks(
+                states,
+                overview,
+                _waiting_approvals(factory),
+                settings.plex_enabled,
+                settings.plex_music_nfo_enabled,
+                _read_refit(factory) is not None,
+            )
         outdated = None
         with suppress(OSError, SQLAlchemyError):
             from beatneat.automation.integrity_recheck_runs import count_outdated
@@ -1309,6 +1427,7 @@ class ShellWiring(QObject):
     def _render_home_section(self, result: object) -> None:
         if isinstance(result, HomeOverview):
             self.home.set_library_status(result)
+            self._window.review_page.set_inbox_waits(result.intake_count)
         elif isinstance(result, _HomeActivityRead):
             self.home.set_recent_activity(result.changes, result.entries)
             self.home_cards.refresh_actions()
@@ -1321,15 +1440,9 @@ class ShellWiring(QObject):
 
     def _render_home_quality(self, read: _HomeQualityRead) -> None:
         self.home.set_quality_reading("")
-        if read.checkup is not None:
-            checkup = read.checkup
-            entry = TOOLS_BY_KEY.get(resolve_tool(checkup.largest_tool or "")[0])
-            self.home.set_checkup_summary(
-                checked_at=checkup.checked_at,
-                findings=checkup.findings,
-                largest=f"{entry.name}, {checkup.largest_count:,}" if entry is not None else "",
-                clear=checkup.clear,
-            )
+        self._saved_checks = read.checkup
+        self._last_findings = None
+        self._refresh_home_findings()
         self.home.set_paths_line(
             None if read.paths is None else read.paths.line, checked=read.paths is not None
         )
@@ -1401,11 +1514,44 @@ class ShellWiring(QObject):
             self._home_timer.setInterval(interval)
 
     def _show_home_queue_counts(self) -> None:
+        self._refresh_home_findings()
         rail = getattr(self._window, "navigation_rail", None)
         if rail is not None:
             self.home.set_duplicate_counts(
                 groups=rail.duplicate_groups, past_removals=self._past_removals
             )
+
+    def _refresh_home_findings(self) -> None:
+        tools = getattr(self._window, "tools_workspace", None)
+        page = getattr(tools, "_checkup", None)
+        if isinstance(page, LibraryCheckup) and page is not self._live_checks:
+            self._live_checks = page
+            page.changed.connect(self._refresh_home_findings)
+        if self._live_checks is not None and self._live_checks.has_results:
+            result = self._live_checks.findings
+        elif self._saved_checks is not None:
+            wiring = getattr(self._window, "tools_wiring", None)
+            counts = getattr(wiring, "_duplicate_counts", None)
+            result = self._saved_checks.findings(None if counts is None else counts[0])
+        else:
+            return
+        if self._last_findings != result:
+            self._last_findings = result
+            self._show_home_findings(result)
+
+    def _show_home_findings(self, result: ToolFindings) -> None:
+        summary = result.summary()
+        key = summary.largest_tool or ""
+        entry = DUPLICATES_ENTRY if key == DUPLICATES_ENTRY.key else TOOLS_BY_KEY.get(key)
+        name = tool_name(key, entry.name) if entry is not None else ""
+        self.home.set_checkup_summary(
+            # Home hides an undated result. Before the first check, date the queue observation
+            # only here, never in the Library check-up history.
+            checked_at=summary.checked_at or (datetime.now(UTC) if summary.findings else None),
+            findings=summary.findings,
+            largest=f"{name}, {summary.largest_count:,}" if name and summary.largest_count else "",
+            clear=summary.clear,
+        )
 
     def running_jobs(self) -> tuple[RunningJob, ...]:
         window = self._window
@@ -1519,6 +1665,7 @@ class ShellWiring(QObject):
                     "Waiting to update Plex",
                     msg.ACTIVITY_JOB_PENDING(n=pending_plex),
                     key="plex_followup_waiting",
+                    running=False,
                 )
             )
         if queued := window.review_apply_controller.queued_review_action_status:
@@ -1527,7 +1674,28 @@ class ShellWiring(QObject):
                     "Apply queued",
                     queued.removeprefix("Apply queued · "),
                     key="review_apply_waiting",
+                    running=False,
                 )
+            )
+        from beatneat.ui import messages_settings as settings_words
+
+        if window.maintenance_controller.checking_destination:
+            jobs.append(RunningJob(settings_words.BACKUP_CHECKING()))
+        if window.backup_controls.counting_space:
+            jobs.append(RunningJob(settings_words.COUNT_JOB()))
+        activity = getattr(window, "activity_controller", None)
+        if _flag(activity, "searching"):
+            jobs.append(RunningJob(messages_activity.FOUND_BUSY(), key="activity_search"))
+        # 0.9.13: how far each job is, for the ring in the main menu.
+        states = {
+            job.key: (percent_of(job.progress.done, job.progress.total), job.state != "paused")
+            for job in controller_jobs
+            if job.active()
+        }
+        for place, item in enumerate(jobs):
+            percent, running = states.get(item.key, (None, item.running))
+            jobs[place] = replace(
+                item, share=None if percent is None else percent / 100, running=running
             )
         return tuple(jobs)
 
@@ -1611,9 +1779,13 @@ class ShellWiring(QObject):
             self.open_workspace(Workspace.DUPLICATES)
         elif destination == "past_removals":
             self.open_duplicate_swaps()
-        elif destination == "intake":
+        elif destination == "intake" or destination.startswith("intake:"):
             self.open_workspace(Workspace.REVIEW)
             review = self._window.review_page
+            if destination.startswith("intake:"):
+                review.intake_inbox.folder = Path(destination.removeprefix("intake:"))
+                if review.review_queue_tabs.currentWidget() is review.intake_inbox:
+                    review.intake_inbox.reload()
             review.review_queue_tabs.setCurrentWidget(review.intake_inbox)
         elif destination == "checkup":
             self.open_workspace(Workspace.TOOLS)
@@ -1636,6 +1808,10 @@ class ShellWiring(QObject):
             self.refresh_home()
         elif destination == RESCAN_DESTINATION:
             self._window.scan_controller.scan_roots_needing_rescan()
+        elif destination.startswith(MOVED_FOLDER_DESTINATION):
+            self._window.scan_controller.open_moved_folder(
+                destination.removeprefix(MOVED_FOLDER_DESTINATION)
+            )
         elif destination == COVERAGE_CHECK_DESTINATION:
             scan = self._window.scan_controller
             if scan.coverage_check_running:
@@ -1671,12 +1847,17 @@ class ShellWiring(QObject):
             job.continue_()
             return
         if window.lazy_pages.is_built(Workspace.TOOLS) and window.tools_workspace.show_job(job):
-            self.open_workspace(Workspace.TOOLS)
+            if window.tools_workspace.current_moved_page() is None:
+                self.open_workspace(Workspace.TOOLS)
             return
         look_alikes = window.look_alikes_controller
         if job in look_alikes.jobs():
             # A removal that a restart left paused: its page was not opened yet.
             look_alikes.open_tool()
+            return
+        if job.key == "cover_facts_read":
+            # The library may have started reading after a scan, without an open form.
+            window.open_cover_facts_dialog()
             return
         if job.key == "musicbrainz_recheck":
             # 0.9.9: its page was not open yet (a check an earlier session paused).

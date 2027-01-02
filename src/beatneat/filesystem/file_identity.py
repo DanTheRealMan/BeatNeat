@@ -31,13 +31,18 @@ import hashlib
 import os
 import stat
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path, PurePosixPath
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from beatneat.media_reads import read_slot
+
+if TYPE_CHECKING:
+    from beatneat.application.volume_reachability import _LinuxMountTable
 
 # Local Windows volumes whose file IDs survive a rename. ReFS, FAT and exFAT are not trusted.
 LOCAL_WINDOWS_FILE_SYSTEMS: Final = frozenset({"NTFS"})
@@ -121,6 +126,13 @@ class ObjectFacts:
             and self.file_id == other.file_id
             and self.volume.serial == other.volume.serial
         )
+
+    @property
+    def changed_unix_ns(self) -> int:
+        """``changed_ns`` as ``modified_ns`` counts. Windows gives 100 ns units since 1601."""
+        if os.name != "nt":
+            return self.changed_ns
+        return (self.changed_ns - 116_444_736_000_000_000) * 100
 
     @property
     def stamp(self) -> tuple[int, int]:
@@ -660,10 +672,33 @@ def _windows_facts(fd: int, source: str = "") -> ObjectFacts:
 # -- POSIX -----------------------------------------------------------------------------------------
 
 
+_PREVIEW_TABLE: ContextVar[Callable[[], _LinuxMountTable | None] | None] = ContextVar(
+    "rename_preview_mounts", default=None
+)
+
+
+class PreviewMounts:
+    """Share mount names across a Rename preview, only while capturing its members."""
+
+    def __init__(self) -> None:
+        from beatneat.application import volume_reachability
+
+        self._table = cache(volume_reachability._linux_mount_table)
+
+    @contextmanager
+    def capturing(self) -> Iterator[None]:
+        token = _PREVIEW_TABLE.set(self._table)
+        try:
+            yield
+        finally:
+            _PREVIEW_TABLE.reset(token)
+
+
 def _linux_mount(path: Path) -> tuple[str, str, bool]:
     from beatneat.application import volume_reachability
 
-    table = volume_reachability._linux_mount_table()
+    preview = _PREVIEW_TABLE.get()
+    table = preview() if preview is not None else volume_reachability._linux_mount_table()
     text = os.path.abspath(path)
     if table is None or not text.startswith("/"):
         return "", "", False
@@ -697,6 +732,7 @@ __all__ = [
     "ContentChanged",
     "IdentityUnavailable",
     "ObjectFacts",
+    "PreviewMounts",
     "VolumeFacts",
     "descriptor_digest",
     "entry_spelling",

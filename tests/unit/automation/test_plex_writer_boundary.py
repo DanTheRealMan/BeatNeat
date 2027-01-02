@@ -70,11 +70,13 @@ def test_only_journalled_or_reviewed_sources_can_authorize_moves_or_removals():
     # Pin each authority construction. An arbitrary fresh read cannot confer ownership.
     allowed = {
         "playlist_pages.py": {"identities(before)"},
+        # Entries of the journal: what an addition added, for its own Undo.
         "plex_playlist_refill.py": {"(*reviewed, *rows[len(reviewed):])"},
         "static_plex_playlist.py": {"identities(edit.before)"},
         "plex_playlist_repeat_writer.py": {"self.before"},
         "plex_playlist_operations.py": {"pairs(place['base'])"},
         "playlist_recovery.py": {"saved"},
+        "playlist_add_programs.py": {"recorded"},
         "playlist_repair_operations.py": {
             "[reviewed]",
             "[reviewed, (new_entry, cast(str, item.target_key))]",

@@ -1579,6 +1579,14 @@ ACTIVITY_EDITED_TAGS = Message(
     "Edited tags",
     "Tags before Undo when the journal has no individual values.",
 )
+ACTIVITY_RESULT_HELP = Message(
+    "activity.strip.help",
+    "Read the current job or result at the bottom of the window. Full Auto "
+    "shows the counts above the songs. A failure stays above the strip until "
+    "you dismiss it. Show in Activity opens that run. Undo asks for "
+    "confirmation first. Ctrl+Shift+M goes to the message. Esc dismisses it.",
+    "Help for completion messages in the desktop overview.",
+)
 ACTIVITY_STRIP_LAST = Message(
     "activity.strip.last",
     "Last activity {time} · {title}",
@@ -1614,6 +1622,87 @@ ACTIVITY_WRITE_REMOVAL = Message(
     "activity.write.removal",
     "to the Recycle Bin or the recovery folder",
     "Verified writes. The change and its source are kept distinct from later Undo.",
+)
+ANALYTICS_GROWTH = Message(
+    "analytics.tab.growth",
+    "Growth and storage",
+    "Analytics. Navigation, help or reading status. Keep page names consistent.",
+)
+ANALYTICS_QUALITY = Message(
+    "analytics.group.quality",
+    "Quality",
+    "Analytics. Navigation, help or reading status. Keep page names consistent.",
+)
+ANALYTICS_SERVICES = Message(
+    "analytics.group.services",
+    "Changes and services",
+    "Analytics. Navigation, help or reading status. Keep page names consistent.",
+)
+ANALYTICS_PAGES = Message(
+    "analytics.pages",
+    "Pages of {group}",
+    "Analytics. Navigation, help or reading status. Keep page names consistent.",
+    fields={"group": "text"},
+)
+ANALYTICS_SHORT_CAPTION = Message(
+    "analytics.caption.short",
+    "Every chart opens its tracks in Library. Nothing here changes files.",
+    "Analytics. Navigation, help or reading status. Keep page names consistent.",
+)
+ANALYTICS_TOUR = Message(
+    "analytics.tour",
+    "Choose a tab, then a page below it. The count beside the filters shows how many tracks match.",
+    "Analytics. Navigation, help or reading status. Keep page names consistent.",
+)
+ANALYTICS_HELP = Message(
+    "analytics.help",
+    "Choose one of five tabs. Collection starts with Growth and storage. Quality has Health "
+    "and Accuracy. Genre explorer sits beside Quality. Changes and services has Changes, "
+    "Plex and Providers. Each tab remembers your last page until you close the window. "
+    "Whole library marks figures that ignore the filters. Accuracy pauses the filters.",
+    "Analytics. Navigation, help or reading status. Keep page names consistent.",
+)
+ANALYTICS_ACCURACY_PATH = Message(
+    "analytics.accuracy.path",
+    "The server runs reports in the background. You can pause, continue or cancel them. Find "
+    "them in Analytics > Quality > Accuracy. Choose Run report now for a new one.",
+    "Analytics. Navigation, help or reading status. Keep page names consistent.",
+)
+ANALYTICS_READ_PAGE = Message(
+    "analytics.reading.page",
+    "Reading {page}…",
+    "Analytics. Navigation, help or reading status. Keep page names consistent.",
+    fields={"page": "text"},
+)
+ANALYTICS_WHOLE_LIBRARY = Message(
+    "analytics.whole_library",
+    "Whole library",
+    "Analytics. Under a chart or number unaffected by the chosen filters.",
+)
+ANALYTICS_FILTERED_TRACKS = Message(
+    "analytics.filtered_tracks",
+    "{n} track",
+    "Analytics. How many tracks match the filters, including tracks with several genres.",
+    plural="{n} tracks",
+    fields={"n": "number"},
+)
+ANALYTICS_ACCURACY_SCOPE = Message(
+    "analytics.accuracy_scope",
+    "Filters are off because Accuracy measures your decisions in Review.",
+    "Analytics. Why the filters are unavailable on Accuracy.",
+)
+ANALYTICS_FILTER_HELP = Message(
+    "analytics.filter_help",
+    "Choose Folders, Genres or Years above the tabs. The count beside them tells you how many "
+    "tracks match. A track with two chosen genres counts once. Clear filters shows everything "
+    "again.",
+    "Analytics. How to use filters in Help.",
+)
+ANALYTICS_READ_HELP = Message(
+    "analytics.read_help",
+    "Each page reads its figures in the background. When you change filters, the previous "
+    "figures disappear until the new ones are ready.",
+    "Analytics. Reading figures in Help.",
 )
 ANALYTICS_COPY_COVERAGE = Message(
     "analytics.copy_coverage",
@@ -2080,6 +2169,18 @@ HOME_WAITING_SNAPSHOT = Message(
     "home.waiting_snapshot",
     "Waiting for statistics",
     "Home library figures.",
+)
+ACTIVITY_INBOX_FOLDER = Message(
+    "activity.inbox_folder",
+    "Inbox folder",
+    "Activity. Source of a change made with this folder's permission.",
+)
+INTAKE_STATUS = Message("intake.status", "Inbox status", "Inbox, saved comparisons.")
+INTAKE_FAILED = Message(
+    "intake.failed",
+    "Could not read the Inbox. {reason}",
+    "Inbox, saved comparisons.",
+    fields={"reason": "text"},
 )
 INTAKE_EMPTY = Message(
     "intake.empty",
@@ -2577,7 +2678,7 @@ LIBRARY_EDIT_ALBUM_ARTIST = Message(
 )
 LIBRARY_EDIT_DATE = Message(
     "library.edit_date",
-    "Year",
+    "Release date",
     "Library. Edit tags for the selected songs.",
 )
 LIBRARY_EDIT_TRACK = Message(
@@ -2622,7 +2723,7 @@ LIBRARY_EDIT_COMMENT = Message(
 )
 LIBRARY_EDIT_READ_ONLY = Message(
     "library.edit_read_only",
-    "Comments are shown for reference only.",
+    "Read only",
     "Library. Edit tags for the selected songs.",
 )
 LIBRARY_EDIT_DIFFERENT = Message(
@@ -3940,6 +4041,10 @@ HEADING_TRIM_SONGS = Message(
     "guide.heading_trim_songs", "Trim song starts and ends", "Heading in the full guide."
 )
 
+HEADING_SPLIT_ALBUMS = Message(
+    "guide.heading_split_albums", "Split albums into songs", "Heading in the full guide."
+)
+
 HEADING_MUSICBRAINZ_RECHECK = Message(
     "guide.heading_musicbrainz_recheck",
     "Check matched tracks against MusicBrainz",
@@ -4074,4 +4179,243 @@ REVIEW_RESEARCH_MENU = Message(
     "review.research_menu",
     "Research and evidence",
     "review. Local picker label.",
+)
+
+LIBRARY_EDIT_WINDOW = Message(
+    "library.edit_window", "Edit tags", "Library. Edit tags for the selected songs."
+)
+LIBRARY_EDIT_CHANGED_TAGS = Message(
+    "library.edit_changed_tags",
+    "{n} tag changed",
+    "Library. Edit tags for the selected songs.",
+    plural="{n} tags changed",
+    fields={"n": "number"},
+)
+LIBRARY_EDIT_SONG = Message(
+    "library.edit_song", "Song", "Library. Edit tags for the selected songs."
+)
+
+LIBRARY_EDIT_RELEASE = Message(
+    "library.edit_release", "Release", "Library. Edit tags for the selected songs."
+)
+
+LIBRARY_EDIT_CREDITS = Message(
+    "library.edit_credits", "Credits", "Library. Edit tags for the selected songs."
+)
+
+LIBRARY_EDIT_SELECTED = Message(
+    "library.edit_selected",
+    "Selected tracks: {n}",
+    "Library. Edit tags for the selected songs.",
+    fields={"n": "number"},
+)
+
+LIBRARY_EDIT_EXAMPLE = Message(
+    "library.edit_example",
+    "2009, 2009-03 or 2009-03-21",
+    "Library. Edit tags for the selected songs.",
+)
+
+LIBRARY_EDIT_PRECISION = Message(
+    "library.edit_precision",
+    "Some players and servers show only the year. "
+    "BeatNeat checks that the file keeps the date you entered.",
+    "Library. Edit tags for the selected songs.",
+)
+
+GUIDE_SPLIT_SUMMARY = Message(
+    "guide.reading.split_summary",
+    "An album can be one long FLAC or WAV file with a cue sheet, a small text file that "
+    "says where each song begins. Get one FLAC file for each song, without any loss.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_OPEN_TOOLS = Message(
+    "guide.reading.open_tools",
+    "Open Tools",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_START = Message(
+    "guide.reading.split_start",
+    "Open it from Tools &gt; Songs and albums &gt; Split albums into songs. Look for albums"
+    " goes through the long files of the whole Library or of one folder. Choose a file… "
+    "opens one file. In Library, select one long file and choose the tool there. Looking "
+    "changes no file.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_FITS = Message(
+    "guide.reading.split_fits",
+    "What fits",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_CUE = Message(
+    "guide.reading.split_cue",
+    "The cue sheet lies beside the big file and names it, or it is inside the FLAC.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_LETTERS = Message(
+    "guide.reading.split_letters",
+    "Old cue sheets don't say which letters they use. BeatNeat chooses the ones that fit "
+    "and says so when it can't be sure. If a name looks wrong, choose others under Letters.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_CHECK = Message(
+    "guide.reading.split_check",
+    "Check and change",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_TAGS = Message(
+    "guide.reading.split_tags",
+    "Album, year, genre and cover come from the big file, the rest from the sheet. Where "
+    "the two disagree, you see both.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_NAMES = Message(
+    "guide.reading.split_names",
+    "File names follow your own naming rules. Double-click a title, an artist or a file "
+    "name to change it. What you see is what is written.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_LEFT = Message(
+    "guide.reading.split_left",
+    "Lyrics, ratings and loudness values belong to the whole file, so the songs don't get "
+    "them. The page names what stays behind.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_CUT = Message(
+    "guide.reading.split_cut",
+    "Split",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_VERIFY = Message(
+    "guide.reading.split_verify",
+    "BeatNeat cuts at the exact sample. Before the first song gets its place, it reads all "
+    "new files again and proves that joined together they are the big file's sound, sample "
+    "for sample.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_CANCEL = Message(
+    "guide.reading.split_cancel",
+    "All songs are written, or none. After Cancel, a failure or a power cut the big file is"
+    " as it was, and BeatNeat clears what was begun at its next start.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_LIBRARY = Message(
+    "guide.reading.split_library",
+    "The new songs appear in the Library at once, without another scan. Duplicates doesn't "
+    "offer them because of the big file, nor the big file because of them.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_MOVE = Message(
+    "guide.reading.split_move",
+    "The big file and its cue sheet stay. Tick Move the big file and its cue sheet to the "
+    "recovery folder afterwards to put them away once every song is written and checked.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_AUTO = Message(
+    "guide.reading.split_auto",
+    "look for albums in one file; show the songs of one; split it; undo the split.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_NEEDS = Message(
+    "guide.reading.split_needs",
+    "What it needs",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SPLIT_FFMPEG = Message(
+    "guide.reading.split_ffmpeg",
+    "FFmpeg, set in Settings, writes the FLAC files. Undo needs a recovery folder.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_COPIES_COMPARE = Message(
+    "guide.reading.copies_compare",
+    "Select a copy on the left. The middle compares it with the copy you keep. Use the "
+    "arrows to change copies or choose another kept copy from the menu. A narrow window or "
+    "a group at or above Show compact comparison from shows just the selected copy. Drag "
+    "either divider between the columns or the divider between the lists to adjust them. "
+    "The layout is saved on this computer, including during a read-only session.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_COPIES_LIST = Message(
+    "guide.reading.copies_list",
+    "Files that go lists the first files. Open How this is done to see every location. Use "
+    "Change the list to go back to the ticks.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_COPIES_HISTORY = Message(
+    "guide.reading.copies_history",
+    "Open a row in Past removals to see file names and folders. Undo appears only for "
+    "recovery copies that passed the check. If you cancel, open Past removals again to "
+    "check the files.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_GROUPS = Message(
+    "guide.reading.groups",
+    "Settings come in fourteen groups, listed on the left under the profile row. A group "
+    "shows its essential settings first, section by section, and folds the rest under "
+    "Advanced; Always show advanced keeps every fold open.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_PROFILES = Message(
+    "guide.reading.profiles",
+    "The profile row names the starting profile (Recommended is today's defaults; Careful, "
+    "Hands-off and Tags only change a few settings) and counts the settings changed from "
+    "it. Each one is marked Changed from profile, with a Reset; choosing another profile "
+    "sets its values as unsaved changes.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_SAVING = Message(
+    "guide.reading.saving",
+    "Changing a setting never saves it. The save bar lists each unsaved change, old value "
+    "to new; Discard puts them back and Save (Ctrl+Enter) saves them and reports Settings "
+    "saved just now. Validation or Safe Mode reports Not saved with the reason, so "
+    "persistence is never implied silently. Leaving Settings with unsaved changes asks "
+    "first.",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_BACKUP = Message(
+    "guide.reading.backup",
+    "Database backup · Back up… / Restore…",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_CRASH = Message(
+    "guide.reading.crash",
+    "Crash report · Export… / Clear",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_UPDATE = Message(
+    "guide.reading.update",
+    "BeatNeat updates · Check now / Release page",
+    "Documentation. Keep the names of controls consistent with their pages.",
+)
+
+GUIDE_FILE = Message(
+    "guide.reading.file",
+    "Settings file · Export… / Import…",
+    "Documentation. Keep the names of controls consistent with their pages.",
 )

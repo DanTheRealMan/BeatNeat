@@ -35,6 +35,7 @@ from beatneat.domain.rename_batch_requests import (
     RenameBatchItemsRequest,
     RenameBatchPreviewRequest,
 )
+from beatneat.filesystem.file_identity import PreviewMounts
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -70,7 +71,7 @@ def _counts(counter: Counter[str]) -> dict[str, int]:
     return {kind: counter[kind] for kind in _GROUPS}
 
 
-def _page(album: LibraryAlbum, run: str, seen: set[Path]) -> Document:
+def _page(album: LibraryAlbum, run: str, seen: set[Path], mounts: PreviewMounts) -> Document:
     songs = [
         dict(
             source=str(song.source),
@@ -91,9 +92,10 @@ def _page(album: LibraryAlbum, run: str, seen: set[Path]) -> Document:
         plan_id = album.reviewed_id or preview.plan.plan_id
         if album.status == "move":
             read_bytes = sum(member.source.size_bytes for member in preview.plan.members)
-            move, copy_reason = rename_route.capture(
-                preview, album.digest, run, tracked_lyrics=album.tracked_lyrics
-            )
+            with mounts.capturing():
+                move, copy_reason = rename_route.capture(
+                    preview, album.digest, run, tracked_lyrics=album.tracked_lyrics
+                )
         # 0.9.8: each album has its own edits, also of a playlist other albums share.
         for edit in preview.plan.playlist_edits:
             seen.add(edit.path)
@@ -270,11 +272,12 @@ class WholeRename:
         seen: set[Path] = set()
         copies: list[tuple[int, int]] = []
         normal: list[tuple[int, int]] = []
+        mounts = PreviewMounts()
         for index, album in enumerate(albums):
             if controls.should_stop():
                 raise _Stop
             controls.position_progress(len(albums) + index, 2 * len(albums), album.name)
-            page = _page(album, controls.run_id, seen)
+            page = _page(album, controls.run_id, seen, mounts)
             pages.append(page)
             if album.status == "move" and album.preview:
                 plan = album.preview.plan

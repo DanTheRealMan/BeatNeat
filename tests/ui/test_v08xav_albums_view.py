@@ -619,6 +619,12 @@ def test_choose_a_cover_opens_write_a_cover_on_the_albums_files(
         assert card.sources is None and card.choose.isHidden() and card.hint.text()
         panel.open_card(group)
         assert card.sources is not None
+        from beatneat.ui.cover_chooser import CoverChooser
+
+        assert isinstance(card.sources.chooser, CoverChooser)
+        card.sources.chooser._settings_changed({"albums_small_cover_min_pixels": 450})
+        assert window._user_settings.albums_small_cover_min_pixels == 450
+        assert page.adapter.settings.albums_small_cover_min_pixels == 450
         picker = card.sources.picker
         assert picker.album_edit.text() == "Glasshouse"
         assert picker.album_artist_edit.text() == "Juniper Vale"

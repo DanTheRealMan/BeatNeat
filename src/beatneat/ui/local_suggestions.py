@@ -15,6 +15,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QLineEdit
 from sqlalchemy import select
 
+from beatneat.application.gui_yield import release_pausing
 from beatneat.db.engine import SessionFactory
 from beatneat.db.models import IdentificationCandidateModel as Release
 from beatneat.db.models import InventoryRecordModel as Track
@@ -31,10 +32,12 @@ from beatneat.ui.local_choices import (
     SAME_NAME,
     SAME_SPELLING,
     Choice,
+    CountedNames,
     Names,
     Read,
     Suggestions,
     best_rows,
+    counted_names,
     folded,
     in_order,
     part_at_cursor,
@@ -46,8 +49,20 @@ _PAGE = 256
 _LIMIT = 10
 _LONG_LIMIT = 40
 _RELEASE_BATCH = 4096
-type Group = dict[str, tuple[str, int]]
 type Ranked = Names[tuple[str, str, int]]
+
+
+class Group:
+    """Each name as it was written first, and how often it is there.
+
+    Two dictionaries of plain values: Python's garbage collection leaves such ones out. With a
+    pair for each name it walked through all of them, again and again while the library was read."""
+
+    __slots__ = ("counts", "names")
+
+    def __init__(self) -> None:
+        self.names: dict[str, str] = {}
+        self.counts: dict[str, int] = {}
 
 
 @dataclass(slots=True)
@@ -67,7 +82,7 @@ class Index:
     def release(self) -> None:
         """Drop a detached index in small batches so changing pages stays responsive."""
         for names in self.groups:
-            if len(names.rows) > _RELEASE_BATCH and names.let_go(_RELEASE_BATCH):
+            if len(names) > _RELEASE_BATCH and names.let_go(_RELEASE_BATCH):
                 QTimer.singleShot(0, self.release)
                 return
         if len(self.tracks) > _RELEASE_BATCH:
@@ -80,23 +95,20 @@ class Index:
             QTimer.singleShot(0, self.release)
 
 
-def _rank(group: Group) -> Ranked:
-    # Normalize once per distinct label, including names and full paths with accents, before
-    # subsequent searches.
-    rows = [
-        (value.lower() if value.isascii() else folded(value), value, count)
-        for value, count in group.values()
-    ]
-    rows = in_order(rows, lambda item: (-item[2], item[0], item[1]))
-    return Names([(name, value, count) for name, value, count in rows])
+def _rank(group: Group) -> CountedNames:
+    """The group's names in their order. The group is empty afterwards: freed in one go, the names
+    of a large library would keep Python's lock, and the window would wait."""
+    ranked = counted_names(group.counts, group.names)
+    release_pausing(group.names, group.counts)
+    return ranked
 
 
 def _add(group: Group, value: str, *, spellings: bool = False) -> None:
     """Count a name. ``spellings``: apart from the same name in other capitals."""
     if value:
         key = value if spellings else value.lower()
-        original, count = group.get(key, (value, 0))
-        group[key] = (original, count + 1)
+        group.names.setdefault(key, value)
+        group.counts[key] = group.counts.get(key, 0) + 1
 
 
 def _song_key(label: str) -> str:
@@ -112,7 +124,7 @@ def _read_index(
     spellings: bool = False,
 ) -> Index:
     """Keyset pagination bounds both DB materialization and cancellation latency."""
-    groups: list[Group] = [{}, {}, {}, {}]
+    groups = [Group() for _ in range(4)]
     index = Index([], [], {})
     columns: tuple[Any, ...]
     if field == "genre":
@@ -281,7 +293,7 @@ def review_results(
     labels: Sequence[str],
     stop: Event,
 ) -> list[Choice]:
-    groups: list[Group] = [{}, {}, {}, {}]
+    groups = [Group() for _ in range(4)]
     needle = folded(query)
     for row in rows:
         if stop.is_set():

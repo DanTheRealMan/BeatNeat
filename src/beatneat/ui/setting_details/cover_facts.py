@@ -92,7 +92,9 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         interactions=(
             "Cover facts: files read at once sets how the separate job reads the files a scan "
-            "did not record (FLAC, M4A and other formats, and files scanned with this off)."
+            "did not record (FLAC, M4A and other formats, and files scanned with this off). "
+            "After a scan, BeatNeat reads the rest when idle. It waits on battery power or "
+            "during a full-screen game. You can also choose Read the rest now in Folder artwork."
         ),
         when_to_change=(
             "Choose Off when scans must be as fast as possible, for example a first scan of a "

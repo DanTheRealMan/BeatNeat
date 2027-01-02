@@ -1007,7 +1007,16 @@ def _identity_differs(
     compared with ``expected`` (or the plan's own SHA-256) when both are known."""
     if not facts.regular or facts.delete_pending:
         return "is no longer a plain file"
-    if not _same_volume(facts, identity) or facts.file_id != identity.file_id:
+    # The preview can predate a remount at the same path, even with the same inode
+    # and device numbers. Recheck the Linux filesystem on the held file.
+    if (
+        not _same_volume(facts, identity)
+        or facts.file_id != identity.file_id
+        or (
+            files.id_source(identity.file_id) == "inode"
+            and (facts.volume.remote or facts.volume.file_system != identity.file_system)
+        )
+    ):
         return "was replaced by another file"
     if facts.links != 1:
         return "got a second name (a hard link)"

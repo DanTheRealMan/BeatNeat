@@ -214,7 +214,14 @@ class MediaRepairs:
         message: str,
         details: dict[str, Any] | None = None,
     ) -> None:
-        self._journal().append(NewJournalEvent(entry, event, run, path, message, details))
+        from beatneat.application.inbox_rules import check_running_permission
+
+        self._journal().append(
+            NewJournalEvent(entry, event, run, path, message, details),
+            project=(lambda session: check_running_permission(session, (Path(path),)))
+            if event in {"STARTED", "STAGED"}
+            else None,
+        )
 
     def _step(
         self, entry: JournalEntry, event: str, message: str, details: dict[str, Any] | None = None

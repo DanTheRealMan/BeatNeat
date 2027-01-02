@@ -53,9 +53,9 @@ from beatneat.automation.desktop_server import (
 from beatneat.automation.desktop_versions import version_refusal
 from beatneat.config import UserSettings
 from beatneat.db.writer_lease import LeaseHolder, _process_exists
+from beatneat.ui import messages_writer_controls as msg
 from beatneat.ui.desktop_writer import DESKTOP_WRITER_KIND
 
-HAND_OVER_TEXT: Final = "Hand writing to the server…"
 HANDED_OVER_TITLE: Final = "The server is writing now"
 # How long the server has to take writing once this window let go of it, then the window takes
 # it back. It covers one heartbeat of a server that cannot be asked (about 20 s).
@@ -401,13 +401,15 @@ def writer_name(record: LeaseHolder | None) -> str:
 def confirmation_text() -> str:
     """What the confirmation says before anything changes."""
 
-    return (
-        "The background server on this computer is running read-only, because this window "
-        "writes the library database. Hand writing to it?\n\n"
-        "• This window first waits until nothing runs here, then stops starting changes.\n"
-        "• The server takes writing and checks for interrupted work first.\n"
-        "• This window becomes read-only. Changes that can run on the server go through it; "
-        "Take over writing… brings writing back here.\n\n"
-        f"If the server has not taken writing within {round(HANDOVER_TIMEOUT_SECONDS)} seconds, "
-        "this window takes it back and says so."
+    steps = (
+        msg.WRITER_CONTROLS_FINISH(),
+        msg.WRITER_CONTROLS_CHECK(),
+        msg.WRITER_CONTROLS_READONLY(),
+    )
+    return "\n\n".join(
+        (
+            msg.WRITER_CONTROLS_QUESTION(),
+            "\n".join("• " + step for step in steps),
+            msg.WRITER_CONTROLS_TIMEOUT(seconds=round(HANDOVER_TIMEOUT_SECONDS)),
+        )
     )

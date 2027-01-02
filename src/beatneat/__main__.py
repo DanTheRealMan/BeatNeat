@@ -137,6 +137,11 @@ def main(argv: Sequence[str] | None = None, *, early_window: bool | None = None)
             except (UpdatePendingError, DataFolderStartupError) as exc:
                 print(str(exc), file=sys.stderr)
                 return 1
+    except KeyboardInterrupt:
+        # Ctrl+C may arrive while importing the server, before its signal handler exists.
+        if tuple(arguments[:2]) == ("automation", "mcp"):
+            return 0
+        raise
     except InstallationChangedError as exc:
         print(str(exc), file=sys.stderr)
         return 1

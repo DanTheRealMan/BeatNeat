@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from beatneat.ui import messages_install_offers as msg
 from beatneat.ui.closing import accepted
 from beatneat.ui.notices import show_notice
 
@@ -16,20 +17,15 @@ if TYPE_CHECKING:
     from beatneat.ui.service_task import TaskRunner
 
 
-_TITLE = "Give the shortcuts and the command the new name"
-_DETAILS = (
-    "BeatNeat can rename the app shortcuts and any server sign-in entry that guided setup "
-    "manages. Setup removes its old commands. Use beatneat instead of mp3-cleaner and "
-    "beatneat-setup instead of mp3-cleaner-setup. "
-    + (
-        "Open beatneat-addons.command instead of mp3-cleaner-addons.command. "
-        if sys.platform == "darwin"
-        else ""
+def _details() -> str:
+    mac = msg.INSTALL_OFFERS_MAC() if sys.platform == "darwin" else ""
+    return (
+        msg.INSTALL_OFFERS_RENAME()
+        + mac
+        + msg.INSTALL_OFFERS_UNCHANGED()
+        + "\n\n"
+        + msg.INSTALL_OFFERS_LATER_HINT()
     )
-    + "Your settings and music stay as they are.\n\n"
-    "You can also do this later in Settings > Updates and diagnostics > Diagnostics and "
-    "maintenance."
-)
 
 
 class InstallOffers:
@@ -122,19 +118,16 @@ class InstallOffers:
         from PySide6.QtWidgets import QMessageBox
 
         count = len(earlier)
-        title = "One AI app still starts the old command."
+        title = msg.INSTALL_OFFERS_ONE()
         if count > 1:
-            number = "Two" if count == 2 else str(count)
-            title = f"{number} AI apps still start the old command."
+            number = msg.INSTALL_OFFERS_TWO() if count == 2 else str(count)
+            title = msg.INSTALL_OFFERS_MANY(number=number)
         dialog = show_notice("box", self._window)
         dialog.setWindowTitle("BeatNeat")
         dialog.setText(title)
-        dialog.setInformativeText(
-            "Switch to the beatneat command to reconnect. You can review the commands now or "
-            "later in Settings > AI providers > AI apps."
-        )
-        review = dialog.addButton("Review earlier commands…", QMessageBox.ButtonRole.AcceptRole)
-        later = dialog.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        dialog.setInformativeText(msg.INSTALL_OFFERS_RECONNECT())
+        review = dialog.addButton(msg.INSTALL_OFFERS_REVIEW(), QMessageBox.ButtonRole.AcceptRole)
+        later = dialog.addButton(msg.INSTALL_OFFERS_LATER(), QMessageBox.ButtonRole.RejectRole)
         dialog.setDefaultButton(later)
         dialog.setEscapeButton(later)
         dialog.exec()
@@ -183,12 +176,12 @@ class InstallOffers:
         item = data_move_start.available(old, new)
         if item is None or item.source != self._data_dir:
             return None
-        label = "Move back at next start…" if item.back else "Move library data at next start…"
+        label = msg.INSTALL_OFFERS_BACK() if item.back else msg.INSTALL_OFFERS_MOVE()
         button = QPushButton(label)
         button.setObjectName("moveLibraryDataButton")
         button.setAccessibleName(label)
         button.setMinimumHeight(28)
-        button.setToolTip("Review both folders at the next start. Nothing moves until you agree.")
+        button.setToolTip(msg.INSTALL_OFFERS_FOLDERS())
 
         def request() -> None:
             try:
@@ -197,14 +190,10 @@ class InstallOffers:
                 from beatneat.application.data_move import TemporaryMoveError
 
                 self._window.status_label.setText(
-                    str(exc)
-                    if isinstance(exc, TemporaryMoveError)
-                    else "Check the library folders and try again."
+                    str(exc) if isinstance(exc, TemporaryMoveError) else msg.INSTALL_OFFERS_CHECK()
                 )
             else:
-                self._window.status_label.setText(
-                    "Close BeatNeat and its server and apps. Reopen BeatNeat to review the move."
-                )
+                self._window.status_label.setText(msg.INSTALL_OFFERS_REOPEN())
                 button.setEnabled(False)
 
         button.clicked.connect(request)
@@ -215,10 +204,10 @@ class InstallOffers:
             return None
         from PySide6.QtWidgets import QPushButton
 
-        button = QPushButton("Rename shortcuts and command…")
+        button = QPushButton(msg.INSTALL_OFFERS_SHORTCUTS())
         button.setObjectName("renameGuidedEntriesButton")
-        button.setAccessibleName(_TITLE)
-        button.setToolTip(_DETAILS)
+        button.setAccessibleName(msg.INSTALL_OFFERS_TITLE())
+        button.setToolTip(_details())
         button.setMinimumHeight(24)
         button.setEnabled(not self.busy)
         button.clicked.connect(self._offer)
@@ -228,11 +217,11 @@ class InstallOffers:
     def _nothing_to_rename(self) -> None:
         if self._button is not None:
             self._button.hide()
-        self._window.status_label.setText("BeatNeat found no shortcuts or command to rename.")
+        self._window.status_label.setText(msg.INSTALL_OFFERS_NONE())
 
     def _offer(self, *, first_start: bool = False) -> None:
         if self.busy or self._asking:
-            self._window.status_label.setText("The shortcuts and the command are being renamed.")
+            self._window.status_label.setText(msg.INSTALL_OFFERS_RENAMING())
             return
         if self._data_dir is None or not self._pending():
             if not first_start:
@@ -260,7 +249,7 @@ class InstallOffers:
         if self._tasks().start("rename", lambda _progress: rename_guided_entries()):
             if self._button is not None:
                 self._button.setEnabled(False)
-            self._window.status_label.setText("Updating shortcuts and commands…")
+            self._window.status_label.setText(msg.INSTALL_OFFERS_UPDATING())
 
     def sign_in_button(self) -> QPushButton | None:
         from beatneat.installer import sign_in_settings
@@ -269,8 +258,8 @@ class InstallOffers:
             return None
         from PySide6.QtWidgets import QPushButton
 
-        button = QPushButton("BeatNeat at sign-in…")
-        button.setAccessibleName("BeatNeat at sign-in")
+        button = QPushButton(msg.INSTALL_OFFERS_SIGN_IN_MENU())
+        button.setAccessibleName(msg.INSTALL_OFFERS_SIGN_IN())
         button.setMinimumHeight(28)
         button.setObjectName("beatNeatSignInButton")
         button.clicked.connect(self._read_sign_in)
@@ -280,18 +269,16 @@ class InstallOffers:
         from beatneat.installer import sign_in_settings
 
         if self._window._safe_mode:
-            self._window.status_label.setText("Sign-in choices are unavailable in Safe Mode.")
+            self._window.status_label.setText(msg.INSTALL_OFFERS_SAFE())
             return
         if self._asking:
-            self._window.status_label.setText(
-                "Finish the open setup dialog before reviewing your sign-in choices."
-            )
+            self._window.status_label.setText(msg.INSTALL_OFFERS_FINISH())
             return
         if self.busy:
-            self._window.status_label.setText("Wait for setup to finish, then try again.")
+            self._window.status_label.setText(msg.INSTALL_OFFERS_WAIT())
             return
         if self._tasks().start("sign-in-review", lambda _progress: sign_in_settings.read()):
-            self._window.status_label.setText("Checking your sign-in choices…")
+            self._window.status_label.setText(msg.INSTALL_OFFERS_CHECKING())
 
     def _review_sign_in(self, initial: object) -> None:
         from beatneat.installer import sign_in_settings
@@ -305,7 +292,7 @@ class InstallOffers:
         self._asking = True
         try:
             if not accepted(dialog):
-                self._window.status_label.setText("Your sign-in choices are unchanged.")
+                self._window.status_label.setText(msg.INSTALL_OFFERS_SAME())
                 return
             choice = dialog.choice()
         finally:
@@ -314,17 +301,17 @@ class InstallOffers:
         if self._runner.start(
             "sign-in-save", lambda _progress: sign_in_settings.apply(initial, choice)
         ):
-            self._window.status_label.setText("Saving your sign-in choices…")
+            self._window.status_label.setText(msg.INSTALL_OFFERS_SAVING())
 
     def _confirm(self) -> bool:
         from PySide6.QtWidgets import QMessageBox
 
         dialog = show_notice("box", self._window)
         dialog.setWindowTitle("BeatNeat")
-        dialog.setText(_TITLE)
-        dialog.setInformativeText(_DETAILS)
-        apply = dialog.addButton("Use BeatNeat", QMessageBox.ButtonRole.AcceptRole)
-        later = dialog.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        dialog.setText(msg.INSTALL_OFFERS_TITLE())
+        dialog.setInformativeText(_details())
+        apply = dialog.addButton(msg.INSTALL_OFFERS_USE(), QMessageBox.ButtonRole.AcceptRole)
+        later = dialog.addButton(msg.INSTALL_OFFERS_LATER(), QMessageBox.ButtonRole.RejectRole)
         dialog.setDefaultButton(later)
         dialog.setEscapeButton(later)
         dialog.exec()
@@ -340,13 +327,13 @@ class InstallOffers:
             self._review_sign_in(_result)
             return
         if _phase == "sign-in-save":
-            self._window.status_label.setText("Saved your choices for the next sign-in.")
+            self._window.status_label.setText(msg.INSTALL_OFFERS_SAVED())
             return
         if self._button is not None:
             self._button.hide()
-        message = "Guided setup now uses the BeatNeat name."
+        message = msg.INSTALL_OFFERS_DONE()
         if isinstance(_result, tuple) and _result:
-            message += " Left your changed shortcuts in place at " + ", ".join(_result) + "."
+            message += msg.INSTALL_OFFERS_KEPT(paths=", ".join(_result))
         self._window.status_label.setText(message)
 
     def _failed(self, _phase: str, message: str) -> None:
@@ -359,16 +346,14 @@ class InstallOffers:
 
         if self._button is not None:
             self._button.setEnabled(True)
-        title = "BeatNeat couldn't finish updating the shortcuts and command."
+        title = msg.INSTALL_OFFERS_FAILED()
         if _phase.startswith("sign-in-"):
-            title = "BeatNeat couldn't verify your sign-in choices."
+            title = msg.INSTALL_OFFERS_UNVERIFIED()
         self._window.status_label.setText(title)
         dialog = show_notice("box", self._window)
         dialog.setWindowTitle("BeatNeat")
         dialog.setTextFormat(Qt.TextFormat.PlainText)
         dialog.setText(title)
-        dialog.setInformativeText(
-            safe_status_error(message) + "\n\nTry again in Settings > Updates and diagnostics."
-        )
+        dialog.setInformativeText(safe_status_error(message) + "\n\n" + msg.INSTALL_OFFERS_RETRY())
         dialog.exec()
         dialog.deleteLater()

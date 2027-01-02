@@ -10,7 +10,16 @@ from threading import Event
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QCheckBox, QGridLayout, QLabel, QLineEdit, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSizePolicy,
+    QWidget,
+)
 
 from beatneat.application.metadata_mutation import MetadataMutationError, checked_source_status
 from beatneat.audio.id3_writer import ID3WriteError
@@ -33,6 +42,7 @@ type Reader = Callable[[Progress, Event], Common]
 LABELS = {
     "title": msg.LIBRARY_EDIT_TITLE,
     "artist": msg.LIBRARY_EDIT_ARTIST,
+    "genre": msg.LIBRARY_EDIT_GENRE,
     "album": msg.LIBRARY_EDIT_ALBUM,
     "album_artist": msg.LIBRARY_EDIT_ALBUM_ARTIST,
     "date": msg.LIBRARY_EDIT_DATE,
@@ -40,7 +50,6 @@ LABELS = {
     "track_total": msg.LIBRARY_EDIT_TRACK_TOTAL,
     "disc_number": msg.LIBRARY_EDIT_DISC,
     "disc_total": msg.LIBRARY_EDIT_DISC_TOTAL,
-    "genre": msg.LIBRARY_EDIT_GENRE,
     "composer": msg.LIBRARY_EDIT_COMPOSER,
     "comment": msg.LIBRARY_EDIT_COMMENT,
 }
@@ -51,6 +60,8 @@ def read_selection(
     lookup: Callable[[Sequence[int]], Mapping[int, InventoryRecord]],
     progress: Progress,
     cancel: Event,
+    *,
+    expected: tuple[str, Mapping[int, TagValue]] | None = None,
 ) -> Common:
     """Stream every selected song, closing the database before doing any file I/O."""
     common: Common = {}
@@ -75,6 +86,10 @@ def read_selection(
                 ):
                     raise ValueError(msg.LIBRARY_EDIT_CHANGED(name=path.name))
                 values = read_form_tags(path)
+                if expected is not None:
+                    expected_field, previous = expected
+                    if values.get(expected_field, ()) != previous.get(key):
+                        raise ValueError(msg.LIBRARY_EDIT_CHANGED(name=path.name))
                 after = checked_source_status(path)
             except (OSError, MetadataMutationError, ID3WriteError) as exc:
                 raise ValueError(msg.LIBRARY_EDIT_MISSING(name=path.name)) from exc
@@ -104,15 +119,53 @@ class TagForm(QWidget):
         self._dirty: set[str] = set()
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
+        grid.setVerticalSpacing(5)
         grid.setColumnStretch(1, 2)
         grid.setColumnStretch(4, 1)
         self.number = QCheckBox(msg.LIBRARY_EDIT_NUMBER(n=count), self)
         self.number.setMinimumHeight(24)
         self.number.setVisible(1 < count <= MAX_TAG_BATCH)
         self.number.toggled.connect(self._numbering)
+        positions = QGridLayout()
+        positions.setHorizontalSpacing(6)
+        positions.setColumnStretch(12, 1)
+        date_row = QHBoxLayout()
+        date_row.setSpacing(10)
         row = 0
+        sections = {
+            "title": msg.LIBRARY_EDIT_SONG,
+            "album": msg.LIBRARY_EDIT_RELEASE,
+            "composer": msg.LIBRARY_EDIT_CREDITS,
+        }
         for field, message in LABELS.items():
+            if field in sections:
+                heading = QLabel(sections[field](), self)
+                heading.setProperty("typeStyle", "heading")
+                heading.setContentsMargins(0, 10 if row else 0, 0, 0)
+                grid.addWidget(heading, row, 0, 1, 3)
+                if not row:
+                    count_label = QLabel(msg.LIBRARY_EDIT_SELECTED(n=count), self)
+                    count_label.setObjectName("libraryScopeSummary")
+                    grid.addWidget(count_label, row, 3, 1, 3, Qt.AlignmentFlag.AlignRight)
+                row += 1
             label = message()
+            if field == "comment":
+                grid.addWidget(QLabel(label, self), row, 0)
+                self.comment = QLabel(self)
+                self.comment.setTextFormat(Qt.TextFormat.PlainText)
+                self.comment.setTextInteractionFlags(
+                    Qt.TextInteractionFlag.TextSelectableByMouse
+                    | Qt.TextInteractionFlag.TextSelectableByKeyboard
+                )
+                self.comment.setAccessibleName(label)
+                self.comment.setAccessibleDescription(msg.LIBRARY_EDIT_READ_ONLY())
+                self.comment.setWordWrap(True)
+                self.comment.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+                grid.addWidget(self.comment, row, 1, 1, 4)
+                readonly = QLabel(msg.LIBRARY_EDIT_READ_ONLY(), self)
+                readonly.setObjectName("libraryScopeSummary")
+                grid.addWidget(readonly, row, 5, Qt.AlignmentFlag.AlignRight)
+                break
             edit = QLineEdit(self)
             edit.setAccessibleName(label)
             edit.setObjectName("editTag_" + field)
@@ -121,30 +174,60 @@ class TagForm(QWidget):
             self.inputs[field] = edit
             caption = QLabel(msg.LIBRARY_EDIT_OF() if field.endswith("_total") else label, self)
             caption.setBuddy(edit)
-            if field.endswith("_total"):
+            compact = count == 1 and field.endswith(("_number", "_total"))
+            offset = (6 if field.startswith("disc") else 0) + (3 if field.endswith("_total") else 0)
+            if compact:
+                if field == "track_number":
+                    grid.addLayout(positions, row, 0, 1, 6)
+                    positions.setColumnMinimumWidth(
+                        0, caption.fontMetrics().horizontalAdvance(msg.LIBRARY_EDIT_DATE()) + 8
+                    )
+                if field == "disc_number":
+                    caption.setContentsMargins(14, 0, 0, 0)
+                edit.setFixedWidth(edit.fontMetrics().horizontalAdvance("0000") + 28)
+                positions.addWidget(caption, 0, offset)
+                positions.addWidget(edit, 0, offset + 1)
+            elif field == "date":
+                grid.addWidget(caption, row, 0)
+                grid.addLayout(date_row, row, 1, 1, 5)
+                edit.setMinimumWidth(edit.fontMetrics().horizontalAdvance("2009-03-21") + 36)
+                edit.setMaximumWidth(edit.minimumWidth() + 16)
+                date_row.addWidget(edit)
+                self.date_hint = QLabel(msg.LIBRARY_EDIT_EXAMPLE(), self)
+                self.date_hint.setObjectName("libraryScopeSummary")
+                self.date_hint.setWordWrap(True)
+                tip = msg.LIBRARY_EDIT_PRECISION()
+                edit.setToolTip(tip)
+                self.date_hint.setToolTip(tip)
+                self.date_hint.setAccessibleDescription(tip)
+                date_row.addWidget(self.date_hint, 1)
+            elif field.endswith("_total"):
                 grid.addWidget(caption, row, 3)
                 grid.addWidget(edit, row, 4)
+            elif field.endswith("_number"):
+                grid.addWidget(caption, row, 0)
+                grid.addWidget(edit, row, 1)
             else:
                 grid.addWidget(caption, row, 0)
-                grid.addWidget(edit, row, 1, 1, 1 if field.endswith("_number") else 4)
-            if field == "comment":
-                edit.setReadOnly(True)
-                edit.setToolTip(msg.LIBRARY_EDIT_READ_ONLY())
-                edit.setAccessibleDescription(edit.toolTip())
-                grid.addWidget(QLabel(msg.LIBRARY_EDIT_READ_ONLY(), self), row + 1, 1, 1, 5)
-                break
+                field_row = QHBoxLayout()
+                field_row.setSpacing(8)
+                field_row.addWidget(edit, 1)
+                grid.addLayout(field_row, row, 1, 1, 5)
             error = QLabel(self)
             error.setWordWrap(True)
             error.setTextFormat(Qt.TextFormat.PlainText)
             error.hide()
             self.errors[field] = error
-            grid.addWidget(
-                error,
-                row + 1,
-                4 if field.endswith("_total") else 1,
-                1,
-                2 if field.endswith(("_total", "_number")) else 5,
-            )
+            if compact:
+                positions.addWidget(error, 1, offset, 1, 3)
+            else:
+                grid.addWidget(
+                    error,
+                    row + 1,
+                    4 if field.endswith("_total") else 1,
+                    1,
+                    2 if field.endswith(("_total", "_number")) else 5,
+                )
             reset = QPushButton(self)
             reset.setMinimumWidth(
                 reset.fontMetrics().horizontalAdvance(msg.LIBRARY_EDIT_RESET()) + 36
@@ -153,9 +236,16 @@ class TagForm(QWidget):
             reset.setAutoDefault(False)
             reset.clicked.connect(partial(self._toggle, field))
             self.resets[field] = reset
-            grid.addWidget(reset, row, 2 if field.endswith("_number") else 5)
+            if field == "date":
+                date_row.insertWidget(1, reset)
+            elif compact:
+                positions.addWidget(reset, 0, offset + 2)
+            elif field.endswith(("_number", "_total")):
+                grid.addWidget(reset, row, 2 if field.endswith("_number") else 5)
+            else:
+                field_row.addWidget(reset)
             edit.textChanged.connect(partial(self._mark, field))
-            if field.endswith("_number"):
+            if field.endswith("_number") or (compact and field == "track_total"):
                 continue
             row += 2
             if field == "track_total" and count > 1:
@@ -165,9 +255,6 @@ class TagForm(QWidget):
                     note.setWordWrap(True)
                     grid.addWidget(note, row, 1, 1, 5)
                 row += 1
-        note = QLabel(msg.LIBRARY_EDIT_MULTI(), self)
-        note.setWordWrap(True)
-        grid.addWidget(note, row + 2, 1, 1, 5)
         QWidget.setTabOrder(self.inputs["track_total"], self.number)
         QWidget.setTabOrder(self.number, self.inputs["disc_number"])
         tag_pickers(self.inputs)
@@ -176,6 +263,11 @@ class TagForm(QWidget):
     def load(self, values: Common) -> None:
         self._mixed = {key for key, value in values.items() if value is None}
         self._dirty.clear()
+        self.comment.setText(
+            msg.LIBRARY_EDIT_DIFFERENT()
+            if "comment" in self._mixed
+            else "; ".join(values.get("comment") or ())
+        )
         for key, edit in self.inputs.items():
             text = "; ".join(values.get(key) or ())
             self._initial[key] = text
@@ -257,6 +349,9 @@ class TagForm(QWidget):
 
     def dirty(self) -> bool:
         return bool(self._dirty) or self.number.isChecked()
+
+    def changed_fields(self) -> set[str]:
+        return self._dirty | ({"track_number"} if self.number.isChecked() else set())
 
     def tag_actions(self) -> list[dict[str, Any]]:
         actions = []

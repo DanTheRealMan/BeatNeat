@@ -133,6 +133,28 @@ class MediaServerRequester:
     def host(self) -> str:
         return self._endpoint.host
 
+    def for_playlists(self) -> MediaServerRequester:
+        """Use the same endpoint, transport and TLS checks for the playlist API only."""
+        from copy import copy
+
+        requester = copy(self)
+        requester._query_names = frozenset(
+            {
+                "Recursive",
+                "IncludeItemTypes",
+                "Fields",
+                "StartIndex",
+                "Limit",
+                "UserId",
+                "Name",
+                "MediaType",
+                "IsPublic",
+                "Ids",
+                "EntryIds",
+            }
+        )
+        return requester
+
     def _wire_query(
         self,
         query: Mapping[str, str] | Sequence[tuple[str, str]] | None,
@@ -161,7 +183,7 @@ class MediaServerRequester:
 
     def send(
         self,
-        method: Literal["GET", "POST"],
+        method: Literal["GET", "POST", "DELETE"],
         path: str,
         *,
         headers: Mapping[str, str] | None = None,
@@ -181,7 +203,19 @@ class MediaServerRequester:
         ``MAXIMUM_PROVIDER_URL_LENGTH`` (the transport allows it to this server only). A URL
         past the limit in force is refused before anything is sent (``too_long``)."""
 
-        if method not in {"GET", "POST"} or not is_safe_server_path(path):
+        # Only playlist entries can be removed through this requester, never library items.
+        import re
+
+        remove = (
+            method == "DELETE"
+            and re.fullmatch(r"/Playlists/[A-Za-z0-9_-]{1,64}/Items", path)
+            and isinstance(query, Mapping)
+            and set(query) == {"EntryIds"}
+            and re.fullmatch(r"[A-Za-z0-9_-]{1,64}(,[A-Za-z0-9_-]{1,64}){0,19}", query["EntryIds"])
+            and document is None
+            and form is None
+        )
+        if (method not in {"GET", "POST"} and not remove) or not is_safe_server_path(path):
             raise MediaServerRequestError("The media server request path or method is invalid.")
         if maximum_url_length is not None and maximum_url_length < 1:
             raise MediaServerRequestError("The media server request has an invalid URL limit.")

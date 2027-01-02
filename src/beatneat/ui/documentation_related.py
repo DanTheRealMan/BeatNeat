@@ -7,6 +7,7 @@ import re
 
 from beatneat.ui.documentation_glossary import GLOSSARY_GROUPS
 from beatneat.ui.documentation_model import DocRelated, DocumentationSection, RelatedSection
+from beatneat.ui.guide_tasks import TASKS
 
 HELP_TOPIC_ID = "help"
 STATE_BADGES_TOPIC_ID = "state-badges"
@@ -19,6 +20,7 @@ TOOLS = "Tools"
 RelatedTopics = tuple[tuple[str, tuple[str, ...]], ...]
 
 RELATED_TOPICS: dict[str, RelatedTopics] = {
+    **{topic: ((UNDERSTAND, (task.more,)),) for topic, task in TASKS.items()},
     "overview": ((DO_NEXT, ("library", "review", "activity")), (UNDERSTAND, ("glossary",))),
     "library": (
         (DO_NEXT, ("albums", "fingerprinting")),
@@ -43,25 +45,18 @@ RELATED_TOPICS: dict[str, RelatedTopics] = {
     "cover-only": ((DO_NEXT, ("apply",)), (UNDERSTAND, ("review",))),
     "cover-facts": ((UNDERSTAND, ("library",)), (TOOLS, ("cover-only",))),
     "trim-songs": ((DO_NEXT, ("activity",)), (UNDERSTAND, ("duplicates", "audio-integrity"))),
+    "split-albums": (
+        (DO_NEXT, ("activity",)),
+        (UNDERSTAND, ("library", "lossless-conversion")),
+    ),
     "musicbrainz-recheck": ((DO_NEXT, ("review",)), (UNDERSTAND, ("deep-research",))),
     "duplicates": ((DO_NEXT, ("activity",)), (UNDERSTAND, ("library",))),
     "history": ((DO_NEXT, ("activity",)), (UNDERSTAND, ("apply",))),
-    "activity": ((UNDERSTAND, ("history", "apply")), (TOOLS, ("tools",))),
-    "tools": (
-        (
-            TOOLS,
-            (
-                "tool-artist-names",
-                "tool-release-ids",
-                "tool-credits",
-                "tool-genres",
-                "tool-backup-compare",
-                "tool-missing-albums",
-                "tool-rolled-back-approvals",
-                "tool-comment-frames",
-            ),
-        ),
+    "activity": (
+        (UNDERSTAND, ("history", "apply")),
+        (TOOLS, ("tool-release-ids", "tool-credits", "tool-comment-frames")),
     ),
+    "tools": ((TOOLS, ("tool-folder-art", "tool-sound-workshop", "deep-research", "plex")),),
     "tool-genres": ((SETTINGS, ("settings-details",)), (TOOLS, ("tools",))),
     "tool-artist-names": ((UNDERSTAND, ("plex",)), (TOOLS, ("tools",))),
     "tool-release-ids": ((UNDERSTAND, ("plex",)), (TOOLS, ("tools",))),

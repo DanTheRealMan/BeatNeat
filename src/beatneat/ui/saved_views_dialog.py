@@ -40,7 +40,6 @@ from beatneat.db.custom_tag_values import (
 )
 from beatneat.db.engine import SessionFactory
 from beatneat.db.models import InventoryRecordModel
-from beatneat.domain.measurement_notes import RETAINED_NOTE
 from beatneat.domain.saved_views import (
     DEFAULT_ALBUM_COLUMNS,
     DEFAULT_TRACK_COLUMNS,
@@ -53,6 +52,7 @@ from beatneat.domain.saved_views import (
     resolve_view_column,
 )
 from beatneat.domain.tag_editor import CUSTOM_PREFIX, custom_tag_name
+from beatneat.ui import messages_saved_views as msg
 from beatneat.ui import messages_settings as captions
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import waits_for
@@ -87,6 +87,84 @@ _STATE_COLUMNS = frozenset(
 )
 
 
+_COLUMN_WORDS = {
+    label.text: label
+    for label in (
+        msg.SAVED_VIEWS_COLUMN_TAGS,
+        msg.SAVED_VIEWS_COLUMN_TITLE,
+        msg.SAVED_VIEWS_COLUMN_ARTIST,
+        msg.SAVED_VIEWS_COLUMN_ALBUM,
+        msg.SAVED_VIEWS_COLUMN_ALBUM_ARTIST,
+        msg.SAVED_VIEWS_COLUMN_DATE,
+        msg.SAVED_VIEWS_COLUMN_YEAR,
+        msg.SAVED_VIEWS_COLUMN_TRACK_NUMBER,
+        msg.SAVED_VIEWS_COLUMN_TRACK_TOTAL,
+        msg.SAVED_VIEWS_COLUMN_DISC_NUMBER,
+        msg.SAVED_VIEWS_COLUMN_DISC_TOTAL,
+        msg.SAVED_VIEWS_COLUMN_GENRES,
+        msg.SAVED_VIEWS_COLUMN_COMPOSER,
+        msg.SAVED_VIEWS_COLUMN_PRODUCER,
+        msg.SAVED_VIEWS_COLUMN_PUBLISHER,
+        msg.SAVED_VIEWS_COLUMN_WORK,
+        msg.SAVED_VIEWS_COLUMN_MOVEMENT,
+        msg.SAVED_VIEWS_COLUMN_MOVEMENT_NUMBER,
+        msg.SAVED_VIEWS_COLUMN_BPM,
+        msg.SAVED_VIEWS_COLUMN_MUSICAL_KEY,
+        msg.SAVED_VIEWS_COLUMN_MOOD,
+        msg.SAVED_VIEWS_COLUMN_LYRICS,
+        msg.SAVED_VIEWS_COLUMN_FILE_FACTS,
+        msg.SAVED_VIEWS_COLUMN_FILENAME,
+        msg.SAVED_VIEWS_COLUMN_TRACK_ID,
+        msg.SAVED_VIEWS_COLUMN_FORMAT,
+        msg.SAVED_VIEWS_COLUMN_SIZE_BYTES,
+        msg.SAVED_VIEWS_COLUMN_LENGTH_SECONDS,
+        msg.SAVED_VIEWS_COLUMN_BITRATE_BITS_S,
+        msg.SAVED_VIEWS_COLUMN_SAMPLE_RATE_HZ,
+        msg.SAVED_VIEWS_COLUMN_CHANNELS,
+        msg.SAVED_VIEWS_COLUMN_EMBEDDED_PICTURES,
+        msg.SAVED_VIEWS_COLUMN_AUDIT_RESULTS,
+        msg.SAVED_VIEWS_COLUMN_AUDIO_INTEGRITY,
+        msg.SAVED_VIEWS_COLUMN_AUDIO_AUDIT_DETAIL,
+        msg.SAVED_VIEWS_COLUMN_FINGERPRINT_STATE,
+        msg.SAVED_VIEWS_COLUMN_IDENTIFICATION_STATE,
+        msg.SAVED_VIEWS_COLUMN_TAG_READ_STATE,
+        msg.SAVED_VIEWS_COLUMN_REVIEW_STATE,
+        msg.SAVED_VIEWS_COLUMN_CONFIDENCE_SCORE,
+        msg.SAVED_VIEWS_COLUMN_CACHED_PLEX_FACTS,
+        msg.SAVED_VIEWS_COLUMN_PLEX_TRACK_ID,
+        msg.SAVED_VIEWS_COLUMN_PLEX_ALBUM_ID,
+        msg.SAVED_VIEWS_COLUMN_PLEX_RATING,
+        msg.SAVED_VIEWS_COLUMN_PLEX_PLAYS,
+        msg.SAVED_VIEWS_COLUMN_PLEX_PLAYLISTS,
+        msg.SAVED_VIEWS_COLUMN_ALBUM_FACTS,
+        msg.SAVED_VIEWS_COLUMN_YEARS,
+        msg.SAVED_VIEWS_COLUMN_MOST_COMMON_GENRE,
+        msg.SAVED_VIEWS_COLUMN_FORMATS,
+        msg.SAVED_VIEWS_COLUMN_TRACKS,
+        msg.SAVED_VIEWS_COLUMN_DISCS,
+        msg.SAVED_VIEWS_COLUMN_LAST_TRACK_ADDED,
+        msg.SAVED_VIEWS_COLUMN_SINGLE_TRACK_TITLE,
+        msg.SAVED_VIEWS_COLUMN_TRACKS_WITH_COVERS,
+        msg.SAVED_VIEWS_COLUMN_TRACKS_WITHOUT_COVERS,
+        msg.SAVED_VIEWS_COLUMN_TRACKS_IN_REVIEW,
+        msg.SAVED_VIEWS_COLUMN_COVER_STATE,
+        msg.SAVED_VIEWS_COLUMN_COVER_FINDING,
+        msg.SAVED_VIEWS_COLUMN_LIVE_SHOW,
+        msg.SAVED_VIEWS_COLUMN_UNIDENTIFIED_TRACKS,
+        msg.SAVED_VIEWS_COLUMN_EDITION_COMPLETENESS,
+        msg.SAVED_VIEWS_COLUMN_MISSING_EDITION_TRACKS,
+        msg.SAVED_VIEWS_COLUMN_PLEX_ALBUM_IDS,
+    )
+}
+
+
+def _column_label(key: str, source: str) -> str:
+    if key.startswith(CUSTOM_PREFIX):
+        return source
+    word = _COLUMN_WORDS.get(source)
+    return word() if word is not None else source
+
+
 class _ViewRows(QAbstractTableModel):
     def __init__(self, parent: QObject) -> None:
         super().__init__(parent)
@@ -100,7 +178,9 @@ class _ViewRows(QAbstractTableModel):
     def set_page(self, page: dict[str, Any]) -> None:
         self.beginResetModel()
         self.keys = tuple(column["key"] for column in page["columns"])
-        self.labels = tuple(column["label"] for column in page["columns"])
+        self.labels = tuple(
+            _column_label(column["key"], column["label"]) for column in page["columns"]
+        )
         self.rows = tuple(tuple(row) for row in page["rows"])
         self.measured = tuple(frozenset(keys) for keys in page.get("measured") or ())
         self.retained = tuple(frozenset(keys) for keys in page.get("retained") or ())
@@ -133,14 +213,15 @@ class _ViewRows(QAbstractTableModel):
             and key in self.retained[index.row()]
         ):
             return (
-                RETAINED_NOTE if role == Qt.ItemDataRole.ToolTipRole else f"{value} (unconfirmed)"
+                msg.SAVED_VIEWS_RETAINED()
+                if role == Qt.ItemDataRole.ToolTipRole
+                else msg.SAVED_VIEWS_UNCONFIRMED(value=str(value))
             )
         if value is not None and self._measured(index.row(), key):
             # As the playlists' preview marks it: measured, because the file has no such tag.
             if role == Qt.ItemDataRole.ToolTipRole:
-                what = "BPM" if key == "bpm" else "key"
-                return f"Measured from the audio: the file has no {what} tag."
-            return f"{value} (measured)"
+                return msg.SAVED_VIEWS_BPM() if key == "bpm" else msg.SAVED_VIEWS_KEY()
+            return msg.SAVED_VIEWS_MEASURED(value=str(value))
         return "" if value is None else str(value)
 
     def headerData(
@@ -170,7 +251,13 @@ class SavedViewsDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("savedViewsDialog")
-        self.setWindowTitle(f"{current.source.title()} saved views")
+        self.setWindowTitle(
+            {
+                "tracks": msg.SAVED_VIEWS_TRACKS,
+                "albums": msg.SAVED_VIEWS_ALBUMS,
+                "review": msg.SAVED_VIEWS_REVIEW,
+            }[current.source]()
+        )
         self.setMinimumWidth(520)
         self.resize(870, 500)
         self._current = current
@@ -212,15 +299,15 @@ class SavedViewsDialog(QDialog):
         form.setContentsMargins(0, 0, 0, 0)
         self._picker = SearchCombo()
         self._picker.setObjectName("savedViewPicker")
-        self._picker.setAccessibleName("Saved view")
+        self._picker.setAccessibleName(msg.SAVED_VIEWS_VIEW())
         self._picker.currentIndexChanged.connect(self._pick)
-        form.addRow("&View", self._picker)
+        form.addRow(msg.SAVED_VIEWS_VIEW_LABEL(), self._picker)
         self._name = QLineEdit()
         self._name.setObjectName("savedViewName")
-        self._name.setAccessibleName("View name")
+        self._name.setAccessibleName(msg.SAVED_VIEWS_NAME())
         self._name.setMaxLength(120)
         self._name.textChanged.connect(lambda _text: self._update_controls())
-        form.addRow("&Name", self._name)
+        form.addRow(msg.SAVED_VIEWS_NAME_LABEL(), self._name)
         root.addWidget(self._controls)
 
         self._preview = QWidget(self)
@@ -230,7 +317,7 @@ class SavedViewsDialog(QDialog):
 
         self._status = QLabel()
         self._status.setObjectName("savedViewStatus")
-        self._status.setAccessibleName("Saved view status")
+        self._status.setAccessibleName(msg.SAVED_VIEWS_STATUS())
         self._status.setTextFormat(Qt.TextFormat.PlainText)
         self._status.setWordWrap(True)
         root.addWidget(self._status)
@@ -247,27 +334,29 @@ class SavedViewsDialog(QDialog):
         )
         root.addWidget(self._export_bar)
         actions = QHBoxLayout()
-        self._remove = self._button("Remove view…", "removeSavedViewButton", self._delete)
+        self._remove = self._button(msg.SAVED_VIEWS_REMOVE(), "removeSavedViewButton", self._delete)
         self._remove.setProperty("kind", "quiet")
         actions.addWidget(self._remove)
         actions.addStretch(1)
-        self._export = self._button("Export CSV…", "exportSavedViewButton", self._write_csv)
+        self._export = self._button(
+            msg.SAVED_VIEWS_EXPORT(), "exportSavedViewButton", self._write_csv
+        )
         self._export.setVisible(not isinstance(current, ReviewViewLayout))
         if export_writer is None:
-            self._export.setToolTip("Export progress requires the active database writer.")
+            self._export.setToolTip(msg.SAVED_VIEWS_EXPORT_BLOCK())
         actions.addWidget(self._export)
-        self._save = self._button("Save view", "saveNamedViewButton", self._save_view)
+        self._save = self._button(msg.SAVED_VIEWS_SAVE(), "saveNamedViewButton", self._save_view)
         if not writable:
-            self._save.setToolTip("Saving view preferences requires the active database writer.")
+            self._save.setToolTip(msg.SAVED_VIEWS_SAVE_BLOCK())
             self._remove.setToolTip(self._save.toolTip())
         actions.addWidget(self._save)
         self._open = self._button(words.QUEUE_USE(), "applySavedViewButton", self._open_view)
         self._open.setProperty("kind", "primary")
         actions.addWidget(self._open)
-        self._close = self._button("Close", "closeSavedViewsButton", self.reject)
+        self._close = self._button(msg.SAVED_VIEWS_CLOSE(), "closeSavedViewsButton", self.reject)
         actions.addWidget(self._close)
         root.addLayout(actions)
-        self._run("list", {"source": current.source}, "Reading saved views…")
+        self._run("list", {"source": current.source}, msg.SAVED_VIEWS_READING())
         if export_job is not None:
             export_job.changed.connect(self._show_export)
             self._show_export()
@@ -310,19 +399,19 @@ class SavedViewsDialog(QDialog):
         group.addLayout(changes)
         add_row = QHBoxLayout()
         self._available = SearchCombo()
-        self._available.setAccessibleName("Available column")
+        self._available.setAccessibleName(msg.SAVED_VIEWS_AVAILABLE())
         self._available.currentIndexChanged.connect(lambda _index: self._update_controls())
         self._available.setObjectName("savedViewAvailableColumn")
         add_row.addWidget(self._available, 1)
-        self._add = self._button("Add", "savedViewColumnAdd", self._add_column)
+        self._add = self._button(msg.SAVED_VIEWS_ADD(), "savedViewColumnAdd", self._add_column)
         add_row.addWidget(self._add)
         group.addLayout(add_row)
         if isinstance(self._current, TrackViewLayout):
             custom_row = QHBoxLayout()
             self._custom_name = QLineEdit()
             self._custom_name.setObjectName("savedViewCustomColumn")
-            self._custom_name.setAccessibleName("Custom text column name")
-            self._custom_name.setPlaceholderText("Custom field name")
+            self._custom_name.setAccessibleName(msg.SAVED_VIEWS_CUSTOM())
+            self._custom_name.setPlaceholderText(msg.SAVED_VIEWS_FIELD())
             self._custom_name.setMaxLength(128)
             self._custom_name.setMinimumHeight(24)
             self._known_custom: list[set[str]] = []
@@ -331,7 +420,7 @@ class SavedViewsDialog(QDialog):
             self._custom_name.textChanged.connect(lambda _text: self._update_controls())
             custom_row.addWidget(self._custom_name, 1)
             self._add_custom = self._button(
-                "Add custom", "savedViewCustomAdd", self._add_custom_column
+                msg.SAVED_VIEWS_ADD_CUSTOM(), "savedViewCustomAdd", self._add_custom_column
             )
             custom_row.addWidget(self._add_custom)
             group.addLayout(custom_row)
@@ -341,14 +430,16 @@ class SavedViewsDialog(QDialog):
         preview = QVBoxLayout(right)
         preview.setContentsMargins(8, 0, 0, 0)
         heading = QHBoxLayout()
-        heading.addWidget(QLabel("Matching rows"))
+        heading.addWidget(QLabel(msg.SAVED_VIEWS_MATCHING()))
         heading.addStretch(1)
-        self._refresh = self._button("Preview", "previewSavedViewButton", lambda: self._read(0))
+        self._refresh = self._button(
+            msg.SAVED_VIEWS_PREVIEW(), "previewSavedViewButton", lambda: self._read(0)
+        )
         heading.addWidget(self._refresh)
         preview.addLayout(heading)
         self._table = QTableView()
         self._table.setObjectName("savedViewRows")
-        self._table.setAccessibleName("Saved view matching rows")
+        self._table.setAccessibleName(msg.SAVED_VIEWS_ROWS())
         self._table.setAlternatingRowColors(True)
         self._model = _ViewRows(self._table)
         proxy = QSortFilterProxyModel(self._table)
@@ -402,23 +493,23 @@ class SavedViewsDialog(QDialog):
 
     def _insert_column(self, key: str) -> None:
         column = self._catalog.get(key) or resolve_view_column(self._current.source, key)
-        item = QListWidgetItem(column.label)
+        item = QListWidgetItem(_column_label(key, column.label))
         item.setData(Qt.ItemDataRole.UserRole, key)
         item.setSizeHint(QSize(24, 24))
         self._columns.addItem(item)
 
     def _add_custom_column(self) -> None:
         if self._runner.busy:
-            self._status.setText(waits_for("the saved view request"))
+            self._status.setText(waits_for(msg.SAVED_VIEWS_REQUEST()))
             return
         if self._columns.count() + len(self._hidden_columns()) >= 40:
-            self._status.setText("A saved view can include up to 40 columns.")
+            self._status.setText(msg.SAVED_VIEWS_LIMIT())
             return
         key = CUSTOM_PREFIX + self._custom_name.text().strip()
         try:
             resolve_view_column("tracks", key)
             if key.casefold() in {column.casefold() for column in self._keys()}:
-                raise ValueError("That custom text column is already in the view.")
+                raise ValueError(msg.SAVED_VIEWS_DUPLICATE())
         except ValueError as exc:
             self._status.setText(str(exc))
             return
@@ -475,7 +566,9 @@ class SavedViewsDialog(QDialog):
         self._available.clear()
         for column in self._catalog.values():
             if column.key not in ordered:
-                self._available.addItem(f"{column.group} · {column.label}", column.key)
+                group = _column_label(column.key, column.group)
+                title = _column_label(column.key, column.label)
+                self._available.addItem(f"{group} · {title}", column.key)
         self._update_controls()
 
     def _keys(self) -> tuple[str, ...]:
@@ -533,7 +626,7 @@ class SavedViewsDialog(QDialog):
                 "limit": self._page_size,
                 "offset": offset,
             },
-            "Reading matching rows…",
+            msg.SAVED_VIEWS_LOADING(),
         )
 
     def _change_page_size(self, size: int) -> None:
@@ -571,7 +664,7 @@ class SavedViewsDialog(QDialog):
         }
         if item is not None:
             arguments.update(view_id=item["view_id"], expected_revision=item["revision"])
-        self._run("save", arguments, "Saving view…")
+        self._run("save", arguments, msg.SAVED_VIEWS_SAVING())
 
     def _delete(self) -> None:
         item = self._item()
@@ -580,8 +673,8 @@ class SavedViewsDialog(QDialog):
         answer = show_notice(
             "question",
             self,
-            "Remove saved view",
-            f"Remove the saved view {item['name']}?",
+            msg.SAVED_VIEWS_DELETE(),
+            msg.SAVED_VIEWS_QUESTION(name=item["name"]),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -589,7 +682,7 @@ class SavedViewsDialog(QDialog):
             self._run(
                 "delete",
                 {"view_id": item["view_id"], "expected_revision": item["revision"]},
-                "Removing view…",
+                msg.SAVED_VIEWS_REMOVING(),
             )
 
     def _write_csv(self) -> None:
@@ -601,7 +694,7 @@ class SavedViewsDialog(QDialog):
             # 0.8.61: Start asks first when the last export is paused.
             from beatneat.ui.job_choices import run_start_choice
 
-            choice = run_start_choice(self, "Exporting a saved view", export.run, unit="rows")
+            choice = run_start_choice(self, msg.SAVED_VIEWS_EXPORTING(), export.run, unit="rows")
             if choice == "continue":
                 export.job.continue_()
                 return
@@ -609,7 +702,7 @@ class SavedViewsDialog(QDialog):
                 return
             replace = True
         path, _filter = QFileDialog.getSaveFileName(
-            self, "Export saved view", "library-view.csv", "CSV files (*.csv)"
+            self, msg.SAVED_VIEWS_EXPORT_TITLE(), "library-view.csv", "CSV files (*.csv)"
         )
         if path:
             export.start(
@@ -644,7 +737,7 @@ class SavedViewsDialog(QDialog):
 
     def _result(self, operation: str, data: object) -> None:
         if not isinstance(data, dict):
-            self._error(operation, "The saved view returned an unreadable result.")
+            self._error(operation, msg.SAVED_VIEWS_ERROR())
             return
         if operation == "list":
             self._items = tuple(data["items"])
@@ -657,7 +750,7 @@ class SavedViewsDialog(QDialog):
             self._columns_notice.setVisible(bool(notice))
             self._picker.blockSignals(True)
             self._picker.clear()
-            self._picker.addItem("Current filters", None)
+            self._picker.addItem(msg.SAVED_VIEWS_FILTERS(), None)
             for item in self._items:
                 self._picker.addItem(item["name"], item["view_id"])
             if self._selected_id is not None:
@@ -666,7 +759,7 @@ class SavedViewsDialog(QDialog):
             self._pick(self._picker.currentIndex())
         elif operation in ("save", "delete"):
             self._selected_id = data["view_id"] if operation == "save" else None
-            self._run("list", {"source": self._current.source}, "Refreshing saved views…")
+            self._run("list", {"source": self._current.source}, msg.SAVED_VIEWS_REFRESH())
         elif operation == "read":
             self._offset, self._total = int(data["offset"]), int(data["total"])
             if self._offset and self._offset >= self._total:
@@ -675,17 +768,13 @@ class SavedViewsDialog(QDialog):
             self._set_preview_page(data)
             last = self._offset + self._model.rowCount()
             count = (
-                f"Rows {self._offset + 1:,} to {last:,} of {self._total:,}"
+                msg.SAVED_VIEWS_RANGE(start=self._offset + 1, last=last, total=self._total)
                 if last
-                else "No matching rows"
+                else msg.SAVED_VIEWS_EMPTY()
             )
             pending = int(data.get("unindexed_custom_tags", 0))
             if pending:
-                scope = "track on this page needs" if pending == 1 else "tracks on this page need"
-                count += (
-                    f". {pending:,} {scope} a custom tag index. "
-                    "Choose Index custom tags from the Tracks column menu."
-                )
+                count += msg.SAVED_VIEWS_PENDING(n=pending, count=pending)
             self._status.setText(data["message"] or count)
         self._update_controls()
 
@@ -728,6 +817,6 @@ class SavedViewsDialog(QDialog):
             elif self.isVisible():
                 self._runner.discard()
         elif self._runner.busy:
-            self._status.setText(waits_for("the saved view request"))
+            self._status.setText(waits_for(msg.SAVED_VIEWS_REQUEST()))
             return
         super().reject()

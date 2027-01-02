@@ -30,17 +30,18 @@ duration checks; persisted results are `Pass`, `Attention`, or `Fail`. Use `libr
 the rescan to prepare exact paths for Review, then `review.approve_all` if the user explicitly
 chooses mass decision recording. Approval is not Apply authorization.
 
-## Intake inbox
+## Inbox
 
-Submit `library.intake.run` with `operations.runs.submit` for Pause, Continue, Cancel and progress
-against the counted files. The API server submits the same operation on the configured schedule.
-The run inventories settled files in the configured intake folders, prepares Review proposals
-through `library.process` and records a comparison with current Library fingerprint groups.
-Continue skips unchanged snapshots that were already assessed. The operation writes inventory
-and evidence rows and uses the enabled research providers.
+Call `library.intake.run` with an optional `folder`. The response gives the run ID
+(`run_id`) and `status`. Follow the run with `operations.runs.get`. On completion,
+read `result.count`, `result.folders` and `result.cancelled`. Checks can use the
+configured providers and change songs if the person has allowed it in the desktop app.
+A script can preview or withdraw permission. It cannot grant or widen that permission.
 
-Page the results with `library.intake.list` (`limit`, `offset`). Each item includes the intake
-path, its Review state, the comparison and the matching Library path when one is known. Results
+Use `library.intake.status` for the folder cards in Review and `library.intake.arrivals.list`
+for the songs on the [Inbox page](../user-guide/review-and-apply.md#inbox-folders).
+Read the saved comparisons across folders with `library.intake.list` (`limit`, `offset`).
+Each item includes the path, Review state, comparison and matching Library path if known. Results
 include `new`, `duplicate`, `better_copy` and `uncertain`. The comparison gives no authority
 to write or remove media.
 
@@ -100,6 +101,51 @@ flag), `coverage_check` (`every_days`, `due`, `oldest_whole_scan`, `message`) an
 accepts writes submits those calls as operation runs (`transport` `automatic_rescan`) when no
 operation and no run is active, at most once an hour.
 
+## A music folder that moved
+
+A library folder is on another drive, has another letter or another name. These operations keep
+what BeatNeat knows of its songs. They never write a music file.
+
+1. **Find:** `library.moved_folder.find` names the library folders without their songs, and places
+   that may have them.
+2. **Compare:** `library.moved_folder.compare` with `old_folder` and `new_folder`. For a large
+   library submit it with `operations.runs.submit`. Pause and Cancel keep what was compared.
+   `library.moved_folder.songs` lists the songs that are not the same.
+3. **Preview:** `library.moved_folder.takeover.preview` with the `move_id`. Show the person
+   `left_out`, `saved_folders`, `settings`, `elsewhere` and `notes`. Also show `undos_lost` (how
+   many earlier changes can't be undone any more afterwards), `seconds` (about how long it takes)
+   and `backup` (where the copy of the database goes, its size and the free space). `blockers` say
+   what has to happen first.
+4. **Take over:** `library.moved_folder.takeover.execute` with the `confirmation_id`.
+5. **Undo:** `library.moved_folder.undo.preview`, then `library.moved_folder.undo.execute`.
+
+| Operation | HTTP | MCP tool |
+|---|---|---|
+| `library.moved_folder.find` | `GET /v1/library/moved-folder/find` | `library_moved_folder_find` |
+| `library.moved_folder.compare` | `POST /v1/library/moved-folder/compare` | `library_moved_folder_compare` |
+| `library.moved_folder.status` | `GET /v1/library/moved-folder/status` | `library_moved_folder_status` |
+| `library.moved_folder.songs` | `POST /v1/library/moved-folder/songs` | `library_moved_folder_songs` |
+| `library.moved_folder.forget` | `POST /v1/library/moved-folder/forget` | `library_moved_folder_forget` |
+| `library.moved_folder.takeover.preview` | `POST /v1/library/moved-folder/takeover/preview` | `library_moved_folder_takeover_preview` |
+| `library.moved_folder.takeover.execute` | `POST /v1/library/moved-folder/takeover/execute` | `library_moved_folder_takeover_execute` |
+| `library.moved_folder.undo.preview` | `POST /v1/library/moved-folder/undo/preview` | `library_moved_folder_undo_preview` |
+| `library.moved_folder.undo.execute` | `POST /v1/library/moved-folder/undo/execute` | `library_moved_folder_undo_execute` |
+
+- **`old_folder_is_gone`** is the person's word that the old folder is gone for good. BeatNeat
+  checks again and stops if it finds songs there. Connected AI apps must leave this false on
+  preview and takeover, even with permission to apply changes. The person can confirm in
+  **Music folder moved**, or with their own access over HTTP or the command line.
+- **A quick look:** `depth` `names` or `sample` answers sooner. The takeover needs `full`.
+- **A lost answer:** send the same `takeover.execute` again. It says what was done.
+- **While it runs,** submit it as a run and read its progress. Every other write answers
+  `writer_busy` (HTTP 503 with `Retry-After`) until the one long change is done. The message says
+  why and for how long. Reads go on.
+- **After it,** an Undo of a change from before the move is refused and says why, and
+  `history.activity` names the reason in `undo_unavailable_reason`. A removed song can be restored,
+  and comes back at the new place.
+- **The copy of the database** stays until the person removes it in the desktop's settings. The
+  Undo of the takeover makes no second one while the first is there.
+
 ## Saved views and ordered reports
 
 Call `library.saved_views.list` with `source` set to `tracks`, `albums` or `review`. The result
@@ -142,6 +188,16 @@ The HTTP routes are under `POST /v1/library/saved-views/`. MCP has typed list, s
 delete tools. Call export through MCP's `operation_call` with a destination on the server host.
 
 ## Inventory paging and recoverable deletion
+
+Use `library.selection.summary` to compare songs without opening files. For example,
+`beatneat automation call library.selection.summary --input '{"ids":[7,12]}'` reads the two
+current rows. The HTTP route is `POST /v1/library/selection/summary` and the MCP tool is
+`library_selection_summary`. For Select all, pass `{"filter":{"genre":"Folk"},"excluded_ids":[7]}`.
+The filter accepts the search text, pipeline, formats, view, quality, genre, year, need, Plex
+and recent changes options of `library.inventory.list`. An empty filter means all current songs.
+An empty list of IDs means none. Repeated IDs count once. Check `missing` and
+`unknown_lengths` before treating a total as complete. Artist and album counts use distinct
+nonempty names. A partly filled tag counts as different.
 
 `library.inventory.list` is scoped to current saved scan roots and current files by default. Pass
 `active_roots_only: false` only for an explicit historical database audit. Its `text` argument is
@@ -2773,8 +2829,12 @@ local database, never a media file, a Plex request or a provider request.
     their innermost root is that one); the `folder` facet and the Folders filter keep every
     track below a folder. The average and median length tiles use `timed` (`yes`: the tracks
     with a known length).
-- **Catalog.** `analytics.catalog` lists the tabs and every metric (with its description and the
-  tabs that show it), and `left_out`: the figures the stored data cannot answer, with the reason.
+- **Catalog.** `analytics.catalog` lists the eleven pages served by `analytics.metrics`.
+  Every entry in `tabs` keeps its `tab` ID and includes its desktop `group` ID
+  (`overview`, `collection`, `quality` or `changes_and_services`). For example,
+  `collection` still requests Growth and storage. Genre explorer and Accuracy use separate
+  operations. Each metric lists the pages that show it. The `left_out` list explains which
+  figures the library cannot provide and why.
   `filter_options: true` adds the filter row's choices: the roots and the folders directly below
   them with their track counts, the genres (each once, in its most common spelling; junk genres
   left out) with theirs, `no_genre` (the tracks with no genre or a junk one) and the year range.

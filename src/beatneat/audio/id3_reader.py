@@ -43,6 +43,12 @@ class ID3Metadata:
     movement_name: str | None = None
     movement_number: str | None = None
 
+    def __post_init__(self) -> None:
+        # Some encoders store the same credit in more than one tag. Keep distinct
+        # spellings and their order across all containers, without changing raw tags.
+        if len(self.artists) > 1:
+            object.__setattr__(self, "artists", tuple(dict.fromkeys(self.artists)))
+
 
 @dataclass(frozen=True, slots=True)
 class TechnicalMetadata:
@@ -336,6 +342,7 @@ def inspect_mp3(path: str | PathLike[str], *, keep_front_cover: bool = False) ->
                 except ValueError:
                     refused = True
         except ID3NoHeaderError:
+            tags = None
             metadata = EMPTY_ID3_METADATA
             status = "no_id3"
             error_message = None
@@ -346,7 +353,7 @@ def inspect_mp3(path: str | PathLike[str], *, keep_front_cover: bool = False) ->
                 technical=EMPTY_TECHNICAL_METADATA,
                 error_message=str(exc) or exc.__class__.__name__,
             )
-        technical = _read_technical_metadata(path)
+        technical = _read_technical_metadata(path, tags)
 
     return InspectionResult(
         status=status,
@@ -418,11 +425,13 @@ def _year(tags: Any) -> int | None:
     return int(match.group(0)) if match else None
 
 
-def _read_technical_metadata(path: str | PathLike[str]) -> TechnicalMetadata:
+def _read_technical_metadata(path: str | PathLike[str], tags: ID3 | None) -> TechnicalMetadata:
     """Best-effort technical details; tag-only fixtures may not contain audio frames."""
     try:
         mp3_factory = cast("Any", MP3)
-        audio = mp3_factory(path)
+        # Mutagen needs the tag size to locate the audio. Give it the same tag (or
+        # the same absence of one) without decoding every picture and text value again.
+        audio = mp3_factory(path, ID3=lambda _stream: tags)
     except (MutagenError, OSError) as error:
         read_failures.note(error)  # 0.8.64: an I/O error is no verdict on the file
         return EMPTY_TECHNICAL_METADATA

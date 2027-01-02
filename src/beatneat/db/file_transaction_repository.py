@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from itertools import batched
@@ -42,6 +42,7 @@ from beatneat.db.recovery_resolution_fields import (
     validate_resolution_facts,
 )
 from beatneat.db.written_twin_repository import ByteEvent, WrittenTwinRepository
+from beatneat.domain.identification import INBOX_WRITE_PROVIDER
 
 if TYPE_CHECKING:
     from beatneat.application.playlist_file_transactions import WithJournal
@@ -471,6 +472,7 @@ class FileTransactionEventStore:
                 ):
                     raise ValueError("File Apply already has an active or completed Undo.")
             if transaction_kind == "file_apply":
+                _require_inbox_permission(session, payload)
                 _require_durable_review_authority(session, document)
         model = FileTransactionEventModel(
             operation_id=operation_id,
@@ -973,6 +975,33 @@ def _validate_recovery_fields(payload: dict[str, object]) -> None:
         InterruptedStageDisposal.from_document(stage)
 
 
+def _require_inbox_permission(session: Session, payload: Mapping[str, object]) -> None:
+    """The permission of the Inbox folder, for exactly this song, in the write's transaction.
+
+    A song that the Inbox decided is never written without one: not by a worker thread that wasn't
+    handed the permission, and not by any other tool that gets hold of the decision.
+    """
+    from beatneat.application.inbox_rules import (
+        PermissionRefusedError,
+        check_running_permission,
+    )
+    from beatneat.application.standing_permission import running_grant
+    from beatneat.domain.inbox import InboxGrant
+
+    check_running_permission(session, (Path(str(payload["source"])),))
+    if not isinstance(running_grant(), InboxGrant):
+        manifest = deserialize_mutation_manifest(str(payload["manifest_document"]))
+        provider = session.scalar(
+            select(ReviewDecisionModel.provider).where(
+                ReviewDecisionModel.id == manifest.decision_id
+            )
+        )
+        if provider == INBOX_WRITE_PROVIDER:
+            from beatneat.ui.messages_inbox_run import INBOX_RUN_PERMISSION
+
+            raise PermissionRefusedError(INBOX_RUN_PERMISSION())
+
+
 def _require_durable_review_authority(session: Session, document: str) -> None:
     payload = json.loads(document)
     manifest = deserialize_mutation_manifest(payload["manifest_document"])
@@ -1032,7 +1061,11 @@ def review_authority_problem(
         return "its approval no longer exists"
     if decision.decision != "approved":
         return "it is no longer approved"
-    if decision.candidate_id != review_candidate_id:
+    from beatneat.db.review_execution_repository import inbox_decision_matches
+
+    if decision.candidate_id != review_candidate_id or not inbox_decision_matches(
+        decision, manifest
+    ):
         return "its approval is now for another proposal"
     if decision.path != str(manifest.source.path):
         return "its approval is for the file at another path"

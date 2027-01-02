@@ -32,7 +32,7 @@ def test_draft_formats_local_clocks_and_sizes_without_changing_the_process(
         assert charts.format_bytes(3760) == "3,76 KB"
         assert charts.format_percent(2.5) == "2,5%"
         assert charts.format_value(1234567, "tracks") == locale.toString(1234567)
-        assert window_text.format_bytes(1536) == "1,5 KiB"
+        assert window_text.format_bytes(1536) == "1,54 KB"
         assert window_text.format_duration(1.25, "seconds") == "1,2 s"
         assert home_activity.short_time(utc) == clock
         assert home_workspace.format_when(utc, utc + timedelta(days=3)) == f"{day} {clock}"
@@ -52,7 +52,7 @@ def test_english_keeps_windows_time_and_each_original_precision() -> None:
     assert charts.format_value(1234567, "tracks") == "1,234,567"
     assert charts.format_percent(2.5) == "2.5%"
     assert window_text.format_duration(1.25, "seconds") == "1.2 s"
-    assert window_text.format_bytes(1536) == "1.5 KiB"
+    assert window_text.format_bytes(1536) == "1.54 KB"
     assert window_text.local_stamp(local) == "2026-12-18 20:18"
     assert window_text.local_stamp(local, seconds=True) == "2026-12-18 20:18:07"
     assert review_messages.HOME_NONE_BELOW() == "Nothing below needs you"

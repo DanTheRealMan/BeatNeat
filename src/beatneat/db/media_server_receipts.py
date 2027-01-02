@@ -244,7 +244,13 @@ def media_receipt_writes_covers(session_factory: SessionFactory, operation_id: s
     if not isinstance(operation_id, str) or _OPERATION_ID.fullmatch(operation_id) is None:
         return False
     with session_factory() as session:
-        return _exact_journal(session, operation_id) == "artwork_transaction_events"
+        journal = _exact_journal(session, operation_id)
+        if journal == "file_transaction_events":
+            events = FileTransactionEventStore(session_factory).load_transaction(operation_id)
+            if _projected(events) and events[-1].transaction_kind in {"file_apply", "file_undo"}:
+                manifest = receipt_from_event(events[-1], verify_current_files=False).manifest
+                return manifest.managed_values.inbox is not None and manifest.artwork is not None
+        return journal == "artwork_transaction_events"
 
 
 def _exact_journal(session: Session, operation_id: str) -> str | None:

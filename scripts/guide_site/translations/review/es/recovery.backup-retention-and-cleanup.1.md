@@ -4,7 +4,7 @@ Tú decides siempre cuándo retirar las copias de seguridad. La limpieza nunca s
 de forma programada ni al guardar los ajustes.
 
 **Liberar espacio de recuperación…** está en Ajustes > Copias de seguridad y recuperación,
-debajo de **Uso actual de las copias de seguridad**.
+encima de **Backups for Undo**.
 Permite retirar las copias de seguridad de cambios antiguos, una página cada vez.
 
 1. Elige la antigüedad en **Cambios de hace más de**. El valor inicial

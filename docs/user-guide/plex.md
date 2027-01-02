@@ -11,7 +11,7 @@ For Jellyfin, Emby, Navidrome and Lidarr, see [Other media servers](media-server
 
 ## The Playlists page
 
-**Tools > Plex > Playlists** puts a playlist in a better order. It takes playlists in Plex and
+**Tools > Plex and players > Playlists** puts a playlist in a better order. It takes playlists in Plex and
 playlist files in your music folders. Your music files are never changed.
 
 You can rearrange M3U and M3U8 files in place. For a PLS or XSPF file with one local path
@@ -72,6 +72,32 @@ For these two, it is the only way:
 - **A smart playlist:** Plex fills it by its own rules.
 - **A playlist that a saved rule fills:** the next update of the rule would undo your order. You can
   also change the order in the rule, under **Build**.
+
+**Adding songs by hand or from the Inbox**
+
+The automation tools can add songs to one playlist at a time. Choose a regular Plex playlist,
+or one in Emby or Jellyfin. Save the playlist user ID with the server address in Settings.
+JRiver needs a playlist you have already made and a version that supports playlist changes.
+For Kodi, Navidrome or a folder, choose an M3U8 file BeatNeat wrote. You can also give a new
+playlist a name, except in JRiver. A copy that BeatNeat renews every night takes no songs, because
+another change would end its renewal.
+
+The preview counts songs to add, songs already there and songs the program cannot find.
+Only the first group goes to the end, in the order you chose. Confirm once. Your music files
+stay as they are. Navidrome shows the change after it scans the folder.
+
+**Activity** has one row for each addition, also when one click fills several playlists. It says
+how many songs went to which playlist and how many stayed out. Open the row to see each song.
+
+**Undo** on that row looks at each playlist first and then asks once. Plex, Emby and Jellyfin give
+each entry its own number. Undo uses those numbers and leaves entries other people added in place.
+A song that somebody moved or removed in the playlist stays as it is, and BeatNeat names it. A file
+or JRiver playlist must still match the saved result. If it changed, BeatNeat stops. A new server
+playlist stays in the program when Undo takes the songs out.
+
+If a program is off, its songs stay and you can undo them later. If JRiver stops in the middle of an
+Undo, songs can be missing from the playlist. Activity says so and offers **Undo** again, which
+brings them back.
 
 ### A playlist as a file, or in another program
 
@@ -199,7 +225,7 @@ number beside the switch says how many there are. **Leave** above the list shows
 
 ## Make a Plex playlist from an M3U file
 
-Open **Tools > Plex > Playlists** and choose **Build or update** at the top. If the page asks you to connect
+Open **Tools > Plex and players > Playlists** and choose **Build or update** at the top. If the page asks you to connect
 Plex, choose **Set up Plex** to open the integration setting.
 
 1. Under **1 · Source**, choose **M3U file**. Then select **Open an M3U file…**
@@ -478,9 +504,9 @@ BeatNeat writes the fields documented for this format. [Plex music release note]
 [Kodi music templates](https://kodi.wiki/view/NFO_files/Templates)
 
 1. Turn on **Settings > Plex and media servers > Sync > Plex music sidecars** and choose a recovery folder.
-   While it is off, **Tools > Plex > Plex music sidecars** says so and opens that setting.
-2. Select one track in **Library** and open the tool, or choose **Plex music sidecars** in the
-   track's menu. With several tracks selected, the page offers to use the first. If you
+   While it is off, **Library > Albums > More > Plex music sidecars** says so and opens that setting.
+2. In **Library**, right-click one song or album and choose **Plex music sidecars**.
+   If the album spans several folders, select a song in the folder you want. With several tracks selected, the page offers to use the first. If you
    change the selection in Library, returning through Tools starts a new check for that
    selection. Check the destination again before confirming.
 3. The page checks the folder at once. This only reads. Choose **Album** or **Artist** to see
@@ -592,7 +618,7 @@ poster stays in place. Check the covers in Review before comparing again.
 
 An empty Title or Artist and a deleted artwork are always preserved.
 
-**Tools > Plex > Sync to Plex** shows once Plex is turned on. Until the setup is
+**Tools > Plex and players > Sync to Plex** shows once Plex is turned on. Until the setup is
 complete, its page says what is missing and offers the Plex settings. Select tracks in Library
 and open [**Sync to Plex**](tools.md#sync-to-plex), or choose the folders on its page. The page
 compares the songs in parts. The [sync service](../automation/plex.md) can check a large
@@ -829,7 +855,7 @@ BeatNeat retries accepted work over a bounded convergence window.
 slow to answer. BeatNeat then asks again after 2, 4, 8 and at most 15 seconds, and never sends a
 change to Plex twice. A message says what happened, for example *Plex server is unavailable (no
 response within 10 s).* If a batch's Plex step still could not run, the batch's files stay written
-and the result lists them with the step to run later: **Library > More > Duplicate albums in Plex…** (the
+and the result lists them with the step to run later: **Library > More > Plex > Duplicate albums in Plex…** (the
 duplicate-album audit, which covers the whole library) after a release-id repair, or a Plex Sync of
 exactly those files after an artist-name unification.
 
@@ -1037,7 +1063,7 @@ or `default` with `.jpg`, `.jpeg`, `.png` or `.tbn`) and Windows Media Player's 
 and `AlbumArt_{GUID}_Large.jpg`/`_Small.jpg` as the poster of **every** album with tracks in that
 folder. In a folder of one album that is the right cover. In a folder that holds many albums (say,
 a folder of club tracks from more than a hundred albums), one album's cover becomes everyone's.
-Open **Tools > Folder artwork** to compare or repair these images. **Folder artwork…** in
+Open **Tools > Covers, names and genres > Folder artwork** to compare or repair these images. **Folder artwork…** in
 Library or Albums opens the same tool at the selected folder.
 
 1. **Check** a folder, with or without its subfolders. With no folder named, BeatNeat checks the
@@ -1076,7 +1102,7 @@ Plex keeps one album per folder, so the same album in several folders (another c
 one folder per disc, a stray track in a compilation folder) shows several times under one artist,
 even when every tag agrees; tags that disagree (album artist, title spelling, year) split it
 further. A large library can hold thousands of such groups, with one album listed half a dozen
-times. **Tools > Plex > Duplicate albums** (also **Library > More > Duplicate albums in Plex…**)
+times. **Tools > Plex and players > Duplicate albums** (also **Library > More > Plex > Duplicate albums in Plex…**)
 combines them in Plex. It uses [the new tool page](tools.md#the-new-tool-page).
 
 1. **Check** reads the whole library, or only the artists you name (put `;` between two names;
@@ -1156,7 +1182,7 @@ sync can merge empty album entries left when tracks move to a Various Artists al
   - It holds an album whose files are in different folders. A folder for each disc counts too.
 - It never merges two releases that the Duplicate Albums rules keep apart.
 - **Activity** names each merged album, and each album that a sync held. To merge a held album, open
-  **Tools > Plex > Duplicate albums**.
+  **Tools > Plex and players > Duplicate albums**.
 - Each merge is journaled (see **More > Show earlier merges** in Duplicate albums) and
   verified.
 - The results name each merge and any split left, and the folders whose files disagree on the album
@@ -1266,8 +1292,8 @@ says whether Plex agrees.
 
 Plex lists every exact album-artist spelling as its own artist, so one band can appear several
 times: "AC/DC" and "AC⁄DC" (a look-alike an older tagger wrote for "/"), "Blink‐182" and
-"blink‐182", "Eagles" and "The Eagles", "Missy Elliott feat. Da Brat". **Library > More > Artist name spellings…**
-(or **Tools > Tags and names > Artist names**) gives every artist one exact spelling. It has the
+"blink‐182", "Eagles" and "The Eagles", "Missy Elliott feat. Da Brat". **Library > More > Tags and names > Artist name spellings…**
+(or **Tools > Covers, names and genres > Artist names**) gives every artist one exact spelling. It has the
 [new tool page](tools.md#the-new-tool-page); from Library it starts with the selected track's artist
 in its find box. Run it before **Duplicate albums**.
 
@@ -1457,7 +1483,7 @@ tracks stay where Plex has them: the Various Artists Splits audit lists them as 
 with their counts (research them, and each takes its artist's original album or a decided Various
 Artists album), the repair leaves them, and the Plex check calls them **va_needs_research**.
 
-**Repair the whole library.** In **Tools > Plex > Duplicate albums**:
+**Repair the whole library.** In **Tools > Plex and players > Duplicate albums**:
 
 1. Tick **Also find Various Artists albums that Plex splits** and choose **Check**. It reads every
    Plex track, so it takes longer. It covers the whole library, not single artists.
@@ -1524,7 +1550,7 @@ of only one of them, Plex files the album under that act alone.
 Plex lists your music under artist items by the album-artist tag, and its online agent can rename
 an item or file another act's songs under one: the only Jay-Z item may be titled "JAŸ-Z" while
 every file says "Jay‐Z", or an item called "Dan O'Day" may hold Alan O'Day's "Undercover Angel".
-**Tools > Plex > Plex artist items** (also **Library > More > Plex artist items…**) finds and
+**Tools > Plex and players > Plex artist items** (also **Library > More > Plex > Plex artist items…**) finds and
 repairs these in Plex. Your files never change. It uses [the new tool
 page](tools.md#the-new-tool-page).
 
@@ -1605,10 +1631,10 @@ start unticked because Undo cannot put those tracks back.
 Not merged here:
 
 - an artist whose spelling is undecided (often two items matched to two different online artists:
-  check them in Plex Web, or choose the spelling in **Library > More > Artist name spellings…**);
+  check them in Plex Web, or choose the spelling in **Library > More > Tags and names > Artist name spellings…**);
 - an item that also holds other artists' songs (repair it first);
 - with **Settings > Plex and media servers > Artists and agent matches > Plex artist merge** on (the default), an item whose songs are
-  tagged with another spelling (unify the tags in **Library > More > Artist name spellings…**, which merges the
+  tagged with another spelling (unify the tags in **Library > More > Tags and names > Artist name spellings…**, which merges the
   items too).
 
 When two or more of an artist's items are matched by the online agent under different spellings

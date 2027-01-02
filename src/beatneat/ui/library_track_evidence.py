@@ -23,6 +23,7 @@ from beatneat.domain.identification import ReviewQueueItem
 from beatneat.domain.library import LibraryPlexSource
 from beatneat.domain.pipeline import ReviewState
 from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import messages_pages as msg
 from beatneat.ui import review_messages as words
 
 type DetailField = tuple[str, str, str]
@@ -41,26 +42,31 @@ class TrackEvidence:
     proposed: tuple[DetailField, ...] = ()
     plex: tuple[DetailField, ...] = ()
     last_change: datetime | None = None
+    changes: tuple[tuple[str, str], ...] = ()
 
 
 def _identity(record: InventoryRecord) -> tuple[int, str, int, int]:
     return record.id, normalize_path(record.path), record.size_bytes, record.modified_time_ns
 
 
-def _proposed_fields(queue: ReviewQueueItem | None) -> tuple[DetailField, ...]:
+def _proposed_fields(
+    queue: ReviewQueueItem | None, changes: list[tuple[str, str]] | None = None
+) -> tuple[DetailField, ...]:
     if queue is None:
         return ()
     result: list[DetailField] = []
-    for field, label in (
-        ("title", words.LIBRARY_PROPOSED_TITLE),
-        ("artist", words.LIBRARY_PROPOSED_ARTIST),
-        ("album", words.LIBRARY_PROPOSED_ALBUM),
-        ("date", words.LIBRARY_PROPOSED_DATE),
-        ("genre", words.LIBRARY_PROPOSED_GENRE),
+    for field, label, name in (
+        ("title", words.LIBRARY_PROPOSED_TITLE, words.LIBRARY_TITLE),
+        ("artist", words.LIBRARY_PROPOSED_ARTIST, words.LIBRARY_ARTIST),
+        ("album", words.LIBRARY_PROPOSED_ALBUM, words.LIBRARY_ALBUM),
+        ("date", words.LIBRARY_PROPOSED_DATE, msg.LIBRARY_EDIT_DATE),
+        ("genre", words.LIBRARY_PROPOSED_GENRE, words.LIBRARY_GENRE),
     ):
         proposed = getattr(queue, f"proposed_{field}")
         current = getattr(queue, f"current_{field}")
         if proposed is not None and proposed != current:
+            if changes is not None:
+                changes.append((name(), proposed))
             result.append((label(), f"{current or '—'} → {proposed}", ""))
     return tuple(result)
 
@@ -95,7 +101,9 @@ def read_track_evidence(factory: SessionFactory, request: TrackEvidenceRequest) 
             facts = _unreadable_fields()
         else:
             facts = _plex_fields(found, now)
-    return TrackEvidence(_proposed_fields(proposal), facts, last_change)
+    changes: list[tuple[str, str]] = []
+    proposed = _proposed_fields(proposal, changes)
+    return TrackEvidence(proposed, facts, last_change, tuple(changes))
 
 
 # 0.8.64 (review T1011f): the plays cache can't be read just now (not a first read).

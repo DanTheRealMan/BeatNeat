@@ -224,6 +224,8 @@ DETAILS: dict[str, SettingDetails] = {
             "'Vol.' with 'Volume' in the album tag."
         ),
         interactions=(
+            "Edit tags groups fields under Song, Release and Credits. Release date accepts "
+            "a year, a year and month or a full date. "
             "Maximum tracks per tag edit bounds one selection. Field write policies still "
             "apply, and writes need a recovery folder."
         ),
@@ -235,7 +237,8 @@ DETAILS: dict[str, SettingDetails] = {
             "The most selected tracks one tag edit can preview. An edit of up to 256 tracks is "
             "one batch. A larger edit is previewed and written in chunks of 256 on the job "
             "runner, with a percentage, an estimated time left, and Pause, Continue and Cancel. "
-            "It still has one preview, one confirmation and one Undo for the whole edit."
+            "It still has one preview, one confirmation and one Undo for the whole edit. "
+            "Library details shows this limit and a link to change it for larger selections."
         ),
         options=(
             level(
@@ -521,7 +524,7 @@ DETAILS: dict[str, SettingDetails] = {
             "back."
         ),
         interactions=(
-            "Tools > Copied comments has its own switch for the same restoration, Restore "
+            "In Activity > Repair earlier changes, Copied comments has its own switch, Restore "
             "the comment with a copied frame, used when a copied `COMM:ID3v1 Comment:eng` "
             "frame is the comment's only copy; the two are independent. The repair is "
             "rehearsed (Rehearse tag writes, Rehearse tag writes, checks that the trailer "
@@ -541,8 +544,8 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "comment_frames_restore_trailer": SettingDetails(
         decides=(
-            "What Tools > Copied comments (its check, repair plan and "
-            "confirmation) does with a `COMM:ID3v1 Comment:eng` frame that a write of an "
+            "How Copied comments in Activity > Repair earlier changes (its check, repair "
+            "plan and confirmation) handles a `COMM:ID3v1 Comment:eng` frame that a write of an "
             "earlier BeatNeat version copied from the ID3v1 trailer, when an earlier save "
             "also emptied the trailer's comment, so the frame is the comment's only copy. The "
             "repair normally removes a copied frame only while the trailer still holds the "
@@ -578,7 +581,7 @@ DETAILS: dict[str, SettingDetails] = {
             "so preview again after changing it."
         ),
         when_to_change=(
-            "Turn it off when Tools > Copied comments should only touch files whose trailer "
+            "Turn it off when Copied comments should only touch files whose trailer "
             "still holds the comment and leave the others for a separate decision."
         ),
         safety=(
@@ -1092,7 +1095,7 @@ DETAILS: dict[str, SettingDetails] = {
         interactions=(
             "Only enforced with Recovery capacity limit set to Limit by file count or Limit "
             "by files and disk space; it counts the files under Recovery folder, which "
-            "Settings > Backups and recovery > Backups and Undo > Current backup usage shows. "
+            "Settings > Backups and recovery > Backups and Undo shows above Backups for Undo. "
             "Retention (Retention (days)) and Clear all backups lower the count."
         ),
         when_to_change=(

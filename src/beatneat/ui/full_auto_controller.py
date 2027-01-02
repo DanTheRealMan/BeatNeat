@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -46,6 +47,7 @@ from beatneat.automation.desktop_server import (
 from beatneat.automation.full_auto_recovery import pause_text, unwritten
 from beatneat.automation.full_auto_selection import PAGE, Space
 from beatneat.ui import messages_full_auto as auto
+from beatneat.ui import messages_pages as pages
 from beatneat.ui import messages_review as review
 from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime, write_questions
@@ -101,13 +103,6 @@ def space_summary(space: Space) -> str:
             review.RUN_LIMIT(count=f"{room['file_limit']:,}", size=_size(room["byte_limit"]))
         )
     return " ".join(lines)
-
-
-def _moved_along(result: dict[str, Any]) -> str:
-    """0.9.2: one line about the other files of the albums the run moved."""
-
-    along = result.get("moved_along")
-    return str(along.get("message", "")) if isinstance(along, dict) else ""
 
 
 class _FullAutoDelivery(JobDelivery):
@@ -233,6 +228,13 @@ class FullAutoController(JobController):
         panel.summary_label.setText(auto.AUTO_UNDO_INFO())
         panel.state_badge.setText(auto.WRITTEN())
         self.saved_paths = ()
+
+    def review_group(self, paths: tuple[Path, ...]) -> None:
+        self._window.shell.open_workspace(Workspace.REVIEW)
+        queue = self._window.review_queue_controller
+        queue.clear_review_filters()
+        queue.set_review_state_filter("decide")
+        queue.select_review_paths(paths)
 
     def undo_run(self) -> None:
         if self.panel_run:
@@ -1380,27 +1382,14 @@ class FullAutoController(JobController):
             self.durable.finished()
         else:
             self._forget_server_run()
-        companions = int(result.get("companion_review_count", 0))
-        attention = self._window.library_page.full_auto_decision_panel.needs_attention
-        headline = (
-            f"Wrote {plural(applied, 'track')}."
-            if applied
-            else words.FULL_AUTO_FINISHED()
-            if failed or result.get("artwork_embedded_on_hold_count")
-            else words.FULL_AUTO_NO_APPLY()
-        )
-        detail = (
-            f"Run Full Auto again for {plural(companions, 'track')} to confirm new paths."
-            if companions
-            else words.FULL_AUTO_CHECK_RESULTS()
-            if attention
-            else f"Every write was verified. {_moved_along(result)}".strip()
-            if applied
-            else words.FULL_AUTO_SEE_TRACKS()
-        )
-        if result.get("items") or result.get("paged"):
-            headline = auto.FINISHED()
-            detail = panel.totals
+        failed = panel.failures
+        headline = pages.FULL_AUTO_NO_APPLY() if panel.no_changes_applied else auto.RUN_NAME()
+        detail = panel.totals
+        if panel.no_changes_applied and (
+            result.get("manual_release_review_count") or result.get("unresolved_count")
+        ):
+            detail += " · " + pages.FULL_AUTO_CHECK_RESULTS()
+        operation = str(result["operation_id"]) if result.get("operation_id") else None
         self._window.status_label.setText(f"{headline} · {detail}")
         # 0.7.43: written tracks in mixed-album folders whose folder art Plex shows everywhere.
         folder_art_notice = folder_art_attention_notice(result.get("folder_art_attention"))
@@ -1408,23 +1397,24 @@ class FullAutoController(JobController):
             self._window.status_label.setText(
                 f"{self._window.status_label.text()} · {folder_art_notice}"
             )
-        self._window.status_label.setToolTip(
-            f"{count:,} exact tracks were processed. Open Review or Activity for "
-            "per-file details and available Undo actions."
-        )
-        # 0.8.4 (part B): the completion message (a run with failures keeps its warning too).
+        self._window.status_label.setToolTip(detail)
         self._window.shell.announce(
             headline,
             detail,
             view=(
-                (lambda: self._window.review_apply_controller.preview_last_change(str(run)))
-                if run
+                partial(self._window.shell.open_change, "", operation)
+                if operation
                 else self._window.shell.view_workspace(Workspace.LIBRARY)
-                if attention or not applied
-                else self._window.shell.view_history("file")
             ),
-            view_label=auto.AUTO_UNDO() if run else auto.VIEW(),
+            view_label=auto.RUN_ACTIVITY() if operation else auto.VIEW(),
+            undo=partial(self._window.review_apply_controller.preview_last_change, str(run))
+            if run
+            else None,
             job=self.job.thread,
+            operation_id=operation,
+            on_results_page=panel.isVisible(),
+            attention=panel.needs_attention,
+            failed=bool(failed),
         )
         if failed:
             self._window._show_operation_warning(
@@ -1460,6 +1450,13 @@ class FullAutoController(JobController):
                 self.durable.finished()
         self._window.status_label.setText(words.FULL_AUTO_STOPPED())
         self._window.status_label.setToolTip(detail)
+        self._window.shell.announce(
+            words.FULL_AUTO_STOPPED(),
+            detail,
+            failed=True,
+            job=self.job.thread,
+            operation_id=self.panel_run,
+        )
         self._window._show_operation_warning(
             words.FULL_AUTO_STOPPED(), f"{detail}\n\n{words.WRITE_STOPPED_CHECK()}"
         )

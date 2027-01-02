@@ -537,7 +537,7 @@ def test_a_large_activity_read_does_not_outgrow_the_caches(
 
 
 def test_a_row_found_by_key_reads_the_full_auto_runs_only_for_full_auto_writes(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, request: pytest.FixtureRequest
 ) -> None:
     """history.activity.detail reads a write's Full Auto runs only when Full Auto wrote it; a
     write a run folds in is not a row (the list does not show it either), and the run's row
@@ -586,7 +586,9 @@ def test_a_row_found_by_key_reads_the_full_auto_runs_only_for_full_auto_writes(
 
     monkeypatch.setattr(activity_feed, "_collect", collect)
     monkeypatch.setattr(activity_feed, "_workflow_entries", workflow)
-    factory: Any = None
+    engine = create_database(tmp_path / "activity.sqlite3")
+    request.addfinalizer(engine.dispose)
+    factory = create_session_factory(engine)
 
     # A Review write: neither the runs nor the unifications are read.
     found = find_entry(factory, f"file:{'b' * 32}")

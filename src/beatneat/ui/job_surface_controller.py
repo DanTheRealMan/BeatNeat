@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import shiboken6
-from PySide6.QtCore import QSize, Qt, QThread, Slot
+from PySide6.QtCore import Qt, QThread, Slot
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -28,7 +28,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QListView,
     QPushButton,
     QScrollArea,
     QTableView,
@@ -52,7 +51,6 @@ from beatneat.db.workflow_activity_repository import (
 from beatneat.messages import Message, display_number, viewing_draft
 from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
-from beatneat.ui.action_icons import set_action_icon
 from beatneat.ui.activity_strip import ActivityStripJobs, running_line
 from beatneat.ui.background_workers import ScanCancellationToken, ScanWorker
 from beatneat.ui.history_workspace import RECENT_JOBS_FIT
@@ -66,9 +64,11 @@ from beatneat.ui.job_inventory import (
 )
 from beatneat.ui.journal_labels import event_label, kind_label
 from beatneat.ui.journal_time import JournalTimeItem
+from beatneat.ui.menu_form_save import MenuFormSaver
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import PersistentTableBehavior, SortableHeaderView
+from beatneat.ui.theme import SPACE
 from beatneat.ui.window_controller import WindowController
 from beatneat.ui.window_jobs import WindowJob
 
@@ -214,15 +214,31 @@ class JobSurfaceController(WindowController):
         activity_label = QLabel(words.ACTIVITY_STRIP_EYEBROW())
         activity_label.setObjectName("jobStatusEyebrow")
         strip_layout.addWidget(activity_label)
+        from beatneat.ui.inbox_progress import InboxStrip
+
+        self.inbox_strip = InboxStrip(self._window.status_label)
+        strip_layout.addWidget(self.inbox_strip, 2)
         # 0.8.20: every running desktop job, and what finished last (the Activity window at
         # the bottom of the screen showed no activity before).
         self.strip_jobs = ActivityStripJobs(
             self._running_jobs,
             open_activity=self.open_activity_from_strip,
             paused_line=self._paused_line,
+            status=self._window.status_label,
+            thread_for=self._window.job_thread,
             parent=self,
         )
+        # 0.9.13: the main menu's ring on Activity follows the same jobs, and its button's
+        # choice is remembered.
+        self.strip_jobs.running_changed.connect(self._window.main_menu.show_jobs)
+        self.menu_form = MenuFormSaver(self._window)
+        self._window.main_menu.form_chosen.connect(self.menu_form.save)
+        for message in (self.strip_jobs.label, self._window.status_label):
+            message.setContentsMargins(SPACE[2], 0, 0, 0)
         strip_layout.addWidget(self.strip_jobs.label, 2)
+        strip_layout.addWidget(self.strip_jobs.undo_button)
+        strip_layout.addWidget(self.strip_jobs.view_button)
+        self.strip_jobs.timer.timeout.connect(self.inbox_strip.refresh)
         self.blocker_button = QPushButton(words.WORK_SHOW())
         self.blocker_button.setObjectName("activityStripBlockingJob")
         self.blocker_button.setAccessibleName(words.WORK_SHOW())
@@ -278,7 +294,8 @@ class JobSurfaceController(WindowController):
         self.activity_strip_button.setAccessibleName(words.ACTIVITY_STRIP_OPEN())
         self.activity_strip_button.setProperty("actionIcon", "history")
         self.activity_strip_button.setToolTip(words.ACTIVITY_STRIP_OPEN_TIP())
-        self.activity_strip_button.clicked.connect(self.open_activity_from_strip)
+        self.activity_strip_button.clicked.connect(self.strip_jobs.open_result)
+        self.strip_jobs.activity_button = self.activity_strip_button
         strip_layout.addWidget(self.activity_strip_button)
         surface_layout.addWidget(strip)
         self.refresh_job_drawer()
@@ -452,25 +469,23 @@ class JobSurfaceController(WindowController):
         """Match the strip's Continue button when the worker stopped to save its place."""
         target = current_job(self.strip_order_jobs())
         if target is None or target.state != "stopped":
-            return ""
+            # A short Analytics read can use the idle strip without becoming a job
+            # that blocks other work or replacing a paused job's Continue prompt.
+            analytics = getattr(self._window, "analytics_workspace", None)
+            return analytics.reading_status() if analytics is not None else ""
         return running_line((RunningJob(target.label, target.line()),))
 
     def _running_jobs(self) -> tuple[RunningJob, ...]:
         shell = getattr(self._window, "shell", None)
         if shell is None:
             return ()
-        # A job that reports in the strip's status line already shows its detail beside it.
-        status = self._window.status_label.text()
-        jobs = tuple(
-            replace(job, detail="") if job.detail and job.detail == status else job
-            for job in shell.running_jobs()
-        )
+        jobs = tuple(shell.running_jobs())
         if not jobs:
             # A paused worker can exit while its saved position still owns Continue.
             # Keep it out of the active jobs that block other work.
             job = current_job(self.strip_order_jobs())
             if job is not None and job.can_continue():
-                return (RunningJob(job.label, job.line(), key=job.key),)
+                return (RunningJob(job.label, job.line(), key=job.key, running=False),)
         return jobs
 
     def shutdown(self) -> None:
@@ -479,48 +494,15 @@ class JobSurfaceController(WindowController):
         strip_jobs = getattr(self, "strip_jobs", None)
         if strip_jobs is not None:
             strip_jobs.shutdown()
+            self.menu_form.shutdown()
         self._drawer_wanted = False
         self._drawer_runner.discard()
 
-    def apply_navigation_width(self, width: int) -> None:
-        """The expanded rail's width (every label and count whole at the Text size in use)."""
-
-        if viewing_draft():
-            width = max(width, self._window.navigation_collapse_button.sizeHint().width())
-        self._window._navigation_expanded_width = width
-        if not getattr(self, "_navigation_collapsed", False):
-            self._window.navigation_panel.setFixedWidth(width)
-
     @Slot()
     def toggle_navigation_panel(self) -> None:
-        collapsed = not getattr(self, "_navigation_collapsed", False)
-        self._navigation_collapsed = collapsed
-        self._window.navigation_collapse_button.setText(
-            words.NAV_MENU() if collapsed else words.NAV_COLLAPSE()
-        )
-        icon_key = "expand" if collapsed else "collapse"
-        self._window.navigation_collapse_button.setProperty("actionIcon", icon_key)
-        set_action_icon(self._window.navigation_collapse_button, icon_key)
-        self._window.navigation_collapse_button.setAccessibleName(
-            words.NAV_EXPAND_NAME() if collapsed else words.NAV_COLLAPSE_NAME()
-        )
-        width = 76 if collapsed else self._window._navigation_expanded_width
-        if viewing_draft():
-            width = max(width, self._window.navigation_collapse_button.sizeHint().width())
-        self._window.navigation_panel.setFixedWidth(width)
-        self._window.navigation.setProperty("collapsed", True if collapsed else None)
-        self._window.navigation_rail.set_collapsed(collapsed)
-        self._window.navigation.setViewMode(
-            QListView.ViewMode.IconMode if collapsed else QListView.ViewMode.ListMode
-        )
-        self._window.navigation.setFlow(QListView.Flow.TopToBottom)
-        self._window.navigation.setWrapping(False)
-        self._window.navigation.setGridSize(QSize(width - 4, 44) if collapsed else QSize())
-        self._window.navigation.setIconSize(QSize(22, 22) if collapsed else QSize(24, 24))
-        style = self._window.navigation.style()
-        if style is not None:
-            style.unpolish(self._window.navigation)
-            style.polish(self._window.navigation)
+        """The menu's other form (the button in the menu does the same)."""
+
+        self._window.main_menu.toggle()
 
     @Slot()
     def open_activity_from_strip(self) -> None:

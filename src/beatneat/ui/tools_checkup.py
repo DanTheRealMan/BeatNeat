@@ -16,6 +16,7 @@ or a later report keeps up with the target.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -38,8 +39,8 @@ from beatneat.application.job_progress import duration_text
 from beatneat.application.library_checkup import (
     CHECKUP_TOOLS,
     CheckupRunOverview,
-    covering_tools,
 )
+from beatneat.application.tool_findings import ToolFindings, tool_findings
 from beatneat.application.tool_states import ToolState
 from beatneat.db.ui_state_repository import ToolAuditRecord
 from beatneat.messages import Message, display_locale, display_number
@@ -58,6 +59,7 @@ from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.toast import announce
 from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 from beatneat.ui.tool_header import touch_words
+from beatneat.ui.tool_places import TOOL_PLACES
 from beatneat.ui.tool_read_only import ReadOnlyNotice
 from beatneat.ui.tool_words import open_words, tool_name
 from beatneat.ui.tool_words import tool_age as ago
@@ -115,6 +117,28 @@ _FINDS: Final[Mapping[str, Message]] = {
     "duration_header": m.CHECKUP_FINDS_DURATION_HEADER,
     "flac_rebuild": m.CHECKUP_FINDS_FLAC_REBUILD,
 }
+
+
+def desktop_findings(
+    states: Mapping[str, ToolState],
+    *,
+    plex_enabled: bool,
+    tool_enabled: Callable[[str], bool] = lambda _key: True,
+    overview: CheckupRunOverview | None = None,
+    duplicates: int | None = 0,
+    approvals: int | None = 0,
+) -> ToolFindings:
+    """Use the directory order and the same live evidence as the desktop badges."""
+    return tool_findings(
+        states,
+        TOOL_PLACES,
+        current=check_now,
+        plex_enabled=plex_enabled,
+        tool_enabled=tool_enabled,
+        overview=overview,
+        duplicates=duplicates,
+        approvals=approvals,
+    )
 
 
 def _tool(key: str) -> str:
@@ -521,6 +545,11 @@ class LibraryCheckup(QWidget):
         self.refit_card: _RefitRow | None = None
         self._cards: dict[str, _ToolRow] = {}
         self._findings: tuple[Finding, ...] = ()
+        self._states: Mapping[str, ToolState] = {}
+        self.has_results = False
+        self._duplicates: int | None = 0
+        self._approvals: int | None = 0
+        self._current = self._displayed = desktop_findings({}, plex_enabled=False)
         self._all_clear: tuple[str, ...] = ()
         self._old_clear: tuple[str, ...] = ()
         self._first_waits: tuple[tuple[str, int], ...] = ()
@@ -538,6 +567,8 @@ class LibraryCheckup(QWidget):
         self._narrow: bool | None = None
         self._width_timer = deferred_layout_timer(self, self._arrange)
         self._built = False
+        if job is not None:
+            job.changed.connect(self._show_job)
         if not later:
             self.build()
 
@@ -716,7 +747,6 @@ class LibraryCheckup(QWidget):
                 button.clicked.connect(lambda _checked=False, run=callback: run())
                 buttons.addWidget(button)
                 self._job_buttons.append(button)
-            job.changed.connect(self._show_job)
             job.start_refused.connect(self._status.setText)
         column.addLayout(buttons)
         self._job_bar.hide()
@@ -781,6 +811,22 @@ class LibraryCheckup(QWidget):
         elif not self._asked_to_write(self.check_again):
             self._job.start_or_continue(self)
 
+    def check_changes(self) -> None:
+        """Check outstanding or outdated results. The normal quick check reuses saved ranges."""
+        job = self._job
+        if job is None or job.can_continue or not self._audits:
+            self.check_again()
+            return
+        if self._asked_to_write(self.check_changes):
+            return
+        pending = [
+            key
+            for key in CHECKUP_TOOLS
+            if key in self._covering or key in self._audits
+            if key not in self._audits or not _fresh_and_clear(*self._audits[key])
+        ]
+        job.start(checks=pending or None)
+
     def set_deep_due(self, scheduled_for: datetime | None) -> None:
         self._deep_due = scheduled_for
         self._show_deep()
@@ -833,7 +879,12 @@ class LibraryCheckup(QWidget):
 
     def _ask_deep(self) -> None:
         job = self._job
-        if job is None or report_blocker(self._deep_check_blocker(), self._status.setText):
+        if job is None:
+            return
+        blocker = self._deep_check_blocker()
+        if blocker:
+            if self._built:
+                report_blocker(blocker, self._status.setText)
             return
         if self._asked_to_write(self._ask_deep):
             return
@@ -916,6 +967,7 @@ class LibraryCheckup(QWidget):
         self._failed = True
         if self._built:
             self._show_trouble()
+            self._clear_banner.hide()
         self.changed.emit()
 
     def _show_trouble(self) -> None:
@@ -956,9 +1008,12 @@ class LibraryCheckup(QWidget):
     @Slot()
     def _show_job(self) -> None:
         job = self._job
+        if not self.progress_words():
+            self._displayed = self._current
         if not self._built:
             self.changed.emit()
             return
+        self._clear_banner.setVisible(self.all_good)
         if job is None:
             self._refresh.setEnabled(not self._reading)
             self.changed.emit()
@@ -997,6 +1052,50 @@ class LibraryCheckup(QWidget):
     # Results ---------------------------------------------------------------------------------
 
     @property
+    def findings(self) -> ToolFindings:
+        """The landing card, Need you, the row badges and Home all use these lines."""
+        result = self._displayed
+        if result.clear and (
+            self._failed
+            or self._reading
+            or self._refit is not None
+            or self.progress_words()
+            or (self._job and self._job.error)
+        ):
+            return replace(result, clear=False)
+        return result
+
+    def set_duplicates(self, groups: int | None) -> None:
+        """Open groups only. Past removals are history."""
+        if groups != self._duplicates:
+            self._duplicates = groups
+            self._update_queues()
+
+    def set_approvals(self, waiting: int | None) -> None:
+        if waiting != self._approvals:
+            self._approvals = waiting
+            self._update_queues()
+
+    def _update_queues(self) -> None:
+        self._project()
+        if self._built:
+            self._show_overview(datetime.now(UTC))
+        self.changed.emit()
+
+    def _project(self) -> None:
+        self._current = desktop_findings(
+            self._states,
+            plex_enabled=self._plex,
+            tool_enabled=self._tool_enabled,
+            overview=self._overview,
+            duplicates=self._duplicates,
+            approvals=self._approvals,
+        )
+        self._displayed = (
+            self._current.during(self._displayed) if self.progress_words() else self._current
+        )
+
+    @property
     def needs(self) -> int:
         """How many rows the list has: the findings and the refit suggestion."""
 
@@ -1019,6 +1118,12 @@ class LibraryCheckup(QWidget):
         return self._tracks
 
     @property
+    def checked_tracks(self) -> int | None:
+        """Only a completed library check has a saved scope at the time of the run."""
+        run = self._overview
+        return run.scope_tracks if run is not None and run.finished_at is not None else None
+
+    @property
     def last_checked(self) -> datetime | None:
         overview = self._overview
         if overview is not None and overview.finished_at is not None:
@@ -1037,18 +1142,7 @@ class LibraryCheckup(QWidget):
         """Whether nothing needs the person, and that is known: every tool checked the whole
         Library, nothing changed since, and no track is without a cover."""
 
-        overview, covers = self._overview, self._covers
-        return bool(
-            overview is not None
-            and overview.finished_at is not None
-            and overview.scope_tracks
-            and self._tracks
-            and self._covering
-            and len(self._covered) == len(self._covering)
-            and not self.needs
-            and not self.files_changed
-            and not (covers is not None and (covers.missing_covers or covers.unknown_covers))
-        )
+        return self.findings.clear
 
     @property
     def files_changed(self) -> int:
@@ -1064,6 +1158,7 @@ class LibraryCheckup(QWidget):
         overview: CheckupRunOverview | None = None,
     ) -> None:
         self._failed = False
+        self.has_results = True
         self._overview = overview
         cover = states.get("cover_facts")
         self._tracks = (
@@ -1071,22 +1166,12 @@ class LibraryCheckup(QWidget):
             if cover is not None and cover.scope_tracks is not None
             else (None if overview is None else overview.scope_tracks)
         )
-        allowed = {
-            key: entry
-            for key in CHECKUP_TOOLS
-            if (entry := TOOLS_BY_KEY.get(key)) is not None
-            and (plex_enabled or not entry.requires_plex)
-            and self._tool_enabled(key)
-        }
-        self._audits = audited = {
-            key: check
-            for key, state in states.items()
-            if key in allowed and (check := check_now(state)) is not None
-        }
-        self._covering = covering_tools(allowed, audited)
-        self._covered = frozenset(
-            key for key in self._covering if key in audited and _fresh_and_clear(*audited[key])
-        )
+        self._states = dict(states)
+        self._plex = plex_enabled
+        self._project()
+        self._audits = audited = dict(self._current.audits)
+        self._covering = self._current.covering
+        self._covered = self._current.covered
         self._latest = max((audit.at for audit, _stale in audited.values()), default=None)
         self._findings = tuple(
             sorted(
@@ -1094,12 +1179,11 @@ class LibraryCheckup(QWidget):
                 key=lambda item: (
                     -item[1].found,
                     -(item[1].not_checked if item[1].unread else item[1].unsolved),
-                    allowed[item[0]].name.casefold(),
+                    TOOLS_BY_KEY[item[0]].name.casefold(),
                 ),
             )
         )
         self._covers = states.get("cover_only")
-        self._plex = plex_enabled
         if self._built:
             self._show_findings()
         self.changed.emit()

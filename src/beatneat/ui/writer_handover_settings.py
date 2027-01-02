@@ -17,12 +17,12 @@ from typing import Final
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton, QWidget
 
+from beatneat.ui import messages_writer_access as access_labels
+from beatneat.ui import messages_writer_controls as msg
 from beatneat.ui import review_messages as words
 from beatneat.ui.settings_workspace import set_search_terms
-from beatneat.ui.writer_handover import HAND_OVER_TEXT
 
-ROW_LABEL: Final = "Who writes"
-WRITING_HERE: Final = "This window writes the library database."
+WRITING_HERE: Final = msg.WRITER_CONTROLS_HERE.text
 
 
 class WriterHandoverRow:
@@ -41,9 +41,9 @@ class WriterHandoverRow:
         layout = QHBoxLayout(self.actions)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
-        self.status = QLabel(WRITING_HERE)
+        self.status = QLabel(msg.WRITER_CONTROLS_HERE())
         self.status.setObjectName("writerHandoverStatus")
-        self.status.setAccessibleName("Who writes the library database")
+        self.status.setAccessibleName(msg.WRITER_CONTROLS_WHO())
         self.status.setWordWrap(True)
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         set_search_terms(
@@ -57,12 +57,9 @@ class WriterHandoverRow:
             "read-only",
         )
         layout.addWidget(self.status, 1)
-        self.hand_over_button = QPushButton(HAND_OVER_TEXT)
+        self.hand_over_button = QPushButton(access_labels.WRITER_ACCESS_HAND_LABEL())
         self.hand_over_button.setObjectName("handWritingToServerButton")
-        self.hand_over_button.setToolTip(
-            "Let the background server on this computer write instead of this window (offered "
-            "while it runs read-only beside this window)."
-        )
+        self.hand_over_button.setToolTip(msg.WRITER_CONTROLS_HAND_HINT())
         self.hand_over_button.clicked.connect(hand_over)
         layout.addWidget(self.hand_over_button)
         self.check_button = QPushButton(words.WRITER_CHECK_SERVER())
@@ -72,24 +69,18 @@ class WriterHandoverRow:
         layout.addWidget(self.check_button)
         self.take_over_button = QPushButton(words.SETTINGS_ACTION_TAKE_OVER())
         self.take_over_button.setObjectName("takeOverWritingSettingsButton")
-        self.take_over_button.setToolTip(
-            "Ask the background server that writes now to stop, then write here (offered while "
-            "this window is read-only beside it)."
-        )
+        self.take_over_button.setToolTip(msg.WRITER_CONTROLS_TAKEOVER())
         self.take_over_button.clicked.connect(take_over)
         layout.addWidget(self.take_over_button)
-        self.give_back_button = QPushButton("Give writing back")
+        self.give_back_button = QPushButton(access_labels.WRITER_ACCESS_GIVE())
         self.give_back_button.setObjectName("giveWritingBackSettingsButton")
-        self.give_back_button.setToolTip(
-            "Start the background server this window took writing from again, and let it write "
-            "(offered after Take over writing, while that server is stopped)."
-        )
+        self.give_back_button.setToolTip(msg.WRITER_CONTROLS_RESTART())
         self.give_back_button.clicked.connect(give_back)
         layout.addWidget(self.give_back_button)
-        self.show_state(WRITING_HERE, can_hand_over=False, can_take_over=False)
+        self.show_state(msg.WRITER_CONTROLS_HERE(), can_hand_over=False, can_take_over=False)
 
     def add_rows(self, form: QFormLayout) -> None:
-        form.addRow(ROW_LABEL, self.actions)
+        form.addRow(msg.WRITER_CONTROLS_ROW(), self.actions)
 
     def show_state(
         self,

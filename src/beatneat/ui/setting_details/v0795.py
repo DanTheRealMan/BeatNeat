@@ -314,7 +314,8 @@ DETAILS: dict[str, SettingDetails] = {
             "desktop or the background server runs it; an installer build only announces it."
         ),
         interactions=(
-            "Paced by Update checks (Only when I check runs it only from Check SQLite Now, "
+            "Paced by Update checks (Only when I check runs it only from Check now "
+            "in the SQLite row, "
             "Check for SQLite updates or `beatneat update-check --sqlite`). The library "
             "itself is SQLite library."
         ),

@@ -12,27 +12,27 @@ from beatneat.db.engine import create_database, create_session_factory
 from beatneat.messages import load_catalog, using_catalog
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
-from beatneat.ui.tool_catalog import TOOL_GROUPS, TOOLS_BY_KEY
+from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 from beatneat.ui.tools_list import ToolListRow
 
 
 @pytest.mark.parametrize("language", ["en", "de", "fr", "es", "pseudo"])
 def test_all_tool_rows_are_searchable_and_spoken(qtbot: Any, language: str) -> None:
     with using_catalog(load_catalog(language)):
-        for group in TOOL_GROUPS:
-            for tool in group.tools:
-                clicked = []
-                row = ToolListRow(tool, clicked.append)
-                qtbot.addWidget(row)
-                name = row.findChild(QLabel, "toolRowName").text()
-                detail = row.findChild(QLabel, "toolRowWhat").text()
-                assert name and name in row.accessibleName()
-                assert name in row.open_button.accessibleName()
-                assert detail and detail == row.accessibleDescription()
-                assert (detail == tool.what) is (language == "en"), tool.key
-                assert row.chips and all(chip.text() in row.accessibleName() for chip in row.chips)
-                row.open_button.click()
-                assert clicked == [tool.key]
+        # Every part still has a searchable, spoken title, including the ones off the list.
+        for tool in TOOLS_BY_KEY.values():
+            clicked = []
+            row = ToolListRow(tool, clicked.append)
+            qtbot.addWidget(row)
+            name = row.findChild(QLabel, "toolRowName").text()
+            detail = row.findChild(QLabel, "toolRowWhat").text()
+            assert name and name in row.accessibleName()
+            assert name in row.open_button.accessibleName()
+            assert detail and detail == row.accessibleDescription()
+            assert (detail == tool.what) is (language == "en"), tool.key
+            assert row.chips and all(chip.text() in row.accessibleName() for chip in row.chips)
+            row.open_button.click()
+            assert clicked == [tool.key]
 
 
 @pytest.mark.parametrize(

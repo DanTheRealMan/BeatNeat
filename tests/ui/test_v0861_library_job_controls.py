@@ -186,7 +186,7 @@ def test_full_auto_with_no_writes_does_not_announce_verified_writes(
     panel = window.library_page.full_auto_decision_panel
     assert panel.summary_label.wordWrap()
     if reason:
-        assert "Review" in detail
+        assert "Check the results in Library. Some tracks may still need Review." in detail
         assert "0 need attention" not in window.status_label.text()
         assert panel.state_badge.text() == "Attention"
     else:

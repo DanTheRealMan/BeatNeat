@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem,
 )
 
+from beatneat.ui import messages_help_routes as routes
 from beatneat.ui.documentation_model import (
     DocCallout,
     DocCode,
@@ -29,57 +30,71 @@ from beatneat.ui.documentation_model import (
     DocumentationSection,
 )
 from beatneat.ui.documentation_rendering import documentation_theme
+from beatneat.ui.navigation_map import NAV_ENTRIES, workspace_label
 from beatneat.ui.theme import THEME_TOKENS
+from beatneat.ui.tool_places import GROUP_NAMES
 
 DOCUMENTATION_CHAPTERS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Getting started", ("overview",)),
+    ("Home", ("overview",)),
+    ("Library", ("library", "albums", "fingerprinting", "full-auto", "tool-plex-sidecars")),
     (
-        "Your library",
-        ("library", "albums", "audio-integrity", "damaged-sources", "plex", "media-servers"),
-    ),
-    (
-        "Deciding and writing",
+        "Review",
         (
-            "fingerprinting",
-            "providers",
-            "deep-research",
             "review",
+            "inbox",
+            "damaged-sources",
             "reviewer-decisions",
+            "tool-rolled-back-approvals",
             "apply",
             "review-in-a-browser",
-            "activity",
-            "history",
         ),
     ),
+    ("Duplicates", ("duplicates", "tool-look-alikes")),
+    ("Tools", ("tools",)),
     (
-        "Tools",
+        GROUP_NAMES["covers"].text,
+        ("tool-folder-art", "cover-facts", "cover-only", "tool-artist-names", "tool-genres"),
+    ),
+    (
+        GROUP_NAMES["audio"].text,
         (
-            "tools",
-            "cover-only",
-            "cover-facts",
-            "trim-songs",
-            "musicbrainz-recheck",
-            "duplicates",
-            "lossless-conversion",
-            "tool-artist-names",
-            "tool-release-ids",
-            "tool-credits",
-            "tool-genres",
+            "audio-integrity",
+            "tool-decode-verify",
+            "tool-changed-files",
+            "tool-repair-files",
+            "tool-content-mismatch",
             "tool-backup-compare",
-            "tool-missing-albums",
-            "tool-rolled-back-approvals",
-            "tool-comment-frames",
-            "analytics",
+            "tool-sound-workshop",
+            "lossless-conversion",
+            "tool-audio-leveling",
+            "trim-songs",
+            "tool-tempo-key",
+            "tool-mood",
         ),
     ),
-    ("Settings", ("settings", "settings-details", "settings-profiles")),
     (
-        "Reference",
+        GROUP_NAMES["review"].text,
+        ("deep-research", "musicbrainz-recheck", "tool-missing-albums", "split-albums"),
+    ),
+    (
+        GROUP_NAMES["plex"].text,
+        ("plex", "tool-plex-artists", "tool-album-duplicates", "tool-playlists", "media-servers"),
+    ),
+    (
+        "Activity",
+        ("activity", "history", "tool-release-ids", "tool-credits", "tool-comment-frames"),
+    ),
+    ("Analytics", ("analytics",)),
+    ("Settings", ("settings", "providers", "settings-profiles")),
+    ("Documentation", ("documentation",)),
+    (
+        routes.REFERENCE.text,
         (
+            "settings-details",
             "business-logic",
+            "assistant",
             "maintenance",
             "your-data",
-            "assistant",
             "plugins",
             "plugin-authoring",
             "ai-and-cli-examples",
@@ -87,6 +102,17 @@ DOCUMENTATION_CHAPTERS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
 )
+
+
+def _chapter_label(english: str) -> str:
+    for entry in NAV_ENTRIES:
+        if entry.label == english:
+            return workspace_label(entry.workspace)
+    for name in GROUP_NAMES.values():
+        if name.text == english:
+            return name()
+    return routes.REFERENCE()
+
 
 _ADDRESS = Qt.ItemDataRole.UserRole
 _CHAPTER = Qt.ItemDataRole.UserRole + 1
@@ -194,7 +220,7 @@ class DocumentationContents(QTreeWidget):
         self._sections: dict[str, DocumentationSection] = {}
         self._body: dict[str, tuple[str, ...]] = {}
         self._items: dict[str, QTreeWidgetItem] = {}
-        self._expanded: set[str] = {DOCUMENTATION_CHAPTERS[0][0]}
+        self._expanded: set[str] = {_chapter_label(DOCUMENTATION_CHAPTERS[0][0])}
         self._collapsed_sections: set[str] = set()
         self._terms: tuple[str, ...] = ()
         self._reading: QTreeWidgetItem | None = None
@@ -203,6 +229,7 @@ class DocumentationContents(QTreeWidget):
     def populate(self, sections: tuple[DocumentationSection, ...]) -> None:
         by_id = self._sections = {section.section_id: section for section in sections}
         for title, section_ids in DOCUMENTATION_CHAPTERS:
+            title = _chapter_label(title)
             chapter = _contents_item(self, title)
             chapter.setData(0, _CHAPTER, True)
             self._chapters[title] = chapter
@@ -269,12 +296,18 @@ class DocumentationContents(QTreeWidget):
     def _rank(self, item: QTreeWidgetItem) -> int:
         name = item.text(0).partition("\n")[0]
         if not self._matches(name):
-            return 4
+            return 5
         parent = item.parent()
         if parent is None or not parent.data(0, _CHAPTER):
-            return 3
+            return 4
         phrase, name = " ".join(self._terms), name.casefold()
-        return 0 if name == phrase else 1 if name.startswith(phrase) else 2
+        if name == phrase:
+            return 0
+        # The page's short name ("plex" for "Plex synchronization") also beats a
+        # partial title such as "Plex music sidecars" earlier in the contents.
+        if item.data(0, _ADDRESS) == phrase:
+            return 1
+        return 2 if name.startswith(phrase) else 3
 
     def _matches(self, text: str) -> bool:
         normalized = text.casefold()

@@ -14,6 +14,19 @@ scannable.
 
 Back to the [documentation index](README.md).
 
+Library folder buttons narrow the display with an indexed path range in
+`InventoryFilter.folder`. The scan checkboxes remain the scan controller's selection.
+The inspector follows selected records, and Edit tags still sends only changed fields.
+The editor counts distinct fields across the form, numbering and queued actions. The
+selection bar reserves room for Identify and, when the selection has pending proposals,
+Show in Review. Button availability still comes from the Library action controller.
+
+The Library selection inspector uses `db/selection_facts.py` for three successive aggregate
+reads on one snapshot. The list in `ui/library_selection_details.py` uses a separate reader
+and the table's ordered IDs. Select all passes a filter and exclusions for totals, while
+each list read fetches at most 100 indexed records. Changing the selection interrupts the
+previous reads and invalidates their replies.
+
 See [large Library selections](developer/library-limits.md) for the limits that still
 affect whole folders, the difference between a selection and a page, and scale tests.
 
@@ -25,6 +38,18 @@ column IDs that keep saved layouts usable across languages. Use the same trial t
 check Why statements against stored evidence, the Tools and Duplicates workflows,
 and Analytics charts and filters. Keep operation IDs, selected values and job
 states independent of the translated captions.
+
+Analytics uses a page ID for links, exports and navigation history. The desktop groups the
+eleven metric pages by `AnalyticsTab.group`, also returned by `analytics.catalog`. Accuracy
+joins Health under Quality. Genre explorer builds its own views on first use. To link to a
+page, call `AnalyticsWorkspace.show_tab` with the page ID. It selects both rows before
+starting the read and notifying history.
+
+Each Analytics card and headline uses the reader's `MetricResult.filtered` flag, also in
+`analytics.metrics`. Keep it in step with `MetricSpec.filtered` in the catalog. The desktop
+requests a track count in the same read as the figures, so a track with two selected genres
+counts once. Genre explorer reuses that count or requests it on a worker. Changing pages
+only disables or enables the controls for Accuracy. It never changes the filter selection.
 
 ## Display name and library identity
 
@@ -162,13 +187,13 @@ Then:
 
 | Item | Value | Where it comes from |
 |---|---|---|
-| Package version | `0.9.12` | `pyproject.toml`, `src/beatneat/__init__.py` |
+| Package version | `0.9.13` | `pyproject.toml`, `src/beatneat/__init__.py` |
 | Python | `>=3.12`; CI and releases use 3.12.10 | `pyproject.toml`, `.github/workflows/ci.yml` |
 | Package manager | uv 0.12.1 with the committed `uv.lock` | `.github/workflows/ci.yml` |
-| Schema head | `0206_plex_field_locks` (173 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v118` | `application/settings_profile.PROFILE_SCHEMA` |
+| Schema head | `0213_duplicate_entries` (177 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v119` | `application/settings_profile.PROFILE_SCHEMA` |
 | Deep Research resolver | `42-identification-fixes` | `application/deep_research_service.DEEP_RESEARCH_RESOLVER_VERSION` |
-| Automation operations | 656 catalog entries | `automation/service._CAPABILITIES` |
+| Automation operations | 688 catalog entries | `automation/service._CAPABILITIES` |
 | Minimum SQLite | 3.37.2 | `db/sqlite_library.MINIMUM_SQLITE_VERSION` |
 
 Query Git and GitHub for the current commit, tree, CI runs, tags, releases and issues; do not infer
@@ -292,8 +317,9 @@ explicit scope -> discovery -> tag and audio inspection -> Chromaprint fingerpri
 ## Repository map
 
 ```text
-.github/workflows/ci.yml        pinned CI with 15 public or 12 private test groups, quality gates and artifact verification
-.github/ci-test-durations.json  per-test timings that balance the shards
+.github/workflows/ci.yml        pinned CI with 19 public or 12 private test groups, quality gates and artifact verification
+.github/ci-test-durations.json  local and private test timings
+.github/ci-public-durations.json  public runner timings for the split groups
 AGENTS.md                       entry point for AI coding agents
 CONTRIBUTING.md                 contribution workflow
 CHANGELOG.md                    version history
@@ -340,6 +366,12 @@ tests/
 </details>
 
 ## Data flow
+
+The desktop Review comparison uses the selected candidate and the existing field locks.
+`ReviewPage.show_tag_rows` changes the arrangement and visibility of the original controls.
+`ReviewSelectionController.guarded_press` checks the displayed selection and draft again
+on release, before the usual decision and write checks. The larger cover view uses the
+two images already decoded for the proposal.
 
 ### From folder to verified write
 
@@ -414,9 +446,16 @@ digests of chosen Windows paths in a per-database `.keepers.ini` file. Only path
 the current comparison can become keeper arguments. A conflicting removal preview stops.
 The preferences grant no write permission.
 
-`db/duplicate_removal_history.py` groups completed removal entries by run. Undo delegates to
-Activity's recovery preview and confirmation. The journal alone cannot establish that a
-recovery file is still present or that the original path is free.
+`ui/duplicate_grid.py` renders the selected copy and, when space permits, a kept copy.
+The arrows change the selection. The kept-copy menu changes only the comparison. Neither
+grants permission to remove a file. The confirmation cards in `ui/duplicate_approval.py`
+summarize the same preview as the complete table under **How this is done**.
+
+`db/duplicate_removal_history.py` groups completed removal entries by run. Before the desktop
+offers Undo, a worker in `application/duplicate_history.py` checks each eligible recovery
+file against its recorded size and SHA-256. Cancellation discards the page. Undo still
+uses Activity's fresh recovery preview and confirmation, including a check that the
+original path is free.
 
 ### Files that changed by themselves
 
@@ -521,6 +560,72 @@ list and the pane are in `ui/changed_files_results.py`:
 - A decision passes the `accept` values the page showed. A file that changed since keeps its
   record, and the page says how many did.
 
+### A single Inbox write
+
+`application.inbox_write.plan_inbox_writes(songs, library_root=..., backup_root=...)`
+builds an ordered tuple of previews for up to 250 different songs. Each `InboxSong` names
+a decision, exact source identity and the title and artist for the journal. Pass the selected
+fields in a `TagPatch` (including `bpm`, `initial_key` and `mood`), the measured `LoudnessTags`,
+any exact loudness names to clear, and the cover bytes and provenance. Opus takes R128 gains
+relative to the existing output gain. The caller supplies the finished choices, including the
+format settings, after checking locks and Review decisions.
+
+Show each preview's `omitted` names before confirmation. A row with no supported changes
+has no manifest. Planning grants no permission. For each confirmed manifest the approved
+in-place Review decision uses provider `inbox`, the manifest ID as its recording ID and
+the cover's context as its candidate ID when there is a cover. Bind the usual execution
+snapshot, pass the preview's manifest and artwork to `MetadataMutationExecutor.apply`,
+then project the receipt once. The receipt describes one modified song, including any
+cover change. Call `review_tag_history.finish_tag_writes` after projection. Covers and
+cleared fields keep the original. Other changes can use database history when the saved
+tags and unchanged bytes rebuild the exact original.
+
+The Inbox worker binds each write to its folder permission and run. In the two-value
+database origin column it records automatic authority (`full_auto`) with the transaction
+provider `inbox`. History reads that combination as `inbox` and displays **Inbox folder**.
+It also recognizes older Inbox receipts whose origin defaulted to manual. A folder write
+does not replace the person's latest Review decision. A verified write consumes only the
+exact current proposal it used. A measurement alone leaves proposals open. A later write
+or Undo still counts as a change to the file.
+
+For songs leaving the library, `library.intake.undo.preview` reports `playlist_entries`
+by program, playlist and song, with a count of occurrences outside the proposed removals.
+Show these and `playlists_unchecked` before confirming. The same preview serves Activity,
+MCP, HTTP and the CLI. These readings give no permission to recreate an entry.
+Undo keeps the separate Plex user-data capture but queues no playlist transfer through an
+Inbox outside the library. A scan and a listener removing an entry can leave identical evidence.
+The preview reads static Plex playlists by mapped file path. It resolves all selected paths
+once per connected Emby, Jellyfin or JRiver library. The playlist file review checks library
+M3Us, configured Inbox playlist folders, mapped Navidrome files and Kodi playlist folders.
+Navidrome's server-only lists remain unchecked. If a server cannot answer, Undo can leave
+its entries alone. A pending write still has to be settled first.
+
+Activity groups recent Inbox writes in Everything by the operation IDs saved with each
+arrival. A run row opens the original journal details and asks for a fresh run preview
+before Undo. The playlist writer checks the saved addition and each song's digest at
+preview and confirmation. A changed song keeps its entry. A different removal plan
+requires another preview.
+
+An automatic Inbox comparison leaves a whole library album intact when a loose copy
+belongs to another album. A single confirmed answer may replace a track in that folder
+when the merged tags preserve its album, disc and position. Both preview and execution
+check the files and count the album again. Keeping only the old copy of a whole delivery
+requires a complete matching library album with every incoming fingerprint.
+
+When a replacement needs the same name, the Inbox run saves a unique intent before either
+file moves. The managed removal records the intent and
+the preview ID for the pair. The rename records the removal ID. For a confirmed answer,
+the removal also records the answer digest and checks the successor in the Inbox.
+If the move never started, recovery restores the old file so the run can recheck the
+answer against both copies. For an automatic replacement, recovery checks the folder
+permission and rebuilds the preview with the same files, companions and playlist
+changes. If the plan changed, it tries to restore the library copy. It never overwrites
+a file that has taken the name. Undo checks the recovery copy before returning the
+arrival to its folder and restoring the original.
+
+The worker uses the saved artist list, WAV and Matroska choices. It leaves existing
+musical tags alone. If saving stops, check the song and its recovery copy before continuing.
+
 ### A loudness tag write
 
 `automation/loudness_operations.py` audits current inventory tracks, binds full source hashes
@@ -561,6 +666,12 @@ Undo group from current tags, folder names or a list supplied by a client.
 It advances by journal sequence. Reopening the database rebuilds the table. An older search
 hit carries no Undo authority. Linked covers, restores and Plex replies add display details
 without extending the operation list used for confirmation.
+
+Activity resolves the display match from a single song on the requested page. A row can
+match across several songs without naming one. The shared history response includes
+`matched_song` and `related_operations`. Only a restore's recorded parent operation can
+identify the original removal. A link opens the page containing the exact operation.
+It confers no authority to restore a file.
 
 Activity lists the title for a write with a complete tag before-state. Full Auto only changes
 the title during another tag write. Its dry run uses the same planner. The backup estimate
@@ -751,6 +862,10 @@ state may also move to `RECOVERY_INTENT` or `RECOVERY_REQUIRED`; after it (`FILE
 `PROJECTION_INTENT`, `PROJECTION_UPDATED`) only to `RECOVERY_REQUIRED`. The full transition table is
 in [`architecture.md`](architecture.md). Artwork, bulk, rename, conversion and repair journals
 follow the same pattern with their own states.
+
+Profile import raises `NewerSettingsProfileError` for a later numbered profile format before
+loading any values. The desktop translates the update advice. Other unrecognized formats keep
+the general invalid profile error.
 
 The v118 profile keeps `tranche_filename_collisions` in its original location. Read it with
 `settings.get` and set it through `settings.update` on the CLI, HTTP API or MCP. The values
@@ -951,6 +1066,14 @@ declared in `automation/interface_map.py` (`GENERIC_ONLY_OPERATIONS`) or as a
 
 ### Generated documents
 
+The desktop guide keeps its original section and heading links. Its chapter order comes
+from `documentation_contents.DOCUMENTATION_CHAPTERS`. For a tool that shares a long
+chapter, `guide_tasks` gives the task its own short page with a link to the explanation.
+Help builds directions at display time from `tool_places`, the tool directory and the
+same change and Undo labels the tool uses. Keep a conditional answer when the preview
+determines which changes can be undone. Run `test_v0913_help_routes.py` and
+`test_v0913_help_walk.py` when editing these pages.
+
 | Generated content | Source | Regenerate | Check |
 |---|---|---|---|
 | Operation argument reference and catalog columns in `docs/automation.md` | the catalog and the dispatch (`AutomationService.invoke`) | `uv run python scripts/operation_reference.py --write` | `--check` |
@@ -962,6 +1085,18 @@ declared in `automation/interface_map.py` (`GENERIC_ONLY_OPERATIONS`) or as a
 Never hand-edit a generated block.
 
 ## Extension points and how-tos
+
+The Tools directory uses `ui/tool_places.py` to map saved keys to groups and destinations.
+`application/tool_findings.py` groups the saved results once per destination. Home and
+`ui/tools_findings_card.py` read the same projection. Keep the original key for opening a
+specific part. Missing queue counts, incomplete checks and stale results cannot certify a
+clean library. The song count comes from the completed check-up clock. View preferences
+use `ui-tools-view-v1` on a worker and stay in memory in read-only windows.
+
+Activity hosts the three tabs in `ui/earlier_changes_page.py`. Review hosts the lost
+approvals page. Each keeps its own `ToolRunPage`, built on first use. The original tool
+keys still identify checks, jobs and navigation history. The album menu resolves the
+selected album's tracks before opening the existing single-folder sidecar preview.
 
 `POST /v1/analytics/genres/played-by-year` is an authenticated retirement notice for 0.8.64
 callers. It returns 410 and names its replacement, `analytics.genres.owned_played` with
@@ -1115,7 +1250,11 @@ overhead. Earlier segments count toward completion, never toward the new rate.
    setting of the Assistant (`assistant_*`) shows in AI providers > Assistant until
    its line is added. A preset value (`application/settings_presets.py`) is optional; a setting
    no profile should touch joins `PERSONAL_FIELDS` or is machine-local.
-6. **Profiles.** Portable fields form a new settings-profile schema: add a
+6. **Profiles.** The profile menu in `ui/settings_workspace.py` uses the same starting profile
+   control as search and Help. Maintenance actions retain their control names. The recovery
+   panel uses the shared background measurement and counts safe candidates separately. A
+   count cannot authorize cleanup. The dialog builds its own preview.
+   Portable fields form a new settings-profile schema: add a
    `V<version>_PROFILE_FIELDS` set in `application/settings_profile.py`, bump `PROFILE_SCHEMA`, and
    derive the previous schema's `_V<N>_PORTABLE_FIELDS` as the newer portable fields minus that
    set, so older profiles still import. A machine-local field joins `_MACHINE_LOCAL_FIELDS`, with a
@@ -1268,6 +1407,13 @@ new audit judges again, and its SQL mirror in `db/audit_currency_sql.py` the sam
   again has the state `outdated` (`plan_unknown`, "Check again first"). `run_repairs` checks a
   confirmed plan's verdict again before its first repair, and a confirmed cover plan decides its
   trims again (`service._cover_trims`): a confirmation binds a file's bytes, not its audit.
+- Library Albums opens Write a cover with the selected record IDs. Both use
+  `CoverChooser` inside `CoverSources`. The tool passes its audited subset to
+  `set_album` using the same `grouped_covers` as `artwork.album_covers`. A selection
+  can be smaller than the indexed album. The card checks the donor or discovery on
+  a worker, then binds the preview digest. A thumbnail never authorizes a write.
+  A kept song needs its own exception for this choice. Check decisions again when
+  planning and before submitting each confirmed batch.
 - The Write a cover page groups confirmed plans into requests of at most 500 tracks.
   Each request uses the original confirmation identifiers. Only a completed request with
   receipts for all expected tracks can start the next. Keep the receipts from earlier parts
@@ -2039,11 +2185,144 @@ client. It exposes current values; equal values do not establish where Plex got 
 The desktop confirmation shows the reviewed destination and decoded fields. **More** shows the
 original XML, and accepting the confirmation submits the same single-use preview ID.
 
+### Adding songs to playlists
+
+Call `playlists.songs.add.preview` with `program` set to `plex`, `emby`, `jellyfin`, `jriver`,
+`kodi`, `navidrome` or `file`. Pass the Kodi `device` or the Navidrome or file `folder` as needed.
+A file folder is required. With no selection the reply lists `playlists`, each with
+`playlist_id`, `name`, `count`, `available` and `reason`. A count can be unknown.
+
+For a selection include ordered absolute `paths` (up to 10,000) and one of `playlist_id`
+or `name`. A new name creates a playlist. JRiver requires an existing list.
+The reply counts `new`, `already` and `unknown` songs and names the `unknown_paths`.
+Repeated paths count once. Give several additions of one click or run the same `run_id`
+(32 characters from 0-9 and a-f), and Activity shows them as one row. Only a `ready` reply authorizes a confirmation. Pass its
+`confirmation_id` to `playlists.songs.add.execute` after review. Keep the returned
+`addition_id` for `playlists.songs.add.undo.preview`. Review `remove`, and `moved_paths` and
+`gone_paths` for songs that somebody moved or took out since and that stay as they are. Pass the new
+`confirmation_id` to `playlists.songs.add.undo.execute`. A second Undo answers `undone`, and a
+playlist that is gone or changed answers `changed`, each with a `message`. Both previews use expiring
+single-use confirmations without acquiring the writer lease.
+
+Use the same calls from the dialog and Inbox workers. A `pending` result needs a check at
+startup. A `partial` result counts only verified entries. A changed playlist needs a new
+preview. Never retry a write on a lost response. If JRiver stopped while putting back the old
+order, a new Undo preview gives the number of missing songs in `restore`. Confirmation
+appends just those songs after rechecking the remaining order. An Undo without an answer needs no
+restart: the next preview allows for it, and the confirmation first records what became of it.
+JRiver can still carry out a command it never answered, so there the preview answers `pending` for
+30 minutes.
+
+`history.activity` lists each addition or run as one entry, and `history.activity.detail` its songs
+and each playlist's own Undo in `undo_items`.
+
+Every change of a Plex playlist goes through `application/plex_playlist_writer`: `append_verified`
+checks each page of songs, and `RecordedEntries` only removes entries that the journal holds.
+
+Inbox file playlists need an explicit folder. Use the chosen playlist ID for each program
+or keep the ID returned on creation. If a response is lost, the recorded target can
+identify the playlist. A matching name alone cannot. Whole-run Undo checks each addition
+once, including completed additions while another program is still looking for a song.
+A single song cannot undo a shared addition.
+
+The journal in `db/playlist_additions.py`
+binds the program, prior order, intended change and verified entry IDs. File changes also
+go through `PlaylistFiles` and its own recovery and Undo. The media server settings keep
+`playlist_user_id` inside each Jellyfin or Emby connection. Credentials stay in the secret store.
+
+### Running the Inbox
+
+The desktop writer and API server use the same monitor and operation run. The worker
+checks each folder clock and skips folders already running. A manual `library.intake.run`
+accepts an optional `folder`. It returns a run record with `run_id`, `status` and `result`.
+Follow it with `operations.runs.get`. On completion read `result.count`, `result.folders`
+and `result.cancelled`. The old `media_changed`, `scope_count` and `verdicts` fields are gone.
+Treat a check as a potential media write. Only the desktop can grant permission for a
+folder. A script can preview or withdraw it.
+
+`library.intake.folders.update` and `library.intake.permission.preview` report a missing
+destination, playlist program or playlist folder in `problem`. The worker checks these choices
+before writing. A changed choice lets a waiting song resume using its recorded steps.
+The shared playlist name, programs and file folder stay on this computer. Individual
+folders override them through `playlist`, `playlist_programs` and `playlist_folder`.
+
+Use `library.intake.status` for the clocks, `library.intake.arrivals.list`
+for the per-song run identifiers, and `library.intake.pause` or `.resume` with the folder.
+The run identifier on an arrival selects `library.intake.undo.preview`. Pass its
+single-use confirmation to `library.intake.undo.execute`. Show `left`, `playlist_left`
+and `playlists_left` when present. `playlists_left` names each playlist that another program
+changed, so it did not get the lines of a returning library copy back (`path`, `code`,
+`message`). Undo rechecks the exact playlist before writing.
+A playlist file with other changes gets its own backed-up edit. Repeated entries with
+no stable identity stay in the list.
+
+Use the folder's `states` for current counts. Its step counts include earlier checks.
+While a check runs, `progress` reports work across its batches. A missing estimate means
+there is no estimate yet. With `by_run=true` and no state filter, the arrivals operation
+pages up to 12 complete runs at a time. The song's original path selects it for Undo.
+
+The current check reports `filed`, `waits` and `removed` separately from work done.
+The desktop strip excludes waiting songs and copies sent to recovery from the filing total.
+Both arrival views use the run's saved file tags and question. A comparison path is
+display evidence only. It never replaces the original path or the filing destination.
+Old runs may lack these details. The window never fills them from a later proposal.
+
+For a waiting comparison call `library.intake.answer.preview` with the original
+`song`, `keep` (`new`, `old` or `both`) and `tags` (`old`, `new` or `new_fill_gaps`).
+Display `effects`. The first two lines have full paths in `path_hints`.
+A ready preview includes `comparison.incoming` and `comparison.library` with
+`format`, `bitrate_kbps`, `size_bytes` and `duration_seconds`. `comparison.better`
+is `incoming`, `library` or null when there is no clear winner. The desktop reads
+the same pair on its media worker when Compare opens. These observations are
+for display only and stay outside the confirmation record.
+Only a ready preview supplies a `confirmation_id`. Send that alone
+to `library.intake.answer.execute` after confirmation. The shared operation is available
+through the CLI, HTTP and MCP. It rechecks both file identities, the waiting row,
+the destination, whether it must first be freed and the folder rules.
+The ten-minute confirmation expires when the
+run records the answer. The run stores the choice and source identities with the
+song. The removal journal checks the kept file and the verified recovery copy again.
+Use `copies_waiting` on the folder status for the count across pages.
+
+The desktop alone can approve the daily limit exception. It checks the same saved
+plans, permission, sources, destinations and playlist choices again before starting
+one run. This does not renew permission or change the limit.
+
+### Keeping duplicate copies
+
+For `library.duplicates.exclusions.remember`, supply `paths` for one group of 2 to 30
+current files. Optional `kept_paths` selects the files to set apart. Without it, all
+pairs are saved. Each selected file gets a pair with every other member in one transaction.
+A decision owns its pairs, even if another decision overlaps. Pass its returned `id` as
+`exclusion_id` to `library.duplicates.exclusions.forget`. Save before refreshing the
+comparison. When a saved pair still matches, remove its protected members from consideration
+before joining proof edges. The remaining members of each group need direct proof for every
+pair. Files that no proof connects to a saved pair are grouped as usual. Whole-album rules
+only see the resulting groups.
+
+A choice covers the files it names. Undo of a removal can bring back one it doesn't name, so
+save it for the whole group before the removal preview. The window reads the files that go
+first (`duplicate_exclusion_evidence`) and saves after the receipt, with those as `gone`.
+
+For `library.duplicates.remove.preview` and `library.duplicates.remove.batches.preview`,
+`kept_paths` is a list of up to 30 additional paths per group. The usual winner stays.
+Preview names `changed_groups` and `left_out_groups` with reasons. Batches leave edited
+groups out and return the exact `remove_paths`. A split batch that cannot cover a whole
+edited group needs a separate preview. Repeat the same `kept_paths` on the corresponding
+`.execute` call with the confirmation and the original selection or returned batches.
+This one-time choice does not change saved exclusions.
+
 ### Migrations
 
-The schema has 173 additive Alembic revisions, `0001_phase_1_foundation` to
-`0206_plex_field_locks`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
-0141 to 0149, 0151 to 0159, 0162 to 0164, 0166 to 0169 and 0200. The revisions
+A folder takeover follows Inbox folder choices, waiting songs and filed locations.
+The transaction keeps receipts and recovery copies at their recorded places. Moving
+the Inbox folder ends its standing permission. A new permission requires a fresh preview.
+Unreleased databases stamped `0213_duplicate_entries` without the preceding Inbox and
+playlist tables are unsupported. Open a copy from 0.9.12 instead.
+
+The schema has 177 additive Alembic revisions, `0001_phase_1_foundation` to
+`0213_duplicate_entries`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
+0141 to 0149, 0151 to 0159, 0162 to 0164, 0166 to 0169, 0200, 0207, 0208 and 0211. The revisions
 reserved as 0123 to 0126 shipped as 0130 to 0133 in 0.8.60. The plugins kept their number
 0140 after 0.8.62's 0136 and 0137. The 0.8.63 media server
 journal took 0150 above 0140, the Genre explorer's indexes 0160 above it, and the journal of
@@ -2211,6 +2490,10 @@ of the journals, guards and indexes.
 | `0204_playlist_versions_kept` | Lets a change of a playlist file that waits for a person end as rolled back when its closing event says that another program saved the file. Adds the append-only `playlist_versions_kept`: the playlists that a Rename, a tag change or a conversion left as another program saved them. Downgrade requires that none is recorded, and keeps every event. |
 | `0205_long_playlist_files` | Raises the playlist file journal's byte bound to 8 MiB. The atomic rebuild preserves event sequences and guards. Downgrade refuses larger originals or results. |
 | `0206_plex_field_locks` | Saves each Plex field and lock before sending it, then records what Plex returned. The only new foreign key links two empty tables, so the upgrade needs no library scan. Downgrade refuses a nonempty journal. |
+| `0209_moved_music_folders` | Adds `music_folder_moves` and `music_folder_move_songs` for the comparison, takeover and Undo. `inventory_path_history` also takes the reason `folder_moved`. Use `db.moved_places.earlier_places` to check later decisions across a takeover, including when restoring an approval. Downgrade requires that no folder was taken over. |
+| `0210_inbox` | Adds what each Inbox folder does differently, the standing permissions with their guards (rows are only added), and the songs that arrive. Folders that exist prepare only and keep the time of their check. Downgrade refuses a library in which a permission was given, or in which a song of an Inbox was filed, removed as a copy or undone. |
+| `0212_playlist_additions` | Keeps each confirmed addition or Undo, the playlist before the change and the entries verified afterwards. Downgrade refuses to lose the history. |
+| `0213_duplicate_entries` | Groups the pairs saved together and records which copies stay apart. Existing pairs keep their identifiers. Downgrade refuses to split grouped decisions. |
 
 JRiver treats a journal head at an entry backup or an entry outcome as an interrupted send.
 Continue reconciles the saved key, mapped file and values with the original backup and intended
@@ -2353,6 +2636,7 @@ Versions 52 to 82 can still carry the old worker count. Import keeps this machin
 | v115 | `V0980_ALPHABET_PROFILE_FIELDS` (3) | `artist_names_alphabet`, `artist_names_alphabet_languages` and `artist_names_alphabet_scripts`: artist names in your own alphabet. Profiles through v114 preserve the local choices. `V0980_PROFILE_FIELDS` joins both 0.9.8 sets. |
 | v116 | `V0990_ID3V24_PROFILE_FIELDS` (1) | `song_artists_id3v24` moves an ID3v2.3 tag to ID3v2.4 when it gets the list of separate artists. Profiles through v115 preserve the local choice. `V0990_PROFILE_FIELDS` holds every 0.9.9 field. |
 | v117 | `V09100_PROFILE_FIELDS` (2) | `deezer_enabled` and `notification_sounds` control Deezer requests and desktop alerts. Profiles through v116 preserve both local choices. |
+| v119 | `V0913_PROFILE_FIELDS` (8) | Main menu form, Inbox limits, retry times, settling time, empty folder and full-screen choices. Earlier profiles preserve local values. |
 | v118 | `V0911_PROFILE_FIELDS` (11) | Profiles carry `sound_lossy_source_bits`, `duplicate_copies_sound_workshop`, `diagnostics_file_kib`, `artwork_scope`, `artwork_selection`, `artwork_replacement`, `full_auto_recovery_response`, `full_auto_reviewed_metadata`, `write_confirmation_policy`, `batch_failure_limit` and `external_edit_response`. Profiles through v117 preserve all eleven local choices. |
 | v118 | `V0911_SOUND_MACHINE_LOCAL_FIELDS` (4), `V0911_FOLDER_TRUST_MACHINE_LOCAL_FIELDS` (1), `V0911_BUDGET_MACHINE_LOCAL_FIELDS` (1) and `V0911_RECOVERY_MACHINE_LOCAL_FIELDS` (1) | This computer keeps `sound_new_songs`, `sound_new_songs_recipe`, `sound_new_songs_folder`, `sound_enhanced_may_replace`, `trusted_tag_folders`, `ai_evidence_monthly_ceiling_usd` and `secondary_recovery_directory`. |
 | v109 | `V0910_PROFILE_FIELDS`, the union of `V0910_AUDIO_TRIM_PROFILE_FIELDS` (3) | What Trim song starts and ends looks for: `audio_trim_silence_seconds`, `audio_trim_keep_seconds` and `audio_trim_silence_level_db`. A v108 or older profile imports without them and the receiving computer keeps its own values. |
@@ -2422,6 +2706,38 @@ comments for reference because the tag writer reserves them. The existing per-so
 supports numbering up to 256 songs. Larger edits share one action list and use the paged batch
 preview. Library looks up the completed operation in Activity for Undo.
 
+### Explaining split albums
+
+`application/why_split.py` finds the title's songs in the Library scope on a worker, across album
+artists. `audio/album_tags.py` then opens each file once, for reading only. So several album artists
+stay several, and no scan field is needed. A drive that is off is asked once and named. Saved values
+serve only the songs that can't be read (`saved`), and a release ID the Library doesn't keep is no
+difference. A file that names another album now is left out (`changed`). The `ambiguous` list
+identifies songs with multiple album titles, editions or release IDs. For a partial comparison
+(`saved`, `changed` or `ambiguous`), empty `splits` does not establish that the album is intact.
+BeatNeat withholds `cures` and the tag suggestion. A literal middle-dot separator in a credit is
+quoted so it cannot be mistaken for two separate names.
+
+`domain/player_albums.py` holds one rule per player. Each returns the songs' albums. The rules are
+measured: `tests/fixtures/player_albums.json` keeps 195 made-up albums and what Plex (both ways),
+Navidrome, Jellyfin and Kodi showed for each, and `test_player_albums.py` compares every one. When
+a new server version groups differently, scan the albums again, change the table and then the rule.
+`splits` finds the reasons by trying: it makes the songs alike but for some differences, and the
+smallest sets that still split are the reasons. The ways to join them are found the same way. When
+neither side has a release ID, the comparison never borrows one from a third album.
+
+`library.albums.why_split` takes `title`. Use `POST /v1/library/albums/why-split`,
+`library_albums_why_split` in MCP or
+`beatneat automation call library.albums.why_split --input '{"title":"Glass Park"}'`.
+Each entry of `splits` holds the `songs` apart, those `beside` them, who shows it with how many
+`albums` and which `reasons`, and the `cures`. `leave` is `edition`, `disc`, `copies` or `other` (another
+album with this title) when the songs may well stay apart. `differences` lists each field with its
+groups and whether it `splits`. A non-null `suggestion` holds `tracks` for `library.tags.preview`. It
+grants no write permission. For mixed old values, `suggestion.previous` lists them in `tracks`
+order. The editor rereads each song and checks its own old value before drafting the change.
+It owns confirmation and Undo. The recent Plex catalog supplies only exact paths under the same
+configuration (`plex`).
+
 ### Albums that no database knows
 
 `domain/track_list.py` reads a pasted track list and pairs its lines with songs without any I/O;
@@ -2480,6 +2796,24 @@ decisions and transaction history remain intact. Earlier versions could clear th
 run after a write. Review shows the newest Apply that still stands, once per song. If all
 were reversed, Review marks the last one **Undone**. This display rule grants no permission
 to write or undo a file.
+
+### Album covers in Review
+
+`ui/review_album_controller.py` follows the selected inventory record through the
+Library album index in a worker. Each thumbnail keeps its cover group's song
+count even when another picture is unavailable. The song previews keep their
+original colours while disabled. The chooser uses the Albums size setting,
+so only a known shorter side below the threshold gets the Small label.
+The list and its proposal remain mounted while
+`ui/review_album_covers.py` shows the shared chooser. The chooser owns search
+generations. Leaving an album clears its images, preview and kept-song choices.
+
+`automation/review_album_covers.py` composes existing standing cover decisions.
+It checks the complete album and selected paths again under the same database
+write lock as the sealed batch and the individual decisions for songs without
+proposals. A local album picture needs the reviewed-cover store. The decision
+pins a verified JPEG or PNG copy by digest. A standing choice carries no Apply
+authority and never creates an approved cover.
 
 ### Hand edits in Review
 

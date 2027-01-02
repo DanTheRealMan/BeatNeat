@@ -2,6 +2,192 @@
 
 from beatneat.messages import Message
 
+INBOX_HINT = Message(
+    "review.first.inbox_hint", "New music waiting in Inbox folders.", "Review, other lists."
+)
+OTHER_LISTS_HELP = Message(
+    "review.first.other_lists_help",
+    "Other lists opens Damaged files, Your decisions, Inbox and Give back lost approvals.",
+    "Help for Review.",
+)
+
+NOTHING_TO_DECIDE = Message(
+    "review.first.nothing_to_decide", "Nothing to decide yet.", "Empty Review heading."
+)
+NO_PROPOSALS = Message(
+    "review.first.no_proposals", "No proposals yet.", "Empty proposal list after a complete read."
+)
+
+CHOOSE_SONG = Message(
+    "review.first.choose_song",
+    "Choose a song",
+    "Review, choose song.",
+)
+
+CHOOSE_HELP = Message(
+    "review.first.choose_help",
+    "Here you see what would change, old beside new, and decide.",
+    "Review, choose help.",
+)
+
+START_FIRST = Message(
+    "review.first.start_first",
+    "Start with the first",
+    "Review, start first.",
+)
+
+WALK_LIST = Message(
+    "review.first.walk_list",
+    "Up and Down walk through the list",
+    "Review, walk list.",
+)
+
+THIS_TRACK = Message(
+    "review.first.this_track",
+    "This track",
+    "Review, this track.",
+)
+
+DECISION_HINT = Message(
+    "review.first.decision_hint",
+    "Approve or Keep as is. Neither writes the file.",
+    "Review, decision hint.",
+)
+
+APPROVED_FILES = Message(
+    "review.first.approved_files",
+    "Approved files: {n} ready to write",
+    "Review, approved files.",
+    fields={"n": "number"},
+)
+
+CHECK_TITLE = Message(
+    "review.first.check_title",
+    "Check title",
+    "Review, check title.",
+)
+
+CHECK_SONG = Message(
+    "review.first.check_song",
+    "Check song",
+    "Review, check song.",
+)
+
+CHECK_THE_TITLE = Message(
+    "review.first.check_the_title",
+    "Check the title",
+    "Review, check the title.",
+)
+
+RECHECK_TITLE = Message(
+    "review.first.recheck_title",
+    "MusicBrainz changed this recording after BeatNeat matched your file. Is {title} right?",
+    "Review, recheck title.",
+    fields={"title": "text"},
+)
+
+CHECK_BEFORE = Message(
+    "review.first.check_before",
+    "Check the title before you approve. Nothing is written yet.",
+    "Review, check before.",
+)
+
+MATCH_SCORE = Message(
+    "review.first.match_score",
+    "Match confidence {score}",
+    "Review, match score.",
+    fields={"score": "text"},
+)
+
+REVIEW_BECOMES = Message(
+    "review.first.becomes",
+    "becomes {title}",
+    "Review, becomes.",
+    fields={"title": "text"},
+)
+
+KEPT_INSTEAD = Message(
+    "review.first.kept_instead",
+    "kept, not {value}",
+    "Review, kept instead.",
+    fields={"value": "text"},
+)
+
+ALL_TAGS = Message(
+    "review.first.all_tags",
+    "Show all tags",
+    "Review, all tags.",
+)
+
+FEWER_TAGS = Message(
+    "review.first.fewer_tags",
+    "Hide unchanged tags",
+    "Review, fewer tags.",
+)
+
+UNCHANGED_TAG_COUNT = Message(
+    "review.first.same_tags",
+    "{n} unchanged",
+    "Review, same tags.",
+    fields={"n": "number"},
+)
+
+COVER_NOW = Message(
+    "review.first.cover_now",
+    "Cover now",
+    "Review, cover now.",
+)
+
+COMPARE_LARGE = Message(
+    "review.first.compare_large",
+    "Compare large",
+    "Review, compare large.",
+)
+
+SONG_ONLY = Message(
+    "review.first.song_only",
+    "This song only.",
+    "Review, song only.",
+)
+
+COVER_KEPT = Message(
+    "review.first.cover_kept",
+    "You keep this cover.",
+    "Review, cover kept.",
+)
+
+NO_EMBED = Message(
+    "review.first.no_embed",
+    "This cover will not be written with the tags.",
+    "Review, no embed.",
+)
+
+IN_FILE = Message(
+    "review.first.in_file",
+    "in the file",
+    "Review, in file.",
+)
+
+LOCAL_COVER = Message(
+    "review.first.local_cover",
+    "Chosen file",
+    "Review, local cover.",
+)
+
+LINK_COVER = Message(
+    "review.first.link_cover",
+    "Chosen link",
+    "Review, link cover.",
+)
+
+KEPT_COUNT = Message(
+    "review.first.kept_count",
+    "You keep {n} tag as it is.",
+    "Review, kept count.",
+    plural="You keep {n} tags as they are.",
+    fields={"n": "number"},
+)
+
 TITLE_WARNING = Message(
     "review.warning.titles",
     "The titles are very different. Check that this is the same song.",
@@ -411,4 +597,161 @@ RAIL_ALL_FILTERS_TIP = Message(
 )
 RAIL_NOTHING = Message(
     "review.rail_nothing", "No filters for this list.", "In place of Review's filters."
+)
+
+# Album cover choices.
+
+ALBUM_WHICH = Message(
+    "review.album_covers.which",
+    "Which song has which cover",
+    "Review, album covers.",
+)
+
+ALBUM_SEE = Message(
+    "review.album_covers.see",
+    "See the covers",
+    "Review, album covers.",
+)
+
+ALBUM_DIFFERENT = Message(
+    "review.album_covers.different",
+    "This album has {n} cover",
+    "Review, album covers.",
+    plural="This album has {n} different covers",
+    fields={"n": "number"},
+)
+
+ALBUM_SONGS = Message(
+    "review.album_covers.songs",
+    "{n} song",
+    "Review, album covers.",
+    plural="{n} songs",
+    fields={"n": "number"},
+)
+
+ALBUM_BACK = Message(
+    "review.album_covers.back",
+    "Back to the list",
+    "Review, album covers.",
+)
+
+ALBUM_POSITION = Message(
+    "review.album_covers.position",
+    "Album {index} of {total}",
+    "Review, album covers.",
+    fields={"index": "number", "total": "number"},
+)
+
+ALBUM_PREVIOUS = Message(
+    "review.album_covers.previous",
+    "Previous album",
+    "Review, album covers.",
+)
+
+ALBUM_NEXT = Message(
+    "review.album_covers.next",
+    "Next album",
+    "Review, album covers.",
+)
+
+ALBUM_NONE = Message(
+    "review.album_covers.none",
+    "No cover",
+    "Review, album covers.",
+)
+
+ALBUM_UNCHECKED = Message(
+    "review.album_covers.unchecked",
+    "Not checked",
+    "Review, album covers.",
+)
+
+ALBUM_USE = Message(
+    "review.album_covers.use",
+    "Use for this album",
+    "Review, album covers.",
+)
+
+ALBUM_KEEP = Message(
+    "review.album_covers.keep",
+    "Keep the covers as they are",
+    "Review, album covers.",
+)
+
+REVIEW_ALBUM_SCOPE = Message(
+    "review.album_covers.scope",
+    "You decide for the whole album",
+    "Review, album covers.",
+)
+
+ALBUM_PROMISE = Message(
+    "review.album_covers.promise",
+    "Nothing is written yet.",
+    "Review, album covers.",
+)
+
+ALBUM_SAVING = Message(
+    "review.album_covers.saving",
+    "Saving your cover choices…",
+    "Review, album covers.",
+)
+
+ALBUM_SAVED = Message(
+    "review.album_covers.saved",
+    "Cover choice saved. No files changed.",
+    "Review, album covers.",
+)
+
+ALBUM_RETRY = Message(
+    "review.album_covers.retry",
+    "Could not save this choice. Check the album and try again.",
+    "Review, album covers.",
+)
+
+ALBUM_EXISTING = Message(
+    "review.album_covers.existing",
+    "Songs with a saved choice keep it.",
+    "Review, album covers.",
+)
+
+ALBUM_NO_STORE = Message(
+    "review.album_covers.no_store",
+    "Turn on saving reviewed covers in Settings first.",
+    "Review, album covers.",
+)
+
+ALBUM_NOTE = Message(
+    "review.album_covers.note",
+    "Chosen in Review for this album.",
+    "Review, album covers.",
+)
+
+ALBUM_KEPT_NOTE = Message(
+    "review.album_covers.kept_note",
+    "Keep the current covers on this album.",
+    "Review, album covers.",
+)
+
+ALBUM_INCOMPLETE = Message(
+    "review.album_covers.incomplete",
+    "Check all covers in Albums first.",
+    "Review, album covers.",
+)
+
+ALBUM_FAILED = Message(
+    "review.album_covers.failed",
+    "Could not check this album. Go back to the list and try again.",
+    "Review, album covers.",
+)
+
+ALBUM_CHANGED = Message(
+    "review.album_covers.changed",
+    "The selection changed. Choose again.",
+    "Review, album covers.",
+)
+
+ALBUM_LIMIT = Message(
+    "review.album_covers.limit",
+    "Choose an album with up to 256 songs.",
+    "Review, album covers.",
 )

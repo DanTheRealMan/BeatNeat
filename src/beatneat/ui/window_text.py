@@ -25,6 +25,7 @@ from beatneat.domain.pipeline import (
 )
 from beatneat.messages import display_date, display_number, display_time, viewing_draft
 from beatneat.ui import messages_progress as timing
+from beatneat.ui.storage_sizes import storage_size
 from beatneat.ui.system_error_words import plain_words
 
 
@@ -91,17 +92,7 @@ def local_time_text(value: datetime) -> str:
 def format_bytes(byte_count: int) -> str:
     """Format non-negative storage measurements without hiding small values."""
 
-    value = max(0, byte_count)
-    if value < 1024:
-        return f"{value:,} B"
-    for suffix in ("KiB", "MiB", "GiB", "TiB"):
-        value_float = value / 1024
-        if value_float < 1024 or suffix == "TiB":
-            if viewing_draft():
-                return f"{display_number(value_float, decimals=1)} {suffix}"
-            return f"{value_float:.1f} {suffix}"
-        value = round(value_float)
-    raise AssertionError("unreachable byte formatter state")
+    return storage_size(max(0, byte_count))
 
 
 # 0.8.26: a long path wraps at its folders: a zero-width space after each separator gives Qt's

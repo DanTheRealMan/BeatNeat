@@ -132,6 +132,9 @@ def test_pattern_leaves_a_changed_group_out_before_counting_the_pilot(page, edit
     assert sent == (paths(second) if pilot else paths(second) | paths(third))
     question = controller._hooks.confirm.call_args.args[0]
     assert "1 group stays as it is because of your choices." in question.scope
+    assert question.revise_label == "Show these groups" and callable(question.revise)
+    assert first["members"][0]["title"] in question.scope
+    assert all(path in preview["_edited"][0] for path in paths(first))
     assert sent <= {row.tooltip for row in question.rows}
     if edit != "saved":
         assert controller.item(first["group_id"]) is first
@@ -270,7 +273,9 @@ def test_step_through_only_sends_the_copies_named_in_the_question(page):
     work()
     question = controller._hooks.confirm.call_args.args[0]
     sent = {str(p) for p in service.execute_duplicate_copies_removal.call_args.kwargs["paths"]}
-    assert sent == paths(first) - {one}
+    kept = {str(p) for p in service.execute_duplicate_copies_removal.call_args.kwargs["kept_paths"]}
+    assert kept == {one}
+    assert sent - kept == paths(first) - {one}
     assert sent <= {row.tooltip for row in question.rows}
 
 

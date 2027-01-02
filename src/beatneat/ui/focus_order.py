@@ -66,8 +66,8 @@ def place_in_tab_order(root: QWidget, after: QWidget, *, after_inside: bool = Fa
     try:
         QWidget.setTabOrder(after, root)
     finally:
-        moved.restore()
         anchor.restore()
+        moved.restore()
 
 
 class _Compound:
@@ -76,30 +76,28 @@ class _Compound:
 
     def __init__(self, widget: QWidget, *, inside: bool) -> None:
         self._widget = widget
-        self._policy = widget.focusPolicy()
-        self._proxied = False
+        # Qt passes a policy down the entire proxy chain. Save it before changing any link.
+        self._kept = [(widget, widget.focusPolicy())]
         stand_in = widget.focusProxy()
+        while stand_in is not None:
+            self._kept.append((stand_in, stand_in.focusPolicy()))
+            stand_in = stand_in.focusProxy()
         proxy = None
-        if inside and stand_in is None and not _takes_focus(widget):
+        if inside and widget.focusProxy() is None and not _takes_focus(widget):
             proxy = first_focus_widget(widget)
-        # Qt hands each policy on to the widget that stands in. A search field that is left with
-        # "only with Tab" takes no click any more: a proxy of its own keeps what it had, and the
-        # one for this moment comes after the policy and goes before it.
-        self._kept = None if stand_in is None else (stand_in, stand_in.focusPolicy())
-        if self._policy == Qt.FocusPolicy.NoFocus:
+        self._proxied = proxy is not None
+        if widget.focusPolicy() == Qt.FocusPolicy.NoFocus:
             widget.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         if proxy is not None:
             widget.setFocusProxy(proxy)
-            self._proxied = True
 
     def restore(self) -> None:
         if self._proxied:
             self._widget.setFocusProxy(None)  # type: ignore[arg-type]  # None clears it
-        if self._widget.focusPolicy() != self._policy:
-            self._widget.setFocusPolicy(self._policy)
-        if self._kept is not None:
-            stand_in, policy = self._kept
-            stand_in.setFocusPolicy(policy)
+        # Restore the owner first so its policy cannot overwrite a restored proxy's.
+        for widget, policy in self._kept:
+            if widget.focusPolicy() != policy:
+                widget.setFocusPolicy(policy)
 
 
 def focus_run(root: QWidget) -> Iterator[QWidget]:

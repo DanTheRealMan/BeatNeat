@@ -261,8 +261,8 @@ combined shard evidence.
 
 ## Database and migrations
 
-The schema has 173 Alembic revisions in one linear chain under
-`src/beatneat/db/migrations/versions/`. The head is `0206_plex_field_locks`.
+The schema has 177 Alembic revisions in one linear chain under
+`src/beatneat/db/migrations/versions/`. The head is `0213_duplicate_entries`.
 
 - Add each migration test filename to `_REAL_MIGRATION_MODULES` in `tests/conftest.py` so
   pytest runs the packaged Alembic chain. Run `tests/unit/test_database_template_policy.py`.
@@ -468,6 +468,9 @@ one.
   workspaces with `Workspace`, never a row number. Research opens contextually from Library and
   Review and is hidden from the navigation rail; Documentation's row (0.8.61) and
   `MainWindow.show_documentation` both open it through `NavigationController.go_to_workspace`.
+- Home and the Review badge use `ReviewQueueController.to_decide_count()`. The Apply count
+  stays separate. The activity strip follows worker identity through shutdown. Full Auto
+  binds its Activity and Undo actions to the operation ID returned by that run.
 - A job's completion point calls `self.shell.announce(...)` (`ui/shell_wiring.py`) with the
   past-tense title, the detail, View and, after a write, the existing Undo slot. Errors keep their
   banners and dialogs.

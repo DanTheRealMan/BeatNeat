@@ -6,12 +6,16 @@ from unittest.mock import Mock
 
 import pytest
 
+from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui import write_cover_page as covers
 
 
 @pytest.mark.parametrize("stop,expected", [(500, [500]), (1000, [500, 500]), (None, [500, 500, 1])])
-def test_cover_dispatch_after_progress(tmp_path: Path, stop, expected):
-    service = Mock()
+def test_cover_dispatch_after_progress(tmp_path: Path, request, stop, expected):
+    # Each part rechecks the saved cover decisions before handing off its files.
+    engine = create_database(tmp_path / "covers.sqlite3")
+    request.addfinalizer(engine.dispose)
+    service = Mock(session_factory=create_session_factory(engine))
     tool = covers.WriteCoverTool(
         Mock(plex_enabled=False, backup_strategy="full_file"), lambda: service
     )

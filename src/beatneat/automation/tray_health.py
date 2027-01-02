@@ -49,6 +49,7 @@ def _saved(service: AutomationService) -> tuple[HealthFacts, str | None]:
         settings.home_backup_warning_days,
         settings.cache_space_warning_percent,
         minimum_percent=settings.recovery_min_free_percent,
+        recovery_chosen=int(bool(settings.backup_directory)),
         invalid_acoustid_application=int(packaged_application_key_state() == "invalid"),
     )
     path = service.paths.database_path
@@ -113,18 +114,28 @@ def _drive(path: Path, drives: dict[int, int], role: int) -> int:
     return role
 
 
+def _first_there(path: Path) -> Path | None:
+    """The folder, or the closest one above it: the first change makes the recovery folder."""
+    if not Path(path.anchor).exists():
+        return None
+    return next((part for part in (path, *path.parents) if part.exists()), None)
+
+
 def _recovery(facts: HealthFacts, directory: str, drives: dict[int, int]) -> HealthFacts:
     try:
         path = Path(directory).expanduser()
         if not path.is_absolute() or ".." in path.parts:
             return facts
-        usage = disk_usage(path)
+        there = _first_there(path)
+        if there is None:
+            return facts
+        usage = disk_usage(there)
         if usage.total:
             return replace(
                 facts,
                 recovery_free=usage.free,
                 recovery_total=usage.total,
-                recovery_drive=_drive(path, drives, 2),
+                recovery_drive=_drive(there, drives, 2),
             )
     except (OSError, ValueError, RuntimeError):
         pass

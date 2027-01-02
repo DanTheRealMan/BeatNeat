@@ -278,13 +278,16 @@ def test_a_group_that_may_not_be_changed_removes_nothing() -> None:
 
 def test_a_cleared_box_keeps_the_copy() -> None:
     view = why_view(CASES["owner"](), unchecked=frozenset({DOWNLOAD.path}))
-    assert view.title == "Why these 3 copies are kept"
-    stays = next(copy for copy in view.kept if copy.path == DOWNLOAD.path)
-    assert (stays.badge, stays.reason) == (
-        "Your choice",
-        "You cleared “Remove this copy”, so it stays.",
+    # 0.9.13: it stays in its place below, without a tick. The title heads the cards above.
+    assert view.title == "Why these 2 copies are kept"
+    assert DOWNLOAD.path not in {copy.path for copy in view.kept}
+    below = {copy.path: copy for copy in view.removed}
+    assert set(below) == {DOWNLOAD.path, SAMPLER.path}
+    assert (below[DOWNLOAD.path].icon, below[DOWNLOAD.path].reason) == (
+        "yours",
+        "You keep it. Its places in playlists stay.",
     )
-    assert [copy.path for copy in view.removed] == [SAMPLER.path]
+    assert below[SAMPLER.path].icon == "remove"
 
 
 # -- the truth ------------------------------------------------------------------------------------

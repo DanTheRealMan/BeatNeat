@@ -22,6 +22,13 @@ def highlighted_difference(runs: tuple[DifferenceRun, ...], label: str = "") -> 
 
 
 class ReviewComparisonLabel(QLabel):
+    _kept = False
+
+    def set_kept(self, kept: bool) -> None:
+        if self._kept != kept:
+            self._kept = kept
+            self._render()
+
     def __init__(self, text: str = "") -> None:
         super().__init__(text)
         self._shown_text = text
@@ -51,6 +58,13 @@ class ReviewComparisonLabel(QLabel):
 
     def _render(self) -> None:
         text = self._shown_text
+        if self._kept:
+            from beatneat.ui.messages_review import KEPT_INSTEAD
+
+            self.setTextFormat(Qt.TextFormat.PlainText)
+            super().setText(KEPT_INSTEAD(value=text))
+            self.setAccessibleDescription(KEPT_INSTEAD(value=text))
+            return
         label = self._difference_label
         highlighted = self._difference_runs if text == self._different_text else ()
         if not highlighted and not label:

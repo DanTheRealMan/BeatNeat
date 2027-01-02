@@ -378,7 +378,8 @@ def test_every_writing_tool_asks_at_preview_in_a_read_only_window(
 
     window, _writer, _lease, _threads, transport, questions = _read_only(qtbot, tmp_path, HELPER)
     window.tools_wiring.open_tool(key)
-    page = window.tools_workspace.run_page
+    # Release IDs, Credits and two more open in Activity (0.9.13).
+    page = window.tools_workspace.current_moved_page() or window.tools_workspace.run_page
     assert page.adapter is not None and page.adapter.key == key
     width = len(page.adapter.columns)
     # A row the tool can change (Plex artist items previews only repairable ones). The chips and

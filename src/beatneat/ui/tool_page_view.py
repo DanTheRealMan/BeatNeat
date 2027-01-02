@@ -279,7 +279,9 @@ class ToolPageView:
         self.touches = self._declared = tool_touches(adapter)
         self._undo_read = None
         self.server = str(getattr(adapter, "server_name", "") or "")
-        shell.help_topic = adapter.help_topic
+        from beatneat.ui.guide_tasks import TASK_TOPICS
+
+        shell.help_topic = TASK_TOPICS.get(adapter.key, adapter.help_topic)
         description = header_text(
             adapter.key,
             display.adapter_text(
@@ -306,6 +308,11 @@ class ToolPageView:
         self._drafts.clear()
         self._receipt_scope = ""
         self._build_filters(getattr(adapter, "filters", ()))
+        make_line = getattr(adapter, "cover_read_line", None)
+        if adapter.key == "folder_art" and make_line is not None:
+            line = make_line()
+            self._scope_widgets.append(line)
+            shell.add_scope(line)
         field = self.scope_row.widgets.get("artists")
         if adapter.key in {"plex_artists", "album_duplicates"} and isinstance(field, QLineEdit):
             self.artist_picker = ArtistChoice(field)

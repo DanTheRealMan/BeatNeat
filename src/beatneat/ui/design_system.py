@@ -51,6 +51,8 @@ from PySide6.QtWidgets import (
 from beatneat import __version__
 from beatneat.messages import viewing_draft
 from beatneat.ui import messages_review
+from beatneat.ui import messages_writer_access as access_labels
+from beatneat.ui import messages_writer_controls as msg
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import (
     NO_ACTION_ICON,
@@ -210,6 +212,9 @@ COVER_STATE_VOCABULARY: tuple[StatePresentation, ...] = (
 COVER_STATE_BY_KEY = {state.key: state for state in COVER_STATE_VOCABULARY}
 # Every badge a model may name in STATE_KEY_ROLE: the track states and the cover states.
 ALL_STATES_BY_KEY = {**STATE_BY_KEY, **COVER_STATE_BY_KEY}
+ALL_STATES_BY_KEY["review_check"] = StatePresentation(
+    "review_check", "Check", "accent", "outline", "!", STATE_BY_KEY["ready"].meaning
+)
 STATE_TONES = ("neutral", "accent", "ok", "danger")
 STATE_EMPHASES = ("solid", "outline")
 
@@ -225,7 +230,7 @@ def state_badge_text(state: StatePresentation) -> str:
 def state_glyph_shape(state: StatePresentation) -> str:
     """The painted shape of a state's glyph (``action_icons.STATE_GLYPH_SHAPES``)."""
 
-    return STATE_GLYPH_SHAPES[state.glyph]
+    return "warning" if state.key == "review_check" else STATE_GLYPH_SHAPES[state.glyph]
 
 
 def reserve_glyph_margin(label: QLabel, wanted: int) -> None:
@@ -801,6 +806,37 @@ class ConfidenceBarDelegate(TextItemDelegate):
         self.initStyleOption(surface, index)
         text = surface.text
         fraction = percent_of(text) if text else None
+        warning = getattr(index.model(), "confidence_warning", None)
+        if (
+            fraction is None
+            and text
+            and warning is not None
+            and warning(index.row())
+            and surface.widget is not None
+        ):
+            surface.text = ""
+            surface.widget.style().drawControl(
+                QStyle.ControlElement.CE_ItemViewItem, surface, painter, surface.widget
+            )
+            painter.save()
+            box = option.rect.adjusted(6, 0, -4, 0)
+            color = option.palette.color(QPalette.ColorRole.Text)
+            paint_state_glyph(
+                painter, "warning", QRectF(box.left(), box.center().y() - 6, 12, 12), color
+            )
+            strong = QFont(option.font)
+            strong.setWeight(QFont.Weight.DemiBold)
+            painter.setFont(strong)
+            painter.setPen(color)
+            painter.drawText(
+                box.adjusted(17, 0, 0, 0),
+                Qt.AlignmentFlag.AlignVCenter,
+                QFontMetrics(strong).elidedText(
+                    text, Qt.TextElideMode.ElideRight, max(0, box.width() - 17)
+                ),
+            )
+            painter.restore()
+            return
         if fraction is None:
             super().paint(painter, option, index)
             return
@@ -1178,34 +1214,23 @@ class TopBar(QFrame):
         self.writer_menu.setObjectName("writerLeaseMenu")
         self.take_over_writing_action = QAction(words.SETTINGS_ACTION_TAKE_OVER(), self.writer_menu)
         self.take_over_writing_action.setObjectName("takeOverWritingAction")
-        self.take_over_writing_action.setToolTip(
-            "Ask the background server that holds the database writer lease to drain and "
-            "exit, then take the lease (asks for confirmation first)."
-        )
+        self.take_over_writing_action.setToolTip(msg.WRITER_CONTROLS_TAKE())
         self.take_over_writing_action.triggered.connect(self.take_over_writing_requested)
-        self.stop_takeover_action = QAction("Stop waiting for the server", self.writer_menu)
+        self.stop_takeover_action = QAction(msg.WRITER_CONTROLS_STOP(), self.writer_menu)
         self.stop_takeover_action.setObjectName("stopTakeoverAction")
-        self.stop_takeover_action.setToolTip(
-            "Stop waiting; the window stays read-only and the server keeps draining."
-        )
+        self.stop_takeover_action.setToolTip(msg.WRITER_CONTROLS_STOP_HINT())
         self.stop_takeover_action.triggered.connect(self.stop_takeover_requested)
         # 0.8.59: while this window writes beside a read-only automation server.
-        self.hand_writing_action = QAction("Hand writing to the server…", self.writer_menu)
-        self.hand_writing_action.setObjectName("handWritingToServerAction")
-        self.hand_writing_action.setToolTip(
-            "Let the background server on this computer write instead of this window: once "
-            "nothing runs here, the server takes writing and this window becomes read-only "
-            "(asks for confirmation first)."
+        self.hand_writing_action = QAction(
+            access_labels.WRITER_ACCESS_HAND_LABEL(), self.writer_menu
         )
+        self.hand_writing_action.setObjectName("handWritingToServerAction")
+        self.hand_writing_action.setToolTip(msg.WRITER_CONTROLS_HAND())
         self.hand_writing_action.triggered.connect(self.hand_writing_requested)
         # 0.9.7: after Take over writing: start the background server again and let it write.
-        self.give_back_action = QAction("Give writing back", self.writer_menu)
+        self.give_back_action = QAction(access_labels.WRITER_ACCESS_GIVE(), self.writer_menu)
         self.give_back_action.setObjectName("giveWritingBackAction")
-        self.give_back_action.setToolTip(
-            "Start the background server again and let it write instead of this window: once "
-            "nothing runs here, it takes writing and this window becomes read-only (asks for "
-            "confirmation first)."
-        )
+        self.give_back_action.setToolTip(msg.WRITER_CONTROLS_GIVE())
         self.give_back_action.triggered.connect(self.give_back_requested)
         self.check_server_action = QAction(words.WRITER_CHECK_SERVER(), self.writer_menu)
         self.check_server_action.setObjectName("checkWriterServerAction")

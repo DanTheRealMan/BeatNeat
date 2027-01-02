@@ -62,6 +62,7 @@ The application data folder holds the database and the files that belong with it
 | `reviewed-covers/` | The bytes of covers you reviewed, named by their SHA-256, so a cover you approved can be written even if its source stops answering. Bounded in size; the oldest go first. |
 | `reports/` | Audit and repair reports, each a new file that never replaces another. |
 | `manifests/` | Library manifests you export: each file's size and SHA-256, for checking a backup. |
+| `inventory.sqlite3-permissions.json` | The numbers of the permissions that count now, so that Inbox folders may work by themselves. A backup of the database doesn't hold it, a restore removes it, and a copy of it doesn't count. After a restore, in a copied data folder or without this file, BeatNeat asks again. |
 | `database-retention/` | Saved database-retention plans, between their preview and their execution. |
 | `credentials.lock` | An empty file. BeatNeat's programs take turns with it when they change a saved key. |
 | State files (`*.json`) | Small records of when something last ran or what is pending: the update check, SQLite updates, the accuracy report, the intake and manifest checks, the deep check-up, the overnight measurement of mood, tempo and key, Plex and mirror health, a scheduled database restore or compaction, and a server restart. |

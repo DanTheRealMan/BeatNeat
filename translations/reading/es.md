@@ -8,12 +8,12 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 
 | Parte | Páginas | Números |
 | ---: | --- | --- |
-| [Parte 1](es.md) | Inicio, Revisión, Biblioteca, Duplicados, Actividad | 1–186, 400–944, 1567–1575, 1579–1600, 1623–1626, 1682–1689, 1704, 1800–1813, 1853–2040, 2110–2118, 2122–2139, 2143–2233, 2239–2248, 3120, 3212–3213, 3264–3265, 3286, 3289–3292, 3385–3515, 3519–3528, 3532–3536 |
-| [Parte 2](es-2.md) | Herramientas, Ajustes, Configuración inicial, Menús, diálogos y ayuda | 190–397, 948–1566, 1576–1578, 1601–1622, 1627–1681, 1690–1702, 1705–1708, 1850–1852, 2100–2102, 2120–2121, 2140–2141, 2234–2238, 2249–3118, 3123–3210, 3240–3263, 3280–3285, 3287–3288, 3293–3384, 3516–3517, 3529–3531, 3537–3548 |
+| [Parte 1](es.md) | Inicio, Revisión, Biblioteca, Duplicados, Actividad | 1–186, 400–944, 1567–1575, 1579–1600, 1623–1626, 1682–1689, 1704, 1800–1813, 1853–2040, 2110–2118, 2122–2139, 2143–2233, 2239–2248, 3120, 3212–3213, 3264–3265, 3286, 3289–3292, 3385–3515, 3519–3528, 3532–3536, 3633–3718, 3819–3836, 3933–3949, 4140–4166, 4250–4274 |
+| [Parte 2](es-2.md) | Herramientas, Estadísticas, Ajustes, Configuración inicial, Menús, diálogos y ayuda | 190–397, 948–1566, 1576–1578, 1601–1622, 1627–1681, 1690–1702, 1705–1708, 1850–1852, 2100–2102, 2120–2121, 2140–2141, 2234–2238, 2249–3118, 3123–3210, 3240–3263, 3280–3285, 3287–3288, 3293–3384, 3516–3517, 3529–3531, 3537–3632, 3719–3818, 3837–3932, 3950–4105, 4167–4242 |
 
-## 1. Avisos y confirmaciones (1021)
+## 1. Avisos y confirmaciones (1194)
 
-### Lee primero · riesgo de perder datos (247)
+### Lee primero · riesgo de perder datos (348)
 
 #### Inicio
 
@@ -65,6 +65,24 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 | 3524 | To write the changes again, approve and apply them again in Review. | Para volver a escribir los cambios, apruébalos y aplícalos otra vez en Revisión. |
 | 3535 | Each file is backed up and verified first. BeatNeat then keeps the old tags, so Activity can undo the change. | Primero se guarda y se comprueba una copia de cada archivo. Después BeatNeat conserva las etiquetas antiguas, así que puedes deshacer el cambio en Actividad. |
 | 3536 | Keep the old tags for Undo, record the change in Activity, then release the temporary backups. | Conservar las etiquetas antiguas para deshacer, anotar el cambio en Actividad y después liberar las copias temporales. |
+| 4144 | This track | Esta canción |
+| 4145 | Approve or Keep as is. Neither writes the file. | Aprobar o Conservar. El archivo queda intacto. |
+| 4146 | Approved files: {n} ready to write | Archivos aprobados para escribir: {n} |
+| 4147 | Check title | Revisar título |
+| 4148 | Check song | Revisar canción |
+| 4149 | Check the title | Revisa el título |
+| 4150 | MusicBrainz changed this recording after BeatNeat matched your file. Is {title} right? | MusicBrainz cambió esta grabación después de la comparación. ¿Es correcto el título {title}? |
+| 4151 | Check the title before you approve. Nothing is written yet. | Revisa el título antes de aprobar. Aún no se ha escrito nada. |
+| 4154 | kept, not {value} | se conserva en lugar de {value} |
+| 4160 | This song only. | Solo esta canción. |
+| 4161 | You keep this cover. | Conservas esta portada. |
+| 4162 | This cover will not be written with the tags. | Esta portada no se escribirá con las etiquetas. |
+| 4165 | 1 · You keep {n} tag as it is.<br>2 · You keep {n} tags as they are.<br>1 000 000 · You keep {n} tags as they are. | 1 · Conservas {n} etiqueta sin cambios.<br>2 · Conservas {n} etiquetas sin cambios.<br>1 000 000 · Conservas {n} etiquetas sin cambios. |
+| 4260 | Use for this album | Usar para este álbum |
+| 4261 | Keep the covers as they are | Conservar las portadas actuales |
+| 4262 | You decide for the whole album | Tú decides para todo el álbum |
+| 4263 | Nothing is written yet. | Aún no se escribe nada. |
+| 4267 | Songs with a saved choice keep it. | Se conservan las elecciones guardadas. |
 
 #### Biblioteca
 
@@ -117,6 +135,27 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 | 3514 | Delete finished · {moved} moved · {failed} failed | Eliminación terminada · movidos: {moved} · con error: {failed} |
 | 3515 | Stays in place. {reason} | Se queda en su sitio. {reason} |
 | 3525 | A written change was undone. The file is as it was before. | Se deshizo un cambio escrito. El archivo está como antes. |
+| 3712 | Remove the saved view {name}? | ¿Quitar la vista guardada {name}? |
+| 3819 | BeatNeat can't read the audio of these files. Remove the ones you have another readable copy of. Activity can restore the batch from the recovery folder. When a backup copy decodes better, replace the file's audio from it instead. | BeatNeat no puede leer el audio de estos archivos. Quita aquellos de los que tengas otra copia legible. Actividad puede restaurar el lote desde la carpeta de recuperación. Si una copia de seguridad se decodifica mejor, usa su audio. |
+| 3820 | End the replacement after the current file (it asks first); the files done so far stay replaced, and Undo puts them back. It can't pause part-way. | Tras confirmar, terminar la sustitución al acabar este archivo. Los archivos sustituidos se mantienen y Deshacer los restaura. No se puede pausar. |
+| 3821 | Take the selected files' audio from the backup copies that decode better, under their own tags (asks first). | Tras confirmar, usar el audio de copias que se decodifiquen mejor y conservar las etiquetas de los archivos elegidos. |
+| 3822 | Remove the selected files that have a readable copy (all of them when none is selected): recoverable, asks first. | Quitar archivos elegidos con copia legible (todos si no hay selección). Pide confirmación y permite restaurarlos. |
+| 3823 | No selected file has a readable copy to keep instead. | Ningún archivo elegido tiene una copia legible para conservar. |
+| 3824 | Select files whose backup decodes better (Check backups finds them). | Elige archivos con una copia que se decodifique mejor (Comprobar copias). |
+| 3825 | {words} · the removal stays paused with {left} left | {words} · retirada en pausa, quedan {left} |
+| 3826 |  · paused with {files} left; Continue checks them again and asks you to confirm them |  · en pausa, quedan {files}. Continuar comprueba de nuevo y pide confirmación |
+| 3827 | Nothing can be removed:  | No se puede quitar nada:  |
+| 3828 | Removal cancelled. No files changed. | Retirada cancelada. No se modificó ningún archivo. |
+| 3829 | Removal cancelled · nothing changed | Retirada cancelada · sin cambios |
+| 3933 | Check each file and its readable copy are exactly as they were in the preview. | Comprobar que cada archivo y su copia legible coincidan exactamente con la vista previa. |
+| 3934 | Give each file's Plex rating, plays, collections and labels to its readable copy, and record it. | Pasar la valoración, las reproducciones, las colecciones y las etiquetas de Plex de cada archivo a su copia legible y registrar el cambio. |
+| 3935 | Move each file to the Recycle Bin or the recovery folder (never deleted) and point its Plex playlist entries at its copy. | Mover cada archivo a la papelera o a la carpeta de recuperación (sin borrarlo) y dirigir sus entradas en las listas de Plex a su copia. |
+| 3936 | Ask Plex to rescan the folders and check it no longer lists the removed files. | Pedir a Plex que vuelva a analizar las carpetas y comprobar que ya no muestre los archivos retirados. |
+| 3937 | Undo in Activity brings the files back from the recovery folder and takes back what moved in Plex. Restore files in the Recycle Bin in Windows. | Deshacer en Actividad recupera los archivos de la carpeta de recuperación y revierte los cambios en Plex. Restaura los archivos de la papelera desde Windows. |
+| 3938 | 1 · Each file's Plex playlist entries go to its readable copy, and {count} file gives its Plex rating, plays, collections and labels to its copy.<br>2 · Each file's Plex playlist entries go to its readable copy, and {count} files give their Plex ratings, plays, collections and labels to their copies.<br>1 000 000 · Each file's Plex playlist entries go to its readable copy, and {count} files give their Plex ratings, plays, collections and labels to their copies. | 1 · Cada archivo se sustituye por su copia legible en las listas de Plex. La copia de {count} archivo también recibe su valoración, reproducciones, colecciones y etiquetas de Plex.<br>2 · Cada archivo se sustituye por su copia legible en las listas de Plex. Las copias de {count} archivos también reciben las valoraciones, reproducciones, colecciones y etiquetas de Plex.<br>1 000 000 · Cada archivo se sustituye por su copia legible en las listas de Plex. Las copias de {count} de archivos también reciben las valoraciones, reproducciones, colecciones y etiquetas de Plex. |
+| 3939 | Each file's Plex playlist entries go to its readable copy. | En las listas de reproducción de Plex, cada archivo se sustituye por su copia legible. |
+| 3940 | This moves {destinations}.  | Se moverá lo siguiente: {destinations}.  |
+| 3941 | Their readable copies keep their place in Plex playlists. Restore in Activity brings them back. | Las copias legibles mantienen su lugar en las listas de Plex. Restaurar en Actividad recupera los archivos. |
 
 #### Duplicados
 
@@ -286,8 +325,70 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 | 3286 | The result of the Undo is not known | No se sabe si el cambio se deshizo |
 | 3526 | Check every file before you confirm. This closes the recovery entry and records your decision in Activity. BeatNeat will leave every file where it is. | Comprueba todos los archivos antes de confirmar. Esto cierra la entrada de recuperación y registra tu decisión en Actividad. BeatNeat dejará todos los archivos donde están. |
 | 3527 | Decision recorded in Activity. No files changed. | Decisión registrada en Actividad. No ha cambiado ningún archivo. |
+| 3633 | When an Apply, a cover write or an Undo was interrupted before it published anything, startup recovery moved its own incomplete copy into the backup folder's interrupted-stage folder and kept it. The file the operation started from was unchanged, so these copies are no longer needed. Nothing is removed until you confirm the preview. | Si se interrumpió Aplicar, la escritura de una carátula o Deshacer antes de cambiar nada, la recuperación guardó la copia incompleta en interrupted-stage dentro de las copias de seguridad. El original no cambió. Ya no se necesitan estas copias. No se quitará nada sin confirmar la vista previa. |
+| 3634 | Clears the copies of {folders}: {files}, {size}. | Quita las copias de {folders}: {files}, {size}. |
+| 3635 | 1 · {folders} kept: its operation still needs recovery attention or is still open.<br>2 · {folders} kept: their operation still needs recovery attention or is still open.<br>1 000 000 · {folders} kept: their operation still needs recovery attention or is still open. | 1 · Se conserva {folders}: operación abierta o pendiente de recuperación.<br>2 · Se conservan {folders}: operación abierta o pendiente de recuperación.<br>1 000 000 · Se conservan {folders}: operación abierta o pendiente de recuperación. |
+| 3636 | They go to the Windows Recycle Bin, where you can restore them until it is emptied. | Van a la papelera de Windows y se pueden restaurar hasta que se vacíe. |
+| 3637 | Clear {folders} of interrupted-stage copies? | ¿Quitar copias interrumpidas de {folders}? |
+| 3638 | Moves copies to the Recycle Bin | Mueve copias a la papelera |
+| 3639 | The incomplete copies of {folders} ({files}, {size}) go to the Windows Recycle Bin. | Las copias incompletas de {folders} ({files}, {size}) van a la papelera de Windows. |
+| 3640 | In the Windows Recycle Bin | En la papelera de Windows |
+| 3641 | the copies of operations that still need recovery | las copias de operaciones pendientes de recuperación |
+| 3642 | Check every planned file is exactly as it was in the preview; stop and remove nothing if one changed. | Comparar cada archivo con la vista previa. Si algo cambió, detenerse sin quitar nada. |
+| 3643 | Move each planned folder to the Windows Recycle Bin. | Mover cada carpeta prevista a la papelera de Windows. |
+| 3644 | Record the cleanup in Activity. | Registrar la limpieza en Actividad. |
+| 3645 | Restore them from the Windows Recycle Bin until it is emptied. | Restaurar desde la papelera de Windows antes de vaciarla. |
+| 3646 | Preview what would be cleared first. | Revisa primero lo que se quitaría. |
+| 3647 | Review what goes, then clear the copies. | Revisa lo que se quitará y quita las copias. |
+| 3648 | Cleanup cancelled. The folders already cleared stay in the Recycle Bin. | Limpieza cancelada. Las carpetas retiradas quedan en la papelera. |
+| 3657 | Decide the files again in Review instead; a fresh decision is needed before any write. | Vuelve a decidir sobre los archivos en Revisión. Hace falta una decisión nueva antes de escribir. |
+| 3658 | BeatNeat can prove what happened to this entry: record it. No file is changed. | BeatNeat puede demostrar qué pasó. Regístralo sin cambiar archivos. |
+| 3659 | Record that you checked these files and they are as you expect. Only the journal changes; Undo puts the entry back. | Registra que comprobaste los archivos y están como esperabas. Solo cambia el diario. Deshacer restaura la entrada. |
+| 3660 | Put this entry back in the recovery list. No file changes. | Devolver la entrada a la lista de recuperación sin cambiar archivos. |
+| 3661 | This entry cannot be settled from its records. | Los registros no bastan para resolver esta entrada. |
+| 3662 | Check this entry before marking it resolved. | Comprueba esta entrada antes de marcarla como resuelta. |
+| 3663 | This entry has no recovery decision to undo. | No hay decisión que deshacer para esta entrada. |
+| 3664 | Marked as resolved. Undo puts it back in the recovery list. | Marcada como resuelta. Deshacer la devuelve a la lista de recuperación. |
+| 3665 | If these files are as you expect, mark the entry as resolved. No file changes. | Si los archivos están como esperabas, marca la entrada como resuelta. No se cambia ningún archivo. |
+| 3670 | Full file backup (the default) keeps the originals for Undo. Remove older backups to free space in the recovery folder. Library files are never touched, and nothing is removed until you confirm the preview. | La copia completa predeterminada conserva los originales para Deshacer. Quita copias antiguas para liberar espacio en la carpeta de recuperación. Los archivos de la biblioteca no cambian. No se quita nada hasta confirmar la vista previa. |
+| 3671 | On a network share the Windows Recycle Bin cannot take them, so they are removed from the recovery folder. The NAS may keep them in its own recycle bin until it is emptied, so the space may not come back until then. | En una ubicación de red, la papelera de Windows no puede recibirlos. Se quitan de la carpeta de recuperación. El NAS puede conservarlos en su papelera y el espacio podría no liberarse hasta vaciarla. |
+| 3672 | They go to the Windows Recycle Bin, where you can restore them until it is emptied. | Van a la papelera de Windows y se pueden restaurar hasta que se vacíe. |
+| 3673 | On a network share the Windows Recycle Bin cannot take them, so they are removed from the recovery folder. This share has a recycle bin folder ({folder}): while the NAS recycle bin is on, it keeps them until it is emptied, so the space may not come back until then. | En la red no se puede usar la papelera de Windows. Se quitan de la carpeta de recuperación. Si la papelera del NAS ({folder}) está activa, los conserva y puede que no recuperes espacio hasta vaciarla. |
+| 3674 | They are removed from the recovery folder. | Se quitan de la carpeta de recuperación. |
+| 3675 | Nothing to remove: no change older than {days} (before {cutoff}) has a backup this choice removes. | Nada que quitar: no hay copias que coincidan para cambios de hace más de {days} (antes del {cutoff}). |
+| 3676 | Removes the backups of {changes} older than {days} (before {cutoff}): {files}, {size}. | Quita las copias de {changes} de hace más de {days} (antes del {cutoff}): {files}, {size}. |
+| 3677 | Space that comes back: {size} once the Recycle Bin is emptied. | Espacio recuperado al vaciar la papelera: {size}. |
+| 3678 | Space that comes back: up to {size}, once the NAS recycle bin is emptied if the share keeps one. | Espacio recuperado: hasta {size}, al vaciar la papelera del NAS si existe. |
+| 3679 | Space that comes back: {size}. | Espacio recuperado: {size}. |
+| 3680 | Undo is lost: {changes} can no longer be undone. | Se pierde Deshacer para {changes}. |
+| 3681 | Undo is kept: these changes failed, were rolled back or were already undone; every change you can still undo keeps its backup. | Se conserva Deshacer. Estos cambios fallaron o ya se revirtieron. Cada cambio que aún puedes deshacer conserva su copia. |
+| 3682 | 1 · {changes} older than the cutoff remains for the next run (at most {limit} at a time); run Free recovery space again to continue.<br>2 · {changes} older than the cutoff remain for the next run (at most {limit} at a time); run Free recovery space again to continue.<br>1 000 000 · {changes} older than the cutoff remain for the next run (at most {limit} at a time); run Free recovery space again to continue. | 1 · Queda {changes} anterior al límite (máximo {limit} por vez). Vuelve a liberar espacio de recuperación.<br>2 · Quedan {changes} anteriores al límite (máximo {limit} por vez). Vuelve a liberar espacio de recuperación.<br>1 000 000 · Quedan {changes} anteriores al límite (máximo {limit} por vez). Vuelve a liberar espacio de recuperación. |
+| 3683 | 1 · {count} backup stays, because a change that is not finished still needs it.<br>2 · {count} backups stay, because a change that is not finished still needs them.<br>1 000 000 · {count} backups stay, because a change that is not finished still needs them. | 1 · Se conserva {count} copia necesaria para un cambio pendiente.<br>2 · Se conservan {count} copias necesarias para cambios pendientes.<br>1 000 000 · Se conservan {count} de copias necesarias para cambios pendientes. |
+| 3684 | 1 · {changes} older than the cutoff keeps its backup because Undo still needs it. Choose Also the Undo backups of older changes to remove it too.<br>2 · {changes} older than the cutoff keep their backups because Undo still needs them. Choose Also the Undo backups of older changes to remove them too.<br>1 000 000 · {changes} older than the cutoff keep their backups because Undo still needs them. Choose Also the Undo backups of older changes to remove them too. | 1 · {changes} anterior al límite conserva su copia para Deshacer. Incluye las copias de Deshacer para quitarla.<br>2 · {changes} anteriores al límite conservan sus copias para Deshacer. Incluye las copias de Deshacer para quitarlas.<br>1 000 000 · {changes} anteriores al límite conservan sus copias para Deshacer. Incluye las copias de Deshacer para quitarlas. |
+| 3685 | {changes} can no longer be undone. | Ya no se puede deshacer lo siguiente: {changes}. |
+| 3686 | Every change you can still undo keeps its backup. | Cada cambio que puedes deshacer conserva su copia. |
+| 3687 | removal from the network recovery folder | retirada de la carpeta de recuperación de red |
+| 3688 | Free {size} of recovery space? | ¿Liberar {size} de espacio de recuperación? |
+| 3689 | Moves backups to the Recycle Bin | Mueve las copias a la papelera |
+| 3690 | Removes backups | Quita copias de seguridad |
+| 3691 | The backups of {changes} older than {days} ({files}, {size}) go to {where}. {undo} | Copias de {changes} de hace más de {days} ({files}, {size}): {where}. {undo} |
+| 3692 | In the Windows Recycle Bin | En la papelera de Windows |
+| 3693 | Removed from the recovery folder | Retiradas de la carpeta de recuperación |
+| 3694 | No longer possible | Ya no es posible |
+| 3695 | Check every planned backup file is exactly as it was in the preview; stop and remove nothing if one changed. | Comparar cada copia con la vista previa. Si algo cambió, detenerse sin quitar nada. |
+| 3696 | Move the planned backup folders to the Windows Recycle Bin together. | Mover juntas las carpetas previstas a la papelera de Windows. |
+| 3697 | Remove the planned backup files and their emptied folders from the network recovery folder (the NAS may keep them in its own recycle bin). | Quitar de la red las copias previstas y sus carpetas vacías. El NAS puede guardarlas en su papelera. |
+| 3698 | Measure the recovery folder again. | Volver a medir la carpeta de recuperación. |
+| 3699 | Restore them from the Windows Recycle Bin until it is emptied. | Restaurar desde la papelera de Windows antes de vaciarla. |
+| 3700 | Only the NAS recycle bin, if the share has one, can give them back. | Solo la papelera del NAS permite recuperarlas si existe. |
+| 3701 | Preview what would be removed first. | Revisa primero lo que se quitaría. |
+| 3702 | Review what goes, then free the space. | Revisa lo que se quitará y libera espacio. |
+| 3703 | Removed the backups of {changes} ({files}, {size}) {where}. | Copias de {changes} ({files}, {size}) retiradas: {where}. |
+| 3704 |  The NAS may keep them in its own recycle bin until it is emptied. |  El NAS puede conservarlas en su papelera hasta vaciarla. |
+| 3705 | 1 ·  {changes} older than the cutoff remains: preview again to continue.<br>2 ·  {changes} older than the cutoff remain: preview again to continue.<br>1 000 000 ·  {changes} older than the cutoff remain: preview again to continue. | 1 ·  Queda {changes} anterior al límite. Repite la vista previa.<br>2 ·  Quedan {changes} anteriores al límite. Repite la vista previa.<br>1 000 000 ·  Quedan {changes} anteriores al límite. Repite la vista previa. |
+| 3706 | Nothing was removed: {detail} Preview again. | No se quitó nada: {detail} Repite la vista previa. |
 
-### Otros avisos y confirmaciones (774)
+### Otros avisos y confirmaciones (846)
 
 #### Inicio
 
@@ -643,6 +744,40 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 | 3532 | its original, at {path} | su original, en {path} |
 | 3533 | made by Apply | creado al aplicar |
 | 3534 | 1 · {n} skipped proposal waits again<br>2 · {n} skipped proposals wait again<br>1 000 000 · {n} skipped proposals wait again | 1 · {n} propuesta omitida vuelve a estar pendiente<br>2 · {n} propuestas omitidas vuelven a estar pendientes<br>1 000 000 · {n} de propuestas omitidas vuelven a estar pendientes |
+| 4140 | Choose a song | Elige una canción |
+| 4141 | Here you see what would change, old beside new, and decide. | Compara los valores actuales con los nuevos y decide. |
+| 4142 | Start with the first | Empezar por la primera |
+| 4143 | Up and Down walk through the list | Recorre la lista con ↑ y ↓ |
+| 4152 | Match confidence {score} | Confianza {score} |
+| 4153 | becomes {title} | pasa a ser {title} |
+| 4155 | Show all tags | Mostrar todas las etiquetas |
+| 4156 | Hide unchanged tags | Ocultar etiquetas sin cambios |
+| 4157 | {n} unchanged | {n} sin cambios |
+| 4158 | Cover now | Portada actual |
+| 4159 | Compare large | Ampliar para comparar |
+| 4163 | in the file | en el archivo |
+| 4164 | Chosen file | Archivo elegido |
+| 4166 | Chosen link | Enlace elegido |
+| 4250 | Which song has which cover | Qué portada tiene cada canción |
+| 4251 | See the covers | Ver las portadas |
+| 4252 | 1 · This album has {n} cover<br>2 · This album has {n} different covers<br>1 000 000 · This album has {n} different covers | 1 · Este álbum tiene {n} portada<br>2 · Este álbum tiene {n} portadas distintas<br>1 000 000 · {n} portadas distintas |
+| 4253 | 1 · {n} song<br>2 · {n} songs<br>1 000 000 · {n} songs | 1 · {n} canción<br>2 · {n} canciones<br>1 000 000 · {n} canciones |
+| 4254 | Back to the list | Volver a la lista |
+| 4255 | Album {index} of {total} | Álbum {index} de {total} |
+| 4256 | Previous album | Álbum anterior |
+| 4257 | Next album | Álbum siguiente |
+| 4258 | No cover | Sin portada |
+| 4259 | Not checked | Sin comprobar |
+| 4264 | Saving your cover choices… | Guardando tus elecciones… |
+| 4265 | Cover choice saved. No files changed. | Elección guardada. No se ha cambiado ningún archivo. |
+| 4266 | Could not save this choice. Check the album and try again. | No se pudo guardar la elección. Comprueba el álbum e inténtalo de nuevo. |
+| 4268 | Turn on saving reviewed covers in Settings first. | Primero activa el guardado de portadas revisadas en los ajustes. |
+| 4269 | Chosen in Review for this album. | Elegida en la revisión de este álbum. |
+| 4270 | Keep the current covers on this album. | Conservar las portadas actuales de este álbum. |
+| 4271 | Check all covers in Albums first. | Primero comprueba todas las portadas en Álbumes. |
+| 4272 | Could not check this album. Go back to the list and try again. | No se pudo comprobar el álbum. Vuelve a la lista e inténtalo de nuevo. |
+| 4273 | The selection changed. Choose again. | La selección cambió. Vuelve a elegir. |
+| 4274 | Choose an album with up to 256 songs. | Elige un álbum con un máximo de 256 canciones. |
 
 #### Biblioteca
 
@@ -822,6 +957,27 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 | 2246 | Skipped, empty on the song to copy from: {fields} | Omitidos, vacíos en la canción de origen: {fields} |
 | 2247 | To undo, undo the cover writes in Activity first, then the tags. | Para deshacer, deshaz primero las carátulas en Actividad y luego las etiquetas. |
 | 2248 | Covers written: {covers} of {planned}. {reason} | Carátulas escritas: {covers} de {planned}. {reason} |
+| 3713 | Export progress requires the active database writer. | El progreso de exportación requiere acceso de escritura a la base. |
+| 3714 | Saving view preferences requires the active database writer. | Guardar las preferencias requiere acceso de escritura a la base. |
+| 3715 | A saved view can include up to 40 columns. | Una vista admite hasta 40 columnas. |
+| 3716 | That custom text column is already in the view. | La vista ya incluye esa columna personalizada. |
+| 3717 | The saved view returned an unreadable result. | La vista devolvió un resultado ilegible. |
+| 3718 | 1 · . {count} track on this page needs a custom tag index. Choose Index custom tags from the Tracks column menu.<br>2 · . {count} tracks on this page need a custom tag index. Choose Index custom tags from the Tracks column menu.<br>1 000 000 · . {count} tracks on this page need a custom tag index. Choose Index custom tags from the Tracks column menu. | 1 · . {count} pista necesita un índice de etiquetas personalizadas. Elige Indexar etiquetas personalizadas en el menú de columnas de Pistas.<br>2 · . {count} pistas necesitan un índice de etiquetas personalizadas. Elige Indexar etiquetas personalizadas en el menú de columnas de Pistas.<br>1 000 000 · . {count} de pistas necesitan un índice de etiquetas personalizadas. Elige Indexar etiquetas personalizadas en el menú de columnas de Pistas. |
+| 3830 | The list could not be read | No se pudo leer la lista |
+| 3831 | The check ended safely · nothing changed | La comprobación terminó de forma segura · sin cambios |
+| 3832 | The comparison ended safely · nothing changed | Comparación terminada de forma segura · nada ha cambiado |
+| 3833 | 1 ·  · {count} more file can't be decoded (Tools &gt; Full decode check lists them)<br>2 ·  · {count} more files can't be decoded (Tools &gt; Full decode check lists them)<br>1 000 000 ·  · {count} more files can't be decoded (Tools &gt; Full decode check lists them) | 1 ·  · {count} archivo más no se puede decodificar (Herramientas &gt; Decodificación completa)<br>2 ·  · {count} archivos más no se pueden decodificar (Herramientas &gt; Decodificación completa)<br>1 000 000 ·  · {count} de archivos más no se pueden decodificar (Herramientas &gt; Decodificación completa) |
+| 3834 |  · {files} could not be read during measurement |  · No se pudieron leer al medir: {files} |
+| 3835 | {files} can't be read · {copies} | No se pueden leer: {files} · {copies} |
+| 3836 | 1 ·  · {count} more file failed on an older version: Retry on Home first<br>2 ·  · {count} more files failed on an older version: Retry on Home first<br>1 000 000 ·  · {count} more files failed on an older version: Retry on Home first | 1 ·  · {count} fallo más en una versión anterior: reintenta primero en Inicio<br>2 ·  · {count} fallos más en una versión anterior: reintenta primero en Inicio<br>1 000 000 ·  · {count} fallos más en una versión anterior: reintenta primero en Inicio |
+| 3942 | its audio is not recorded as unreadable (fingerprint it first) | el audio no figura como ilegible (calcula primero su huella) |
+| 3943 | its readable copy is gone | ya no está la copia legible |
+| 3944 | the chosen copy is not one of its copies | la copia elegida no es una de sus copias |
+| 3945 | the backups could not be compared (ffmpeg is not available) | no se pudieron comparar las copias de seguridad (ffmpeg no está disponible) |
+| 3946 | Plex did not answer, so its ratings and plays could not be kept | Plex no respondió. No se pudieron conservar las valoraciones ni las reproducciones |
+| 3947 | its readable copy is not in Plex yet; synchronize it first | la copia legible aún no está en Plex. Sincronízala primero |
+| 3948 | its Plex ratings and plays could not be carried; it was kept | no se pudieron transferir las valoraciones ni las reproducciones de Plex. Se conservó el archivo |
+| 3949 | Some companion files could not enter recovery. | Algunos archivos adjuntos no pudieron pasar a recuperación. |
 
 #### Duplicados
 
@@ -1087,20 +1243,37 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 | 944 | The Undo stays in Activity too; the files' backups stay until backup cleanup. | Actividad también conserva la operación de deshacer. Las copias de seguridad de los archivos se conservan hasta la limpieza de copias. |
 | 3264 | 1 · Kodi forgot {n} picture<br>2 · Kodi forgot {n} pictures<br>1 000 000 · Kodi forgot {n} pictures | 1 · Kodi olvidó {n} imagen<br>2 · Kodi olvidó {n} imágenes<br>1 000 000 · Kodi olvidó {n} de imágenes |
 | 3265 | 1 · Gave back {n} approval<br>2 · Gave back {n} approvals<br>1 000 000 · Gave back {n} approvals | 1 · {n} aprobación restablecida<br>2 · {n} aprobaciones restablecidas<br>1 000 000 · {n} de aprobaciones restablecidas |
+| 3649 | Nothing to clear: no interrupted-stage copy can be cleared now. | Ahora no se puede quitar ninguna copia interrumpida. |
+| 3650 | Nothing to clear: the backup folder has no interrupted-stage copies. | No hay copias interrumpidas en la carpeta de seguridad. |
+| 3651 | Available when the cleanup check finishes. | Disponible tras comprobar la limpieza. |
+| 3652 | Clearing copies is off in Safe Mode. | No se pueden quitar copias en modo seguro. |
+| 3653 | There is no interrupted-copies cleanup to cancel. | No hay limpieza que cancelar. |
+| 3654 | The cleanup could not finish. | No se pudo terminar la limpieza. |
+| 3655 | Could not update the cleanup. {detail} | No se pudo actualizar la limpieza. {detail} |
+| 3656 | The preview could not be completed: {detail} | No se pudo completar la vista previa: {detail} |
+| 3666 | Available after restarting outside Safe Mode. | Disponible tras reiniciar fuera del modo seguro. |
+| 3667 | Choose a recovery entry to check. | Elige una entrada de recuperación para comprobarla. |
+| 3668 | This recovery entry is already resolved. | Esta entrada ya está resuelta. |
+| 3669 | There are no files to open in Review. | No hay archivos que abrir en Revisión. |
+| 3707 | Available when the running recovery folder check finishes. | Disponible tras comprobar la carpeta de recuperación. |
+| 3708 | Freeing recovery space is off in Safe Mode. | No se puede liberar espacio en modo seguro. |
+| 3709 | Nothing to free with this choice. | Esta opción no libera espacio. |
+| 3710 | The preview could not be completed: {detail} | No se pudo completar la vista previa: {detail} |
+| 3711 | Recovery space cleanup could not finish | No se pudo completar la limpieza |
 
-## 2. Otros textos por página (14018)
+## 2. Otros textos por página (16360)
 
 | Página | Cantidad |
 | --- | ---: |
-| [Inicio](../es.po) | 672 |
-| [Revisión](../es.po) | 1216 |
-| [Biblioteca](../es.po) | 1140 |
-| [Duplicados](../es.po) | 936 |
-| [Actividad](../es.po) | 764 |
-| [Herramientas](../es.po) | 6450 |
-| [Estadísticas](../es.po) | 1246 |
-| [Ajustes](../es.po) | 917 |
-| [Configuración inicial](../es.po) | 319 |
-| [Modo automático](../es.po) | 132 |
-| [Entrada](../es.po) | 2 |
-| [Menús, diálogos y ayuda](../es.po) | 224 |
+| [Inicio](../es.po) | 682 |
+| [Revisión](../es.po) | 1941 |
+| [Biblioteca](../es.po) | 1450 |
+| [Duplicados](../es.po) | 1004 |
+| [Actividad](../es.po) | 856 |
+| [Herramientas](../es.po) | 6923 |
+| [Estadísticas](../es.po) | 1244 |
+| [Ajustes](../es.po) | 1079 |
+| [Configuración inicial](../es.po) | 386 |
+| [Modo automático](../es.po) | 158 |
+| [Entrada](../es.po) | 4 |
+| [Menús, diálogos y ayuda](../es.po) | 633 |

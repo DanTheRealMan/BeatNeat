@@ -105,6 +105,7 @@ from beatneat.application.credits_audit import (
 from beatneat.application.duplicate_patterns import PATTERNS, PatternCount, pattern_from_stage
 from beatneat.application.file_checks import FileCheckMemory
 from beatneat.application.gui_yield import pause_for_gui, release_pausing, sort_pausing
+from beatneat.application.media_fields_set import only_labels
 from beatneat.application.metadata_comparison import metadata_write_differs
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
@@ -128,6 +129,7 @@ from beatneat.db.models import (
     InventoryRecordModel,
     ReviewDecisionModel,
 )
+from beatneat.db.moved_places import earlier_places
 from beatneat.db.repositories import normalize_path
 from beatneat.domain import audio_quality as aq
 from beatneat.domain import duplicate_albums as albums
@@ -1989,10 +1991,13 @@ class TagHistory:
         found: dict[int, TagInfo] = {}
         if not rows:
             return found
-        by_path = {row.path: row for row in rows}
-        latest: dict[str, tuple[int, str, str | None, str | None]] = {}
-        paths = sorted(by_path)
+        latest: dict[int, tuple[int, str, str | None, str | None]] = {}
         with self._session_factory() as session:
+            # 0.9.13: also what was said at the place it had before its folder moved.
+            earlier = earlier_places(session, {row.record_id: row.path for row in rows})
+            songs = {path: row.record_id for row in rows for path in earlier[row.record_id]}
+            songs |= {row.path: row.record_id for row in rows}
+            paths = sorted(songs)
             for start in range(0, len(paths), _BATCH):
                 batch = paths[start : start + _BATCH]
                 for path, sequence, decision_kind, reason, origin in session.execute(
@@ -2007,16 +2012,17 @@ class TagHistory:
                         ReviewDecisionModel.provider.not_in(TRANSACTION_ONLY_PROVIDERS),
                     )
                 ):
-                    previous = latest.get(str(path))
+                    song = songs[str(path)]
+                    previous = latest.get(song)
                     if previous is None or int(sequence) > previous[0]:
-                        latest[str(path)] = (
+                        latest[song] = (
                             int(sequence),
                             str(decision_kind),
                             reason,
                             None if origin is None else str(origin),
                         )
-        for path, row in by_path.items():
-            decision = latest.get(path)
+        for row in rows:
+            decision = latest.get(row.record_id)
             verified = (
                 decision is not None
                 and decision[1] == "kept_unresolved"
@@ -2030,7 +2036,8 @@ class TagHistory:
         return found
 
     def written_values(self, operation_id: str) -> dict[str, Any] | None:
-        """The managed values one committed metadata write journaled (``None``: unreadable)."""
+        """The managed values one committed metadata write journaled (``None``: unreadable, or a
+        write of a part of the tags, whose other values are the song's own)."""
 
         from beatneat.db.file_transaction_repository import FileTransactionEventStore
 
@@ -2047,7 +2054,9 @@ class TagHistory:
             except (TypeError, ValueError):
                 return None
             managed = manifest.get("managed_values") if isinstance(manifest, dict) else None
-            return dict(managed) if isinstance(managed, dict) else None
+            if not isinstance(managed, dict) or only_labels(managed):
+                return None
+            return dict(managed)
         return None
 
 
@@ -2903,9 +2912,14 @@ class DuplicateCopiesAuditor:
 
     # -- proof ---------------------------------------------------------------------------------
 
-    def _excluded_pairs(self, members: Sequence[Member]) -> set[tuple[int, int]]:
+    def has_saved_pair(self, rows: Sequence[CopyRow]) -> bool:
+        """Manual fingerprint decisions must respect the same live exclusions as rankings."""
+        return bool(self._exclusions and self._excluded_pairs([Member(row) for row in rows]))
+
+    def _excluded_pairs(self, members: Sequence[Member]) -> dict[tuple[int, int], int]:
+        """Index live exclusions by ordered endpoints, with the saved keep bits in that order."""
         if not self._exclusions:
-            return set()
+            return {}
         indexes: dict[int | str, int] = {}
         for index, member in enumerate(members):
             indexes[member.row.normalized_path] = index
@@ -2927,14 +2941,18 @@ class DuplicateCopiesAuditor:
             found = content[key]
             return found is None or found.authority == saved.authority
 
-        excluded: set[tuple[int, int]] = set()
+        excluded: dict[tuple[int, int], int] = {}
         for key, first in indexes.items():
             for pair in self._exclusions.get(key, ()):
                 second = indexes.get(pair.second.lookup_key)
                 if second is None or second == first or not matches(first, pair.first):
                     continue
                 if matches(second, pair.second):
-                    excluded.add((min(first, second), max(first, second)))
+                    key_pair = (min(first, second), max(first, second))
+                    mask = pair.kept_mask
+                    if first > second:
+                        mask = (mask & 1) << 1 | (mask & 2) >> 1
+                    excluded[key_pair] = excluded.get(key_pair, 0) | mask
         return excluded
 
     def _sign(self, members: Sequence[Member]) -> None:
@@ -3024,11 +3042,10 @@ class DuplicateCopiesAuditor:
         """The version a copy names; 0.7.96 (ruling dc, ``prefer_remasters``): a remaster label
         alone names no other version (the remaster is compared by its quality)."""
 
-        words = row.versions
-        return words - {"remaster"} if self.settings.prefer_remasters else words
+        return _version_words(row, self.settings)
 
     def _edges(
-        self, members: Sequence[Member], excluded: set[tuple[int, int]]
+        self, members: Sequence[Member], excluded: Mapping[tuple[int, int], int]
     ) -> tuple[list[_Edge], list[dict[str, Any]], list[tuple[int, int]]]:
         """Proof edges, pairs kept separate (with the reason) and look-alike pairs nothing
         proves or separates (unproven)."""
@@ -3317,9 +3334,72 @@ class DuplicateCopiesAuditor:
             memory.remember_comparison(key, found)
         return found
 
+    @staticmethod
+    def _remaining_proofs(
+        members: Sequence[Member], edges: Sequence[_Edge], excluded: Mapping[tuple[int, int], int]
+    ) -> list[_Edge]:
+        """Set the protected endpoints aside before any union, including identical audio.
+
+        Partition the rest in stable path order. A file can enter a group only if a direct
+        proof connects it to *each* current member. Keep the ordinary agreement checks too.
+        Files that no proof connects to a saved pair keep their proofs as they are.
+        """
+        apart = set()
+        linked = _Union(len(members))
+        for edge in edges:
+            linked.union(edge.left, edge.right)
+        for (left, right), mask in excluded.items():
+            linked.union(left, right)
+            if mask & 1:
+                apart.add(left)
+            if mask & 2:
+                apart.add(right)
+        touched = {linked.find(left) for left, _right in excluded}
+        others = [edge for edge in edges if linked.find(edge.left) not in touched]
+        edges = [edge for edge in edges if linked.find(edge.left) in touched]
+        adjacent: dict[int, set[int]] = defaultdict(set)
+        for edge in edges:
+            if edge.left not in apart and edge.right not in apart:
+                adjacent[edge.left].add(edge.right)
+                adjacent[edge.right].add(edge.left)
+
+        def order(i: int) -> str:
+            return members[i].row.normalized_path
+
+        assigned: dict[int, int] = {}
+        for first in sorted(adjacent, key=order):
+            if first in assigned:
+                continue
+            group = {first}
+            assigned[first] = first
+            for other in sorted(adjacent[first], key=order):
+                if other not in assigned and group <= adjacent[other]:
+                    group.add(other)
+                    assigned[other] = first
+        return sorted(
+            (
+                *others,
+                *(
+                    edge
+                    for edge in edges
+                    if edge.left in assigned and assigned[edge.left] == assigned.get(edge.right)
+                ),
+            ),
+            key=lambda edge: (
+                min(order(edge.left), order(edge.right)),
+                max(order(edge.left), order(edge.right)),
+                edge.kind,
+            ),
+        )
+
     def _components(
-        self, members: Sequence[Member], edges: Sequence[_Edge], excluded: set[tuple[int, int]]
+        self,
+        members: Sequence[Member],
+        edges: Sequence[_Edge],
+        excluded: Mapping[tuple[int, int], int],
     ) -> tuple[list[tuple[list[int], str]], list[tuple[list[int], list[dict[str, Any]]]]]:
+        if excluded:
+            edges = self._remaining_proofs(members, edges, excluded)
         union = _Union(len(members))
         weakest: dict[int, int] = {}
         audio = _Union(len(members))
@@ -3391,11 +3471,6 @@ class DuplicateCopiesAuditor:
         for root, indexes in components.items():
             if len(indexes) < 2:
                 continue
-            # Other strong proof edges must never reconnect a kept-apart pair through a third copy.
-            if excluded:
-                group = set(indexes)
-                if any(left in group and right in group for left, right in excluded):
-                    continue
             problems: list[dict[str, Any]] = []
             for position, left in enumerate(indexes):
                 for right in indexes[position + 1 :]:
@@ -4528,6 +4603,24 @@ def rendered_name(row: CopyRow, settings: AuditSettings) -> str | None:
 
 def _channels_differ(a: CopyRow, b: CopyRow) -> bool:
     return a.channels is not None and b.channels is not None and a.channels != b.channels
+
+
+def _version_words(row: CopyRow, settings: AuditSettings) -> frozenset[str]:
+    words = row.versions
+    return words - {"remaster"} if settings.prefer_remasters else words
+
+
+def told_apart(a: CopyRow, b: CopyRow, settings: AuditSettings) -> str | None:
+    """0.9.13: why two files with the same fingerprint are no copies of each other, or None: the
+    rules that an audit's comparison follows. An Inbox folder asks it for a song that arrived."""
+
+    if settings.numbered_titles == "distinct_performances" and _numbered_apart(a, b) is not None:
+        return "numbered_title"
+    if _album_positions(a, b) is not None:
+        return "different_album_tracks"
+    words = _version_words(a, settings), _version_words(b, settings)
+    problem = _agreement(a, b, *words, settings.tolerance)
+    return None if problem is None else problem[0]
 
 
 def _agreement(

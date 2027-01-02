@@ -352,7 +352,7 @@ _SHELL: Final = Template(
     QFrame[shellBanner="true"][tone="danger"] QLabel#shellBannerIcon {
         color: $danger;
     }
-    QWidget[navItemOverlay="true"], QLabel#topBarWordmark {
+    QWidget[navItemOverlay="true"], QLabel#navCountChip, QLabel#topBarWordmark {
         background: transparent;
     }
     QToolButton[historyButton="true"] {
@@ -374,16 +374,6 @@ _SHELL: Final = Template(
     QToolButton[historyButton="true"]:disabled {
         color: $muted;
         background: transparent;
-    }
-    QLabel#navCountChip {
-        color: $text2;
-        background: $raised2;
-        border: 1px solid $line;
-        border-radius: 9px;
-        padding: 1px 7px;
-        font-family: $family_text;
-        font-size: $font_caption;
-        font-weight: 600;
     }
     """
 )

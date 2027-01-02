@@ -47,7 +47,7 @@ from beatneat.application.playlist_audio_facts import (
     PlaylistAudioFacts,
     read_playlist_audio_facts,
 )
-from beatneat.application.volume_reachability import volume_answers_cached, volume_root
+from beatneat.application.volume_reachability import volume_answers_cached, volume_root_finder
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import RootRepository
@@ -240,7 +240,7 @@ def _folders(service: AutomationService) -> list[Path]:
         return [root.path for root in RootRepository(session).list_roots()]
 
 
-def _folder_of(path: str, folders: list[Path]) -> Path:
+def _folder_of(path: str, folders: list[Path], root_of: Callable[[str], Path]) -> Path:
     """The saved Library folder holding ``path`` (the longest), else its volume's root."""
 
     key = normalize_path(Path(path))
@@ -251,13 +251,16 @@ def _folder_of(path: str, folders: list[Path]) -> Path:
             best is None or len(str(folder)) > len(str(best))
         ):
             best = folder
-    return best if best is not None else volume_root(path)
+    return best if best is not None else root_of(path)
 
 
 def _away(paths: list[str], folders: list[Path]) -> list[str]:
     """The Library folders (or volumes) of ``paths`` that do not answer now."""
 
-    asked = {str(folder): folder for folder in (_folder_of(path, folders) for path in paths)}
+    root_of = volume_root_finder()
+    asked = {
+        str(folder): folder for folder in (_folder_of(path, folders, root_of) for path in paths)
+    }
     return [name for name, folder in asked.items() if not volume_answers_cached(folder)]
 
 

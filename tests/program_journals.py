@@ -4,6 +4,7 @@ tools write them (0.9.9). Synthetic names only."""
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -15,6 +16,7 @@ from beatneat.application.playlist_recipe_files import (
     playlist_file_bytes,
 )
 from beatneat.db.media_server_follow_up import MediaServerFollowUpJournal, server_scope
+from beatneat.db.playlist_additions import Additions
 from beatneat.db.plex_playlist_repeats import REPEAT_SPEC
 from beatneat.db.plex_repair_journal import (
     PLAYLIST_RECIPE_SPEC,
@@ -323,6 +325,76 @@ def playlist_file(factory: Factory, folder: Path, name: str = "Road Songs.m3u") 
     preview = receipts.preview(plan, replace_existing=False)
     written = receipts.execute(plan, preview.operation_id, data=data).operation_id
     return written, lambda: void(receipts.undo(written))
+
+
+@dataclass(frozen=True)
+class Added:
+    """One playlist of a click: how many songs arrived, were there, are unknown and are missing.
+    ``outcome`` None: a stop before the check."""
+
+    program: str = "plex"
+    name: str = "Road Songs"
+    songs: int = 3
+    already: int = 0
+    unknown: int = 0
+    short: int = 0
+    outcome: str | None = "added"
+
+
+def added_songs(
+    factory: Factory, *lists: Added, run: str | None = None
+) -> tuple[list[str], Callable[..., None]]:
+    """Songs that BeatNeat added to playlists (0.9.13), and what takes one playlist back."""
+
+    history = Additions(factory)
+
+    def begin(program: str, plan: dict[str, Any]) -> str:
+        history.begin(operation := uuid4().hex, plan, lambda _session: None)
+        if program in {"plex", "emby", "jellyfin", "jriver"}:
+            history.bind(operation, "7", "identity")
+        return operation
+
+    def add(one: Added) -> str:
+        folder = "M:\\Music\\Neon Atlas"
+        kinds = {
+            "Rain": one.songs + one.short,
+            "Known": one.already,
+            "Other": one.unknown,
+        }
+        files = {
+            kind: [f"{folder}\\{kind} {n:02}.mp3" for n in range(1, count + 1)]
+            for kind, count in kinds.items()
+        }
+        items = [str(n) for n in range(one.songs + one.short)]
+        operation = begin(
+            one.program,
+            {
+                "request": {
+                    "program": one.program,
+                    "paths": [path for paths in files.values() for path in paths],
+                    **({"run_id": run} if run else {}),
+                },
+                "name": one.name,
+                "items": items,
+                "already": files["Known"],
+                "unknown": files["Other"],
+            },
+        )
+        if one.outcome is not None:
+            arrived = [(f"e{n}", item) for n, item in enumerate(items[: one.songs])]
+            history.finish(operation, "7", one.outcome, arrived)
+        return operation
+
+    def take_back(addition: str, outcome: str | None = "undone") -> None:
+        first = history.load(addition)
+        undo = begin(
+            first["request"]["program"],
+            {"request": first["request"], "name": first["name"], "undo_of": addition, "remove": []},
+        )
+        if outcome is not None:
+            history.finish(undo, "7", outcome, [], short=1 if outcome == "short" else None)
+
+    return [add(one) for one in lists or (Added(),)], take_back
 
 
 def void(_result: object) -> None:

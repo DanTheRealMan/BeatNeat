@@ -18,7 +18,11 @@ from tests.unit.automation.test_v0782_full_auto_plan import (
 )
 from tests.unit.automation.test_v08xk_mixed_covers import MAIN, _key, library
 
-from beatneat.application.settings_profile import V0911_PROFILE_FIELDS, SettingsProfileService
+from beatneat.application.settings_profile import (
+    V0911_PROFILE_FIELDS,
+    V0913_PROFILE_FIELDS,
+    SettingsProfileService,
+)
 from beatneat.config import UserSettings
 from beatneat.db.activity_repository import ActivityRepository
 from beatneat.db.artwork_transaction_repository import ArtworkTransactionEventStore
@@ -38,10 +42,10 @@ def test_profile_preserves_the_current_mode_and_existing_locks() -> None:
         field_policy_cover="never_change",
     )
     profile = profiles.portable_document(chosen)
-    assert profile["schema"].endswith("v118")
+    assert profile["schema"].endswith("v119")
     assert profiles.preview_document(profile, defaults).settings == chosen
     profile["schema"] = "mp3-cleaner-settings-profile-v117"
-    for field in V0911_PROFILE_FIELDS:
+    for field in V0911_PROFILE_FIELDS | V0913_PROFILE_FIELDS:
         del profile["settings"][field]
     assert profiles.preview_document(profile, chosen).settings == chosen
 

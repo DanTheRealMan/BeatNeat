@@ -30,6 +30,8 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Literal
 
+from beatneat.messages import current_catalog
+from beatneat.ui import messages_help_routes as routes
 from beatneat.ui import messages_pages as msg
 from beatneat.ui.design_system import STATE_VOCABULARY
 from beatneat.ui.documentation_business_logic import SETTINGS_REFERENCE, SettingReference
@@ -56,6 +58,8 @@ from beatneat.ui.documentation_related import (
 )
 from beatneat.ui.documentation_workspace import DOCUMENTATION_SECTIONS
 from beatneat.ui.duplicate_step_keys import STEP_KEYS
+from beatneat.ui.guide_tasks import TASK_TOPICS
+from beatneat.ui.help_directions import Directions, directions
 from beatneat.ui.look_alikes_keys import LOOK_ALIKE_KEYS
 from beatneat.ui.messages_tools_plex import PLEX_PLAYLISTS_UNDO_NEW
 from beatneat.ui.navigation_history import BACK_KEYS, FORWARD_KEYS
@@ -98,6 +102,9 @@ class HelpTopic:
     # The rail row of the workspace the topic explains (navigation_map.Workspace), if any.
     workspace_row: int | None = None
 
+    def directions(self) -> Directions:
+        return directions(self.topic_id)
+
     @property
     def search_text(self) -> str:
         """Casefolded plain text of the topic, its card and its guide section, for the search.
@@ -105,7 +112,7 @@ class HelpTopic:
         0.8.59: built for every topic at once on the first search (about 90 ms), never to show
         a topic; the Help panel searches off the GUI thread (``search_help_groups``)."""
 
-        return _search_texts().get(self.topic_id, "")
+        return _search_texts(current_catalog().language).get(self.topic_id, "")
 
 
 # Short intros for the topics whose guide summary is a reference line rather than an introduction.
@@ -150,10 +157,7 @@ HELP_INTROS: dict[str, str] = {
         "One row per thing you did, newest first, times local. Undo restores files from kept "
         "backups. Revoke withdraws approvals not applied yet."
     ),
-    "tools": (
-        "Maintenance tools for your files and Plex. Review the audit results and preview the "
-        "changes before applying a repair. File Undo needs the kept backups."
-    ),
+    "tools": routes.TOOLS.text,
     "settings": (
         "Settings come in groups, essentials first and the rest under Advanced. Sub-groups gather "
         "the settings that work together; a setting that depends on another sits under it. F1 "
@@ -379,11 +383,15 @@ WORKSPACE_TOPICS: dict[str, str] = {
     "researchRoutePlaceholder": "deep-research",
     "analyticsWorkspace": "analytics",
     "settingsPage": "settings",
-    "documentationPage": "overview",
+    "documentationPage": "documentation",
 }
 
 # A focused control inside one of these widgets opens its topic (the nearest ancestor wins).
 CONTROL_TOPICS: dict[str, str] = {
+    "fullAutoProcessButton": "full-auto",
+    "fullAutoDecisionPanel": "full-auto",
+    "reviewIntakeInbox": "inbox",
+    "activityChip_inbox": "inbox",
     "topBar": HELP_TOPIC_ID,
     "helpButton": HELP_TOPIC_ID,
     "assistantButton": "assistant",
@@ -495,6 +503,29 @@ def _section_text(section: DocumentationSection) -> str:
     return plain_text(" ".join(part for part in parts if part)).casefold()
 
 
+@cache
+def _tool_keywords(language: str) -> dict[str, tuple[str, ...]]:
+    """Search the active names alongside English, without switching catalogs."""
+    from beatneat.ui.tool_catalog import TOOLS_BY_KEY
+    from beatneat.ui.tool_places import TOOL_PLACES
+    from beatneat.ui.tool_words import tool_name
+
+    result: dict[str, set[str]] = {}
+    for key, entry in TOOLS_BY_KEY.items():
+        names = result.setdefault(TASK_TOPICS.get(key, entry.help_topic), set())
+        names.add(entry.name.casefold())
+        if language != "en":
+            names.add(tool_name(key, entry.name).casefold())
+        names.update(alias.casefold() for alias in entry.search_aliases)
+        if part := TOOL_PLACES[key].part:
+            names.update((part.text.casefold(), part().casefold()))
+        if entry.shortcut:
+            names.update(
+                (entry.shortcut.phrase.text.casefold(), entry.shortcut.phrase().casefold())
+            )
+    return {topic: tuple(sorted(names)) for topic, names in result.items()}
+
+
 def _topic_for_section(section: DocumentationSection) -> HelpTopic:
     return HelpTopic(
         topic_id=section.section_id,
@@ -558,7 +589,7 @@ def _card_text(topic_id: str, intro: str) -> str:
 
 
 @cache
-def _search_texts() -> dict[str, str]:
+def _search_texts(language: str) -> dict[str, str]:
     """Every topic's search text (see ``HelpTopic.search_text``)."""
 
     sections = {section.section_id: section for section in DOCUMENTATION_SECTIONS}
@@ -574,6 +605,7 @@ def _search_texts() -> dict[str, str]:
             parts.append(_STATE_BADGES_WORDS)
             parts.extend(f"{state.word} {state.meaning}" for state in STATE_VOCABULARY)
         parts.extend(topic.keywords)
+        parts.extend(_tool_keywords(language).get(topic.topic_id, ()))
         texts[topic.topic_id] = " ".join(parts).casefold()
     return texts
 
@@ -634,6 +666,7 @@ def search_help(query: str, *, limit: int = 40) -> tuple[HelpSearchResult, ...]:
     ]
     topic_hits.sort(
         key=lambda topic: (
+            normalized not in _tool_keywords(current_catalog().language).get(topic.topic_id, ()),
             not (normalized in topic.keywords or _holds_word(topic.title.casefold(), normalized)),
             normalized not in topic.title.casefold(),
             not all(term in topic.title.casefold() for term in terms),
@@ -795,6 +828,7 @@ def search_help_groups(query: str, *, scope: HelpScope | None = None) -> HelpSea
     ]
     topics.sort(
         key=lambda topic: (
+            normalized not in _tool_keywords(current_catalog().language).get(topic.topic_id, ()),
             not (normalized in topic.keywords or _holds_word(topic.title.casefold(), normalized)),
             normalized not in topic.title.casefold(),
             not all(term in topic.title.casefold() for term in terms),
@@ -855,7 +889,7 @@ def search_help_groups(query: str, *, scope: HelpScope | None = None) -> HelpSea
 def warm_search_index() -> None:
     """Build the search text once (off the GUI thread, when Help first opens)."""
 
-    _search_texts()
+    _search_texts(current_catalog().language)
 
 
 __all__ = [

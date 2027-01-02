@@ -76,7 +76,7 @@ def test_default_intake_is_inactive_until_folders_are_chosen(tmp_path: Path) -> 
     assert intake_schedule(defaults).schedule == "off"
     configured = UserSettings(intake_folders=[str(tmp_path)])
     assert (intake_schedule(configured).schedule, configured.intake_check_time) == (
-        "daily",
+        "every_15_minutes",
         "03:00",
     )
 
@@ -88,7 +88,9 @@ def test_intake_folders_must_be_absolute() -> None:
 
 def test_intake_daily_waits_for_next_clock_after_restart(tmp_path: Path) -> None:
     schedule = intake_schedule(
-        UserSettings(intake_folders=[str(tmp_path)], intake_check_time="04:30")
+        UserSettings(
+            intake_folders=[str(tmp_path)], intake_check_schedule="daily", intake_check_time="04:30"
+        )
     )
     previous = datetime(2026, 10, 5, 4, 30)
     restart = datetime(2026, 10, 7, 10)
@@ -148,7 +150,7 @@ def test_intake_profile_transfers_schedule_and_preserves_folders(tmp_path: Path)
         target,
     )
     exported = json.loads(target.read_text(encoding="utf-8"))
-    assert exported["schema"] == "mp3-cleaner-settings-profile-v118"
+    assert exported["schema"] == "mp3-cleaner-settings-profile-v119"
     assert "intake_folders" not in exported["settings"]
     assert exported["settings"]["intake_check_schedule"] == "hourly"
     current = UserSettings(intake_folders=[str(tmp_path / "Destination")])
@@ -193,6 +195,7 @@ def test_intake_profile_transfers_schedule_and_preserves_folders(tmp_path: Path)
         | settings_profile.V0990_PROFILE_FIELDS
         | settings_profile.V09100_PROFILE_FIELDS
         | settings_profile.V0911_PROFILE_FIELDS
+        | settings_profile.V0913_PROFILE_FIELDS
     ):
         exported["settings"].pop(field)
     exported["preserved_on_import"] = sorted(
@@ -208,3 +211,18 @@ def test_intake_profile_transfers_schedule_and_preserves_folders(tmp_path: Path)
     legacy = profiles.preview_import(target, current).settings
     assert legacy.intake_folders == current.intake_folders
     assert legacy.intake_check_time == "03:00"
+
+
+def test_profiles_before_shared_inbox_limits_keep_current_limits(tmp_path: Path) -> None:
+    profiles = SettingsProfileService()
+    target = tmp_path / "choices.json"
+    profiles.export(UserSettings(intake_run_songs=100), target)
+    doc = json.loads(target.read_text(encoding="utf-8"))
+    assert doc["schema"] == "mp3-cleaner-settings-profile-v119"
+    assert doc["settings"]["intake_run_songs"] == 100
+    doc["schema"] = "mp3-cleaner-settings-profile-v118"
+    for name in settings_profile.V0913_PROFILE_FIELDS:
+        del doc["settings"][name]
+    target.write_text(json.dumps(doc), encoding="utf-8")
+    current = UserSettings(intake_run_songs=25)
+    assert profiles.preview_import(target, current).settings.intake_run_songs == 25

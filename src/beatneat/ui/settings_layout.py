@@ -1,6 +1,6 @@
 """Where each setting sits in the Settings workspace: one table.
 
-The Settings workspace shows 14 categories in a fixed order (``SETTINGS_GROUPS``).
+The Settings workspace shows 15 categories in a fixed order (``SETTINGS_GROUPS``).
 Each section shows the essentials then folds its other settings. The "Always show advanced"
 switch keeps the folds open.
 
@@ -95,6 +95,13 @@ SETTINGS_GROUPS: Final[tuple[SettingsGroup, ...]] = (
             ("space", "Disk space and cache"),
         ),
         "settings-library",
+    ),
+    SettingsGroup(
+        "inbox",
+        "Inbox",
+        "Folders for new music, and what BeatNeat does with it.",
+        _sections(("intake", "Inbox folders")),
+        "kind-download",
     ),
     SettingsGroup(
         "identification",
@@ -331,10 +338,6 @@ default_recursive                                scanning      E
 scan_hidden_folders                              scanning      A
 library_container_folders                        scanning      A
 trusted_tag_folders                              scanning      E
-intake_folders                                   scanning      E
-intake_check_schedule                            scanning      E
-intake_check_time                                scanning      A
-intake_full_auto                                 scanning      A
 scan_batch_size                                  scanning      A
 library_rescan_after_rule_change                 scanning      A
 library_coverage_check_days                      scanning      A
@@ -529,6 +532,21 @@ tranche_retry_round                              batches       A
 tranche_plex_rechecks                            batches       A
 tranche_source_checks                            batches       A
 tranche_damaged_source_report                    batches       A
+[inbox]
+intake_folders                                   intake        E
+intake_playlist                                  intake        E
+intake_playlist_programs                         intake        E
+intake_playlist_folder                           intake        E
+intake_check_schedule                            intake        E
+intake_check_time                                intake        A
+intake_full_auto                                 intake        A
+intake_run_songs                                 intake        A
+intake_daily_limit                               intake        A
+intake_settle_minutes                            intake        A
+intake_source_retry_days                         intake        A
+intake_playlist_wait_hours                       intake        A
+intake_remove_empty                              intake        A
+intake_pause_full_screen                         intake        A
 [identification]
 tool_deep_after research E
 review_album_mode                                review        E
@@ -1159,6 +1177,7 @@ recovery_restore_batch_size                      restores      A
 recovery_restore_whole_albums                    restores      A
 recovery_restore_plex_sync                       restores      A
 @databaseSizeActions                             database      E
+@databaseCopiesActions                           database      E
 database_compression                             database      A
 automation_token_file_enabled                    automation    A
 automation_token_file                            automation    A
@@ -1210,6 +1229,7 @@ duration_display                                 appearance    E
 startup_screen                                   appearance    E
 library_checkup                                  appearance    E
 library_checkup_deep_schedule                    appearance    E
+main_menu_form                                   appearance    E
 duplicates_menu_visibility                       appearance    E
 navigation_history_scope                         appearance    E
 home_sections                                    home          E
@@ -1333,9 +1353,6 @@ folders | folder | Your music folders
     : Where folder pickers start and what a new folder includes.
     default_library_location default_recursive scan_hidden_folders library_container_folders
     trusted_tag_folders
-intake | download | New music
-    : Folders checked for new files, and when.
-    intake_folders intake_check_schedule intake_check_time intake_full_auto
 scans | sync | Scans and checks
     : What a scan records and how often coverage is checked.
     scan_batch_size library_rescan_after_rule_change library_coverage_check_days
@@ -1364,6 +1381,14 @@ space | gauge | Free space
     : The cache volume's free space and its warnings.
     @cacheSpaceStatusLabel @diskFreePercentIndicator cache_space_warning_percent
     cache_space_danger_percent
+[inbox intake]
+intake | download | New music
+    : Folders checked for new files, and when.
+    intake_folders intake_check_schedule intake_check_time intake_full_auto
+    intake_playlist intake_playlist_programs intake_playlist_folder
+    intake_run_songs intake_daily_limit intake_settle_minutes
+    intake_source_retry_days intake_playlist_wait_hours
+    intake_remove_empty intake_pause_full_screen
 [identification sources]
 permission | lock | Permission to go online
     : One switch for every music service.
@@ -2301,7 +2326,7 @@ restores | archive | Bulk restores
 [safety database]
 size | database | Database size
     : How big it is, and making it smaller without loss.
-    @databaseSizeActions
+    @databaseSizeActions @databaseCopiesActions
 compression | database | Compression
     : How the largest records are stored.
     database_compression
@@ -2313,8 +2338,8 @@ start | home | Start and check-ups
     : The startup screen and the Library check-up.
     startup_screen library_checkup library_checkup_deep_schedule
 menus | list | Menus and tools
-    : When to show Duplicates in the menu.
-    duplicates_menu_visibility
+    : The main menu's form, and when it shows Duplicates.
+    main_menu_form duplicates_menu_visibility
 navigation | swap | Back and Forward
     : What the top bar's Back and Forward step through.
     navigation_history_scope
@@ -2576,6 +2601,8 @@ def group_settings(group: str, tier: Tier | None = None) -> tuple[SettingPlaceme
 
 # A section's reason for its essential (E) or advanced (A) settings, unless REASONS names one.
 SECTION_REASONS: Final[Mapping[tuple[str, str, str], str]] = {
+    ("inbox", "intake", "E"): "Where new music arrives and when to check it.",
+    ("inbox", "intake", "A"): "When to check and whether to include new songs in Full Auto.",
     ("library", "scanning", "E"): "Where music is found; set once when you start.",
     ("library", "scanning", "A"): "Tuning for scans and coverage checks; defaults fit most.",
     ("library", "full_auto", "E"): "Decides whether and how BeatNeat writes on its own.",
@@ -2883,6 +2910,7 @@ REASONS: Final[Mapping[str, str]] = {
     "startup_screen": "Show the startup checklist always, when startup is slow, or never.",
     "library_checkup": "Refresh saved Library check-up findings when idle or on request.",
     "library_checkup_deep_schedule": "Schedule read-only audits through the background server.",
+    "main_menu_form": "Keep the main menu wide or narrow, or let it fit the window.",
     "duplicates_menu_visibility": "Choose when Duplicates shows in the workspace menu.",
     "tools_write_pilot_first": "Offer a separate pilot for large BPM and key writes.",
     "navigation_history_scope": "Every place you open, or one step per workspace.",

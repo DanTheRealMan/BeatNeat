@@ -27,10 +27,10 @@ without finding it in this tree.
 
 | Item | Value | Check it in |
 |---|---|---|
-| Version | `0.9.12` | `pyproject.toml` |
+| Version | `0.9.13` | `pyproject.toml` |
 | Platform | Windows desktop; Python 3.12 or newer (CI uses 3.12.10) | `pyproject.toml`, `ci.yml` |
 | Tooling | `uv` 0.12.1 with the committed `uv.lock` | `ci.yml` |
-| Schema head | `0206_plex_field_locks` (173 revisions) | `src/beatneat/db/migrations/versions/` |
+| Schema head | `0213_duplicate_entries` (177 revisions) | `src/beatneat/db/migrations/versions/` |
 | Interfaces | PySide6 desktop, CLI, HTTP API and MCP server over one `AutomationService` | `src/beatneat/automation/` |
 | External tools | Chromaprint `fpcalc` (fingerprints), `ffmpeg` (conversions and audio checks) | Settings > Identification and research > Fingerprints; Settings > Audio and formats > Formats and conversion |
 
@@ -68,7 +68,12 @@ logic or tests.
 - Do not add a media write outside the transaction services. History is evidence, not authority;
   Review decisions and execution snapshots are separate, single-use authority.
 - Never auto-delete duplicates, silently prune transaction backups, auto-apply provider results or
-  upload full audio.
+  upload full audio. One exception (owner, 31 December 2026): new songs that arrive in an Inbox
+  folder with a standing permission go through "a full auto processing". For these songs BeatNeat
+  may apply provider results and decide about copies by itself, as far as the person allowed it in
+  the window. A copy that it takes out goes to the managed recovery folder and Undo brings it back.
+  Nothing is ever deleted for good. The backup, the checks, the record and Undo stay as for every
+  write, and pruning backups or uploading full audio stays forbidden here too.
 - Provider networking stays HTTPS-only, fail-closed, bounded, redirect-validated, public-address
   classified and address-pinned with hostname/TLS verification, independent of ambient proxies.
 - Never use shell interpolation for file paths or provider data.

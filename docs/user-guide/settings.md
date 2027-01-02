@@ -11,7 +11,7 @@ see [Settings in detail](../business-logic.md#settings-in-detail).
 
 ## How settings work
 
-**Category rail.** Choose one of fourteen categories on the left. Each shows how many settings
+**Category rail.** Choose one of fifteen categories on the left. Each shows how many settings
 it holds. Unsaved edits are counted next to their category. A category with an invalid value or
 a rejected credential shows an exclamation mark. Use Up and Down while the rail has focus. Each section
 shows its essential settings and opens its own Advanced settings. On a category's first open,
@@ -26,10 +26,9 @@ back on, or leave the address empty and turn MusicBrainz on to use the public se
 A profile or **Reset** leaves it off until then. BeatNeat keeps the damaged address
 separately.
 
-- **Narrow windows** (Settings narrower than about 880 px: the minimum window width, or 1366 px
-  with Help open): the profile card becomes two short rows (Profile, then its changes beside
-  Reset), the section index a **Group** choice box and the search a row of its own, all above
-  the group, so the group has the workspace's whole
+- **Narrow windows** (Settings narrower than about 880 px: or below 1,040 to 1,110 px
+  at larger text sizes) keep the profile in one row. Search and the **Group** choice stay above
+  the settings, so the group has the workspace's whole
   width. Up and Down in the box move between the groups, and a search result or a link still
   opens its group there. There each setting's name goes above its control, and in every window
   a long check box's words wrap under it, so no group scrolls sideways.
@@ -144,7 +143,7 @@ of Settings collects the changes:
 - **Try rules** compares the changes on selected songs before you save.
 - **Discard** puts every setting back to its saved value.
 - **Save 3 changes** (or `Ctrl+Enter` anywhere in Settings) validates and saves them all and reports
-  **Saved just now** beside the button. A refused save saves nothing, highlights what it refused
+  **Settings saved just now** beside the button. A refused save saves nothing, highlights what it refused
   (the box, with "Invalid: …" for screen readers), opens its group and names it in the save status;
   a value that cannot be saved as it is (a naming template with an unknown field) is named in the
   row and in the save bar before you press Save.
@@ -155,7 +154,7 @@ of Settings collects the changes:
 
 ### Try rules
 
-Select 1 to 24 songs in **Library**, open **Settings** and choose **Try rules** below the profile.
+Select 1 to 24 songs in **Library**, open **Settings** and choose **Try rules** beside the Help hint.
 Pick a song in the list to see what your saved rules choose for it. Each result names the rule
 behind it.
 
@@ -183,8 +182,8 @@ a curation rule as Settings does: by its name and its setting key.
 
 ## Starting profiles
 
-The **Profile** card above the groups shows the starting profile your settings start from
-(`settings_starting_profile`) and how many settings differ from it ("3 settings changed from it").
+The profile row above the groups shows your starting profile
+(`settings_starting_profile`) and how many settings differ from it ("Recommended · 3 changed"). Open the row to change profile, see differences, reset, use saved profiles, export or import.
 A profile gives a value to every setting it holds: its own few values below, and today's default
 for every other one.
 
@@ -195,10 +194,10 @@ for every other one.
 | **Hands-off** | `hands_off` | Full Auto Process on, new files fingerprinted after each scan, covers embedded, Plex updated after each Apply, and a tranche's clean pilot goes on by itself. Each Full Auto batch still asks first, and online lookups still need your consent. |
 | **Tags only** | `tags_only` | Files keep their current paths (**Advanced mode**: Keep current path), WAV and SHN files are not converted, and MPEG Layer II audio under an .mp3 name is reported instead of converted. |
 
-- Open **Pinned settings** on the profile card. Search for a setting, select it and choose
+- Open **Pinned settings** in the profile menu. Search for a setting, select it and choose
   **Pin**. Clear the search to see your pins. **Open setting** takes you to its editor, even
   under Advanced. **Unpin** removes the shortcut. Pins stay on this computer.
-- Choose the change count to list settings whose current values differ from the selected
+- Choose **See the changed settings** to list settings whose current values differ from the selected
   starting or saved profile. Search to narrow the list. **Saved** shows the value on disk,
   **Profile** shows the comparison value, and **Unsaved** shows any pending edit. Select a
   row and choose **Reset** to put that profile value in the draft. Save or discard as usual.
@@ -222,9 +221,9 @@ question, shortens retention or switches your main profile.
 - **Changed from profile.** Each setting whose value differs from the profile's is marked
   **Changed from profile** on a line of its own under its name; its **Reset** puts the profile's
   value back (in a narrow column Reset goes under the mark, never over the name), and the
-  card's **Reset N to the profile** does so for all of them. A reset is an unsaved change like any
+  menu's **Reset N to the profile** does so for all of them. A reset is an unsaved change like any
   other: the save bar lists it, Save keeps it and Discard undoes it.
-- **Changing the profile.** Choosing another profile in the card sets that profile's values for
+- **Changing the profile.** Choosing another profile in the menu sets that profile's values for
   every setting it holds as unsaved changes; the save bar lists each one before you save, and
   Discard puts everything back.
 - **What a profile never holds.** Machine paths, keyring references and the speech add-on's
@@ -273,17 +272,19 @@ These options are off by default.
 
 ## Settings profiles
 
-Under **Settings > Updates and diagnostics > Diagnostics and maintenance**:
+Open the profile menu above the Settings groups. The same actions appear as **Export…** and
+**Import…** under **Updates and diagnostics > Diagnostics and maintenance > Settings file**.
 
-- **Export Portable Profile…** writes a versioned UTF-8 JSON profile atomically. The version lets
+- **Export portable profile…** writes a versioned UTF-8 JSON profile atomically. The version lets
   a later BeatNeat import it. The conversion worker count (`conversion_workers`) and the
   [other media server connections](media-servers.md), with any certificate you trusted for one,
   stay on the current computer.
   The field write policies for BPM and initial key travel with the profile.
-- **Import Profile…** validates the document and loads its preferences into the Settings save bar.
+- **Import profile…** validates the document and loads its preferences into the Settings save bar.
   Review the changes by their Settings names, then choose **Save** to apply them or **Discard** to
   return to the saved values. Import accepts profiles from earlier versions and is disabled in
-  Safe Mode.
+  Safe Mode. If the file needs a newer version, your settings stay as they are. Update BeatNeat
+  and open the file again.
 
 > [!NOTE]
 > Profiles never contain a credential value. They exclude, and keep on import, the machine-local
@@ -294,13 +295,16 @@ Under **Settings > Updates and diagnostics > Diagnostics and maintenance**:
 <details>
 <summary>The machine-local settings a profile neither exports nor imports</summary>
 
-**Intake folders** lists folders you manage by hand and want checked for Review. If empty, no
-intake check is scheduled and no folder is held back for hand management.
+**Inbox folders** stay on this computer. A profile can carry shared limits and waiting times.
+It cannot add a folder or give permission to change songs.
 
 | Setting | Key |
 |---|---|
 | [Trust tags by folder](scanning-and-the-library.md#trust-tags-by-folder) | `trusted_tag_folders` |
-| Intake folders | `intake_folders` |
+| Inbox folders | `intake_folders` |
+| Add new songs to | `intake_playlist` |
+| In these programs | `intake_playlist_programs` |
+| Folder for the playlist file | `intake_playlist_folder` |
 | When moving a song could break a cue sheet | `full_auto_cue_sheets` |
 | Recipe on new songs | `sound_new_songs` |
 | Recipe for new songs | `sound_new_songs_recipe` |
@@ -427,9 +431,19 @@ preview five limits together. You can change individual values before saving.
 
 | Section | Essential settings | Under Advanced | Explained in |
 |---|---|---:|---|
-| Folders and scanning | **Default location**, **Default recursion**, **Trust tags by folder**, **Intake folders**, **Intake check schedule**, **Track details pane** | 13 | [Scanning and the library](scanning-and-the-library.md), [The Library's statistics history](scanning-and-the-library.md#the-librarys-statistics-history) |
+| Folders and scanning | **Default location**, **Default recursion**, **Trust tags by folder**, **Track details pane** | 11 | [Scanning and the library](scanning-and-the-library.md), [The Library's statistics history](scanning-and-the-library.md#the-librarys-statistics-history) |
 | Analytics | — | 8 | [Using the desktop app](the-desktop-app.md) |
 | Disk space and cache | **Cache retention** | 2 | [Working with a large library](the-desktop-app.md#working-with-a-large-library) |
+
+### Inbox
+
+Open **Settings > Inbox** to add a folder or change when BeatNeat checks it. Each folder
+starts in **Prepare only**. A daily check uses local time. After sleep or a missed check,
+BeatNeat checks once when it can run again. [Review the steps you can allow](review-and-apply.md#inbox-folders).
+
+| Section | Essential settings | Under Advanced | Explained in |
+|---|---|---:|---|
+| Inbox folders | **Your Inbox folders**, **How often to look** | 9 | [Inbox settings](../business-logic/settings/inbox.md) |
 
 ### Identification and research
 
@@ -653,7 +667,7 @@ How the window looks, what shows on Home and which notifications appear.
 
 | Section | Essential settings | Under Advanced | Explained in |
 |---|---|---:|---|
-| Appearance | **Theme**, **Startup screen**, **Library check-up**, **Scheduled deep check-up**, **Show Duplicates in the menu**, **Text size**, **Row height**, **Documentation width**, **Accessibility**, **Duration display** | — | [Theme, text size, row height and motion](the-desktop-app.md#theme-text-size-row-height-and-motion) |
+| Appearance | **Theme**, **Startup screen**, **Library check-up**, **Scheduled deep check-up**, **Main menu**, **Show Duplicates in the menu**, **Text size**, **Row height**, **Documentation width**, **Accessibility**, **Duration display** | — | [Theme, text size, row height and motion](the-desktop-app.md#theme-text-size-row-height-and-motion) |
 | Home | **Home sections**, **Approval pace** | 6 | [Home](the-desktop-app.md#home) |
 | Notifications | **Windows notifications**, **Sounds** | — | [Windows notifications](the-desktop-app.md#windows-notifications) |
 
@@ -1058,7 +1072,7 @@ Which spelling of an act or a title is written, and how a reviewer's own values 
 | Setting | Key | Default | What it decides |
 |---|---|---|---|
 | **Artist name spelling** | `artist_name_canonical_source` | Plex, then MusicBrainz | Where an artist's one exact spelling comes from unless you chose it: Plex's matched artist or MusicBrainz first, then the spelling most files use. |
-| **Band's preferred spellings** | `artist_name_preferred_spellings` | `98 Degrees = 98°` | One `variant = preferred` pair per line. The preferred spelling wins every other spelling rule except a spelling you picked yourself for that artist, so **Library > More > Artist name spellings…** offers to unify "98 Degrees" as "98°" library-wide, and approvals and Full Auto write "98°". Empty the box to turn it off. |
+| **Band's preferred spellings** | `artist_name_preferred_spellings` | `98 Degrees = 98°` | One `variant = preferred` pair per line. The preferred spelling wins every other spelling rule except a spelling you picked yourself for that artist, so **Library > More > Tags and names > Artist name spellings…** offers to unify "98 Degrees" as "98°" library-wide, and approvals and Full Auto write "98°". Empty the box to turn it off. |
 | **Approved credit spelling** | `approved_credit_spelling` | The Library's spelling | An approved artist and album artist are written in the spelling the Library already uses for that act, so one act does not become two Plex artists; or the candidate's spelling. |
 | **Fill missing sort names** | `fill_missing_sort_names` | Off | [Apply and Full Auto](review-and-apply.md#what-apply-writes) fill empty artist and album artist sort names from the approved release when each artist ID and main name match. |
 | **Save each song artist separately** | `fill_missing_song_artists` | Off | [Keep a list of the artists on a collaboration](review-and-apply.md#save-each-song-artist-separately) alongside the Artist tag when all the MusicBrainz artist IDs match in order. |
@@ -1218,7 +1232,7 @@ or the approval changed or was used, expect a fresh question. Server writes alwa
 confirmation. You can change this preference with `settings.update` in the command line,
 HTTP API or MCP using `current`, `always`, `significant` or `approved`.
 
-**Backups and Undo** also shows **Current backup usage**, **Free recovery space…**, **Clear
+**Backups and Undo** also shows current usage above **Backups for Undo**, **Free recovery space…**, **Clear
 interrupted-stage copies…**, **Review Eligible Backups…** and **Clear all backups…** (see [Working with a large library](the-desktop-app.md#working-with-a-large-library)
 and [Backup retention and cleanup](activity-undo-and-recovery.md#backup-retention-and-cleanup)).
 
@@ -1242,7 +1256,7 @@ the evidence drawer, the Why pane at startup, the row hover card and the queue r
 | **Update checks**, **Releases to check**, **GitHub token** | `update_check_schedule`, `update_check_releases`, `github_credential_ref` | Daily; Pre-releases too; none (see [Diagnostics and maintenance](diagnostics-and-maintenance.md)) |
 | **SQLite library**, **SQLite updates** | `sqlite_library`, `sqlite_auto_update` | Bundled current SQLite; Check and update automatically (see [The bundled SQLite library](diagnostics-and-maintenance.md#the-bundled-sqlite-library)) |
 
-**Export Portable Profile…** and **Import Profile…** are under **Diagnostics and maintenance** (see
+**Export portable profile…** and **Import profile…** are also available as **Export…** and **Import…** in the **Settings file** row under **Diagnostics and maintenance** (see
 [Settings profiles](#settings-profiles)).
 
 **See also:** [Settings reference](../business-logic.md#settings-reference) · [Album choice rules](../album-choice-rules.md) · [Glossary](../glossary.md)

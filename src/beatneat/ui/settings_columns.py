@@ -48,8 +48,8 @@ from beatneat.ui.layout_items import form_row_widget
 # 0.8.59: the room the default names column keeps after its widest line, in pixels (the divider
 # then sits in the form's gap just to its right).
 FIT_GAP: Final = 8
-# The narrowest controls column, in average characters (a choice box shrunk to its words).
-CONTROL_MINIMUM_CHARACTERS: Final = 16
+# Leave room for a readable choice and its arrow before wrapping the description.
+CONTROL_MINIMUM_CHARACTERS: Final = 28
 # Caps, in average characters of the control's font (the control's frame and arrow on top).
 COMBO_CAP_CHARACTERS: Final = 48
 COMBO_FLOOR_CHARACTERS: Final = 12

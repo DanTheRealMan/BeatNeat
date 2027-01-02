@@ -141,7 +141,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # What a History row of a moved file is (``db/inventory_path_history.PathHistoryReason``): an
 # Apply's move, a filename rename, a record that took over a moved file's row.
-_MOVE_REASONS: Final = ("apply", "filename_rename", "superseded_row")
+_MOVE_REASONS: Final = ("apply", "filename_rename", "superseded_row", "folder_moved")
 CATCH_UP_TITLE: Final = "Playlists to catch up"
 # 0.8.64: History's scope of a catch-up's Undo, and the receipt beside the verified copies.
 CATCH_UP_UNDO_TITLE: Final = "Playlists to catch up · Undo"
@@ -196,7 +196,7 @@ def moved_files_since(
                 "SELECT h.sequence, h.path, r.path FROM inventory_path_history AS h "
                 "JOIN inventory_records AS r ON r.id = h.inventory_record_id "
                 "WHERE h.sequence > :since AND h.sequence <= :latest "
-                "AND h.reason IN ('apply', 'filename_rename', 'superseded_row') "
+                "AND h.reason IN ('apply', 'filename_rename', 'superseded_row', 'folder_moved') "
                 "AND r.status != 'unavailable' AND r.normalized_path != h.normalized_path "
                 "AND NOT EXISTS (SELECT 1 FROM inventory_records AS o "
                 "WHERE o.normalized_path = h.normalized_path AND o.status != 'unavailable') "

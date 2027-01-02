@@ -211,6 +211,9 @@ class _ServerConnection(_MediaSettings):
 
 
 class MediaServerConnection(_ServerConnection):
+    playlist_user_id: str = Field(
+        default="", pattern=r"^[A-Za-z0-9_-]{0,64}$", exclude_if=lambda value: not value
+    )
     mappings: Annotated[tuple[MediaServerPathMapping, ...], BeforeValidator(_freeze_array)] = ()
 
     @model_validator(mode="after")

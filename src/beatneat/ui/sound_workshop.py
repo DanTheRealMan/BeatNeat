@@ -127,6 +127,8 @@ class SoundWorkshop(QObject):
         self._confirm = confirm
         self.pages: dict[SoundPage, WorkshopPage] = {}
         self._places: dict[SoundPage, PlaceSettings] = {}
+        self._drafts: dict[SoundPage, tuple[SoundChain, Goal | None]] = {}
+        self._opened_at: dict[SoundPage, int] = {}
         self.at = SoundPage.STEPS
         self._settings: UserSettings | None = None
         self._selection: tuple[tuple[Path, ...], int] = ((), 0)
@@ -168,28 +170,63 @@ class SoundWorkshop(QObject):
         step: StepKind | None = None,
         marked: bool = False,
         explicit: bool = False,
+        switching: bool = False,
+        revision: int = 0,
     ) -> None:
         """Open the workshop on Library's selection, with ``step`` chosen for one of the older
         names. What runs, and what is listed for the same songs, stays. ``marked``: opened from
         Tools, where a single song is only the one that Library always marks. An explicit
         list comes from a shortcut for those exact files, even if there is only one."""
 
+        if self._running():
+            self._bring(self.at)
+            return
         self._settings = settings
         self._selection = (tuple(paths), len(paths) if selection_count is None else selection_count)
         self._loudness, self._cut = _loudness(settings), _cut(settings)
         self.head.set_loudness(self._loudness)
         self._conversion_presets()
         self.head.set_saving(True)
-        busy = self._running()
-        if not busy:
-            for page in (self.steps, *self.pages.values()):
-                self._open_on(page)
+        # An external shortcut names a separate task. Only editing one chain with
+        # Add a step should carry songs and the output folder between its pages.
+        if step is not None:
+            goal = self._goal_of(step)
+            kind = self._page_of(goal.chain)
+            self._remember()
+            chain, saved_goal = self._drafts.get(kind, (goal.chain, goal))
+            built = self.pages.get(kind)
+            resume = (
+                switching
+                and not explicit
+                and built is not None
+                and self._opened_at.get(kind) == revision
+                and chain.kinds == (step,)
+                and (built.tracks.selected, built.tracks.selected_count) == self._selection
+            )
+            if chain.kinds != (step,):
+                chain, saved_goal = goal.chain, goal
+            self.at = kind
+            self.head.goal = None
+            self.head.show_chain(chain, goal=saved_goal)
+            if resume and built is not None:
+                built.resume_part(lambda: self._bring(kind))
+                return
+            if explicit:
+                self._opened_at.pop(kind, None)
+            else:
+                self._opened_at[kind] = revision
+        if self.at in self.pages:
+            self._open_on(self.page)
+        if step is not None:
+            # Finish the controls before the first layout and paint of this step.
+            self._take(self.chain)
+        ask = step is None and not self.chain.steps
+        if ask and not self.pages:
+            # The first opening: the page comes into view with its goals, and without the parts
+            # that wait for one. Qt would measure and style them all in this one turn.
+            self._ask_goal()
+            ask = False
         self._bring(self.at)
-        self._read_recipes()
-        if busy:
-            return
-        if step is not None and self.chain.kinds != (step,):
-            self.start(self._goal_of(step))
         if (
             not explicit
             and self._selection[1] <= 1
@@ -197,8 +234,34 @@ class SoundWorkshop(QObject):
         ):
             # Nobody chose that one song, so all songs are offered.
             self.page.tracks.choose("library")
-        if step is None and not self.chain.steps:
+        if ask:
             self.show_goals()
+        if not switching:
+            # Last: the worker needs Python's lock, and so does everything above.
+            self._read_recipes()
+
+    def _remember(self) -> None:
+        if self.at in self.pages:
+            self._drafts[self.at] = (self.chain, self.head.goal)
+
+    def restore(self, page: object) -> None:
+        """History changes the visible head only. Don't reopen files or change a selection."""
+        if self.pages.get(self.at) is page or self._running():
+            return
+        for kind, built in self.pages.items():
+            if built is page and kind in self._drafts:
+                self._remember()
+                self.at = kind
+                chain, goal = self._drafts[kind]
+                self.head.goal = None
+                if chain.steps:
+                    self.head.show_chain(chain, goal=goal)
+                else:
+                    self.head.show_goals(goals(self._loudness, self._cut))
+                built.add_scope(self.head)
+                self._songs_chosen(built)
+                self._follow_stage(built)
+                return
 
     def defaults_changed(self, settings: UserSettings, changed: list[str]) -> None:
         """Adopt defaults still in use. Preserve the scope, custom steps and saved recipes."""
@@ -248,6 +311,9 @@ class SoundWorkshop(QObject):
         if self.page is not self.steps:
             self.steps.tracks.take(self.page.tracks)
         self._bring(SoundPage.STEPS)
+        self._ask_goal()
+
+    def _ask_goal(self) -> None:
         self.head.show_goals(goals(self._loudness, self._cut))
         self.steps.show_goals()
 
@@ -376,9 +442,11 @@ class SoundWorkshop(QObject):
     def _open_on(self, page: WorkshopPage) -> None:
         if self._settings is not None:
             paths, count = self._selection
-            page.open_selection(paths, self._settings, selection_count=count)
             if isinstance(page, SoundTrim):
+                page.open_selection(paths, self._settings, selection_count=count)
                 page.detail.set_listening_seconds(self._settings.tool_trim_seconds)
+            else:
+                page.open_selection(paths, self._settings, selection_count=count, defer_count=True)
 
     def _page_of(self, chain: SoundChain) -> SoundPage:
         if not chain.steps:
@@ -551,7 +619,8 @@ class SoundWorkshop(QObject):
             self._conversion_presets()
         elif phase == "delete":
             self.head.goal = None
-        self.steps.recipe_id = self._recipe_of(self.chain)
+        if isinstance(self.page, SoundSteps):
+            self.page.recipe_id = self._recipe_of(self.chain)
         self.page.outcome.show_outcome(said, "ok")
 
     @Slot(str, str)

@@ -21,6 +21,7 @@ from beatneat.config import AppPaths
 from beatneat.db.repositories import RootRepository
 from beatneat.domain.scope import ScanRoot
 from beatneat.providers import media_server_jriver
+from beatneat.ui.messages_playlist_additions import ADD_KEPT
 
 pytestmark = [pytest.mark.allow_loopback, pytest.mark.usefixtures("jriver_verified_fake_build")]
 
@@ -420,6 +421,27 @@ def test_a_nightly_renewal_writes_only_its_own_copy(
         assert fake.playlists[listed].keys == found
     fake.playlists[listed].name = "Other"
     assert renew()["code"] == "copy_gone" and fake.violations == []
+
+
+def test_a_nightly_copy_takes_no_added_songs(
+    service: AutomationService, fake: FakeMCWS, music: Path, keys: dict[str, int]
+) -> None:
+    copies, listed = "library.playlists.copies.", fake.add_playlist("Drive")
+    _write(service, _look(service, music))
+
+    def ask(**more: Any) -> dict[str, Any]:
+        asked = {"program": "jriver", **more}
+        result: dict[str, Any] = service.invoke("playlists.songs.add.preview", asked)
+        return result
+
+    [row] = ask()["playlists"]
+    assert row["available"]
+    [copy] = service.invoke(copies + "list", {})["copies"]
+    service.invoke(copies + "set", {"copy_id": copy["copy_id"], "every_night": True})
+    [row] = ask()["playlists"]
+    assert (row["available"], row["reason"]) == (False, ADD_KEPT())
+    answer = ask(playlist_id=str(listed), paths=[str(music / NAMES[0])])
+    assert answer == {"status": "blocked", "message": ADD_KEPT()}
 
 
 def test_a_renewal_that_stopped_waits_for_the_person(

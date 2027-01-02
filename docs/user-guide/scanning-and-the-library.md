@@ -20,23 +20,25 @@ apply changes you approve.
 
 If a folder is unavailable when the scan starts, check the drive and the folder, then
 scan again. Library and Activity show the warning even if another folder was readable.
-While Home updates the totals, it shows dashes. In Analytics, **Health** shows how many
+While Home updates the totals, it shows dashes. In Analytics, **Quality > Health** shows how many
 tracks have fingerprints so you can tell how much of the library the copy counts cover.
 
 Turn on **Scan hidden folders** in Settings > Library and scanning > Folders and scanning to include subfolders whose names
 start with a dot. It starts off. Discovery continues to skip hidden files and staging copies.
 
 The Library header has the **Tracks / Albums** switch, the pipeline counts and **Scan now**.
-The left rail groups **Views** and **Library folders**.
+Under **Folders**, choose a folder to see its songs. **All folders** brings the other
+folders back. Search and the other filters still apply. The menu beside the chosen folder
+lets you hide its subfolders while browsing. Browsing leaves the scan list alone.
 
-1. Open the folder chooser and choose **Add a folder…** for a folder the Library keeps, or **Add
+1. Open **Add** and choose **Add a folder…** for a folder the Library keeps, or **Add
    files…** for single files in this session. **Include subfolders of new folders** decides
    whether a new folder's subfolders are read.
-2. Press **Scan now**. It reads every library folder; nothing on disk changes.
-3. For a subset, check rows under **Library folders**. The list shows each folder's subfolder
-   choice and each selected file. Use the header checkbox to select them all. **Scan now** then
-   reads "Scan 2 folders now". **Remove from the library**
-   takes the checked rows off the list without changing a file.
+2. Press **Scan now** to read every folder on the scan list. No music files change.
+3. To scan a subset, open **Manage scan list** from **Add** or the chosen folder's menu.
+   Check the folders and files you want. The header checkbox selects them all.
+   **Scan now** then reads **Scan 2 folders now** for two folders.
+   **Remove from scan list** takes the checked items off the list without changing any files.
 
 A folder scan counts the files it reads, then checks for missing tracks. If playlist
 checks are on, it also checks folders for playlists. Each step has its own count.
@@ -77,7 +79,7 @@ save. You can enter up to 64 paths. The list starts empty and stays on this comp
 For example, enter `D:\Music\Checked` on one line and `!D:\Music\Checked\Incoming` on
 the next. The first folder and its subfolders use the tags and covers in the files. The
 exclamation mark restores normal research inside Incoming. The nearest folder wins, in any
-order. Adding an intake folder alone changes none of these choices.
+order. Adding an Inbox folder leaves these choices alone.
 
 - **Library** marks the Folder column. **Deep Research** starts its text search with the
   song's own title and artist when both are available.
@@ -90,30 +92,30 @@ order. Adding an intake folder alone changes none of these choices.
 
 Remove a line and save to undo that preference. Changing this list does not edit any songs.
 
-## Intake inbox
+## Inbox
 
-Add one absolute path per line in **Settings > Library and scanning > Folders and scanning > Intake folders**. The folders
-stay on this computer. The API server checks them daily at 03:00 by default. Choose Hourly,
-At server start, or Off in **Intake check schedule**. A missed daily or hourly check catches up at
-the first scheduled time after the server starts. Files that have changed in the past five
-minutes wait for a later check.
+Open **Review > Other lists > Inbox** to see new songs by folder and answer any questions.
 
-The check prepares each arrival through Process to approval. In **Review > Inbox**, **Refresh**
-reads the saved results. It does not start a server check. The inbox can be empty while songs
-are waiting in the intake folders. Once results appear, see whether
-the arrival has a matching Library fingerprint (a hidden file or one outside your folders does not
-count) and whether the duplicate quality ranking favors
-the arrival. A file with no usable fingerprint appears as an uncertain comparison. Select a
-file and open its proposal when one is available. Home shows the number of inventoried intake
-files.
+Choose **Settings > Inbox** and [add a folder](review-and-apply.md#inbox-folders). The folders
+stay on this computer. All folders start in **Prepare only**. New folders start with a check
+every 15 minutes. Existing folders keep their schedule. A file normally waits until it has
+stayed the same size and kept the same date for five minutes.
 
-The check leaves the files as they are. Apply uses your saved naming and artist settings and
-requires the usual approval and confirmation. To run Full Auto on arrivals, enable
-**Full Auto for intake files** and submit a separately confirmed Full Auto run.
+The window or server holding permission to write checks each folder. Without your
+permission, BeatNeat prepares proposals for **Review > Inbox** and leaves files alone.
+Allow only the steps you want for that folder. If the sound cannot be compared or
+a copy cannot be filed safely, the song waits for you. A name alone cannot prove two
+songs are the same. When a comparison offers no preview, both files stay in place.
+
+Undo returns the songs to the Inbox and takes their entries out of the playlist.
+If BeatNeat cannot tell which repeated entry it added, it names the song and leaves
+those entries alone. A song you took back stays out of the next check.
+For a separate Full Auto run, enable **Full Auto by hand may include Inbox folders**
+and confirm that run.
 
 ## Audio origin audit
 
-Open **Audio origin audit** in **Analytics > Health** and choose **Measure audio**. The audit
+Open **Audio origin audit** in **Analytics > Quality > Health** and choose **Measure audio**. The audit
 uses ffmpeg to measure the available Library files. You can pause and continue from the
 current snapshots it has saved, or cancel. The Health chart shows the verdicts and the share of measured
 files judged genuine lossless.
@@ -143,7 +145,7 @@ uses its own loudness analysis.
 ReplayGain writes support MP3, MP2, M4A/MP4, FLAC, Ogg Vorbis, Ogg Opus, APE and WMA. For
 `.opus` files, the write preserves the Opus output gain and existing R128 comments.
 
-1. Select up to 256 tracks in **Library**. Open **Tools > Audio files > Loudness tags**.
+1. Select up to 256 tracks in **Library**. Open **Tools > Files and sound > Sound workshop > Level the volume > Tags only**.
 2. Choose **Audit tags** to find missing gain or peak, conflicting album values and changes
    to album membership. Audit is available with loudness writes disabled.
 3. To prepare a write, enable **Allow loudness tag writes** in
@@ -264,8 +266,9 @@ library into memory.
   typing in the filter box reads once you pause (a quarter of a second).
 - **No size ceiling.** Scrolling fetches further 500-row pages in the background. While more
   tracks exist than are listed, the status below the table says so ("The first 1,000 listed ·
-  scroll down for more"). End and the scroll bar's end reach the last listed track. The header
-  Select All control selects every track of the current filter, listed or not: the tracks are
+  scroll down for more"). The scroll bar reaches the last listed track. Shift+End extends
+  the selection to the last column of the current row. Ctrl+A or the header Select All
+  control selects every track of the current filter, listed or not. The tracks are
   read in the background ("Preparing selection of … filtered tracks…"), then the listed rows show
   selected, tracks listed later join the selection, and the selection bar and the actions count
   every one ("146,369 selected"). Clear, Escape, a click on a track or unticking the header while
@@ -293,7 +296,8 @@ library into memory.
   - In Library and Review, type in **Find a column** to narrow the list. A checked column
     marked **hidden for space** comes back when the window is wide enough. Clear its
     checkmark to keep it hidden. Hover a value or a Needs badge for help beside its row.
-  - Click a data header to sort. Drag a column edge to resize it. The text columns share the
+  - Click a data header to sort. The arrow shows the direction. Only the text in the
+    sorted column turns bold. Drag a column edge to resize it. The text columns share the
     width available beside **Details** and show their whole value on hover.
   - A column you drag keeps your width (remembered with the layout) and the others make room;
     **Fit columns to the window** in the column menu gives your widths back to the fit. A
@@ -303,9 +307,11 @@ library into memory.
     when they no longer fit. **Folder** is relative to the library folder and shows the full path on hover.
   - Review's queue, the Albums list, Activity's journal tables and the look-alike groups
     fit their width the same way.
-- **Track details.** The panel beside the table shows the selected track's cover, state and file
-  facts, with **Play**, **Show in Review**, and **Edit tags**. **Details** toggles it. A selection
-  that appears to belong to one album offers **Research album**. The panel includes pending
+- **Track details.** **Details** toggles the panel beside the table. The cover, song,
+  artist and album come first, followed by pending changes and issues. Use **Copy path**
+  for the full address or **Show full path** to read it under the file name and folder.
+  **Play**, **Show in Review**, **Research album** and **Edit tags** are on the selection
+  bar below the table. **All details** opens the remaining facts. The panel includes pending
   proposal values, whether Plex lists the file, your Plex rating and its Plex plays (everyone in
   your Plex Home; point at the number for whose they are) from the daily Plex read, and the last
   verified change in the Recently changed window. **Show in Activity** opens its history and
@@ -313,6 +319,13 @@ library into memory.
   name sits on the first line of its value however the value wraps, and a long path wraps at its
   folders; right-click a value for **Copy**, **Copy the whole value** and **Select all** (a copy
   is the value itself, without the hidden break marks).
+- **Several songs.** Select two or more tracks to compare their tags, states, length and size.
+  Open **What they share** in a short window. **Left out** tells you how many songs can open
+  in Review and when you need a smaller selection to edit tags. **Change the limit** opens
+  **Maximum tracks per tag edit**. Edit shared fields together. Set titles and individual
+  track numbers one song at a time. **Number them** can number up to 256 songs.
+  Scroll **Songs** to see the selection in table order. The list reads 100 songs at a time.
+  You can keep working while the totals arrive or choose **Try again** if a read fails.
 - **In a narrow window** the list keeps room for the names. The details pane gives up width
   first and closes when there is none left; it comes back in a wider window. A width you set by
   hand is remembered.
@@ -333,7 +346,8 @@ library into memory.
   then **Identify**, **Research album** (research the selected tracks and their album; the ranked
   album and cover evidence waits in Review), **Edit tags**, **Play**, **Show in Review** (for a
   track whose State is Ready or Approved), **More** and, at the right, **Remove N from Library…** and
-  **Clear**. Buttons that do not fit the window move to the top of **More**. Open a submenu
+  **Clear**. When space is tight, the bar keeps **Identify** and, for songs waiting in
+  Review, **Show in Review**. Other buttons move to the top of **More**. Open a submenu
   to see the actions in each group.
 
   | Group | Actions |
@@ -476,6 +490,12 @@ in the background and makes no network calls.
 Track folders can include an album's intentional disc folders.
 
 ### Mixed covers: use the album's main cover
+
+The small pictures in Albums group copies of the same cover at different sizes. To see
+which songs have each picture from the command line, use
+`beatneat automation call artwork.album_covers` with the album key from `library.albums.list`. The result lists songs
+whose covers you kept. A song that has not been checked is listed separately from a song
+with no cover. Reading the list changes nothing.
 
 An album is **Mixed covers** when its tracks carry more than one picture. Most often one song is
 tagged with its original album while its file still carries a compilation's, a soundtrack's or an
@@ -681,7 +701,14 @@ in **Settings > Tags and names > Tag editor**. The Writes section also links the
 
 Press **F2** to open the same form. One song shows its current tags. With several songs,
 **Different values** means they disagree. Leave that field alone to keep each song's value.
-**Year** shows the full date when there is one. Separate multiple artists, composers or genres
+**Song** groups the title, artist and genres. **Release** groups the album, album artist,
+release date and track and disc numbers. **Credits** shows the composer and a read-only comment.
+The count at the bottom shows how many different tags you changed. Resetting a field
+removes it from the count unless a queued action still uses it.
+For **Release date**, enter a year, a year and month, or a full date, such as
+2009, 2009-03 or 2009-03-21.
+BeatNeat checks that the file keeps the exact date. Some players and servers show only
+the year. Separate multiple artists, composers or genres
 with a semicolon. Comments are for reading only. If a date or number is wrong, a message
 beside the field explains what to enter. It disappears when you correct the value.
 
@@ -834,6 +861,56 @@ line by more than five seconds says **differs**: check it. Choose **No line: lea
 for a song that is not on the list. Untick **Title**, **Track number**, **Number of tracks**,
 **Disc** or **Track artist** to keep those fields. The number of tracks is the highest track
 number on each disc. A disc typed in the album details wins over the list's.
+
+### Why is this album split?
+<!-- help:library.why-split -->
+
+Right-click a song in **Library** or use **More → Tags and names → Why is this album split?**
+You can also open **More** in the album details in **Albums**, or type the album title
+without the artist. Choose **Compare songs**.
+
+BeatNeat finds the songs by their saved album title and reads the tags again from the files.
+It changes nothing and contacts no player. **Cancel** stops the reading. If a drive is off or
+a file cannot be read, the page says so and uses the values of the last scan.
+If a song has moved to another album or lists several titles, editions or release IDs, check
+its tags. Until the comparison is complete, BeatNeat leaves out advice on joining the songs
+and cannot rule out a split.
+
+For each player that splits the album, the page shows in this order:
+
+1. The reason, for example "because these songs are in another folder and name another album
+   artist".
+2. The songs and their values beside those of the others.
+3. What would make one album, such as the same folder or the same album artist. Move folders
+   yourself.
+
+A player is named only for a difference that splits albums there. BeatNeat's rules come from a
+test with 195 made-up albums on Plex 1.43.6, Navidrome 0.65.0, Jellyfin 12.4.0 and
+Kodi 22.0 RC2, each with its usual settings. Plex was also tested with
+**Prefer local metadata**. Other versions and settings can differ.
+
+| Player | What makes one album |
+|---|---|
+| Plex | The songs of one folder. For matching artists and titles in different folders, BeatNeat checks whether the first song of the next folder repeats a disc and song number. |
+| Plex with **Prefer local metadata** | The first album artist and exact album title matter even in one folder. A repeated number can separate groups. Two missing numbers can also count as a match. |
+| Navidrome | The same MusicBrainz release ID. Without one: the same album artists, title and edition. Folders don't matter. |
+| Jellyfin | The folder. Folders named "CD 1" and "CD 2" belong together. |
+| Kodi | The same release ID. Without one: the same title and artists. |
+
+If nothing explains a split, the page lists the differences that split nowhere, such as the year
+or the file format. Then check the match in your player. The last saved Plex groups, when
+available, describe an earlier comparison.
+
+Different editions, discs and copies can be right, and two artists can have albums with the same
+title. Keep those as they are. A title shared by more than 256 songs stops the comparison.
+
+When most songs of a folder agree, **Review tag change…** can open **Edit tags** for just the
+few that don't, with the common album artist or album title filled in. BeatNeat suggests this only
+if it joins the folder's songs in at least one of these players. Conflicting dates, disc numbers,
+editions, release IDs or repeated song numbers stop a suggestion. BeatNeat keeps the words and
+numbers in a title. It leaves several album artists alone and checks the song's own artist before
+suggesting a different name for an existing credit. Check the preview before confirming once.
+BeatNeat verifies the backup. Use **Activity → Undo** to put the songs back.
 
 ### Copy album details
 
@@ -1100,7 +1177,7 @@ at all, under any name.
   format's name) is a misnamed container: it is renamed to `.mka` by **Files named as another
   format**, whatever the `.mka` setting says, and only when every track is audio. A Matroska
   video under any name keeps its name.
-- The proposals are listed by **Tools > Audio files > Files named as another format** (and
+- The proposals are listed by **Tools > Files and sound > Files named as another format** (and
   `library.content_mismatch.audit`, where their `kind` is `mka_name`), with the reason. The check
   shows "X of Y files done" with the time left; **Pause** holds it and **Continue** reads on from
   the next file, and **Cancel** starts it over next time. Tick the
@@ -1395,7 +1472,7 @@ music can go ahead. It keeps the longer tag and shows both the tag's length and 
 If replacing VBRI would leave that tag as the only clue to the loss, the file starts unchecked.
 
 When you see **May be missing audio**, listen first. To include an unchecked file, select
-it in **Tools > Audio files > [Repair files](tools.md#repair-files)** and tick it there. Removing
+it in **Tools > Files and sound > [Repair files](tools.md#repair-files)** and tick it there. Removing
 zero bytes cannot restore a missing part of a song. On Windows, removing a gap lets
 Media Foundation play the next frame that it would otherwise skip.
 
@@ -1488,7 +1565,7 @@ for a FLAC file, whether the audio fits the stored checksum (**MD5 checks** or *
   an MP4/AAC file named `.mp3`), each with the extension its content needs (`.m4a`). A scan already
   reads such a file's own tags and length, and the integrity check marks it *Attention*, not
   damaged.
-- **Rename it to its own extension.** **Tools > Audio files > Files named as
+- **Rename it to its own extension.** **Tools > Files and sound > Files named as
   another format** lists such files and renames each to its content's extension in the same folder
   (`27 Don't Cry Joni.mp3` becomes `27 Don't Cry Joni.m4a`), never over another file: a verified
   backup first, the rename journaled, and **Undo** puts the old name back. Its Plex playlist
@@ -1565,6 +1642,80 @@ the roots as a need until they are scanned again. The Library page does not repe
 | **Coverage check** | Off by default. Proposes a check once the last whole scan of a root is that many days old. |
 
 Automation clients use `library.coverage.audit` and read `library_coverage` in `system.status`.
+
+## When the music folder moved
+
+Your music is on a new drive, the drive letter changed, or the folder has another name? Then every
+song looks missing at the old place and new at the other one. Show BeatNeat the new place first,
+before you scan it. Your reviews, choices, measurements and history then stay with the songs.
+
+**No music file is changed.** BeatNeat only changes its own database.
+
+1. Open **Settings > Library and scanning > Folders and scanning > Music folder moved** and press
+   **Folder moved…**. When a library folder is without its songs, Home shows it under
+   **Needs you**, and **Show** opens the same window.
+2. **The folder was here** names the old folder. You can also type a folder inside it.
+3. **It is here now** names the new one. BeatNeat looks for a few songs by name and size on the
+   connected drives and proposes the place where it finds them.
+4. Press **Compare**. BeatNeat reads every song once and shows how many are the same, different,
+   missing or new. A large library takes hours. **Pause** and **Cancel** keep what was compared,
+   and you can use BeatNeat meanwhile.
+5. Read what changes in BeatNeat, how long it takes, and how many earlier changes lose their Undo.
+   Then press **Take over**. This is the one confirmation.
+
+If the old folder still has songs, BeatNeat stops. If its drive is disconnected, connect it
+again. Only you can say the folder is gone for good. A connected AI app cannot do that for you.
+
+BeatNeat first saves and checks a copy of the library database beside the database. The window says
+where the copy goes, how big it is and how much space is free. BeatNeat never removes the copy by
+itself. See
+[The copies BeatNeat made of its database](activity-undo-and-recovery.md#the-copies-beatneat-made-of-its-database).
+
+Then BeatNeat changes everything in one step. If the computer stops at that moment, either nothing
+changed or everything did. The window shows the step, how much is done and the time left. The rest
+of BeatNeat waits until this is done, a few minutes for a large library. A script or another program
+that wants to change something meanwhile hears how long to wait. **Cancel** ends it with nothing
+changed.
+
+### What counts as the same song
+
+- **The same file:** its contents are what BeatNeat knew.
+- **The same sound and tags:** for a song whose contents BeatNeat never saved.
+- Letter case and the way an accent is stored may differ, as they do between disks. A missing
+  accent is another name.
+
+Songs that differ, are missing or could not be read stay at the old place in BeatNeat, and the
+window names them. So does a song that already has other choices at the new place.
+
+### When BeatNeat doesn't take over
+
+- **The drive may only be disconnected.** Connect it. If the old folder is really gone, tick **The
+  old folder is gone for good**.
+- **The old folder still has the songs.** This is a copy, not a move. Remove or rename the old
+  folder, then compare again.
+- **A folder at the new place can't be read.** Songs could be missing without a word.
+- **Another job is running, waiting or paused.** Let it finish or cancel it.
+
+### What follows and what doesn't
+
+| What | After the takeover |
+|---|---|
+| Reviews, approvals, identities, measurements, history | Stay with each song. |
+| Saved AudD answers and Sound workshop readings | BeatNeat can use them again when it has checked that the file contents match. |
+| Library folders and settings that name the folder | Change with it. The window names the folders. |
+| Songs that BeatNeat removed | Can be restored. They come back at the new place. Their lines in playlists don't come back. |
+| Changes from before the move | Can't be undone any more. The window says how many before you confirm, and [Activity](activity-undo-and-recovery.md) says it on each of them. The recovery folder keeps the earlier versions of the songs. |
+| Playlists that name the old folder | Open **Playlists to catch up** afterwards. |
+| Previews and plans that are open | Have to be made again. |
+| Plex, Jellyfin, Emby, Navidrome, Kodi, JRiver and Lidarr | Know the folder by their own name. The window says where to change it. BeatNeat changes nothing there. |
+| Notes that plugins keep | Stay as they are. |
+
+**Undo the takeover** in the same window gives the songs their old place back, and the earlier
+changes their Undo. It works as long as BeatNeat has not changed these songs since. After another
+takeover, undo that one first. No second copy of the database is made while the first one is there.
+
+Automation clients use `library.moved_folder.find`, `.compare` and `.takeover.preview`. See
+[A music folder that moved](../automation/library.md#a-music-folder-that-moved).
 
 ## The Library's statistics history
 

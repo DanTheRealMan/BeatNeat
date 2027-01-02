@@ -1151,7 +1151,11 @@ class HistoryController(WindowController):
                     JournalTimeItem(decision.decided_at),
                     QStandardItem(str(decision.path)),
                     QStandardItem(proposed),
-                    QStandardItem(decision.provider),
+                    QStandardItem(
+                        pages.ACTIVITY_INBOX_FOLDER()
+                        if decision.origin == "inbox"
+                        else decision.provider
+                    ),
                     QStandardItem(
                         msg.ACTIVITY_STRIP_PERCENT(percent=round(decision.confidence_score * 100))
                         if viewing_draft()

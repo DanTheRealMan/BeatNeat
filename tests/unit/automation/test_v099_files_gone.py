@@ -582,6 +582,7 @@ _NO_COUNTER: dict[str, str] = {
     "plex_artists": "Checks Plex's list; a track that the Library can't tell about is named there.",
     "album_duplicates": "Checks Plex's list; a track without known tags is named there.",
     "sound_workshop": "Checks the selected source files individually before making copies.",
+    "split_album": "Counts the long FLAC and WAV files among them. Its own tests check that.",
     "plex_sidecars": "Works on one song that somebody chose, and says when it is not there.",
     "media_servers": "Tells other programs to look again; it checks no song.",
     "rolled_back_approvals": "Goes through old approvals and names each file it can't look at.",

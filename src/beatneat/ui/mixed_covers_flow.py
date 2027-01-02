@@ -37,13 +37,13 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QWidget
 
 from beatneat.application.cover_fact_reader import read_front_picture
 from beatneat.application.mixed_covers import folder_of
 from beatneat.ui import review_messages as texts
-from beatneat.ui.image_decode import decode_image, encode_image
+from beatneat.ui.cover_views import cover_size, thumbnail
 from beatneat.ui.job_controls import track_progress
 from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 from beatneat.ui.service_task import Progress, TaskRunner
@@ -69,8 +69,6 @@ THUMBNAIL_SIDE: Final = 96
 # The pictures one confirmation draws at most (thumbnails beyond it say "Not drawn").
 MAX_DRAWN: Final = 400
 ACTION_NAME: Final = "Use the album's main cover"
-_KEEP: Final = Qt.AspectRatioMode.KeepAspectRatio
-_SMOOTH: Final = Qt.TransformationMode.SmoothTransformation
 
 
 def _plural(count: int, singular: str, plural: str | None = None) -> str:
@@ -113,24 +111,11 @@ def offer_label(count: int) -> str:
 
 
 def _size_text(byte_count: int) -> str:
-    if byte_count >= 1_000_000:
-        return f"{byte_count / 1_000_000:.1f} MB"
-    return f"{max(1, round(byte_count / 1000)):,} KB"
+    return cover_size(byte_count, localized=False)
 
 
 def scaled_picture(data: bytes, side: int) -> bytes | None:
-    """``data`` decoded and scaled to fit ``side`` pixels, as PNG bytes (None: no picture).
-    Thread-safe (``QImage``, never ``QPixmap``)."""
-
-    if not data:
-        return None
-    # 0.8.65: decoded without the interpreter lock in Qt's image locks (ui/image_decode).
-    image = decode_image(data)
-    if image.isNull():
-        return None
-    if max(image.width(), image.height()) > side:
-        image = image.scaled(side, side, _KEEP, _SMOOTH)
-    return encode_image(image, b"png")
+    return thumbnail(data, side, png=True)
 
 
 def _picture_bytes(path: str, side: int) -> bytes | None:

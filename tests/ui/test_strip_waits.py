@@ -28,6 +28,22 @@ def test_a_disappearing_job_does_not_prove_success(qtbot: QtBot):
     assert "Finished" not in strip.text()
 
 
+def test_a_fast_backup_failure_before_the_first_poll_survives_thread_exit(qtbot: QtBot):
+    jobs = [RunningJob("Database backup", "Verifying", key="maintenance")]
+    strip = ActivityStripJobs(lambda: jobs, open_activity=lambda: None)
+    qtbot.addWidget(strip.label)
+    strip.failed("Database backup", "Copy did not verify.")
+    strip.refresh()
+    jobs.clear()
+    strip.refresh()
+    assert strip.text().startswith("Failed ")
+    assert "Copy did not verify." in strip.text()
+    assert strip.label.property("failed")
+    strip.finished("Database backup verified")
+    assert not strip.label.property("failed")
+    strip.shutdown()
+
+
 def test_a_hung_poll_stops_repeating_the_old_estimate():
     job = WindowJob("remote")
     job.progress.clock = lambda: 0

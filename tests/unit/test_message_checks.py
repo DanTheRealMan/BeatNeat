@@ -152,6 +152,105 @@ def test_existing_exceptions_have_locations_and_new_ones_fail(tmp_path) -> None:
         check_inventory(tmp_path)
 
 
+@pytest.mark.parametrize(
+    "module",
+    [
+        "tray",
+        "tray_health",
+        "tray_panel",
+        "tray_logs",
+        "writer_lease_controller",
+        "writer_handover",
+        "writer_takeover",
+        "writer_takeover_dialog",
+        "writer_handover_dialog",
+        "writer_handover_settings",
+        "install_offers",
+        "database_size",
+        "data_move",
+        "recovery_check_dialog",
+        "free_recovery_space",
+        "interrupted_stage_dialog",
+        "unreadable_files_dialog",
+        "unreadable_flow",
+        "artist_images_dialog",
+        "tag_import_dialog",
+        "acoustid_link_dialog",
+        "saved_views_dialog",
+        "settings_captions",
+    ],
+)
+def test_desktop_dialogs_use_messages(module: str) -> None:
+    """A ledger refresh must never reintroduce English in these windows."""
+    from scripts.message_inventory import _contains_words, findings
+
+    source = Path("src/beatneat/ui", module + ".py").read_text(encoding="utf-8")
+    # addItem's second argument is a stored value, independent of its caption.
+    allowed = {"'BeatNeat'", "'OK'"}
+    keys = {"'folder'", "'navidrome'", "'kodi'", "'plex'", "'path'", "'id'"}
+    issues = [
+        (item.line, item.purpose, item.expression)
+        for item in findings(source)
+        if item.kind == "literal"
+        and item.expression not in allowed
+        and not (item.purpose == "addItem" and item.expression in keys)
+    ]
+    # Also cover the local helpers and Qt overloads outside the shared inventory.
+    captions = {
+        "_button",
+        "_combo",
+        "_action",
+        "addButton",
+        "addRow",
+        "setPlainText",
+        "set_empty",
+        "QListWidgetItem",
+        "QTableWidgetItem",
+        "setLabelText",
+        "addItem",
+    }
+    if module != "acoustid_link_dialog":  # Its _label takes only an object name.
+        captions.add("_label")
+    for call in ast.walk(ast.parse(source)):
+        if not isinstance(call, ast.Call):
+            continue
+        name = getattr(call.func, "id", getattr(call.func, "attr", ""))
+        if name == "addTab":
+            values = call.args
+        elif name in {"QMessageBox", "show_notice"}:
+            values = call.args[1:]
+        elif name in captions:
+            values = call.args[:1]
+        else:
+            continue
+        for value in values:
+            if _contains_words(value) and ast.unparse(value) not in allowed:
+                issues.append((value.lineno, name, ast.unparse(value)))
+    assert not issues
+
+
+def test_writer_menu_uses_messages() -> None:
+    from scripts.message_inventory import findings
+
+    path = Path("src/beatneat/ui/design_system.py")
+    source = path.read_text(encoding="utf-8")
+    lines = source.splitlines()
+    assert not [
+        item
+        for item in findings(source)
+        if item.kind == "literal"
+        and any(
+            name in lines[item.line - 1]
+            for name in (
+                "give_back_action",
+                "hand_writing_action",
+                "take_over_writing_action",
+                "stop_takeover_action",
+            )
+        )
+    ]
+
+
 def test_legacy_display_list_is_current() -> None:
     from scripts.message_catalog import ROOT
     from scripts.message_inventory import check_inventory

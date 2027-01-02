@@ -36,8 +36,17 @@ def requires_review_backup(manifest: MutationManifest, cover_paths: Collection[P
     sorts = getattr(values, "sort_names", None)
     artists = getattr(values, "song_artists", None)
     disc = getattr(values, "disc_title", None)
+    inbox = getattr(values, "inbox", None)
     return bool(
-        (cover_paths and manifest.source.path in cover_paths)
+        (
+            inbox is not None
+            and (
+                inbox.cover
+                or inbox.clear
+                or (inbox.tags and any(not entries for _, entries in inbox.tags.fields))
+            )
+        )
+        or (cover_paths and manifest.source.path in cover_paths)
         or values.cleared
         or (sorts is not None and sorts.previous is not None)
         or (artists is not None and (artists.previous or artists.switch_from is not None))

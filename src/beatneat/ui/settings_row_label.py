@@ -303,7 +303,11 @@ class SettingsRowLabel(QLabel):
     def minimumSizeHint(self) -> QSize:
         across, down = self._sides()
         minimum = self._column.minimumSize()
-        return QSize(minimum.width() + across, minimum.height() + down)
+        height = minimum.height() + down
+        # Once the names column is fixed, the form must leave room for every wrapped line.
+        if self.minimumWidth() == self.maximumWidth():
+            height = max(height, self.heightForWidth(self.minimumWidth()))
+        return QSize(minimum.width() + across, height)
 
     def natural_width(self) -> int:
         """The width the name and its description take unwrapped (``_LabelLayout``)."""

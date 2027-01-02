@@ -39,7 +39,8 @@ from beatneat.db.home_overview_repository import (
     JournalName,
     LibraryStatusCounts,
 )
-from beatneat.db.intake_repository import IntakeRepository
+from beatneat.db.inbox_repository import InboxRepository
+from beatneat.db.settings_repository import UserSettingsRepository
 
 ChangeCategory = Literal[
     "tags", "batch", "artwork", "filename", "duplicate_removal", "library_removal", "folder_art"
@@ -170,7 +171,8 @@ def read_home_overview(
     with session_factory() as session:
         repository = HomeOverviewRepository(session)
         status = repository.library_status()
-        intake_count = IntakeRepository(session).count()
+        folders = UserSettingsRepository(session).read().intake_folders
+        intake_count = InboxRepository(session).waiting_in(folders)
         heads, members = _heads_and_members(repository, head_limit) if with_changes else ((), {})
     return HomeOverview(
         status=status,

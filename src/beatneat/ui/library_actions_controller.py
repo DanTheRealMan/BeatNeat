@@ -30,6 +30,7 @@ from beatneat.ui.filename_rename_controller import rename_job_conflict
 from beatneat.ui.inventory_table_model import audio_integrity_tooltip
 from beatneat.ui.library_labels import pipeline_label
 from beatneat.ui.library_selection import FilterSelection, read_filter_selection
+from beatneat.ui.library_selection_details import Selection
 from beatneat.ui.review_items import KEEP_CURRENT_PATH_MODE, REVIEW_REFRESH_HOLD_TEXT
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.table_widgets import (
@@ -145,7 +146,6 @@ class LibraryActionsController(WindowController):
         self._select_all_runner: TaskRunner | None = None
         # Each Select all request (and each stop) is a new generation; an older read is dropped.
         self._select_all_request = 0
-        self._selection_notice: int | None = None
         self._select_all_restart = False
         self._select_all_queued = 0
         # >0 while this controller changes the table's selection itself.
@@ -162,6 +162,15 @@ class LibraryActionsController(WindowController):
             scope_required=bool(scope_roots or scope_files),
             include_unavailable=False,
         )
+
+    def details_selection(self) -> Selection:
+        """Snapshot the table order. A filtered selection already owns its ordered IDs."""
+        selection = self._select_all
+        if selection is not None:
+            return Selection(
+                selection.ids, selection.inventory_filter, frozenset(self._select_all_excluded)
+            )
+        return Selection(tuple(row.id for row in self.selected_inventory_records()))
 
     def large_selection(self) -> FilteredPaths | None:
         selection = self._select_all
@@ -331,7 +340,14 @@ class LibraryActionsController(WindowController):
         page = self._window.library_page
         summary = self._selection_summary()
         selection_count = summary.count
-        self._window.library_workspace.tag_editor_button.setEnabled(selection_count > 0)
+        limit = self._window._user_settings.tag_editor_batch_size
+        set_action_blocker(
+            self._window.library_workspace.tag_editor_button,
+            words.LIBRARY_EDITOR_LIMIT(n=limit)
+            if limit is not None and selection_count > limit
+            else "",
+            enabled=selection_count > 0,
+        )
         # 0.9.8: Paste a track list needs one song; Copy album details needs two.
         self._window.library_workspace.track_list_button.setEnabled(selection_count > 0)
         self._window.library_workspace.album_details_button.setEnabled(selection_count > 1)
@@ -347,6 +363,13 @@ class LibraryActionsController(WindowController):
             self._window.library_workspace.clear_selection_button.setEnabled(True)
         in_review = summary.waiting_in_review
         page.show_in_review_button.setEnabled(in_review > 0)
+        shortcuts = self._window.library_workspace.selection_actions
+        if in_review:
+            shortcuts.keep_visible(page.identify_button, page.show_in_review_button)
+        elif selected:
+            shortcuts.keep_visible(page.identify_button)
+        else:
+            shortcuts.keep_visible()
         page.show_in_review_button.setToolTip(
             words.LIBRARY_SHOW_REVIEW_TIP()
             if in_review
@@ -890,6 +913,7 @@ class LibraryActionsController(WindowController):
         else:
             with self._selecting_rows():
                 self._window.library_page.inventory_table.selectAll()
+        self._window.library_page.show_inventory_track_details()
         self._show_selected_count(selection.count - len(excluded))
         self.sync_inventory_header_checkbox()
         self.update_library_actions()
@@ -935,14 +959,13 @@ class LibraryActionsController(WindowController):
     def _show_selected_count(self, count: int) -> None:
         label = self._window.status_label
         label.setText(words.LIBRARY_ALL_SELECTED(n=count))
-        self._selection_notice = label.revision
+        label.selection_notice = label.revision
 
     def _clear_selection_notice(self) -> None:
-        if self._selection_notice is not None:
-            label = self._window.status_label
-            if label.revision == self._selection_notice:
-                label.clear()
-            self._selection_notice = None
+        label = self._window.status_label
+        if label.revision == label.selection_notice:
+            label.clear()
+        label.selection_notice = None
 
     def _leave_select_all(self) -> None:
         self._clear_selection_notice()

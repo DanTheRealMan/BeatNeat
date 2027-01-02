@@ -41,7 +41,7 @@ summarized in [Privacy](privacy.md).
 | Guarantee | What it means |
 |---|---|
 | Read-only by default | Scan, inspection, fingerprinting, identification, Review decisions, audio-integrity audits, duplicate analysis, keep assistance, playback selection, artwork discovery and every audit only read. |
-| Explicit authority | A media write needs a confirmed preview: a selected Review proposal and its confirmation, an enabled Full Auto batch with its confirmation ID, or a confirmed repair preview. Review approval alone never authorizes an Apply or a source removal. |
+| Explicit authority | Confirm a preview for each operation or allow specific steps in advance for new songs in an Inbox folder. Review approval alone never authorizes an Apply or a source removal. |
 | Verified transaction | Each transaction journals its intent. A change to file contents needs a verified backup and staging copy. A move never replaces an occupied name. |
 | Exactly what was planned | The execute rebuilds the preview and refuses on any difference in the files, their identity, the plan or the settings bound into the confirmation. |
 | Everything else is kept | Every tag value, frame, picture and audio byte a write does not manage is compared with the source before promotion; any loss refuses the write. |
@@ -229,6 +229,7 @@ services:
   proposals written in transactions of up to 256 files;
 - the opt-in Full Auto workflow (`full_auto_processing_enabled`, off by default), which applies only
   evidence-tier-approved changes;
+- an [Inbox check](user-guide/review-and-apply.md#inbox-folders) under permission granted in the desktop app for that folder. Each write rechecks permission and keeps a verified copy for Undo.
 - a confirmed or Full Auto truncated-final-frame repair;
 - the confirmed repairs, rewrites and conversions described on this page: the [repairs of earlier
   writes](data-safety/repairs-of-earlier-writes.md), the artist-name unification, the stale-frames rewrite, the

@@ -106,9 +106,9 @@ underscores in Qt keys, and a few keep older names (`raised-2` is `raised2`, `on
 |---|---|---|---|---|
 | `bg` | `bg` | `#0A0C11` | `#E7EAF0` | Application field behind panels; the window background. |
 | `sunk` | `sunk` | `#070910` | `#DDE1E8` | Recessed wells: input interiors, table bodies, progress tracks. |
-| `surface` | `surface` | `#111621` | `#FFFFFF` | Panels, top bar, navigation rail, side panels and dialogs. |
+| `surface` | `surface` | `#111621` | `#FFFFFF` | Panels, top bar, main menu, side panels and dialogs. |
 | `raised` | `raised` | `#182031` | `#F4F6F9` | Table headers, secondary button fill, hovered rows. |
-| `raised-2` | `raised2` | `#1E2739` | `#E9ECF5` | Selected navigation item, neutral badge fill, active segment, button hover. |
+| `raised-2` | `raised2` | `#1E2739` | `#E9ECF5` | Neutral badge fill, active segment, hover of a button or a page in the main menu. |
 | `line` | `line` | `#242D3F` | `#D2D7E0` | Hairlines: row separators, panel borders, chart gridlines. Never the only edge of a control. |
 | `line-strong` | `line_strong` | `#6A7691` | `#7A8396` | Control boundaries: inputs, secondary buttons, checkboxes, combo boxes (at least 3:1). |
 | `text` | `text` | `#E8ECF4` | `#171A22` | Primary text on every surface (at least 12:1). |
@@ -669,7 +669,7 @@ contract:
 | Region | Contents |
 |---|---|
 | Top bar (`size-topbar`, 56 px) | First **Back** and **Forward** (0.8.61): two 32 px tool buttons with the platform's arrows in the button's `text` colour (`muted` while disabled), flat, `raised` on hover and the `focus` ring; disabled until there is a place to go, each tooltip naming it ("Back to Library"). Then the app icon (28 px), the name in sentence case, the neutral version chip and, when the window cannot write, the neutral read-only chip with a padlock (its menu offers **Take over writing…**); on the right the theme switch (Midnight, Daylight, Follow Windows), the **Assistant** button and the **Help** button. `Alt+Left` / `Alt+Right` (`Cmd+[` / `Cmd+]` on macOS) and the mouse's back and forward buttons do what Back and Forward do. |
-| Navigation rail (`size-nav`, 220 px; 76 px collapsed: icons only, each full name in its tool tip) | The workspaces, each with its icon, in the workspace map's order; `Ctrl+1` onwards open them in that order. Review and Duplicates show a count chip only while there is something to do (Duplicates: the groups of copies its page lists, none before its first comparison). The expanded rail widens when a label and its count need more room at the Text size in use (Large text), so no label is cut short and no count covers it. |
+| Main menu (0.9.13; 204 px wide, 76 px narrow, both scaled with the Text size) | The workspaces in the workspace map's order, one box for each group (`NAV_BOXES`): Home; Library, Review, Duplicates and Tools; Activity and Analytics; at the bottom Settings and Documentation. `Ctrl+1` onwards open them in that order. A box is `raised` with a 1 px `line` and a radius of 10; rows are 36 px high (46 narrow), 1 px apart; boxes are 10 px apart (8 narrow). The open page is filled with `accent` and written in `accent-ink`, semibold. The pointer gives `raised-2`. Only the keyboard gives the 2 px `focus` outline, one pixel away from the fill. Review and Duplicates show an exact number at the right while there is something to do (Duplicates: the groups of copies its page lists, none before its first comparison). Room for six digits is always kept, so no number changes the width or covers a name. Above **Collapse menu** a box says in words what needs you, from the same rows as the Needs you button: a `danger` line on `danger-bg` for a failure or a need, a padlock in a `raised` box while the window is only read-only. It opens Home's Configuration and health. The narrow form keeps the names below the icons, shows numbers as badges (999+ above 999), a sign or a padlock on Home and a ring on Activity while a job runs. The setting **Main menu** (`main_menu_form`) chooses Fit the window (narrow below 996 px beside the wide menu, wide again 24 px later), Always wide or Always narrow; the button makes the same choice. In a low window the gaps shrink first, then the problem box becomes one line, then the list scrolls. |
 | Needs you (0.8.62) | No banners stack over the pages. Every workspace but Home has a **Needs you** button (`needsYouButton`) in its title row, after the row's stretch: "3 need you" (the count Home's Configuration and health shows), "· 2 new" for warnings and failures since the list was last opened. Its level is its icon, outline and fill: a cross on solid `danger` with `surface` words (failed), "!" on a `danger` outline over `danger-bg` (needs you), "i" on an `accent` outline over `accent-bg` ("1 notice", information only); hidden with nothing to say. It opens the list (`needsYouPanel`, a `surface` panel with a `line-strong` edge, `danger` while something needs you, at most 560 px wide) under the button, over the workspace only: the shell banners (section 6.4), the most serious first, each with its actions, Show details and Dismiss, then Configuration and health's needs with their buttons; **Open Home** and **Close**. Focus goes to the most serious item; Tab goes round the list; Esc, a click outside, the button, an action or another page closes it. |
 | Workspace | The active screen: summary first, then detail; a title row with the main action on the right (and Needs you after the row's stretch). |
 | Side panel (`size-side-panel`, 400 px) | Help or the Assistant, one at a time (later evidence too); it pushes the workspace rather than covering it, and keeps its width at every Text size. |
@@ -1007,7 +1007,7 @@ line of the activity strip and in Help.
     before the first count is known.
   - In a page under 740 px the **Filters** button opens the rail alone, 360 px wide, on the left.
   - **+ Save these filters…** in its own box after Evidence names the choices or opens saved ones.
-  - **Other lists** opens **Damaged files**, **Your decisions** and the **Intake inbox** in the
+  - **Other lists** opens **Damaged files**, **Your decisions** and the **Inbox** in the
     list's place, under a header with **← Proposals** (`reviewListHeader`).
 - **Split**: the rail keeps its width; the list takes two thirds of the width it shares with the
   proposal and the proposal one third, from Review's width and on every resize, until the user
@@ -1187,6 +1187,23 @@ line of the activity strip and in Help.
   decision; any earlier Apply that used it, any later decision or any changed value records a new
   one (a double "Approved" in the journal is this renewal).
 
+### 9.3a The Inbox pages (0.9.13)
+
+Review > Inbox, a new folder, the comparison, an album, the permission, Settings > Inbox, the runs
+in Activity and Add to playlist share one set of parts: `ui/inbox_look.py` (cards, texts, answers,
+the joined path), `ui/inbox_styles.py` (their rules, only from the tokens above), `ui/inbox_icons.py`
+and `ui/inbox_table.py` (lists that show every row and wrap).
+
+- **One place.** The Inbox takes the whole of Review. A new folder, a comparison and an album stand
+  in its place with **← Inbox**; Escape goes back. Only a permission and Add to playlist are dialogs.
+- **Nothing is cut off.** Texts wrap, rows of buttons break, and columns stand below each other when
+  the room is narrow. A page scrolls only up and down. `tests/ui/tidy_layout.py` checks this for any
+  page: no text is cut off and no two overlap.
+- **States have words.** Every badge, step and mark has a word beside its colour. An empty list says
+  in one sentence what would stand there.
+- **"In plain words"** is made of the choices, in whole sentences, in the language of the window.
+- **Amber** stands only on what changes files, as everywhere.
+
 ### 9.4 Duplicates
 
 Duplicates is built on the Duplicates wireframe around the duplicate-copies rule
@@ -1266,10 +1283,11 @@ Activity (`ui/activity_workspace.py`, `ui/activity_wiring.py`, `application/acti
 replaced the History workspace and the transaction drawer as
 the place to see and undo what happened (`activityPage`).
 
-- **Title row**: **Activity**, the filter chips (`activityFilters`: Everything, File changes,
-  Decisions, Duplicates, Plex, Tools, Scans; the Review chips' look; each at its own width,
-  wrapping onto a second line when the row is narrow, never squashed), **Search activity**
-  (`activitySearch`: titles, artists, albums, folders) and **All journal entries**. The rows are
+- **Title row**: **Activity**, "What happened, newest first", **Search activity**
+  (`activitySearch`: titles, artists, albums, folders) and **All journal entries**. Below it the
+  filter chips (`activityFilters`: Everything, File changes, Decisions, Duplicates, Plex, Tools,
+  Scans, and Inbox once an Inbox folder has worked; the Review chips' look; each at its own width,
+  wrapping onto a second line when the row is narrow, never squashed). The rows are
   read a page at a time (200, `DEFAULT_ACTIVITY_LIMIT`) with the filter and the search (typing
   waits 350 ms); **Show 200 more** (`activityShowMoreButton`, quiet) is the list's last row and
   reads the next page, up to 1,000.
@@ -1486,7 +1504,7 @@ The workspace (`settingsPage`) is built from the Settings wireframe:
 - **Left column.** The **profile card** (`settingsProfileCard`): **Profile** with its info button,
   the chosen starting profile (`settingsStartingProfileComboBox`; choosing one is Change profile),
   "N settings changed from it" (`settingsProfileChangeCount`) and **Reset N to the profile**
-  (`quiet`). Below it the **section index** (`settingsGroupIndex`): the 14 categories in this order: Library and scanning, Identification and research, Albums and releases, Tags and names, Covers and art, Duplicates, Audio and formats, Plex and media servers, AI providers, Automation, Plugins, Backups and recovery, Appearance, and Updates and diagnostics; the chosen one is drawn on `surface`
+  (`quiet`). Below it the **section index** (`settingsGroupIndex`): the 15 categories in this order: Library and scanning, Inbox, Identification and research, Albums and releases, Tags and names, Covers and art, Duplicates, Audio and formats, Plex and media servers, AI providers, Automation, Plugins, Backups and recovery, Appearance, and Updates and diagnostics; the chosen one is drawn on `surface`
   with a `line-strong` edge. Up and Down move through it.
 - **Narrow layout**: below `NARROW_WIDTH` (780 px of workspace: the minimum
   window width, or 1366 px with Help open), or below the width the wide layout's widest group needs
@@ -1536,7 +1554,11 @@ and Assistant endpoint under Advanced. The panel's **Assistant settings…** ope
 file's size in `body` (`databaseSizeStatus`: "21.2 GiB on disk", and the write-ahead log when it
 holds data) and **Make the database smaller…** (`databaseMakeSmallerButton`, secondary: it changes
 no media file, so never amber), and under Advanced the Database compression choice
-(`databaseCompressionComboBox`).
+(`databaseCompressionComboBox`). The row **Database copies** (`databaseCopiesActions`) follows with
+the number and size of the copies BeatNeat made of its database (`databaseCopiesCount`) and
+**Review copies…** (`databaseCopiesButton`). Its window (`databaseCopiesDialog`) is a list with a
+tick for each copy, what the copy was made before, its date and its size. Under a copy that an open
+Undo uses, a second line says so. Its one action moves the ticked copies to the Recycle Bin.
 
 The dialog (`makeDatabaseSmallerDialog`, the Free recovery space dialog's layout: a scrolling body
 and a fixed button row) shows:

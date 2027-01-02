@@ -56,7 +56,6 @@ PREPARES: Final[frozenset[str]] = frozenset(
         "library.fingerprint.missing",
         "library.genres.read",
         "library.identify",
-        "library.intake.run",
         "library.integrity_audit",
         "library.integrity_recheck.run",
         "library.jobs.resume",
@@ -64,6 +63,8 @@ PREPARES: Final[frozenset[str]] = frozenset(
         "library.leveling.preview",
         "library.sound.check",
         "library.sound.preview",
+        "library.split_album.find",
+        "library.split_album.preview",
         "library.lossy_origin.audit",
         "library.lyrics.batch.lookup",
         "library.lyrics.batch.preview",
@@ -73,6 +74,7 @@ PREPARES: Final[frozenset[str]] = frozenset(
         "library.mood.preview",
         "library.musicbrainz_recheck.start",
         "library.playlists.arrange.preview",
+        "library.moved_folder.compare",
         "library.playlists.export.preview",
         "library.playlists.check.start",
         "library.plugins.run",
@@ -115,6 +117,8 @@ PREPARES: Final[frozenset[str]] = frozenset(
         "review.proposal_quality.recheck",
     }
 )
+# They only take back what the person allowed, so BeatNeat does less by itself. Anybody may.
+TAKES_BACK: Final[frozenset[str]] = frozenset({"library.intake.permission.withdraw"})
 # They leave the library alone, so the catalog calls them read-only, but they write a file where
 # the caller says, plan work for the next start (a newer SQLite is staged for it) or reach out to a
 # computer the caller names. Starting or cancelling an AcoustID approval also changes
@@ -160,7 +164,7 @@ def allowed_while_off() -> frozenset[str]:
     from beatneat.automation.service import capability_effects
 
     looks = {name for name, effect in capability_effects().items() if effect == "read-only"}
-    return frozenset((looks - NOT_JUST_LOOKING) | PREPARES)
+    return frozenset((looks - NOT_JUST_LOOKING) | PREPARES | TAKES_BACK)
 
 
 def looks_or_prepares(operation: object, arguments: object) -> bool:
@@ -172,6 +176,24 @@ def looks_or_prepares(operation: object, arguments: object) -> bool:
     if file_argument is None or arguments is None:
         return True
     return isinstance(arguments, Mapping) and arguments.get(file_argument) is None
+
+
+def folder_refusal(operation: object, arguments: object) -> str | None:
+    """The person alone can rule out a disconnected drive, also for a queued change."""
+
+    if operation == _SUBMIT and isinstance(arguments, Mapping):
+        operation, arguments = arguments.get("operation"), arguments.get("arguments")
+    if (
+        isinstance(operation, str)
+        and operation.strip()
+        in ("library.moved_folder.takeover.preview", "library.moved_folder.takeover.execute")
+        and isinstance(arguments, Mapping)
+        and arguments.get("old_folder_is_gone")
+    ):
+        from beatneat.ui.messages_moved_folder import MOVED_PERSON_ONLY
+
+        return MOVED_PERSON_ONLY.text
+    return None
 
 
 def makes_the_choice(operation: object, arguments: object) -> bool:
@@ -219,9 +241,11 @@ __all__ = [
     "REFUSED_CHOICE",
     "REFUSED_CODE",
     "REFUSED_RUN",
+    "TAKES_BACK",
     "THE_CHOICE",
     "WRITES_WHERE_NAMED",
     "allowed_while_off",
+    "folder_refusal",
     "looks_or_prepares",
     "makes_the_choice",
     "refusal",

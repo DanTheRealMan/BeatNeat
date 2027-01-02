@@ -32,7 +32,7 @@ LIGHT: Final = {"theme": "light", "width": 1280, "height": 800, "results_only": 
 DARK: Final = {"theme": "midnight", "width": 800, "height": 800, "results_only": True}
 # A tool whose page has tabs is one stop for each of them: "media_servers.kodi_clean".
 _ASK_TOOLS: Final = """
-from beatneat.ui.tool_catalog import TOOL_GROUPS
+from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 try:
     from beatneat.ui.media_servers_page import SERVERS
 except ImportError:
@@ -41,15 +41,14 @@ tabs = {
     "media_servers": [f".{task.key}" for server in SERVERS for task in server.tasks],
     "playlists": [".arrange", ".build"],
 }
-for group in TOOL_GROUPS:
-    for tool in group.tools:
-        print(*(tool.key + tab for tab in tabs.get(tool.key) or [""]))
+for key in TOOLS_BY_KEY:
+    print(*(key + tab for tab in tabs.get(key) or [""]))
 """
 _START_SECONDS: Final = 180
 
 
 def tools_of(python: Path) -> list[str]:
-    """The keys of every tool that worktree's BeatNeat has, as its Tools page lists them."""
+    """The keys of every tool that worktree's BeatNeat can open, including parts and tasks."""
 
     done = subprocess.run(
         [str(python), "-I", "-c", _ASK_TOOLS],

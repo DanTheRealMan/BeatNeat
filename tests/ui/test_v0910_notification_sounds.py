@@ -14,6 +14,7 @@ from tests.ui.test_v0784_curation_rule_settings import _window
 from beatneat.application.settings_profile import (
     V09100_PROFILE_FIELDS,
     V0911_PROFILE_FIELDS,
+    V0913_PROFILE_FIELDS,
     SettingsProfileService,
 )
 from beatneat.config import UserSettings
@@ -28,10 +29,10 @@ def test_sound_is_portable_and_an_older_profile_cannot_unmute() -> None:
     quiet = UserSettings(notification_sounds="never")
     profiles = SettingsProfileService()
     doc = profiles.portable_document(quiet)
-    assert doc["schema"].endswith("-v118")
+    assert doc["schema"].endswith("-v119")
     assert profiles.preview_document(doc, UserSettings()).settings == quiet
-    doc["schema"] = doc["schema"].removesuffix("118") + "116"
-    for key in V09100_PROFILE_FIELDS | V0911_PROFILE_FIELDS:
+    doc["schema"] = "mp3-cleaner-settings-profile-v116"
+    for key in V09100_PROFILE_FIELDS | V0911_PROFILE_FIELDS | V0913_PROFILE_FIELDS:
         del doc["settings"][key]
     assert profiles.preview_document(doc, quiet).settings.notification_sounds == "never"
     with pytest.raises(ValueError):

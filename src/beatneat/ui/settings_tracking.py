@@ -119,6 +119,7 @@ class SettingsChangeTracker(QObject):
         self._named_change = named_change
         self._stopped = False
         self._pending: tuple[PendingChange, ...] = ()
+        self._folder_changes: tuple[PendingChange, ...] = ()
         self._candidate: UserSettings | None = None
         self._problem = ""
         self._controls: dict[str, QWidget | None] = {}
@@ -167,7 +168,8 @@ class SettingsChangeTracker(QObject):
     @property
     def pending(self) -> tuple[PendingChange, ...]:
         named_change = self._named_change()
-        return self._pending if named_change is None else (*self._pending, named_change)
+        pending = self._pending + self._folder_changes
+        return pending if named_change is None else (*pending, named_change)
 
     @property
     def problem(self) -> str:
@@ -248,9 +250,13 @@ class SettingsChangeTracker(QObject):
                     or getattr(saved, field) != getattr(candidate, field)
                 )
             )
-        named_change = self._named_change()
-        pending = self._pending if named_change is None else (*self._pending, named_change)
-        self._workspace.show_pending(pending, self._problem, invalid_field=invalid_field)
+        panel = self._workspace.inbox_panel
+        if panel is not None:
+            self._folder_changes = panel.changes()
+            if panel.problem:
+                self._problem = panel.problem
+                invalid_field = "intake_folders"
+        self._workspace.show_pending(self.pending, self._problem, invalid_field=invalid_field)
         current = candidate if candidate is not None else saved
         key = preset(current.settings_starting_profile).key
         named = self._named()

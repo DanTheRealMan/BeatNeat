@@ -15,7 +15,7 @@ from beatneat import platform_paths
 from beatneat.application import duplicate_recycle, exact_files
 from beatneat.application import recovery_availability as availability
 from beatneat.application.companion_files import (
-    TRACK_COMPANION_SUFFIXES,
+    REMOVABLE_COMPANION_SUFFIXES,
     CompanionFileError,
     folder_paths,
     is_album_companion,
@@ -487,7 +487,7 @@ def _finish_interrupted_companion(
         details.get("path") != str(source)
         or not source.is_absolute()
         or ".." in source.parts
-        or source.suffix.casefold() not in TRACK_COMPANION_SUFFIXES
+        or source.suffix.casefold() not in REMOVABLE_COMPANION_SUFFIXES
         or not any(source.is_relative_to(root) for root in roots)
         or not isinstance(raw_backup, str)
         or destination not in ("windows_recycle_bin", "managed_recovery")

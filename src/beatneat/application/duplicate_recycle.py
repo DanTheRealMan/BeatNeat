@@ -6,16 +6,18 @@ import ctypes
 import os
 import stat
 import sys
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import suppress
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import uuid4
 
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
-from beatneat.application import exact_files
+from beatneat.application import exact_files, inbox_rules
 from beatneat.application import recovery_availability as availability
 from beatneat.application.companion_files import path_present
 from beatneat.application.filename_rename import (
@@ -30,6 +32,7 @@ from beatneat.application.metadata_mutation import (
 )
 from beatneat.application.mutation_plan import PathIdentity
 from beatneat.application.restored_file import release_recovery_copy
+from beatneat.application.standing_permission import PermissionRefusedError, running_grant
 from beatneat.application.volume_reachability import linux_mount_locality
 from beatneat.audio.wavpack_media import wavpack_path_change_refusal
 from beatneat.db.duplicate_recovery_repository import (
@@ -41,6 +44,7 @@ from beatneat.db.identification_carry import PRIOR_EVIDENCE
 from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import FingerprintModel, InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository, normalize_path
+from beatneat.domain.inbox import InboxGrant
 from beatneat.domain.path_limits import bounded_operation_name
 
 
@@ -172,6 +176,74 @@ def removal_receipt_document(
     }
 
 
+@dataclass(frozen=True)
+class AnsweredRemoval:
+    """One side of a confirmed Inbox pair, only while its file step is running."""
+
+    source: Path
+    contents: exact_files.Content
+    kept: Path
+    verified: exact_files.Content
+    rules: str
+    # A same-name pair retires the library copy while its successor is still in the Inbox.
+    intent: str = ""
+    answer: str = ""
+
+
+_answered: ContextVar[AnsweredRemoval | None] = ContextVar("inbox_removal", default=None)
+
+
+@contextmanager
+def answered_removal(pair: AnsweredRemoval) -> Iterator[None]:
+    token = _answered.set(pair)
+    try:
+        yield
+    finally:
+        _answered.reset(token)
+
+
+def _inbox_permission(
+    source: Path, intent: Mapping[str, object] | None = None, *, inbox_intent: object = None
+) -> Callable[[Session], None] | None:
+    """0.9.13: work that runs under an Inbox folder's permission asks it in the transaction that
+    records a removal. Any other work has no such question."""
+
+    grant = running_grant()
+    if not isinstance(grant, InboxGrant):
+        return None
+
+    def ask(session: Session) -> None:
+        from beatneat.db.duplicate_exclusion_repository import protects_copy
+
+        path = normalize_path(source)
+        record_id = session.scalar(
+            select(InventoryRecordModel.id).where(InventoryRecordModel.normalized_path == path)
+        )
+        pair = _answered.get()
+        allowed = grant.choices.copies in {"better", "new"}
+        if pair is not None:
+            allowed = bool(
+                intent
+                and intent.get("managed_removal_intent") is True
+                and (not pair.intent or (pair.answer and pair.intent == inbox_intent))
+                and source == pair.source
+                and source != pair.kept
+                and (intent.get("size_bytes"), intent.get("recovery_sha256")) == pair.contents
+                and inbox_rules.rules_now(grant.folder, session) == pair.rules
+                and exact_files.named_content(pair.kept) == pair.verified
+            )
+        if (
+            not allowed
+            or not inbox_rules.holds(grant, session)
+            or protects_copy(session, record_id, path)
+        ):
+            raise PermissionRefusedError(
+                "This Inbox folder has no permission for this any more. Nothing was removed."
+            )
+
+    return ask
+
+
 class RemovalJournal:
     """Keep the verified recovery address durable before a source can be retired."""
 
@@ -213,6 +285,17 @@ class RemovalJournal:
         return self._managed
 
     def start(self, *, intent: Mapping[str, object] | None = None) -> None:
+        pair = _answered.get()
+        if pair and pair.intent:
+            self._context["inbox_answer"] = pair.answer
+        asked = _inbox_permission(
+            self._source, intent, inbox_intent=self._context.get("inbox_intent")
+        )
+        self._start(intent, asked=asked)
+
+    def _start(
+        self, intent: Mapping[str, object] | None, *, asked: Callable[[Session], None] | None = None
+    ) -> None:
         event = self._store.append(
             operation_id=self.operation_id,
             transaction_kind=self._kind,
@@ -220,6 +303,7 @@ class RemovalJournal:
             source_path=self._source,
             message="Confirmed recoverable file removal started.",
             details={**self._context, **(intent or {})},
+            asked=asked,
         )
         self._started = True
         self._managed = intent is not None
@@ -282,7 +366,7 @@ class RemovalJournal:
             except OSError:
                 return
         if not self._started:
-            self.start()
+            self._start(None)
         self._discard_playlist_stages()
         self._store.append(
             operation_id=self.operation_id,

@@ -148,7 +148,7 @@ DETAILS: dict[str, SettingDetails] = {
                 "ask",
                 "List them for me to merge",
                 "Nothing is merged by itself: the run's result and Home's Library health list "
-                "them; Duplicate albums (Tools > Plex) merges them when you choose.",
+                "them; Duplicate albums (Tools > Plex and players) merges them when you choose.",
             ),
             choice(
                 "off",

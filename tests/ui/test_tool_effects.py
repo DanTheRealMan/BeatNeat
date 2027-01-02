@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
+import pytest
 from PySide6.QtCore import Qt
 from tests.ui.legacy_duplicate_tool import DuplicateCopiesTool
 
@@ -36,6 +37,7 @@ _SEPARATE = {
     "changed_files",
     "decode_verify",
     "sound_workshop",
+    "split_album",
     "audio_leveling",
     "audio_trim",
     "tempo_key",
@@ -356,7 +358,7 @@ class _RecordingService:
         return tuple(self.calls)
 
 
-def _observed_routes(key: str) -> dict[str, Any]:
+def _observed_routes(key: str, sessions: Any) -> dict[str, Any]:
     """Call the adapter with a minimal synthetic preview of each supported shape."""
     from types import SimpleNamespace
 
@@ -379,6 +381,7 @@ def _observed_routes(key: str) -> dict[str, Any]:
     from beatneat.ui.write_cover_page import _HeldWrite
 
     service = _RecordingService()
+    service.session_factory = sessions
     adapter = ADAPTER_TYPES[key]
     path = Path("song.mp3")
     paths = (path,)
@@ -484,10 +487,17 @@ def _observed_routes(key: str) -> dict[str, Any]:
     return observed
 
 
-def test_desktop_confirmation_and_file_warnings_follow_the_catalog(qtbot: Any) -> None:
+def test_desktop_confirmation_and_file_warnings_follow_the_catalog(
+    qtbot: Any, tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
     from beatneat.automation.service import _CAPABILITIES
+    from beatneat.db.engine import create_database, create_session_factory
     from beatneat.ui.tool_run import PreviewOutcome
 
+    # The cover writer rechecks standing choices before it submits the reviewed batch.
+    engine = create_database(tmp_path / "inventory.sqlite3")
+    request.addfinalizer(engine.dispose)
+    sessions = create_session_factory(engine)
     catalog = {op.name: op for op in _CAPABILITIES}
     assert ROUTES.keys() == ADAPTER_TYPES.keys()
     page = ToolRunPage(object)
@@ -496,7 +506,7 @@ def test_desktop_confirmation_and_file_warnings_follow_the_catalog(qtbot: Any) -
     # no song from a library.
     refreshes = {("media_servers", "media_servers.refresh")}  # Ask servers to look again.
     for key in ADAPTER_TYPES:
-        paths = _observed_routes(key)
+        paths = _observed_routes(key, sessions)
         assert paths == ROUTES[key], key
         cls = ADAPTER_TYPES[key]
         actions = {item.key: item for item in getattr(cls, "actions", ())}

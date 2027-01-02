@@ -4,10 +4,10 @@ column. What is still cut says the rest on hover."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Protocol
 
 import pytest
 from PySide6.QtCore import QRect, Qt
@@ -44,12 +44,15 @@ from beatneat.ui.write_confirmation import (
 )
 
 make_folders, make_covers = folders.make, covers.make
-Show = Callable[[QWidget], None]
+
+
+class Show(Protocol):
+    def __call__(self, page: QWidget, width: int = 800) -> None: ...
 
 
 @pytest.fixture(params=["de", "fr", "es"])
 def show(qtbot: Any, request: Any) -> Iterator[Show]:
-    """Shows a page 800 px wide with Large text, in one language after the other."""
+    """Shows a page with Large text, in one language after the other."""
 
     register_bundled_fonts()
     holder = QWidget()
@@ -57,12 +60,12 @@ def show(qtbot: Any, request: Any) -> Iterator[Show]:
     holder.setStyleSheet(appearance_stylesheet("midnight", "large"))
     held: list[QWidget] = []
 
-    def shown(page: QWidget) -> None:
+    def shown(page: QWidget, width: int = 800) -> None:
         if page.parent() is not holder:
             page.setParent(holder)
             held.append(page)
-        holder.resize(800, 900)
-        page.setGeometry(0, 0, 800, 900)
+        holder.resize(width, 900)
+        page.setGeometry(0, 0, width, 900)
         holder.show()
         page.show()
         for _ in range(10):
@@ -131,6 +134,30 @@ def test_every_source_of_a_cover_shows(show: Show, make_covers: Any) -> None:
     other.choose.click()
     show(page)
     assert not found.isVisible() and card._beside
+
+
+def test_every_cover_source_fits_or_opens_from_more(
+    qtbot: Any, show: Show, make_covers: Any
+) -> None:
+    page, panel, _service = make_covers()
+    show(page, 1080)
+    found = covers.sources(panel, "Paper Moons")
+    tabs, more = found.tabs, found.chooser.more
+    for width in (1080, 800, 1080):
+        show(page, width)
+        for index in range(tabs.count()):
+            if tabs.isTabVisible(index):
+                tabs.setCurrentIndex(index)
+            else:
+                assert more.isVisible() and _whole(more)
+                actions = [a for a in more.menu().actions() if a.isVisible()]
+                action = next(a for a in actions if tabs.tabText(index).startswith(a.text()))
+                action.trigger()
+            covers.settle(qtbot, found)
+            show(page, width)
+            assert tabs.currentIndex() == index and tabs.isTabVisible(index)
+            assert tabs.isVisible() and tabs.width() >= tabs.sizeHint().width()
+            assert tabs.rect().contains(tabs.tabRect(index))
 
 
 def test_the_buttons_of_the_cover_search_wrap(show: Show, make_covers: Any) -> None:

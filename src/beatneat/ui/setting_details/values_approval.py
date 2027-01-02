@@ -69,7 +69,7 @@ DETAILS: dict[str, SettingDetails] = {
             "under an .mp3 name, FLAC, Ogg, WMA or APE likewise) is renamed to its content's "
             "extension in the same folder. No writer writes such a file under its wrong name, "
             "so its tags cannot be written until it is renamed. Finding files named as "
-            "another format lists them; rename to match the format and Tools > Audio files > "
+            "another format lists them; rename to match the format and Tools > Files and sound > "
             "Files named as another format rename them. A Matroska file named .mp3 is renamed "
             "to .mka here, whatever Matroska: rename audio-only WebM and MKV to .mka says, and "
             "only when every track is audio: a Matroska video keeps its name."

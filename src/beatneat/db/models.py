@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -1612,3 +1613,25 @@ class TrackMoodObservationModel(Base):
 
     confirmed_energy: Mapped[EnergyBand | None] = mapped_column(Text)
     confirmed_valence: Mapped[ValenceBand | None] = mapped_column(Text)
+
+
+class DuplicateExclusionModel(Base):
+    """One pair in a decision to keep copies apart."""
+
+    __tablename__ = "duplicate_exclusions"
+    __table_args__ = (Index("ix_duplicate_entry", "entry_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    first_key: Mapped[str] = mapped_column(Text)
+    second_key: Mapped[str] = mapped_column(Text)
+    first_path: Mapped[str] = mapped_column(Text)
+    second_path: Mapped[str] = mapped_column(Text)
+    first_size: Mapped[int] = mapped_column(BigInteger)
+    second_size: Mapped[int] = mapped_column(BigInteger)
+    first_sha256: Mapped[str] = mapped_column(String(64))
+    second_sha256: Mapped[str] = mapped_column(String(64))
+    first_record_id: Mapped[int | None] = mapped_column(Integer)
+    second_record_id: Mapped[int | None] = mapped_column(Integer)
+    remembered_at: Mapped[str] = mapped_column(String(40))
+    entry_id: Mapped[str | None] = mapped_column(String(64))
+    kept_mask: Mapped[int] = mapped_column(Integer, server_default=text("3"))

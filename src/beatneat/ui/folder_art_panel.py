@@ -48,6 +48,7 @@ from beatneat.ui.action_availability import report_blocker, set_action_blocker
 from beatneat.ui.closing import accepted
 from beatneat.ui.cover_pictures import CoverPictures
 from beatneat.ui.cover_tiles import CoverTile, show_touches
+from beatneat.ui.cover_views import large_view, picture_column, picture_scroll
 from beatneat.ui.folder_art_review import (
     MAX_SIBLING_FOLDERS,
     FolderPicture,
@@ -974,20 +975,12 @@ class FolderArtworkPanel(ToolPicturePanel):
         self._runner.start("full_size", lambda _: (display_cover(picture), picture))
 
     def _show_full_size(self, image: QImage, picture: FolderPicture) -> None:
-        dialog = QDialog(self)
-        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        dialog.setWindowTitle(words.FOLDER_ART_FULL(width=image.width(), height=image.height()))
+        title = words.FOLDER_ART_FULL(width=image.width(), height=image.height())
+        dialog = large_view(self, title)
         layout = QVBoxLayout(dialog)
-        scroll = QScrollArea()
-        scroll.setAccessibleName(words.FOLDER_ART_FULL_IMAGE())
-        scroll.setWidgetResizable(False)
-        label = QLabel()
-        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        label.setPixmap(QPixmap.fromImage(image))
-        label.setAccessibleName(dialog.windowTitle())
-        label.resize(image.size())
-        scroll.setWidget(label)
-        layout.addWidget(scroll)
+        layout.addWidget(
+            picture_scroll(dialog, picture_column([image], title), words.FOLDER_ART_FULL_IMAGE())
+        )
         if picture.offer is not None:
             credit = LastFmCoverCredit()
             layout.addWidget(credit)

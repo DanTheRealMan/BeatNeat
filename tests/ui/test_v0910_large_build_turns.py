@@ -45,7 +45,10 @@ def test_opening_tags_prepares_the_empty_page_before_the_artist_names_click(
     tools = _tools(qtbot, create_session_factory(create_database(tmp_path / "inventory.sqlite3")))
     try:
         tools.show()
-        tags = tools.groups["tags"]
+        tags = tools.groups["covers"]
+        assert tags.open
+        tags.header.click()
+        assert not tags.open
         assert not tools.run_page_built
         tags.header.click()
         assert tags.open

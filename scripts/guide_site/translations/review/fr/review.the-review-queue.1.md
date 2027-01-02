@@ -80,7 +80,7 @@ rouvriez Vérification ou choisissiez un autre état.
 - La rubrique **AUTRES LISTES** permet d’afficher à la place de la liste **Fichiers endommagés** (toutes les sources endommagées conservées pour vérification manuelle,
   avec ou sans proposition, liste masquée tant qu’elle est vide, voir [Sources endommagées](#damaged-sources-manual-review)),
   **Vos décisions** (voir [Décisions de vérification](#reviewer-decisions-0771))
-  et **Musique à importer**. **← Propositions** ramène
+  et **Boîte de réception**. **← Propositions** ramène
   aux propositions.
 
 **La liste.**

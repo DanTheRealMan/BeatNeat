@@ -14,7 +14,7 @@
 | Artist names | An artist-name authority keeps one canonical spelling per identity (`library.artist_names.*`) |
 | Profiles | Versioned portable profile export and import. Named snapshots can be listed, compared, previewed and loaded through `settings.profile.named.*`; desktop loads go into the Settings draft. |
 
-The desktop Settings rail has fourteen categories. It counts settings and draft changes in
+The desktop Settings rail has fifteen categories. It counts settings and draft changes in
 each category, and marks values that need correction. Disk and cache information sits under
 Library and scanning. Pins reopen controls by name on this computer. The profile count opens a
 searchable list with saved, profile and pending values. Reset changes the draft for one setting.

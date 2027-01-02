@@ -122,13 +122,13 @@ def test_cover_measures_and_lookup_status_use_draft_text() -> None:
     from beatneat.ui.review_items import proposed_cover_status_text
 
     with using_catalog(load_catalog("de")):
-        assert cover_size_text(1234 * 1024) == "1.234 kB"
+        assert cover_size_text(1234 * 1024) == "1.234 KB"
         assert proposed_cover_measure_text(None, None) == "Originalgröße nach dem Download"
         assert "1.234" in proposed_cover_status_text("searched", 1234)
         assert "Cover" in proposed_cover_status_text("searched", 1)
         assert "Suchen" in proposed_cover_status_text("stopped", 0)
         assert "Vorschlag" in proposed_cover_status_text("none", 0)
-    assert cover_size_text(1234 * 1024) == "1,234 kB"
+    assert cover_size_text(1234 * 1024) == "1,234 KB"
 
 
 def test_draft_release_picker_uses_stable_fields_to_choose_differences(

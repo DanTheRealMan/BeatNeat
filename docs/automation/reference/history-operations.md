@@ -75,8 +75,12 @@ row each (an Audio leveling or Format conversion run is one row, and so are a tr
 and one Apply of Mood or BPM and key; `undo_operation_id` is then the `run_id` that its Undo takes).
 Covers of several songs in one row have no `undo_operation`: `history.activity.detail` names each
 one's. A change that a tool made in Kodi, JRiver or a Plex playlist, and approvals given back, are a
-row each too: `undo_operation_id` is the `change_id` for `plex.playlists.recipes.undo`, `.m3u.undo`
-and `.repeats.undo`, the `run_id` for `review.rolled_back_approvals.undo` and the `operation_id`
+row each too.
+
+Songs that one click added to playlists are one row. Its Undo is `playlists.songs.add.undo.preview`
+with the `addition_id` (for several playlists `history.activity.detail` names each one's). For the
+others `undo_operation_id` is the `change_id` for `plex.playlists.recipes.undo`, `.m3u.undo` and
+`.repeats.undo`, the `run_id` for `review.rolled_back_approvals.undo` and the `operation_id`
 elsewhere.
 
 - **Arguments:** *`filter`*, *`limit`*, *`query`*. `limit` (1-1000 rows, default 200), `filter`
@@ -88,9 +92,10 @@ elsewhere.
   takes back: 0 when all are back and for a row without an Undo), `writes_files`, `source`,
   `undo_operation` and `undo_operation_id` when an Undo operation reverses it,
   `batch_undo_operation_id` for a group of Review writes or a stopped Bulk Apply (pass to
-  `review.stopped_batch_undo.preview`), `revoke_paths` (approvals `review.unapprove` can withdraw),
-  `scan_job_id` of a resumable scan and up to 50 `tracks`), `truncated`, `filters` and
-  `media_changed: false`.
+  `review.stopped_batch_undo.preview`), `undo_unavailable_reason` (why a change can't be undone any
+  more, or not all of it: its music folder moved afterwards), `revoke_paths` (approvals
+  `review.unapprove` can withdraw), `scan_job_id` of a resumable scan and up to 50 `tracks`),
+  `truncated`, `filters` and `media_changed: false`.
 - **Safety:** read-only; never undoes or revokes anything.
 - **Limits:** reads at most 1,000 heads of each undoable journal and the newest 2,000 decisions. A
   recorded run has its whole count all the same.
@@ -111,13 +116,13 @@ elsewhere.
   `recycled_files` (local duplicate removals with path, time and batch), `verified_steps`, `steps`
   (each event's journal, operation, index, type and UTC time) and `undo_items` (individual Review
   writes grouped in Activity, songs of one Apply of Mood or BPM and key, covers of several songs,
-  and files of Audio leveling, Format conversion or trim runs). Each names an `operation_id`,
-  `title`, `undo_operation` and `undone`. Use `review.undo` for one Review write. A separate
-  `with_repairs` choice also undoes its earlier repairs. `undo_chunks` lists outstanding
-  transactions in a run. `undo_albums` lists recorded Review releases and selected Rename albums.
-  Each gives a title, a recorded count, an `operation_id` and the `undo_operation` to preview. Use
-  that preview's eligible files for confirmation. `undo_unavailable` names files without a separate
-  Undo.
+  playlists of one addition, and files of Audio leveling, Format conversion or trim runs). Each
+  names an `operation_id`, `title`, `undo_operation` and `undone`. Use `review.undo` for one Review
+  write. A separate `with_repairs` choice also undoes its earlier repairs. `undo_chunks` lists
+  outstanding transactions in a run. `undo_albums` lists recorded Review releases and selected
+  Rename albums. Each gives a title, a recorded count, an `operation_id` and the `undo_operation` to
+  preview. Use that preview's eligible files for confirmation. `undo_unavailable` names files
+  without a separate Undo.
 - **Safety:** read-only; it undoes nothing.
 - **Limits:** the row must be among those `history.activity` can read; `changes` covers at most 50
   tracks and only writes whose journal kept the tags before (Tag history).

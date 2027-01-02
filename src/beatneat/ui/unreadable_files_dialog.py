@@ -53,11 +53,11 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.job_checkpoints import JobCheckpoint
 from beatneat.ui import lossless_repair_flow, messages_home, messages_tools_audio, unreadable_flow
+from beatneat.ui import messages_unreadable as msg
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.background_workers import ScanCancellationToken
 from beatneat.ui.dialog_write_job import DialogWriteJob, unreadable_removal_job
-from beatneat.ui.home_workspace import plural
 from beatneat.ui.job_choices import confirm_cancel
 from beatneat.ui.playlist_file_confirmation import (
     choose_playlist_removal,
@@ -68,17 +68,19 @@ from beatneat.ui.table_widgets import fit_table_contents, remember_table_layout
 from beatneat.ui.tool_server_service import NoAnswer, ToolWritePreview, ToolWriteRoute
 from beatneat.ui.write_confirmation import confirm_write
 
-HEADERS = ("File", "Why it can't be read", "Readable copy", "Backup", "State")
-INTRO = (
-    "BeatNeat can't read the audio of these files. Remove the ones you have another readable "
-    "copy of. Activity can restore the batch from the recovery folder. "
-    "When a backup copy decodes better, replace the file's audio "
-    "from it instead."
+_HEADERS = (
+    msg.UNREADABLE_FILE,
+    msg.UNREADABLE_WHY,
+    msg.UNREADABLE_COPY,
+    msg.UNREADABLE_BACKUP,
+    msg.UNREADABLE_STATE,
 )
-_CANCEL_REPLACE = (
-    "End the replacement after the current file (it asks first); the files done so far "
-    "stay replaced, and Undo puts them back. It can't pause part-way."
-)
+HEADERS = tuple(message.text for message in _HEADERS)
+INTRO = msg.UNREADABLE_INTRO.text
+
+
+def _files(count: int) -> str:
+    return msg.UNREADABLE_FILES(n=count, count=count)
 
 
 class UnreadableFilesDialog(QDialog):
@@ -88,8 +90,8 @@ class UnreadableFilesDialog(QDialog):
         super().__init__(parent if parent is not None else window)
         self._window = window
         self.setObjectName("unreadableFilesDialog")
-        self.setWindowTitle("Unreadable files")
-        self.setAccessibleName("Unreadable files")
+        self.setWindowTitle(msg.UNREADABLE_TITLE())
+        self.setAccessibleName(msg.UNREADABLE_TITLE())
         self.resize(960, 560)
         self._items: list[dict[str, Any]] = []
         self._backups_checked = False
@@ -122,18 +124,18 @@ class UnreadableFilesDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
-        heading = QLabel("Unreadable files")
+        heading = QLabel(msg.UNREADABLE_TITLE())
         heading.setObjectName("unreadableFilesTitle")
         heading.setProperty("typeStyle", "title")
         layout.addWidget(heading)
-        intro = QLabel(INTRO)
+        intro = QLabel(msg.UNREADABLE_INTRO())
         intro.setObjectName("unreadableFilesIntro")
         intro.setWordWrap(True)
         layout.addWidget(intro)
         self.table = QTableWidget(0, len(HEADERS))
         self.table.setObjectName("unreadableFilesTable")
-        self.table.setAccessibleName("Unreadable files")
-        self.table.setHorizontalHeaderLabels(HEADERS)
+        self.table.setAccessibleName(msg.UNREADABLE_TITLE())
+        self.table.setHorizontalHeaderLabels([message() for message in _HEADERS])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -145,7 +147,7 @@ class UnreadableFilesDialog(QDialog):
             self.table, getattr(window, "_session_factory", None), "unreadable-files"
         )
         layout.addWidget(self.table, 1)
-        self.status = QLabel("Reading the unreadable files…")
+        self.status = QLabel(msg.UNREADABLE_READING())
         self.status.setObjectName("unreadableStatusLabel")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -155,10 +157,10 @@ class UnreadableFilesDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         self.check_backups_button = self._button(
-            "Check backups",
+            msg.UNREADABLE_CHECK(),
             "unreadableCheckBackupsButton",
             "quiet",
-            "Compare each file with its copies in the mirror folders (decodes them; slower).",
+            msg.UNREADABLE_COMPARE(),
         )
         self.check_backups_button.clicked.connect(lambda: self.refresh(check_backups=True))
         buttons.addWidget(self.check_backups_button)
@@ -173,28 +175,30 @@ class UnreadableFilesDialog(QDialog):
         buttons.addStretch(1)
         # 0.8.61: Cancel (it asks first) instead of Stop; 0.8.62: the replacement's (the
         # removal's are its shared controls above).
-        self.cancel_button = self._button("Cancel…", "unreadableCancelButton", "quiet", "")
+        self.cancel_button = self._button(
+            msg.UNREADABLE_CANCEL(), "unreadableCancelButton", "quiet", ""
+        )
         self.cancel_button.clicked.connect(self._request_cancel)
         buttons.addWidget(self.cancel_button)
         self.replace_button = self._button(
-            "Replace from backup…",
+            msg.UNREADABLE_REPLACE(),
             "unreadableReplaceButton",
             "write",
-            "Take the selected files' audio from the backup copies that decode better, under "
-            "their own tags (asks first).",
+            msg.UNREADABLE_REPLACE_TIP(),
         )
         self.replace_button.clicked.connect(self.replace_from_backup)
         buttons.addWidget(self.replace_button)
         self.remove_button = self._button(
-            "Remove…",
+            msg.UNREADABLE_REMOVE(),
             "unreadableRemoveButton",
             "remove",
-            "Remove the selected files that have a readable copy (all of them when none is "
-            "selected): recoverable, asks first.",
+            msg.UNREADABLE_REMOVE_TIP(),
         )
         self.remove_button.clicked.connect(self.remove_files)
         buttons.addWidget(self.remove_button)
-        close = self._button("Close", "unreadableCloseButton", "quiet", "Close this list.")
+        close = self._button(
+            msg.UNREADABLE_CLOSE(), "unreadableCloseButton", "quiet", msg.UNREADABLE_CLOSE_TIP()
+        )
         close.clicked.connect(self.accept)
         buttons.addWidget(close)
         layout.addLayout(buttons)
@@ -226,7 +230,7 @@ class UnreadableFilesDialog(QDialog):
         if self._closed:
             return False
         if self._runner.busy:
-            self.status.setText(waits_for("the unreadable files job"))
+            self.status.setText(waits_for(msg.UNREADABLE_JOB()))
             return False
         self._stop = ScanCancellationToken()
         started = self._runner.start(phase, work)
@@ -241,9 +245,7 @@ class UnreadableFilesDialog(QDialog):
         if check_backups is not None:
             self._backups_checked = check_backups
         backups = self._backups_checked
-        self.status.setText(
-            "Comparing the backup copies…" if backups else "Reading the unreadable files…"
-        )
+        self.status.setText(msg.UNREADABLE_COMPARING() if backups else msg.UNREADABLE_READING())
         service = self._automation()
         self._start(
             "list",
@@ -305,7 +307,7 @@ class UnreadableFilesDialog(QDialog):
     def _refused(self) -> bool:
         controller = getattr(self._window, "writer_lease_controller", None)
         return controller is not None and bool(
-            controller.change_refused(self.status.setText, action="change these files", ask=True)
+            controller.change_refused(self.status.setText, action=msg.UNREADABLE_ACTION(), ask=True)
         )
 
     def remove_files(self) -> None:
@@ -317,7 +319,7 @@ class UnreadableFilesDialog(QDialog):
         files = self._removable()
         if not files or self._refused():
             if not files:
-                self.status.setText("No selected file has a readable copy to keep instead.")
+                self.status.setText(msg.UNREADABLE_NONE())
             return
         paths = [Path(str(item["path"])) for item in files][:256]
         self._continuing = None
@@ -327,7 +329,7 @@ class UnreadableFilesDialog(QDialog):
         if not self._window.backup_controls.ensure_removal_location(paths):
             return False
         service = self._automation()
-        self.status.setText(f"Checking {plural(len(paths), 'file', 'files')} before removing…")
+        self.status.setText(msg.UNREADABLE_BEFORE(files=_files(len(paths))))
         return self._start("preview", lambda _progress: service.preview_unreadable_recycle(paths))
 
     def continue_removal(self, saved: JobCheckpoint) -> bool:
@@ -345,23 +347,19 @@ class UnreadableFilesDialog(QDialog):
         if not self._preview_removal(list(saved.paths())):
             self._continuing = None
             return False
-        self.status.setText(
-            f"Continuing the paused removal · checking the {plural(saved.left, 'file')} left…"
-        )
+        self.status.setText(msg.UNREADABLE_CONTINUING(files=_files(saved.left)))
         return False
 
     def _hold_continuing(self, words: str) -> None:
         saved, self._continuing = self._continuing, None
         if saved is not None:
             self._writes.durable.hold(saved)
-            self.status.setText(f"{words} · the removal stays paused with {saved.left:,} left")
+            self.status.setText(msg.UNREADABLE_PAUSED(words=words, left=saved.left))
 
     def replace_from_backup(self) -> None:
         files = self._replaceable()
         if not files:
-            self.status.setText(
-                "Select files whose backup decodes better (Check backups finds them)."
-            )
+            self.status.setText(msg.UNREADABLE_SELECT())
             return
         route = ToolWriteRoute.begin(
             getattr(self._window, "writer_lease_controller", None), self.status.setText
@@ -380,7 +378,7 @@ class UnreadableFilesDialog(QDialog):
                 ),
             )
 
-        self.status.setText(f"Comparing {plural(len(paths), 'backup copy', 'backup copies')}…")
+        self.status.setText(msg.UNREADABLE_COMPARE_COUNT(n=len(paths), count=len(paths)))
         self._start("replace_preview", work)
 
     def _request_cancel(self) -> None:
@@ -393,18 +391,20 @@ class UnreadableFilesDialog(QDialog):
             return
         stop = self._stop
         if self._runner.phase == "replace" and not confirm_cancel(
-            self, "Replacing from backup", unit="files", writes_files=True
+            self, msg.UNREADABLE_REPLACING(), unit="files", writes_files=True
         ):
             return
         stop.request_discard()
         stop.request_cancel()
         if self._runner.busy:
-            self.status.setText("Cancelling after the current file…")
+            self.status.setText(msg.UNREADABLE_CANCELLING())
 
     # -- outcomes --------------------------------------------------------------------------------
 
     def _on_progress(self, phase: str, done: int, total: int, text: str) -> None:
-        self.status.setText(f"{text} · {done:,} of {total:,}" if total else text)
+        self.status.setText(
+            msg.UNREADABLE_PROGRESS(text=text, done=done, total=total) if total else text
+        )
         # 0.8.62: the files removed so far (the first pass carries their Plex data).
         if phase == "remove" and not text.startswith("Carrying"):
             self._writes.advance(done, total)
@@ -415,12 +415,12 @@ class UnreadableFilesDialog(QDialog):
         if self._closed:
             return
         ended = {
-            "list": "The list could not be read",
-            "preview": "The check ended safely · nothing changed",
-            "remove": "The removal ended",
-            "replace_preview": "The comparison ended safely · nothing changed",
-            "replace": "The replacement ended",
-        }.get(phase, "Ended")
+            "list": msg.UNREADABLE_LIST_ERROR(),
+            "preview": msg.UNREADABLE_PREVIEW_ERROR(),
+            "remove": msg.UNREADABLE_REMOVED(),
+            "replace_preview": msg.UNREADABLE_COMPARED(),
+            "replace": msg.UNREADABLE_REPLACED(),
+        }.get(phase, msg.UNREADABLE_ENDED())
         self.status.setText(f"{ended}: {message[:300]}")
         if phase == "replace":  # it can have written files before it ended
             self._note = self.status.text()
@@ -452,9 +452,7 @@ class UnreadableFilesDialog(QDialog):
             self.status.setText(unreadable_flow.outcome_text(value))
             if self._writes.saved is not None:
                 self.status.setText(
-                    self.status.text()
-                    + f" · paused with {plural(len(left), 'file')} left; Continue checks them "
-                    "again and asks you to confirm them"
+                    self.status.text() + msg.UNREADABLE_MORE(files=_files(len(left)))
                 )
             self.status.setToolTip(
                 "\n".join(
@@ -499,32 +497,21 @@ class UnreadableFilesDialog(QDialog):
         # 0.8.37 (part RP): the files the Full decode check could not decode at all.
         decode = value.get("decode_failures")
         failures = int(decode.get("count") or 0) if isinstance(decode, dict) else 0
-        decode_note = (
-            f" · {plural(failures, 'more file', 'more files')} can't be decoded "
-            "(Tools > Full decode check lists them)"
-            if failures
-            else ""
-        )
+        decode_note = msg.UNREADABLE_FAILURES(n=failures, count=failures) if failures else ""
         measurements = value.get("measurement_failures")
         unreadable = int(measurements.get("count") or 0) if isinstance(measurements, dict) else 0
         if unreadable:
-            decode_note += (
-                f" · {plural(unreadable, 'file', 'files')} could not be read during measurement"
-            )
+            decode_note += msg.UNREADABLE_MEASUREMENT(files=_files(unreadable))
         count = int(value.get("count") or 0)
         if not count:
             return messages_home.NO_FINGERPRINT_FAILURES() + decode_note
         removable = int(value.get("removable_count") or 0)
-        text = (
-            f"{plural(count, 'file', 'files')} can't be read · "
-            f"{plural(removable, 'has a readable copy', 'have a readable copy')}"
+        text = msg.UNREADABLE_CANNOT(
+            files=_files(count), copies=msg.UNREADABLE_READABLE(n=removable, count=removable)
         )
         outdated = int(value.get("outdated_failures") or 0)
         if outdated:
-            text += (
-                f" · {plural(outdated, 'more file', 'more files')} failed on an older version: "
-                "Retry on Home first"
-            )
+            text += msg.UNREADABLE_OLDER(n=outdated, count=outdated)
         return text + decode_note
 
     def _confirm_removal(self, preview: dict[str, Any]) -> None:
@@ -533,8 +520,8 @@ class UnreadableFilesDialog(QDialog):
         if preview.get("playlist_choice_required"):
             choice = choose_playlist_removal(self, preview.get("affected_playlist_paths", ()))
             if choice is None:
-                self.status.setText("Removal cancelled. No files changed.")
-                self._hold_continuing("Not confirmed")
+                self.status.setText(msg.UNREADABLE_CANCELLED())
+                self._hold_continuing(msg.UNREADABLE_UNCONFIRMED())
                 return
             service = self._automation()
             self._start(
@@ -554,7 +541,7 @@ class UnreadableFilesDialog(QDialog):
             return
         if not ready or not preview.get("confirmation_id"):
             reasons = unreadable_flow.left_out(preview.get("items") or [])
-            self.status.setText("Nothing can be removed: " + "; ".join(reasons[:3]))
+            self.status.setText(msg.UNREADABLE_BLOCKED() + "; ".join(reasons[:3]))
             self.status.setToolTip("\n".join(reasons))
             if self._continuing is not None:
                 # 0.8.62: none of the files a Pause left can be removed now: nothing is left.
@@ -563,11 +550,11 @@ class UnreadableFilesDialog(QDialog):
                 self._writes.job.forget()
             return
         if not confirm_write(self, unreadable_flow.removal_confirmation(preview)):
-            self.status.setText("Removal cancelled · nothing changed")
-            self._hold_continuing("Not confirmed")
+            self.status.setText(msg.UNREADABLE_UNCHANGED())
+            self._hold_continuing(msg.UNREADABLE_UNCONFIRMED())
             return
         if self._refused():
-            self._hold_continuing("Not started")
+            self._hold_continuing(msg.UNREADABLE_NOT_STARTED())
             return
         confirmation = str(preview["confirmation_id"])
         options = playlist_removal_arguments(preview)
@@ -596,7 +583,7 @@ class UnreadableFilesDialog(QDialog):
                 )
             return result
 
-        self.status.setText(f"Removing {plural(len(paths), 'file', 'files')}…")
+        self.status.setText(msg.UNREADABLE_REMOVING(files=_files(len(paths))))
         writes.begin(scope, carried=carried)
         if not self._start("remove", work):
             writes.failed()
@@ -616,7 +603,7 @@ class UnreadableFilesDialog(QDialog):
             return
         spec = lossless_repair_flow.confirmation("backup_replacement", preview)
         if not confirm_write(self, spec):
-            self.status.setText("Replacement cancelled · nothing changed")
+            self.status.setText(msg.UNREADABLE_REPLACE_CANCELLED())
             return
         if not prepared.route.allows_apply(self.status.setText):
             return
@@ -634,7 +621,7 @@ class UnreadableFilesDialog(QDialog):
                 )
             )
 
-        self.status.setText(f"Replacing {plural(len(paths), 'file', 'files')}' audio…")
+        self.status.setText(msg.UNREADABLE_REPLACE_AUDIO(files=_files(len(paths))))
         self._start("replace", work)
 
     # -- state -----------------------------------------------------------------------------------
@@ -651,12 +638,14 @@ class UnreadableFilesDialog(QDialog):
         self.cancel_button.setVisible(busy and (writing or phase == "replace_preview"))
         self.cancel_button.setText(words.TOOL_RUN_CANCEL() if writing else words.CANCEL())
         self.cancel_button.setToolTip(
-            _CANCEL_REPLACE if writing else words.DECODE_CANCEL_COMPARE_TIP()
+            msg.UNREADABLE_STOP() if writing else words.DECODE_CANCEL_COMPARE_TIP()
         )
         self.removal_controls.refresh()
         removable = len(self._removable())
         self.remove_button.setText(
-            f"Remove {plural(removable, 'file', 'files')}…" if removable else "Remove…"
+            msg.UNREADABLE_REMOVE_FILES(files=_files(removable))
+            if removable
+            else msg.UNREADABLE_REMOVE()
         )
 
     def shutdown(self) -> None:

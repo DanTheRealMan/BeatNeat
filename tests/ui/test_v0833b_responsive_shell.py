@@ -403,6 +403,10 @@ def test_focus_operation_builds_the_row_it_needs_at_once(qtbot: Any) -> None:
     assert workspace.focus_operation(target.operation_ids[0])
     row = workspace.row(target.key)
     assert row is not None and row.expanded
+    assert workspace.rendering()
+    workspace.finish_render()
+    assert workspace.row(target.key) is row
+    assert [built.entry.key for built in workspace.rows()] == [entry.key for entry in entries]
 
 
 def test_a_new_render_drops_the_rows_of_the_older_one(qtbot: Any) -> None:

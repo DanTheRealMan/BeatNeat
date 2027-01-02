@@ -368,7 +368,7 @@ def test_one_apply_after_a_restart_embeds_the_saved_cover_and_settles_it(
     assert [(row.track, row.file) for row in rows] == [
         ("Quiet Harbour one · The Paper Lanterns", str(song))
     ]
-    assert rows[0].after and "1 x 1 px" in rows[0].after and "kB" in rows[0].after
+    assert rows[0].after and "1 x 1 px" in rows[0].after and "KB" in rows[0].after
     assert "Cover Art Archive" in rows[0].after
     decisions = _cover_decisions(session_factory, song)
     assert [decision.status for decision in decisions] == ["superseded", "superseded", "active"]
@@ -474,7 +474,7 @@ def test_a_bulk_apply_embeds_each_saved_cover_through_the_artwork_transaction(
     rows = [row for row in previews[0].rows if row.kind == "covers"]
     assert all(row.before is None and Path(row.file).name in row.track for row in rows)
     assert {row.file for row in rows} == {str(song) for song in songs[:2]}
-    assert all(row.after and "1 x 1 px" in row.after and "kB" in row.after for row in rows)
+    assert all(row.after and "1 x 1 px" in row.after and "KB" in row.after for row in rows)
     for index, song in enumerate(songs[:2]):
         last = _cover_decisions(session_factory, song)[-1]
         assert last.status == "active"

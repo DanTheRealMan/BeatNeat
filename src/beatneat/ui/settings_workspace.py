@@ -26,7 +26,7 @@ from dataclasses import field as dataclass_field
 from functools import partial
 from itertools import pairwise
 from pathlib import Path
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 
 import shiboken6
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QSize, Qt, QTimer, Signal
@@ -53,6 +53,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -60,6 +61,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QStackedWidget,
     QStyle,
+    QStyleOptionComboBox,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -87,6 +89,7 @@ from beatneat.ui.documentation_business_logic import (
 from beatneat.ui.documentation_model import SETTINGS_TAB_KEYS
 from beatneat.ui.documentation_workspace import DocumentationLinkButton
 from beatneat.ui.layout_items import form_row_minimum, form_row_widget, nested_layouts
+from beatneat.ui.menu_list import font_points
 from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.setting_details.model import SettingOption
 from beatneat.ui.setting_details.render import details_plain
@@ -180,7 +183,6 @@ from beatneat.ui.settings_subgroups import (
     SubgroupHeading,
     shared_choice_lines,
 )
-from beatneat.ui.wrapping_row import WrappingRowLayout
 
 # 0.7.67: extra words the Settings search finds a control by (another name for the setting, its
 # former label), set with ``set_search_terms``. A query that is one of them, or a phrase of the
@@ -202,6 +204,10 @@ NARROW_WIDTH = 880
 # the minimum window width needs 888 px; a far wider measure, Qt's fallback fonts without the
 # bundled ones, keeps the wide layout from 900 px on).
 NARROW_WIDTH_MAX = 900
+# 0.9.13: the main menu gets narrow by itself in a small window, so Settings has a width there
+# that it had only in larger windows before. At larger text the widest groups (Plugins, Plex)
+# need more room beside the left column: from this text size in points, this width.
+NARROW_WIDTH_LARGER_TEXT = ((11.5, 1110), (10.5, 1040))
 # Qt's largest widget size (QWIDGETSIZE_MAX): no fixed width.
 _WIDGET_SIZE_MAX = 16_777_215
 # In a 1920 window the detail/editor pane fits next to the form. At 1366 it opens as a sheet.
@@ -463,9 +469,10 @@ def _form_rows(form: QFormLayout) -> Iterator[tuple[QWidget | None, QWidget | No
 
 def _set_label_width(label: QWidget, width: int) -> None:
     label.setFixedWidth(width)
-    if isinstance(label, QLabel) and not isinstance(label, SettingsRowLabel) and label.wordWrap():
-        # A form shows a label no taller than 7/4 of its size hint's height, measured at the
-        # label's own preferred width: a title narrower than that keeps every line.
+    if isinstance(label, QLabel) and label.wordWrap():
+        # The form can still use a shorter row measured before the column narrowed.
+        # Reserve the wrapped title and its captions at this width, including when
+        # the column widens again and the row can shrink.
         label.setMinimumHeight(label.heightForWidth(width))
     # Its form measures it again: a caption polished while its row was hidden (a group not
     # shown yet, a folded Advanced) changed the label's height without telling the form, which
@@ -666,6 +673,38 @@ class _ElidedLabel(QLabel):
         )
 
 
+class ProfileChooser(QComboBox):
+    """The same setting and keyboard controls, with the related commands in its popup."""
+
+    caption = ""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.menu = QMenu(self)
+        self.menu.setObjectName("settingsProfileMenu")
+        self.setMinimumHeight(40)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def text(self) -> str:
+        return self.caption or self.currentText()
+
+    def initStyleOption(self, option: QStyleOptionComboBox, /) -> None:
+        super().initStyleOption(option)
+        option.currentIcon = category_icon("kind-sliders", _theme_tokens()["accent"])
+        option.iconSize = QSize(16, 16)
+        option.currentText = self.fontMetrics().elidedText(
+            self.text(), Qt.TextElideMode.ElideRight, max(1, self.width() - 54)
+        )
+
+    def showPopup(self) -> None:
+        self.menu.setMinimumWidth(268)
+        self.menu.popup(self.mapToGlobal(QPoint(0, self.height() + 4)))
+
+    def hidePopup(self) -> None:
+        self.menu.hide()
+        super().hidePopup()
+
+
 class SettingsWorkspace(QWidget):
     """The Settings workspace: profile card, group index, one group at a time and the save
     bar, with stable object names and controller callbacks."""
@@ -686,8 +725,11 @@ class SettingsWorkspace(QWidget):
         *,
         defer_group_pages: bool = False,
         database: Path | None = None,
+        inbox_window: Any = None,
     ) -> None:
         super().__init__(parent)
+        self._inbox_window = inbox_window
+        self.inbox_panel: Any = None
         self.setObjectName("settingsPage")
         self._callbacks = callbacks
         self._database = database
@@ -703,6 +745,9 @@ class SettingsWorkspace(QWidget):
         self._source_group: dict[QWidget, int] = {}
         self._info_started = False
         self._width_timer = deferred_layout_timer(self, self._follow_width)
+        # A menu that folds on resize posts a second layout with the space it freed.
+        # Wait for that layout before switching between stacked and side-by-side rows.
+        self._resize_timer = deferred_layout_timer(self, self._width_timer.start)
         self._show_timer = deferred_layout_timer(self, self._prepare_visible)
         self._group_build_timer = deferred_layout_timer(self, self._build_group_turn)
         self._profile_values: Mapping[str, str] = {}
@@ -909,14 +954,19 @@ class SettingsWorkspace(QWidget):
         card.setObjectName("settingsProfileCard")
         card.setAccessibleName("Starting profile")
         card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(12, 10, 12, 12)
+        card_layout.setContentsMargins(0, 0, 0, 0)
         card_layout.setSpacing(6)
         profile_row = QWidget()
         profile_row.setObjectName("settingsProfileRow")
         profile_form = QFormLayout(profile_row)
         profile_form.setContentsMargins(0, 0, 0, 0)
-        profile_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
-        self.profile_combo = QComboBox()
+        profile_form.setHorizontalSpacing(0)
+        profile_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
+        profile_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self.profile_combo = ProfileChooser()
+        self.profile_button = self.profile_combo
+        self.profile_menu = self.profile_combo.menu
+        self.profile_menu.aboutToShow.connect(self._profile_actions)
         self.profile_combo.setObjectName("settingsStartingProfileComboBox")
         self.profile_combo.setAccessibleName("Starting profile")
         for preset in SETTINGS_PRESETS:
@@ -932,10 +982,13 @@ class SettingsWorkspace(QWidget):
         profile_label = QLabel("Starting profile")
         profile_label.setObjectName("settingsProfileCaption")
         profile_label.setBuddy(self.profile_combo)
+        profile_label.hide()
         profile_form.addRow(profile_label, self.profile_combo)
         self._profile_row = profile_row
         card_layout.addWidget(profile_row)
-        self.profile_change_count = QPushButton()
+        commands = QWidget(card)
+        commands.hide()
+        self.profile_change_count = QPushButton(commands)
         self.profile_change_count.setObjectName("settingsProfileChangeCount")
         self.profile_change_count.setProperty("kind", "quiet")
         self.profile_change_count.setMinimumHeight(24)
@@ -943,8 +996,7 @@ class SettingsWorkspace(QWidget):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
         )
         self.profile_change_count.clicked.connect(lambda: self._show_list(compare=True))
-        card_layout.addWidget(self.profile_change_count)
-        self.profile_reset_button = QPushButton("Reset all to the profile")
+        self.profile_reset_button = QPushButton("Reset all to the profile", commands)
         self.profile_reset_button.setObjectName("settingsProfileResetButton")
         self.profile_reset_button.setProperty("actionIcon", "undo")
         self.profile_reset_button.setProperty("kind", "quiet")
@@ -953,8 +1005,7 @@ class SettingsWorkspace(QWidget):
             "bar lists them; Save keeps them, Discard undoes them."
         )
         self.profile_reset_button.clicked.connect(self._reset_all_to_profile)
-        card_layout.addWidget(self.profile_reset_button)
-        self.saved_profiles_button = QPushButton("Saved profiles…")
+        self.saved_profiles_button = QPushButton("Saved profiles…", commands)
         self.saved_profiles_button.setObjectName("settingsSavedProfilesButton")
         self.saved_profiles_button.setProperty("kind", "quiet")
         self.saved_profiles_button.setProperty("actionIcon", "none")
@@ -962,20 +1013,12 @@ class SettingsWorkspace(QWidget):
             self.saved_profiles_button.clicked.connect(self._callbacks.open_named_profiles)
         else:
             self.saved_profiles_button.hide()
-        # The links share their lines, so the card stays low in a narrow window.
-        links = QWidget(card)
-        _mark_transparent(links)
-        links_layout = WrappingRowLayout(links)
-        links_layout.setContentsMargins(0, 0, 0, 0)
-        links_layout.setSpacing(0)
-        links_layout.addWidget(self.saved_profiles_button)
-        self.pins_button = QPushButton(places.PINS())
+        self.pins_button = QPushButton(places.PINS(), commands)
         self.pins_button.setObjectName("settingsPinsButton")
         self.pins_button.setProperty("kind", "quiet")
         self.pins_button.setMinimumHeight(24)
         self.pins_button.setAccessibleName(places.PINS())
         self.pins_button.clicked.connect(lambda: self._show_list(compare=False))
-        links_layout.addWidget(self.pins_button)
         # Said before the first change: the save bar with the same command comes only then.
         self.try_rules_link = QPushButton(words.TRY_TITLE())
         self.try_rules_link.setObjectName("settingsTryRulesLink")
@@ -988,15 +1031,8 @@ class SettingsWorkspace(QWidget):
             self.try_rules_link.clicked.connect(self._callbacks.try_rules)
         else:
             self.try_rules_link.hide()
-        links_layout.addWidget(self.try_rules_link)
-        card_layout.addWidget(links)
+        self._title_row.addWidget(self.try_rules_link)
         self.profile_card = card
-        self._card_layout = card_layout
-        self._profile_form = profile_form
-        # 0.8.x (unreleased): the narrow layout's second row of the card: the count, Reset.
-        self._card_bottom = QHBoxLayout()
-        self._card_bottom.setSpacing(10)
-        card_layout.addLayout(self._card_bottom)
         column_layout.addWidget(card)
 
         self.group_index = QListWidget()
@@ -1051,14 +1087,57 @@ class SettingsWorkspace(QWidget):
             return  # the narrow layout's column is as wide as the workspace
         metrics = QFontMetrics(self.group_index.font())
         widest = max(metrics.horizontalAdvance(group_caption(group)) for group in SETTINGS_GROUPS)
-        # The count is a button, including an icon. Keep room for it at large text
-        # without letting a long personal profile name squeeze out the settings.
-        count = min(340, self.profile_change_count.sizeHint().width() + 26)
-        self._side_column.setFixedWidth(max(240, widest + 88, count))
+        self._side_column.setFixedWidth(max(245, widest + 88))
+
+    def _profile_actions(self) -> None:
+        menu = self.profile_menu
+        menu.clear()
+        info = menu.addAction(self.profile_combo.accessibleName())
+        info.triggered.connect(lambda: self._profile_help())
+        for index in range(self.profile_combo.count()):
+            action = menu.addAction(self.profile_combo.itemText(index))
+            action.setCheckable(True)
+            action.setChecked(
+                self._named_profile is None and index == self.profile_combo.currentIndex()
+            )
+            action.setEnabled(not self._read_only)
+            action.triggered.connect(lambda _checked=False, i=index: self._profile_activated(i))
+        menu.addSeparator()
+
+        def command(label: str, button: QPushButton) -> None:
+            item = menu.addAction(button.icon(), label)
+            item.setEnabled(button.isEnabled())
+            item.setToolTip(button.toolTip())
+            item.triggered.connect(button.click)
+
+        command(
+            f"{places.PROFILE_DIFFERENCES()}    {len(self._changed_from_profile):,}",
+            self.profile_change_count,
+        )
+        command(self.profile_reset_button.text(), self.profile_reset_button)
+        command(self.pins_button.text(), self.pins_button)
+        menu.addSeparator()
+        if self._callbacks.open_named_profiles is not None:
+            command(self.saved_profiles_button.text(), self.saved_profiles_button)
+        for name, caption in (
+            ("exportSettingsProfileButton", places.PROFILE_EXPORT()),
+            ("importSettingsProfileButton", places.PROFILE_IMPORT()),
+        ):
+            target = self.findChild(QPushButton, name)
+            if target is not None:
+                command(caption, target)
+
+    def _profile_help(self) -> None:
+        self._install_header_info()
+        for button in self._info_buttons[self._HEADER_INFO]:
+            if any(ref.field == "settings_starting_profile" for ref in button.references):
+                button.click()
+                break
 
     def _refresh_category_icons(self) -> None:
         tokens = _theme_tokens()
         self.saved_profiles_button.setIcon(category_icon("settings-profiles", tokens["text2"]))
+        self.profile_change_count.setIcon(category_icon("kind-list", tokens["text2"]))
         for index, group in enumerate(SETTINGS_GROUPS):
             colour = tokens["accent" if index == self.group_index.currentRow() else "text2"]
             self.group_index.item(index).setIcon(category_icon(group.icon, colour))
@@ -1107,7 +1186,8 @@ class SettingsWorkspace(QWidget):
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         if self.isVisible():
-            self._width_timer.start()
+            self._width_timer.stop()
+            self._resize_timer.start()
 
     def _follow_width(self) -> None:
         # Hidden pages can still have the default width instead of their laid-out width.
@@ -1124,9 +1204,12 @@ class SettingsWorkspace(QWidget):
 
     def narrow_width(self) -> int:
         """Below this width the workspace takes its narrow layout: ``NARROW_WIDTH``, or more
-        when the wide layout's groups need more room beside the left column (Large text at the
-        minimum window width with Help closed)."""
+        when the wide layout's groups need more room beside the left column (larger text)."""
 
+        points = font_points(self.font())
+        for least, width in NARROW_WIDTH_LARGER_TEXT:
+            if points >= least:
+                return width
         if self._wide_need is None and not self._narrow and self._groups:
             self._wide_need = self._measure_wide_need()
         return max(NARROW_WIDTH, min(NARROW_WIDTH_MAX, self._wide_need or 0))
@@ -1167,12 +1250,6 @@ class SettingsWorkspace(QWidget):
             self._side_column.setMinimumWidth(0)
             self._side_column.setMaximumWidth(_WIDGET_SIZE_MAX)
             self._column_layout.setStretchFactor(self.group_index, 0)
-            # The card: Profile beside its choice, then the count beside Reset.
-            self._profile_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
-            for card_widget in (self.profile_change_count, self.profile_reset_button):
-                self._card_layout.removeWidget(card_widget)
-            self._card_bottom.addWidget(self.profile_change_count, 1)
-            self._card_bottom.addWidget(self.profile_reset_button)
             # The search on its own row under the title.
             for widget in (self.search_box, self.search_status):
                 self._title_row.removeWidget(widget)
@@ -1183,11 +1260,6 @@ class SettingsWorkspace(QWidget):
         else:
             self._body.setDirection(QBoxLayout.Direction.LeftToRight)
             self._column_layout.setStretchFactor(self.group_index, 1)
-            self._profile_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
-            for card_widget in (self.profile_change_count, self.profile_reset_button):
-                self._card_bottom.removeWidget(card_widget)
-            self._card_layout.insertWidget(1, self.profile_change_count)
-            self._card_layout.insertWidget(2, self.profile_reset_button)
             for widget in (self.search_box, self.search_status):
                 self._search_row.removeWidget(widget)
             self._title_row.insertWidget(1, self.search_box, 1)
@@ -1229,14 +1301,21 @@ class SettingsWorkspace(QWidget):
                     form.setRowWrapPolicy(self._form_policies[form])
         if not narrow:
             return
+        own = self.inbox_panel  # its words and rows wrap by themselves
         for text in group.page.findChildren(QLabel):
+            if own is not None and own.isAncestorOf(text):
+                continue
             if text.text() and not text.wordWrap() and text.pixmap().isNull():
                 text.setWordWrap(True)
                 self._wrapped_labels.append(text)
         for layout in _box_layouts(group.page):
+            host = layout.parentWidget()
+            if own is not None and host is not None and own.isAncestorOf(host):
+                continue
             if (
                 layout.direction() == QBoxLayout.Direction.LeftToRight
                 and layout.minimumSize().width() > NARROW_ROW_WIDTH
+                and not (layout.property("maintenanceRow") and self.width() > 560)
             ):
                 layout.setDirection(QBoxLayout.Direction.TopToBottom)
                 self._turned_rows.append(layout)
@@ -1408,6 +1487,15 @@ class SettingsWorkspace(QWidget):
             section_heading.setProperty("typeStyle", "heading")
             section_heading.setWordWrap(True)
             card_layout.addWidget(section_heading)
+            database_link: QPushButton | None = None
+            if group.key == "safety" and section.key == "backups":
+                for leader in regular:
+                    for child in tuple(leader.companions):
+                        if child.field.objectName() == "recoverySpace":
+                            leader.companions.remove(child)
+                            _, space = take_row(child)
+                            card_layout.addWidget(space)
+                            database_link = space.findChild(QPushButton, "recoveryDatabaseLink")
             link = add_section_guidance(card_layout, group.key, section.key, self.open_shortcut)
             for panel in self._overviews:
                 if (panel.spec.group, panel.spec.section) == (group.key, section.key):
@@ -1420,6 +1508,9 @@ class SettingsWorkspace(QWidget):
                 )
                 essentials_form.show()
                 card_layout.addWidget(essentials_form)
+                if database_link is not None:
+                    card_layout.addWidget(database_link, 0, Qt.AlignmentFlag.AlignLeft)
+                    self._source_group[database_link] = GROUP_KEYS.index(group.key)
             group_page.sections[section.key] = _SectionCard(link, essentials_form, None, None)
             page_layout.insertWidget(page_layout.count() - 1, card)
             cards.append(card)
@@ -1473,8 +1564,29 @@ class SettingsWorkspace(QWidget):
             # Qt defers showing a newly inserted child of a visible layout. Reserve
             # the strip's height before the first frame with clickable controls.
             strip.show()
-        for card in cards:
-            card.show()
+        if group.key == "inbox" and self._inbox_window is not None:
+            from beatneat.application.inbox_rules import InboxRules
+            from beatneat.ui.inbox_settings import INBOX_ROWS, InboxSettings, context
+
+            window = self._inbox_window
+            editors = {
+                row.field: control
+                for row in INBOX_ROWS
+                if (control := group_page.page.findChild(QWidget, row.object_name)) is not None
+            }
+            self.inbox_panel = InboxSettings(
+                InboxRules(window._session_factory),
+                context(window),
+                window=window,
+                controls=editors,
+            )
+            page_layout.insertWidget(1, self.inbox_panel)
+            self._source_group[self.inbox_panel] = GROUP_KEYS.index(group.key)
+            if group_page.header is not None:  # it counts settings, the panel shows folders
+                group_page.header.meta.hide()
+        else:
+            for card in cards:
+                card.show()
         self._reflow_group(group_page, self._narrow)
         if self._changed_from_profile:
             self.show_profile_state(
@@ -1560,6 +1672,12 @@ class SettingsWorkspace(QWidget):
             subgroup = subgroup_of(row.key) or _loose_subgroup(group.key, section)
             if heading is None or subgroup.key != heading.subgroup.key:
                 heading = SubgroupHeading(subgroup, first=heading is None)
+                if row.key == "@recoveryMaintenanceGroup":
+                    status = row.field.findChild(QLabel, "safeModeStatus")
+                    if status is not None:
+                        heading.line.setText(status.text())
+                        heading.setAccessibleName(heading.title.text() + " · " + status.text())
+                        status.hide()
                 form.addRow(heading)
                 runs.append((heading, []))
                 chain = []
@@ -1638,7 +1756,8 @@ class SettingsWorkspace(QWidget):
             (
                 parent
                 for parent in gate_parents()
-                if (place := placement(parent)).group == group.key
+                if parent != "recovery_limit_mode"
+                and (place := placement(parent)).group == group.key
                 and place.essential
                 and place.section in sections
             ),
@@ -1801,11 +1920,6 @@ class SettingsWorkspace(QWidget):
             self.show_advanced_box,
             self._documentation_link,
             self.profile_combo,
-            self.profile_change_count,
-            self.profile_reset_button,
-            self.saved_profiles_button,
-            self.pins_button,
-            self.try_rules_link,
             self.group_choice,
             self.group_index,
         )
@@ -1901,6 +2015,11 @@ class SettingsWorkspace(QWidget):
                 )
             )
         self._info_buttons[self._HEADER_INFO] = tuple(buttons)
+        form = self._profile_row.layout()
+        if isinstance(form, QFormLayout):
+            caption = form.labelForField(self.profile_combo)
+            if caption is not None:
+                caption.hide()
 
     # 0.8.35 (part QA): the Advanced info buttons added per event-loop turn, this long at most.
     INFO_TURN_SECONDS = 0.02
@@ -2099,6 +2218,9 @@ class SettingsWorkspace(QWidget):
             self._align_group(self._groups[index], settle=True)
 
     def _align_settled(self, group: _GroupPage, resized: bool = False) -> int:
+        if resized and (self._resize_timer.isActive() or self._width_timer.isActive()):
+            # The workspace will align this same group at its final viewport width.
+            return group.column.width if group.column is not None else 0
         return self._align_group(group, settle=True, resized=resized)
 
     def _align_group(
@@ -2158,6 +2280,9 @@ class SettingsWorkspace(QWidget):
         index = GROUP_KEYS.index(key) if key is not None else self.group_stack.currentIndex()
         if self._narrow or not 0 <= index < len(self._groups):
             return (0, 0)
+        if GROUP_KEYS[index] == "inbox" and self.inbox_panel is not None:
+            # The old form still holds the values, but only the folder panel is laid out.
+            return cast(tuple[int, int], self.inbox_panel.column_widths())
         for form_widget in self._groups[index].forms:
             form = form_widget.layout()
             if not isinstance(form, QFormLayout):
@@ -2510,6 +2635,16 @@ class SettingsWorkspace(QWidget):
         )
         if self._comparison_invalid:
             self.profile_change_count.setText(places.INVALID())
+        self.profile_combo.caption = (
+            places.INVALID()
+            if self._comparison_invalid
+            else places.PROFILE_COUNT(name=display_name, n=count)
+        )
+        self.profile_combo.setAccessibleDescription(self.profile_combo.caption)
+        self.profile_combo.setToolTip(
+            self.profile_combo.caption + "\n" + self.profile_change_count.text()
+        )
+        self.profile_combo.update()
         caption = self.profile_change_count.text()
         self.profile_change_count.setAccessibleName(f"{places.DIFFERENCES()} · {caption}")
         self.profile_change_count.setToolTip(caption + "\n" + places.COMPARE_TIP())
@@ -2984,6 +3119,24 @@ class SettingsWorkspace(QWidget):
                     title_text=title.casefold(),
                 )
             )
+        if self._inbox_window is not None:
+            from beatneat.ui.inbox_settings import search_rows
+            from beatneat.ui.messages_inbox import INBOX_HEADING as INBOX
+
+            for key, name in search_rows().items():
+                entries.append(
+                    _SettingsSearchEntry(
+                        INBOX(),
+                        name,
+                        GROUP_KEYS.index("inbox"),
+                        False,
+                        None,
+                        f"{INBOX()} {name}".casefold(),
+                        "",
+                        title_text=name.casefold(),
+                        control="inboxRow_" + key,
+                    )
+                )
         return tuple(entries)
 
     @staticmethod
@@ -3168,6 +3321,13 @@ class SettingsWorkspace(QWidget):
             target = target.toggle
         elif entry.field:
             target = self.open_field(entry.field)
+        elif entry.control.startswith("inboxRow_"):
+            self.open_group("inbox")
+            if self.inbox_panel is not None:
+                self.inbox_panel.tabs.setCurrentIndex(0)
+                target = self.inbox_panel.rows.get(entry.control.removeprefix("inboxRow_"))
+                if target is None:
+                    target = self.inbox_panel.add
         elif entry.control:
             target = self.find_control(entry.control)
         if target is None:
@@ -3192,6 +3352,8 @@ class SettingsWorkspace(QWidget):
         index = self._deferred_group_by_control.get(control_name)
         if build and index is not None:
             self.attach_group(index)
+        if control_name == "backupUsageStatus":
+            return self.findChild(QWidget, "recoverySpace")
         return self.findChild(QWidget, control_name)
 
     def open_setting(self, tab_key: str, control_name: str = "") -> QWidget | None:
@@ -3219,6 +3381,19 @@ class SettingsWorkspace(QWidget):
             return page
         self._open_widget(target)
         focus = _preferred_focus_target(target)
+        if self.inbox_panel is not None:
+            for key, original in self.inbox_panel.controls.items():
+                if target is original:
+                    self.inbox_panel.tabs.setCurrentIndex(0)
+                    row = (
+                        "playlist_programs"
+                        if key == "intake_playlist_folder"
+                        else key.removeprefix("intake_")
+                    )
+                    visible = self.inbox_panel.rows.get(row, self.inbox_panel.add)
+                    _scroll_into_view(visible)
+                    visible.setFocus(Qt.FocusReason.OtherFocusReason)
+                    return cast(QWidget, target)
         _scroll_into_view(focus)
         focus.setFocus(Qt.FocusReason.OtherFocusReason)
         topic = next(
@@ -3418,8 +3593,11 @@ class SettingsWorkspace(QWidget):
             self._refresh_category_icons()
             # 0.8.35 (part QA): a theme gives every widget the same sizes (one template), so only
             # a new font (the Text size) measures the groups again (35-180 ms on first show).
-            if not self._narrow and event.type() == QEvent.Type.FontChange:
-                self._wide_need = None  # measured again at the next resize
+            if event.type() == QEvent.Type.FontChange:
+                if not self._narrow:
+                    self._wide_need = None  # measured again at the next resize
+                if self.isVisible():
+                    self._width_timer.start()
 
     def sizeHint(self) -> QSize:
         return QSize(960, 720)

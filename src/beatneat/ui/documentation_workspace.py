@@ -34,12 +34,14 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.settings_profile import _MACHINE_LOCAL_FIELDS, PROFILE_SCHEMA
 from beatneat.config import DocumentationWidth, UserSettings
+from beatneat.messages import viewing_draft
 from beatneat.providers.lastfm_top_tags import (
     LASTFM_API_TERMS_URL,
     LASTFM_ARTWORK_WARNING,
     LASTFM_PERSONAL_USE,
 )
 from beatneat.ui import messages_full_auto, messages_pages, messages_review, messages_settings
+from beatneat.ui import messages_help_routes as routes
 from beatneat.ui import review_messages as msg
 from beatneat.ui.appearance import style_sheet_notifier
 from beatneat.ui.deferred_layout import deferred_layout_timer
@@ -48,6 +50,7 @@ from beatneat.ui.documentation_business_logic import (
     BUSINESS_LOGIC_SECTION,
     SETTINGS_BY_FIELD,
     SETTINGS_DETAILS_SECTION,
+    reader_settings,
 )
 from beatneat.ui.documentation_contents import DOCUMENTATION_CHAPTERS, DocumentationContents
 from beatneat.ui.documentation_estimates import LineScale, block_lines, frame_lines, reflow_lines
@@ -88,12 +91,15 @@ from beatneat.ui.documentation_rendering import (
 )
 from beatneat.ui.documentation_your_data import YOUR_DATA_SECTION
 from beatneat.ui.focus_order import first_focus_widget, place_in_tab_order
+from beatneat.ui.guide_tasks import TASKS
 from beatneat.ui.help_cards import default_settings
 from beatneat.ui.messages_tools_plex import PLEX_PLAYLISTS_LONG_HELP
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.related_settings_widgets import RelatedSettings
 from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.settings_layout import LEGACY_FIELDS
+from beatneat.ui.tool_preferences import FIELDS
+from beatneat.ui.tool_words import guide_groups
 
 __all__ = [
     "DOCUMENTATION_SECTIONS",
@@ -123,6 +129,7 @@ def _fields(*fields: str) -> tuple[SettingsLink, ...]:
 
 
 _TITLES = {
+    **{topic: task.title for topic, task in TASKS.items()},
     "business-logic": messages_pages.HEADING_BUSINESS_LOGIC,
     "settings-details": messages_pages.HEADING_SETTINGS_DETAILS,
     "your-data": messages_pages.HEADING_YOUR_DATA,
@@ -145,6 +152,7 @@ _TITLES = {
     "cover-only": messages_pages.HEADING_COVER_ONLY,
     "cover-facts": messages_pages.HEADING_COVER_FACTS,
     "trim-songs": messages_pages.HEADING_TRIM_SONGS,
+    "split-albums": messages_pages.HEADING_SPLIT_ALBUMS,
     "musicbrainz-recheck": messages_pages.HEADING_MUSICBRAINZ_RECHECK,
     "duplicates": messages_pages.HEADING_DUPLICATES,
     "activity": messages_pages.HEADING_ACTIVITY,
@@ -168,7 +176,7 @@ _TITLES = {
     "maintenance": messages_pages.HEADING_MAINTENANCE,
 }
 
-DOCUMENTATION_SECTIONS = (
+_CHAPTERS = (
     DocumentationSection(
         "overview",
         messages_pages.HEADING_OVERVIEW.text,
@@ -192,9 +200,10 @@ DOCUMENTATION_SECTIONS = (
             "writes only the proven fields of moderate evidence. The same services back the "
             "desktop, the terminal, the local HTTP API, and MCP.",
         ),
-        Workspace.LIBRARY,
-        "Open Library",
+        Workspace.HOME,
+        "Open Home",
         blocks=(
+            DocText(routes.BOXES.text),
             DocTable(
                 ("Control", "What it does"),
                 (
@@ -217,9 +226,7 @@ DOCUMENTATION_SECTIONS = (
                     ),
                     (
                         "<b>Completion messages</b>",
-                        "A finished job reports in the bottom-right corner: View opens its "
-                        "result, and Undo after a write asks for confirmation first. Ctrl+Shift+M "
-                        "moves the focus to the newest message; Esc dismisses it.",
+                        messages_pages.ACTIVITY_RESULT_HELP.text,
                     ),
                     (
                         "<b>Needs you</b> (in each title row but Home's)",
@@ -418,6 +425,7 @@ DOCUMENTATION_SECTIONS = (
                 "the Windows Recycle Bin; SMB files require a verified managed-recovery copy. "
                 "Completed and failed requests appear in Activity.",
             ),
+            DocText(routes.INBOX.text),
             DocHeading("Full Auto from the Library", anchor="library/full-auto"),
             bullets(
                 messages_full_auto.SETUP_HELP(),
@@ -638,7 +646,8 @@ DOCUMENTATION_SECTIONS = (
             ),
             DocHeading("Integrity check", "integrity"),
             DocText(
-                "In Tools, open Audio files and choose <b>Integrity check</b>. Choose the tracks "
+                "In Tools, open Files and sound and choose <b>Integrity check</b>. Choose the "
+                "tracks "
                 "selected in Library, those an older version of the check looked at, those never "
                 "checked, or a folder. The check reads parts of each file and saves what it "
                 "finds. No file changes. Pause keeps your place, also after a restart."
@@ -650,7 +659,8 @@ DOCUMENTATION_SECTIONS = (
             ),
             DocHeading("Repair files", "integrity"),
             DocText(
-                "In Tools, open Audio files and choose <b>Repair files</b>. One check looks for "
+                "In Tools, open Files and sound and choose <b>Repair files</b>. One check looks "
+                "for "
                 "four repairs: a cut-short last MP3 frame, a wrong MP3 duration header, a damaged "
                 "FLAC and a wrong size in an MP4. It only reads. Tick what you want and choose "
                 "<b>Repair</b>. BeatNeat shows every change and asks once. <b>Undo</b> puts the "
@@ -663,7 +673,8 @@ DOCUMENTATION_SECTIONS = (
             DocHeading("Files that changed by themselves", "integrity"),
             DocText(msg.LIBRARY_CHANGED_HELP()),
             DocText(
-                "In Tools, open Audio files and choose <b>Files that changed by themselves</b>. "
+                "In Tools, open Files and sound and choose <b>Files that changed by "
+                "themselves</b>. "
                 "Choose the entire Library or a saved folder, then <b>Check</b>. One check reads "
                 "each file, even if its size and date stayed the same: a file with a record is "
                 "compared with it, and a file without one gets its <b>First record</b> for next "
@@ -884,14 +895,16 @@ DOCUMENTATION_SECTIONS = (
         messages_pages.HEADING_LOSSLESS_CONVERSION.text,
         "library",
         (
-            "With lossless conversion on (the default), Library > More > Convert WAV and SHN to "
+            "With lossless conversion on (the default), Library > More > Check and repair files "
+            "> Convert WAV and SHN to "
             "FLAC and Full Auto turn these files into FLAC files whose decoded audio is proven "
             "identical to the original's. To keep WAV files and tag them, set WAV files in Full "
             "Auto and processing to Tag in place. SHN files can't be tagged: they need the "
             "conversion."
         ),
         (
-            "Library > Format conversion… with the WAV and SHN to FLAC preset converts the "
+            "Tools > Files and sound > Sound workshop > Convert with the WAV and SHN to FLAC "
+            "preset converts the "
             "selected tracks' or a folder's WAV and SHN files as an operation run, with Pause, "
             "Continue (also after a restart) and Cancel. Its preview names each file's audio "
             "format, the WAV INFO tags that become Vorbis comments (title, artist, album, date, "
@@ -1076,8 +1089,7 @@ DOCUMENTATION_SECTIONS = (
                 "changes and Evidence, each with its live count. Filters combine: any entry "
                 "within a group, every group across them. Chips above the list mirror them; "
                 "<b>✕</b> removes one. Filters with nothing in the list are left out; tick "
-                "<b>Show all filters</b> to see them too. "
-                "<b>Other lists</b> opens Damaged files, Your decisions and the Intake inbox.",
+                "<b>Show all filters</b> to see them too. " + messages_review.OTHER_LISTS_HELP(),
                 "<b>Search.</b> The search box (<code>/</code>) searches the file name and path, "
                 "metadata, provider, state, integrity and the proposal explanations.",
                 "<b>The proposal list.</b> Title, Artist, Album, Changes, Confidence (the bar "
@@ -1666,7 +1678,8 @@ DOCUMENTATION_SECTIONS = (
                 "folders (copies from other collections, a disc per folder, a stray track in a "
                 "compilation folder) shows as several albums under one artist, even when every "
                 "tag agrees; tags that disagree (album artist, title spelling, year) split it "
-                "further. Tools &gt; Plex &gt; <b>Duplicate albums</b> audits the Plex library "
+                "further. Tools &gt; Plex and players &gt; <b>Duplicate albums</b> audits the "
+                "Plex library "
                 "(read-only), groups album containers by album artist and title (case, dashes, "
                 "quotes, punctuation and disc suffixes such as CD1 or Disc 2 do not count; "
                 "edition words such as Deluxe, Live, Mono or Remaster do), names why Plex keeps "
@@ -1825,7 +1838,7 @@ DOCUMENTATION_SECTIONS = (
             ),
             DocHeading("From an M3U file to Plex", "sync", "plex/m3u"),
             DocText(
-                "In <b>Tools &gt; Plex &gt; Plex playlists</b>, choose <b>From M3U file</b> "
+                "In <b>Tools &gt; Plex and players &gt; Playlists</b>, choose <b>From M3U file</b> "
                 "or drop a local .m3u or .m3u8 file on the page. Use a new playlist name. "
                 "Preview checks exact paths, paths relative to the file and known moves. "
                 "It keeps the first occurrence of each song in file order and explains every "
@@ -2040,7 +2053,8 @@ DOCUMENTATION_SECTIONS = (
                 "Then merge the albums the old ids kept apart",
                 "The repair lists the Plex duplicate-album groups of the repaired files that the "
                 "Duplicate Albums rules now merge (the old ids named another release group). "
-                "Merge them in Tools &gt; Duplicate albums; a Plex sync never merges albums it "
+                "Merge them in Tools &gt; Plex and players &gt; Duplicate albums. A Plex sync "
+                "never merges albums it "
                 "did not create.",
             ),
             # 0.7.55: credits earlier writes dropped or joined.
@@ -2373,7 +2387,8 @@ DOCUMENTATION_SECTIONS = (
                 "A removed copy's places in JRiver's static playlists go to the kept copy at the "
                 "same positions, before its old entry can go. Where a playlist holds the kept "
                 "copy already, the place goes: no playlist gets a second copy.",
-                "For past removals, open <b>Tools &gt; Media servers &gt; JRiver</b>: Check lists "
+                "For past removals, open <b>Tools &gt; Plex and players &gt; Media servers &gt; "
+                "JRiver</b>: Check lists "
                 "each place and the Smartlists, Repair runs in Activity with Pause, Continue and "
                 "Cancel, and Undo the repair… rebuilds each playlist exactly. Check looks at the "
                 "removals since the last repair; choose All past removals to check older ones.",
@@ -2427,7 +2442,8 @@ DOCUMENTATION_SECTIONS = (
                 msg.KODI_HELP_SCAN.text,
                 "For a replaced picture, use <b>Kodi: Refresh cached covers</b>. For a new "
                 "picture, choose <b>More &gt; Scan saved folders in Kodi</b> after saving "
-                "in <b>Tools &gt; Media servers &gt; Kodi &gt; Album covers</b>, or use Kodi's "
+                "in <b>Tools &gt; Plex and players &gt; Media servers &gt; Kodi &gt; Album "
+                "covers</b>, or use Kodi's "
                 "<b>Update library</b>.",
                 "Several devices on one MySQL or MariaDB library are recognised. Scans and "
                 "history go through the first device in Settings only, so plays are never added "
@@ -2465,7 +2481,8 @@ DOCUMENTATION_SECTIONS = (
             DocHeading("Kodi's Clean", anchor="media-servers/kodi-clean"),
             bullets(
                 "Kodi's Clean removes every song whose file it can't find, with its history. It "
-                "never runs on its own: open <b>Tools &gt; Media servers &gt; Kodi &gt; Clean "
+                "never runs on its own: open <b>Tools &gt; Plex and players &gt; Media servers "
+                "&gt; Kodi &gt; Clean "
                 "library</b>, choose <b>Check</b>, review the songs it would remove and confirm. "
                 "Nothing undoes a Clean.",
                 msg.KODI_HELP_RENAMES.text.format(update=f"<b>{msg.KODI_HELP_UPDATE.text}</b>"),
@@ -3255,8 +3272,8 @@ DOCUMENTATION_SECTIONS = (
         blocks=(
             # 0.8.36 (part DOC): the former paragraphs as a lead and a list.
             DocText(
-                "Open it from Tools &gt; Tags and names &gt; Read cover facts, or from the offer in"
-                " Albums. The window says how far the Library is covered: Covers read for N of M "
+                "Open Folder artwork in Tools and choose Read the rest now. The window says how "
+                "far the Library is covered: Covers read for N of M "
                 "tracks, and when facts were last read (local time)."
             ),
             bullets(
@@ -3306,7 +3323,8 @@ DOCUMENTATION_SECTIONS = (
         "Open Tools",
         blocks=(
             DocText(
-                "Open it from Tools &gt; Audio files &gt; Trim song starts and ends. <b>Look for "
+                "Open it from Tools &gt; Files and sound &gt; Sound workshop &gt; Trim. <b>Look "
+                "for "
                 "songs to trim</b> reads the entire Library, or the tracks selected there, and "
                 "changes no file. Nothing looks or trims by itself, and Full Auto never trims."
             ),
@@ -3365,6 +3383,73 @@ DOCUMENTATION_SECTIONS = (
             "audio_trim_silence_seconds", "audio_trim_keep_seconds", "audio_trim_silence_level_db"
         ),
     ),
+    # 0.9.13: an album that is one long file, by its cue sheet.
+    DocumentationSection(
+        "split-albums",
+        messages_pages.HEADING_SPLIT_ALBUMS.text,
+        "library",
+        (
+            "An album can be one long FLAC or WAV file with a cue sheet, a small text file that "
+            "says where each song begins. Get one FLAC file for each song, without any loss."
+        ),
+        (),
+        Workspace.TOOLS,
+        "Open Tools",
+        blocks=(
+            DocText(
+                "Open it from Tools &gt; Songs and albums &gt; Split albums into songs. "
+                "<b>Look for albums</b> goes through the long files of the whole Library or of "
+                "one folder. "
+                "<b>Choose a file…</b> opens one file. In Library, select one long file and choose "
+                "the tool there. Looking changes no file."
+            ),
+            DocHeading("What fits"),
+            bullets(
+                "The cue sheet lies beside the big file and names it, or it is inside the FLAC.",
+                msg.SPLIT_HELP_FIT.text,
+                "Old cue sheets don't say which letters they use. BeatNeat chooses the ones that "
+                "fit and says so when it can't be sure. If a name looks wrong, choose others under "
+                "<b>Letters</b>.",
+            ),
+            DocHeading("Check and change"),
+            bullets(
+                "Album, year, genre and cover come from the big file, the rest from the sheet. "
+                "Where the two disagree, you see both.",
+                "File names follow your own naming rules. Double-click a title, an artist or a "
+                "file name to change it. What you see is what is written.",
+                msg.SPLIT_HELP_INTRO.text,
+                "Lyrics, ratings and loudness values belong to the whole file, so the songs don't "
+                "get them. The page names what stays behind.",
+            ),
+            DocHeading("Split"),
+            bullets(
+                "BeatNeat cuts at the exact sample. Before the first song gets its place, it reads "
+                "all new files again and proves that joined together they are the big file's "
+                "sound, sample for sample.",
+                "All songs are written, or none. After Cancel, a failure or a power cut the big "
+                "file is as it was, and BeatNeat clears what was begun at its next start.",
+                "The new songs appear in the Library at once, without another scan. Duplicates "
+                "doesn't offer them because of the big file, nor the big file because of them.",
+                "The big file and its cue sheet stay. Tick <b>Move the big file and its cue "
+                "sheet to the recovery folder afterwards</b> to put them away once every song is "
+                "written and checked.",
+                msg.SPLIT_HELP_UNDO.text,
+                _AUTOMATION + ": look for albums in one file; show the songs of one; split it; "
+                "undo the split.",
+            ),
+            DocCallout(
+                "info",
+                "What it needs",
+                "FFmpeg, set in Settings, writes the FLAC files. Undo needs a recovery folder.",
+            ),
+        ),
+        settings_links=_fields(
+            "naming_template",
+            "flac_compression_level",
+            "conversion_cover_max_dimension",
+            "ffmpeg_executable",
+        ),
+    ),
     # 0.8.61: corrections made on MusicBrainz after a track was matched, into Review.
     DocumentationSection(
         "musicbrainz-recheck",
@@ -3379,8 +3464,8 @@ DOCUMENTATION_SECTIONS = (
         "Open Tools",
         blocks=(
             DocText(
-                "Open it from Tools &gt; Tags and names &gt; Check matched tracks against "
-                "MusicBrainz. The window says how many tracks are matched to MusicBrainz, how "
+                "Open it from Tools &gt; Songs and albums &gt; Research &gt; Check your matches "
+                "again. The window says how many tracks are matched to MusicBrainz, how "
                 "many are due, where the requests go and about how long the check takes."
             ),
             bullets(
@@ -3473,9 +3558,10 @@ DOCUMENTATION_SECTIONS = (
             ),
             DocHeading("A group", anchor="duplicates/group"),
             bullets(
-                "The groups and their copies share the left column. In small groups, cards "
-                "stack in the middle. Select a copy to mark its card and scroll to it. At or "
-                "above <b>Show compact comparison from</b>, the middle shows the selected card. "
+                "Select a copy on the left. The middle compares it with the copy you keep. "
+                "Use the arrows to change copies or choose another kept copy from the menu. "
+                "A narrow window or a group at or above <b>Show compact comparison from</b> "
+                "shows just the selected copy. "
                 "Drag either divider between the columns or the divider between the lists to "
                 "adjust them. The layout is saved on this computer, including during a "
                 "read-only session.",
@@ -3499,6 +3585,11 @@ DOCUMENTATION_SECTIONS = (
             bullets(
                 "<b>Remove N copies…</b> asks once: every copy that leaves and every value the "
                 "kept copy receives, problems first.",
+                "<b>Files that go</b> lists the first files. Open <b>How this is done</b> "
+                "to see every location. Use <b>Change the list</b> to go back to the ticks.",
+                "Open a row in <b>Past removals</b> to see file names and folders. "
+                "Undo appears only for recovery copies that passed the check. If you cancel, "
+                "open Past removals again to check the files.",
                 "The completion message's <b>Undo</b> restores the copies from the recovery folder "
                 "and takes the carries back.",
             ),
@@ -3618,6 +3709,8 @@ DOCUMENTATION_SECTIONS = (
                 "Click a row, or its arrow, to see its tracks (the title, what each write "
                 "replaced, old → new, and the folder it moved to) and <b>Journal: N verified "
                 "steps</b>, the step-level journal of that change.",
+                "Songs that one click added to playlists are one row. Its Undo takes only those "
+                "songs out again. A song that somebody moved in the playlist stays.",
                 "A Library removal into the recovery folder offers Undo too, also one from an "
                 "earlier session, until a restore brings it back.",
             ),
@@ -3696,34 +3789,24 @@ DOCUMENTATION_SECTIONS = (
         "tools",
         messages_pages.HEADING_TOOLS.text,
         "tuning",
-        (
-            "Maintenance tools for your files and Plex, in groups: each audits first "
-            "(read-only), then previews, applies and can undo."
-        ),
+        routes.TOOLS.text,
         (),
         Workspace.TOOLS,
         "Open Tools",
         blocks=(
             # 0.8.36 (part DOC): the former paragraphs as a lead and a list.
-            DocText(
-                "Tools lists every maintenance tool in four groups: Plex, Other media servers, "
-                "Tags and names, and Audio files. Some Plex tools appear once Plex is set up. Each "
-                "row shows what the tool does, what it changes and its state as a badge: Never "
-                "run, N to fix, OK and when, N damaged, Last update and when. Ctrl+K finds a tool, "
-                "from every page."
-            ),
+            DocText(routes.FINDINGS.text),
+            DocText(routes.MOVED.text),
+            DocText(routes.HELP_ROUTE_ALBUM.text),
+            DocText(routes.WORKSHOP.text),
             bullets(
                 "Most tools have the new tool page: Scope, Check, Review, Apply and Done. Apply "
                 "plans the ticked rows, shows every change and asks once, so there is no Preview "
                 "to run first.",
                 "The steps stand on the page from top to bottom. If an action has to wait, its "
                 "tooltip or the tool's message names the job. A shortcut gives the same reason.",
-                "Undo… restores files when their verified backups are kept. Activity has it too.",
-                "The Sound workshop and Trim song starts and ends have a page of their own. Both "
-                "show first what they would do, ask once, and have an Undo.",
-                "Integrity check, Read cover facts, Full decode check, Missing albums, Research "
-                "and Check matched tracks against MusicBrainz have the new tool page without "
-                "Apply. Proposals from the last two wait in Review.",
+                routes.RESEARCH.text,
+                routes.CHECK_UNDO.text,
                 "Files that changed by themselves has three steps: Scope, Check and Review. It "
                 "changes no file, so there is no Apply.",
                 "More about this tool opens the tool's page in Help. More holds its other "
@@ -3733,39 +3816,12 @@ DOCUMENTATION_SECTIONS = (
                 msg.LIBRARY_ARTIST_HINT(),
                 msg.LIBRARY_FOLDER_HINT(),
                 "A running audit shows its progress; it reads only, so it is safe to leave. A write"
-                " keeps the window open until it has finished, and its result appears in Activity "
-                "with Undo.",
+                " keeps the window open until it has finished.",
+                routes.AVAILABLE.text,
             ),
             DocTable(
                 ("Group", "Tools"),
-                (
-                    (
-                        "<b>Plex</b>",
-                        "Sync to Plex, Plex artist items, Duplicate albums, Plex playlists, Plex "
-                        "playlist repeats and Plex music sidecars.",
-                    ),
-                    (
-                        "<b>Other media servers</b>",
-                        "Media servers: Jellyfin, Emby, Navidrome, Lidarr, Kodi and JRiver.",
-                    ),
-                    (
-                        "<b>Tags and names</b>",
-                        "Artist names, Release IDs, Credits, Copied comments, Genres, Research, "
-                        "Missing albums, Give back lost approvals, Check matched tracks against "
-                        "MusicBrainz, Folder artwork, Write a cover and Read cover facts.",
-                    ),
-                    (
-                        "<b>Audio files</b>",
-                        "Duplicates, Fingerprint look-alikes, Integrity check, Files that changed "
-                        "by themselves, Full decode check, Sound workshop, BPM and key, Mood, "
-                        "Repair files, Audio leveling, Trim song starts and ends and Format "
-                        "conversion (three goals of the Sound workshop), Files named as another "
-                        "format (AAC and other audio under an .mp3 name renamed to its own "
-                        "extension, and audio-only .webm and .mkv files renamed .mka for media "
-                        "servers while Matroska: rename audio-only WebM and MKV to .mka is on) and "
-                        "Compare with backup copies.",
-                    ),
-                ),
+                guide_groups(),
                 stretch=(2, 5),
             ),
             DocCallout(
@@ -3804,8 +3860,8 @@ DOCUMENTATION_SECTIONS = (
         "tuning",
         "MusicBrainz identifiers left from an older album, repaired.",
         (),
-        Workspace.TOOLS,
-        "Open Tools",
+        Workspace.ACTIVITY,
+        "Open Activity",
         blocks=(
             # 0.8.36 (part DOC): the former paragraphs as a lead and a list.
             DocText(
@@ -3829,8 +3885,8 @@ DOCUMENTATION_SECTIONS = (
         "tuning",
         "Credits an older write dropped or joined, written back exactly.",
         (),
-        Workspace.TOOLS,
-        "Open Tools",
+        Workspace.ACTIVITY,
+        "Open Activity",
         blocks=(
             # 0.8.36 (part DOC): the former paragraphs as a lead and a list.
             DocText(
@@ -3848,6 +3904,7 @@ DOCUMENTATION_SECTIONS = (
                 _AUTOMATION + ": audit credits, then preview, carry out or undo a repair.",
             ),
         ),
+        settings_links=_fields(*FIELDS["credits"]),
     ),
     DocumentationSection(
         "tool-genres",
@@ -4027,8 +4084,8 @@ DOCUMENTATION_SECTIONS = (
         "tuning",
         "Approvals a failed Apply used up although it put the files back.",
         (),
-        Workspace.TOOLS,
-        "Open Tools",
+        Workspace.REVIEW,
+        "Open Review",
         blocks=(
             DocText(
                 "Before 0.8.62, a Bulk Apply that stopped part-way put every file it had written "
@@ -4070,8 +4127,9 @@ DOCUMENTATION_SECTIONS = (
             "kept backups. Automation: audit comment frames, then preview, carry out or undo a "
             "repair.",
         ),
-        Workspace.TOOLS,
-        "Open Tools",
+        Workspace.ACTIVITY,
+        "Open Activity",
+        settings_links=_fields(*FIELDS["comment_frames"]),
     ),
     DocumentationSection(
         "history",
@@ -4163,17 +4221,9 @@ DOCUMENTATION_SECTIONS = (
             "artists and albums, tag health, the changes applied, Plex and the providers."
         ),
         (
-            "Analytics has twelve tabs: Overview, Collection, Formats &amp; quality, Lengths, "
-            "Time, Genres, Artists &amp; albums, Health, Changes, Plex, Providers and Accuracy. "
-            "Each tab "
-            "reads its figures when you open it, off the window's main thread, and keeps them "
-            "until a change is applied or the filters change; while they reload the charts stay "
-            "visible, dimmed.",
-            "The filter row above the tabs scopes every figure computed from the Library's "
-            "tracks: Folders (the tracks below the folders you choose), Genres (Rock and rock "
-            "are one genre; No genre picks the tracks without one) and Years (a range leaves out "
-            "the tracks without a year). The over-time, change, Plex and provider figures cover "
-            "the whole library; a note says so while a filter is set.",
+            messages_pages.ANALYTICS_HELP.text,
+            messages_pages.ANALYTICS_FILTER_HELP.text,
+            messages_pages.ANALYTICS_READ_HELP.text,
             "Genres, artists and folders whose names differ only in capitals are one group, "
             "named with the spelling most of their tracks use (Rock, not ROCK). Tracks without a "
             "genre, or with a junk genre such as BadMusic, count as No genre on every tab, each "
@@ -4582,7 +4632,7 @@ DOCUMENTATION_SECTIONS = (
             "reduced motion, and redacted diagnostics."
         ),
         (
-            "Settings come in fourteen groups, listed on the left under the profile card. A "
+            "Settings come in fourteen groups, listed on the left under the profile row. A "
             "group shows its essential settings first, section by section, and folds the rest "
             "under Advanced; Always show advanced keeps every fold open.",
             "Sub-groups gather the settings that work together, each in a framed panel with its "
@@ -4594,9 +4644,9 @@ DOCUMENTATION_SECTIONS = (
             "settings included; settings found only through their details are listed after the "
             "others. Choose a result with the pointer or press Enter to open its group (and its "
             "Advanced) and focus the related control.",
-            messages_settings.LIST_HELP(),
-            messages_settings.HELP(),
-            "The profile card names the starting profile (Recommended is today's defaults; "
+            messages_settings.LIST_HELP.text,
+            messages_settings.HELP.text,
+            "The profile row names the starting profile (Recommended is today's defaults; "
             "Careful, Hands-off and Tags only change a few settings) and counts the settings "
             "changed from it. Each one is marked Changed from profile, with a Reset; choosing "
             "another profile sets its values as unsaved changes.",
@@ -4627,8 +4677,8 @@ DOCUMENTATION_SECTIONS = (
             "minutes:seconds.",
             "Changing a setting never saves it. The save bar lists each unsaved change, old "
             "value to new; Discard puts them back and Save (Ctrl+Enter) saves them and reports "
-            "Saved just now. Validation or Safe Mode reports Not saved with the reason, so "
-            "persistence is never implied silently. Leaving Settings with unsaved changes asks "
+            "Settings saved just now. Validation or Safe Mode reports Not saved with the reason, "
+            "so persistence is never implied silently. Leaving Settings with unsaved changes asks "
             "first.",
             "Hover any interactive control for a concise description. Press F1 (or ? outside a "
             "text field) from any workspace to open Help beside it on the focused control's "
@@ -4673,7 +4723,7 @@ DOCUMENTATION_SECTIONS = (
         Workspace.SETTINGS,
         "Open Settings",
         blocks=(
-            # 0.8.36 (part DOC): the former paragraphs as a lead and a list.
+            DocText(messages_settings.PROFILE_HELP.text),
             DocText(
                 # 0.7.69 (SET-1, SET-2): the schema number and the list come from the code.
                 "Export portable profile writes a versioned UTF-8 JSON document (schema "
@@ -4743,6 +4793,8 @@ DOCUMENTATION_SECTIONS = (
             ),
             DocHeading("Updates and diagnostics", anchor="maintenance/appearance"),
             bullets(
+                messages_settings.BACKUP_HELP.text,
+                messages_settings.RECOVERY_PANEL_HELP.text,
                 "<b>Updates and diagnostics</b> can export or clear a privacy-filtered local "
                 "crash report, create a verified application-database backup, stage a "
                 "restore for the next start, and check GitHub for a newer release.",
@@ -4887,17 +4939,17 @@ DOCUMENTATION_SECTIONS = (
                 ("Control", "What it does"),
                 (
                     (
-                        "<b>Create Database Backup / Schedule Restore</b>",
+                        "<b>Database backup · Back up… / Restore…</b>",
                         "Back up committed application state or stage a verified restore for the "
                         "next launch. Activity shows copying and verification, with Cancel for "
                         "a partial backup. Home records the backup once it is verified.",
                     ),
                     (
-                        "<b>Export Crash Report / Clear Local Report</b>",
+                        "<b>Crash report · Export… / Clear</b>",
                         "Save or delete the privacy-filtered local crash report.",
                     ),
                     (
-                        "<b>Check for Verified Updates / Open Release Page</b>",
+                        "<b>BeatNeat updates · Check now / Release page</b>",
                         "Check GitHub now (Update checks also runs it on a schedule) and open "
                         "the verified page of a newer release.",
                     ),
@@ -4908,7 +4960,7 @@ DOCUMENTATION_SECTIONS = (
                         "fork needs it).",
                     ),
                     (
-                        "<b>Export Portable Profile / Import Profile</b>",
+                        "<b>Settings file · Export… / Import…</b>",
                         "Move validated preferences between installations.",
                     ),
                     (
@@ -4947,6 +4999,32 @@ DOCUMENTATION_SECTIONS = (
     GLOSSARY_SECTION,
 )
 
+
+def _task_section(topic: str, *, display: bool = False) -> DocumentationSection:
+    task = TASKS[topic]
+    return DocumentationSection(
+        topic,
+        task.title() if display else task.title.text,
+        "documentation",
+        task.summary() if display else task.summary.text,
+        (),
+        task.workspace,
+        blocks=(bullets(*(point() if display else point.text for point in task.points)),),
+        settings_links=_fields(
+            *(
+                ("full_auto_processing_enabled", "full_auto_moderate_evidence")
+                if topic == "full-auto"
+                else FIELDS.get(task.tool, ())
+            )
+        ),
+    )
+
+
+_BY_TOPIC = {s.section_id: s for s in _CHAPTERS}
+_BY_TOPIC.update({topic: _task_section(topic) for topic in TASKS})
+DOCUMENTATION_SECTIONS = tuple(
+    _BY_TOPIC[topic] for _, topics in DOCUMENTATION_CHAPTERS for topic in topics
+)
 
 SECTION_IDS: frozenset[str] = frozenset(section.section_id for section in DOCUMENTATION_SECTIONS)
 SECTION_ANCHORS: frozenset[str] = frozenset(
@@ -5293,28 +5371,125 @@ def section_title(section_id: str) -> str:
 
 
 def _reader_sections() -> tuple[DocumentationSection, ...]:
-    """Resolve labels when the guide opens, after the reader's language has been chosen."""
+    """Resolve the guide at display time. Keep English anchors and search sources stable."""
 
-    notes = {
-        message.text: message()
-        for message in (messages_pages.GUIDE_TOGETHER, messages_pages.GUIDE_QUEUE)
-    }
+    messages = (
+        routes.INBOX,
+        routes.AVAILABLE,
+        routes.RESEARCH,
+        routes.CHECK_UNDO,
+        routes.FINDINGS,
+        routes.TOOLS,
+        routes.MOVED,
+        routes.HELP_ROUTE_ALBUM,
+        routes.BOXES,
+        routes.WORKSHOP,
+        messages_pages.GUIDE_TOGETHER,
+        messages_pages.GUIDE_QUEUE,
+        messages_pages.ACTIVITY_RESULT_HELP,
+        messages_pages.ANALYTICS_HELP,
+        messages_pages.ANALYTICS_FILTER_HELP,
+        messages_pages.ANALYTICS_READ_HELP,
+        messages_settings.LIST_HELP,
+        messages_settings.HELP,
+        messages_settings.PROFILE_HELP,
+        messages_settings.BACKUP_HELP,
+        messages_settings.RECOVERY_PANEL_HELP,
+        msg.SPLIT_HELP_FIT,
+        msg.SPLIT_HELP_INTRO,
+        msg.SPLIT_HELP_UNDO,
+        messages_pages.GUIDE_SPLIT_SUMMARY,
+        messages_pages.GUIDE_OPEN_TOOLS,
+        messages_pages.GUIDE_SPLIT_START,
+        messages_pages.GUIDE_SPLIT_FITS,
+        messages_pages.GUIDE_SPLIT_CUE,
+        messages_pages.GUIDE_SPLIT_LETTERS,
+        messages_pages.GUIDE_SPLIT_CHECK,
+        messages_pages.GUIDE_SPLIT_TAGS,
+        messages_pages.GUIDE_SPLIT_NAMES,
+        messages_pages.GUIDE_SPLIT_LEFT,
+        messages_pages.GUIDE_SPLIT_CUT,
+        messages_pages.GUIDE_SPLIT_VERIFY,
+        messages_pages.GUIDE_SPLIT_CANCEL,
+        messages_pages.GUIDE_SPLIT_LIBRARY,
+        messages_pages.GUIDE_SPLIT_MOVE,
+        messages_pages.GUIDE_SPLIT_AUTO,
+        messages_pages.GUIDE_SPLIT_NEEDS,
+        messages_pages.GUIDE_SPLIT_FFMPEG,
+        messages_pages.GUIDE_COPIES_COMPARE,
+        messages_pages.GUIDE_COPIES_LIST,
+        messages_pages.GUIDE_COPIES_HISTORY,
+        messages_pages.GUIDE_GROUPS,
+        messages_pages.GUIDE_PROFILES,
+        messages_pages.GUIDE_SAVING,
+        messages_pages.GUIDE_BACKUP,
+        messages_pages.GUIDE_CRASH,
+        messages_pages.GUIDE_UPDATE,
+        messages_pages.GUIDE_FILE,
+    )
+    if not viewing_draft():
+        return DOCUMENTATION_SECTIONS
+    notes = {message.text: message() for message in messages}
+
+    def line(text: str) -> str:
+        # Only the source supplies markup. Keep the link and table emphasis outside catalogs.
+        if text.startswith(_AUTOMATION + ": "):
+            return (
+                _AUTOMATION
+                + ": "
+                + notes.get(text[len(_AUTOMATION) + 2 :], text[len(_AUTOMATION) + 2 :])
+            )
+        plain = text.replace("<b>", "").replace("</b>", "")
+        if plain not in notes:
+            return text
+        if text == f"<b>{plain}</b>":
+            return f"<b>{notes[plain]}</b>"
+        return notes[plain]
+
+    def reading_block(block: DocBlock) -> DocBlock:
+        if isinstance(block, DocTable):
+            if block.rows == guide_groups():
+                return replace(block, rows=guide_groups(display=True))
+            return replace(
+                block, rows=tuple(tuple(line(cell) for cell in row) for row in block.rows)
+            )
+        if isinstance(block, DocList):
+            return replace(
+                block, items=tuple(replace(item, text=line(item.text)) for item in block.items)
+            )
+        if isinstance(block, DocCallout):
+            return replace(block, title=line(block.title), text=line(block.text))
+        if isinstance(block, (DocText, DocHeading)):
+            return replace(block, text=line(block.text))
+        return block
+
     sections = []
     for section in DOCUMENTATION_SECTIONS:
-        blocks = section.blocks
-        if section.section_id == "deep-research":
-            blocks = tuple(
-                replace(
-                    block,
-                    items=tuple(
-                        replace(item, text=notes.get(item.text, item.text)) for item in block.items
-                    ),
-                )
-                if isinstance(block, DocList)
-                else block
-                for block in blocks
+        if section.section_id in TASKS:
+            section = _task_section(section.section_id, display=True)
+        elif section.section_id == "settings-details":
+            section = reader_settings(section)
+        elif section.section_id in {
+            "overview",
+            "library",
+            "tools",
+            "review",
+            "deep-research",
+            "analytics",
+            "maintenance",
+            "settings",
+            "settings-profiles",
+            "duplicates",
+            "split-albums",
+        }:
+            section = replace(
+                section,
+                summary=line(section.summary),
+                details=tuple(map(line, section.details)),
+                action_label=line(section.action_label) if section.action_label else None,
+                blocks=tuple(map(reading_block, section.blocks)),
             )
-        sections.append(replace(section, title=_TITLES[section.section_id](), blocks=blocks))
+        sections.append(replace(section, title=_TITLES[section.section_id]()))
     return tuple(sections)
 
 
@@ -5603,7 +5778,7 @@ class DocumentationWorkspace(QWidget):
         mode = self.width_mode
         if mode == "full":
             return _UNLIMITED_WIDTH
-        wide = mode == "wide" or (mode == "automatic" and self.window().width() >= 1600)
+        wide = mode == "wide"
         return (140 if wide else 90) * max(1, self.fontMetrics().averageCharWidth())
 
     def _prose(self, widget: QWidget) -> QWidget:

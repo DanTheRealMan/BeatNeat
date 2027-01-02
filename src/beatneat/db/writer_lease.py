@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import math
 import os
 import re
 import socket
@@ -51,7 +52,7 @@ import threading
 import time
 import weakref
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -63,6 +64,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from beatneat.db import sqlite_library
+from beatneat.db.engine import resolved_database_path
 from beatneat.db.sqlite_uri import sqlite_file_uri
 from beatneat.process_alive import process_is_running, process_started_at
 from beatneat.writing_authority import WritingAuthority, writes_with
@@ -74,6 +76,10 @@ _RETRY_SECONDS = 10.0
 # 0.9.11: how long giving the role back waits for a file step that has begun: one song's copy,
 # check and replacement on a slow drive.
 FILE_STEP_WAIT_SECONDS = 20.0
+# How long a write waits to hear whether a long change begins (0.9.13). The window's own thread
+# must not stand still.
+_SETTLING_SECONDS = 5.0
+_ON_SCREEN_SECONDS = 0.1
 _WRITE_VERBS = ("INSERT", "UPDATE", "DELETE", "REPLACE")
 # What the kinds a lease row stores are called where a person reads them (``program``).
 PROGRAM_NAMES = {"automation API server": "background server"}
@@ -114,6 +120,66 @@ def _given_back_refusal() -> WriterLeaseUnavailableError:
     return WriterLeaseUnavailableError(
         "This program gave writing back, so it changed nothing more. Try again."
     )
+
+
+class LongWriteError(WriterLeaseUnavailableError):
+    """This process makes one long change to the library database now (0.9.13): no other write
+    waits for it without a word."""
+
+    code = "writer_busy"
+
+
+class LongWrite:
+    """One long transaction, and how the other threads of this process meet it.
+
+    SQLite takes one write at a time, and a write that finds the database taken waits for up to a
+    minute without a sign. So the others are told instead. ``begun``: this thread has the write
+    lock and will go on. Until then a write that is already on its way isn't disturbed.
+    """
+
+    def __init__(self, what: str, seconds_left: Callable[[], float]) -> None:
+        self._what = what
+        self._seconds_left = seconds_left
+        self._thread = threading.get_ident()
+        self._settled = threading.Event()
+        self._refuses = False
+
+    def begun(self) -> None:
+        self._refuses = True
+        self._settled.set()
+
+    def over(self) -> None:
+        self._refuses = False
+        self._settled.set()
+
+    @property
+    def elsewhere(self) -> bool:
+        """Whether it belongs to another thread than this one."""
+
+        return self._thread != threading.get_ident()
+
+    def refusal(self) -> LongWriteError:
+        left = max(1, math.ceil(self._seconds_left()))
+        error = LongWriteError(
+            f"{self._what} Nothing else can be changed until this is done. "
+            + (f"It takes about {left} more seconds." if left > 1 else "It is almost done.")
+        )
+        error.retry_after_seconds = left
+        return error
+
+    def meet(self, *, in_transaction: bool) -> None:
+        """A write of another thread comes now."""
+
+        if not self._settled.is_set():
+            if in_transaction:
+                return  # It has the write lock, and the long change waits for it.
+            on_screen = threading.current_thread() is threading.main_thread()
+            if not self._settled.wait(_ON_SCREEN_SECONDS if on_screen else _SETTLING_SECONDS):
+                if on_screen:
+                    raise self.refusal()
+                return
+        if self._refuses:
+            raise self.refusal()
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,6 +301,7 @@ class WriterLease:
         self._authority: WritingAuthority | None = None
         self._letting_go = False
         self._ended = False
+        self._long: LongWrite | None = None  # 0.9.13
 
     # ---- lease rows --------------------------------------------------------------------------
 
@@ -253,7 +320,13 @@ class WriterLease:
         now, told without making one: held, not publishing a new acquisition, and its ``admit``
         hook (a writer's start-up recovery, a hand-over) passing. Only cached state is read."""
 
-        if not self.held or self._publishing or self._letting_go or self._ended:
+        if (
+            not self.held
+            or self._publishing
+            or self._letting_go
+            or self._ended
+            or self.long_write_refusal() is not None
+        ):
             return False
         admit = self.admit
         if admit is None:
@@ -356,6 +429,16 @@ class WriterLease:
             try:
                 with self._lease_operation(), self._engine.begin() as connection:
                     if gate is not None:
+                        # 0.9.13: a program that writes now is named at once. Asking for the
+                        # write lock first waited for the end of its change.
+                        row = connection.execute(text(_LEASE_HOLDER_SQL)).first()
+                        if (
+                            row is not None
+                            and row.holder != self.holder
+                            and _live_lease_record(tuple(row), now=now) is not None
+                        ):
+                            self._refused_by(row)
+                            return False, None
                         # Read the reservation inside the same SQLite write transaction
                         # that decides which process may claim the database.
                         connection.exec_driver_sql("BEGIN IMMEDIATE")
@@ -461,6 +544,8 @@ class WriterLease:
         """Refresh our heartbeat; a lease taken over after going stale is lost."""
 
         with self._lock:
+            if self._long is not None:
+                return self.held  # Its transaction does this (``keep_in``).
             try:
                 with self._lease_operation(), self._engine.begin() as connection:
                     renewed = connection.execute(
@@ -509,10 +594,14 @@ class WriterLease:
             authority = self._authority
             try:
                 with self._lease_operation(), self._engine.begin() as connection:
-                    connection.execute(
-                        text("DELETE FROM writer_leases WHERE id = 1 AND holder = :holder"),
-                        {"holder": self.holder},
-                    )
+                    # 0.9.13: nothing of ours is there when another program writes. Asking for
+                    # the write lock waited up to a minute for the end of its change.
+                    row = connection.execute(text(_LEASE_HOLDER_SQL)).first()
+                    if row is not None and row.holder == self.holder:
+                        connection.execute(
+                            text("DELETE FROM writer_leases WHERE id = 1 AND holder = :holder"),
+                            {"holder": self.holder},
+                        )
                     # Set under SQLite's write lock: a write of this process that was admitted
                     # before and waited for the lock finds it at its commit.
                     if authority is not None:
@@ -647,6 +736,55 @@ class WriterLease:
                 # Refresh the read-only desktop's chip without taking over writing.
                 self.observe()
 
+    # ---- one long change ---------------------------------------------------------------------
+    @contextmanager
+    def long_write(self, what: str, seconds_left: Callable[[], float]) -> Iterator[LongWrite]:
+        """0.9.13: this thread makes one long transaction. ``what`` tells the others why they
+        can't write, and ``seconds_left`` for how long."""
+
+        change = LongWrite(what, seconds_left)
+        with self._lock:  # no heartbeat is under way
+            if self._long is not None:
+                raise self._long.refusal()
+            self._long = change
+        try:
+            yield change
+        finally:
+            self._long = None
+            change.over()
+
+    def long_write_refusal(self) -> LongWriteError | None:
+        """Why this thread can't write while another one makes a long change."""
+
+        change = self._long
+        if change is None or not change.elsewhere:
+            return None
+        return change.refusal()
+
+    def keep_in(self, connection: Connection) -> None:
+        """The heartbeat inside a long transaction: no program takes this lease for given up
+        when it reads the row after the commit."""
+
+        with self._lease_operation():
+            connection.execute(
+                text(
+                    "UPDATE writer_leases SET heartbeat_at = :now WHERE id = 1 AND holder = :holder"
+                ),
+                {"now": self._now().isoformat(), "holder": self.holder},
+            )
+
+    @contextmanager
+    def patient(self) -> Iterator[None]:
+        """This thread's writes wait for a long change instead of being refused: a run's own
+        state, never on the window's thread."""
+
+        previous = getattr(self._local, "patient", False)
+        self._local.patient = True
+        try:
+            yield
+        finally:
+            self._local.patient = previous
+
     # ---- guard -------------------------------------------------------------------------------
     @contextmanager
     def exempt(self) -> Iterator[None]:
@@ -686,7 +824,7 @@ class WriterLease:
 
     def _guard(
         self,
-        _connection: Connection,
+        connection: Connection,
         _cursor: object,
         statement: str,
         _parameters: object,
@@ -695,7 +833,18 @@ class WriterLease:
     ) -> None:
         if getattr(self._local, "bypass", False):
             return
-        if not _is_write(statement):
+        asked = statement.lstrip()[:15].upper()
+        writes = _is_write(statement)
+        change = self._long
+        if (
+            change is not None
+            and change.elsewhere
+            and (writes or asked == "BEGIN IMMEDIATE")
+            and not getattr(self._local, "patient", False)
+        ):
+            opened = connection.connection.dbapi_connection
+            change.meet(in_transaction=bool(getattr(opened, "in_transaction", False)))
+        if not writes:
             return
         if self.held or (
             time.monotonic() - self._last_attempt >= _RETRY_SECONDS and self.acquire()
@@ -715,7 +864,7 @@ class WriterLease:
             # 0.9.11: this thread's next file step and this transaction's commit belong to it.
             authority = self._authority
             writes_with(authority)
-            _connection.info[_AUTHORITY] = authority
+            connection.info[_AUTHORITY] = authority
             if authority is not None and _FILE_JOURNAL.match(statement):
                 authority.a_file_changes()
             return
@@ -836,6 +985,21 @@ def _refuse_late_commit(connection: Connection) -> None:
         raise _given_back_refusal()
 
 
+def long_write_refusal(engine: Engine) -> LongWriteError | None:
+    """0.9.13: why this thread can't write to this library now, when another thread of this
+    program makes one long change to it."""
+
+    lease = started_lease(engine)
+    return None if lease is None else lease.long_write_refusal()
+
+
+def patient_writes(engine: Engine) -> AbstractContextManager[None]:
+    """``WriterLease.patient`` for this engine's lease, if it has one."""
+
+    lease = started_lease(engine)
+    return nullcontext() if lease is None else lease.patient()
+
+
 def try_preview_write(connection: Connection) -> bool:
     """Reserve a short optional observation only for this engine's current writer.
 
@@ -903,7 +1067,7 @@ def live_holder_record(database_path: Path, *, now: datetime | None = None) -> L
     """``live_holder``'s holder as a record (kind, process, holder id), read without writing."""
 
     try:
-        uri = sqlite_file_uri(database_path.resolve(), mode="ro")
+        uri = sqlite_file_uri(resolved_database_path(database_path), mode="ro")
         with closing(sqlite_library.connect(uri, uri=True)) as connection:
             connection.execute("PRAGMA query_only=ON")
             row = connection.execute(_LEASE_HOLDER_SQL).fetchone()

@@ -500,8 +500,9 @@ def test_full_auto_panel_distinguishes_expected_non_write_outcomes(
     )
 
     assert panel.queue_model.item(0, 5).text() == "Retry Queued"
-    assert "To try again: 1" in panel.summary_label.text()
-    assert "0 failed" in panel.summary_label.text()
+    assert "1 song is tried again" in panel.summary_label.text()
+    assert panel.headline.text() == "1 checked · 0 written · 1 left out"
+    assert panel.failures == 0
 
 
 def test_full_auto_panel_displays_provider_wait_heartbeat(qtbot: object, tmp_path: Path) -> None:
@@ -765,6 +766,7 @@ def test_large_library_actions_can_start_without_enabling_other_writes(tmp_path,
     window._safe_mode = False
     actions = window.library_actions_controller
     actions._window = window
+    window._user_settings.tag_editor_batch_size = 100
     actions._selection_summary.return_value = library._SelectionSummary(
         300000, 0, True, None, frozenset
     )

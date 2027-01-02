@@ -234,6 +234,44 @@ def stage_flac_metadata_copy(source: Path, destination: Path, values: ManagedID3
     return destination
 
 
+def apply_front_cover(audio: Any, artwork: EmbeddedArtwork) -> None:
+    blocks = list(audio.metadata_blocks)
+    first_picture = next(
+        (index for index, block in enumerate(blocks) if int(block.code) == _BLOCK_PICTURE),
+        None,
+    )
+    kept = [
+        block
+        for block in blocks
+        if not (int(block.code) == _BLOCK_PICTURE and vc.is_front_cover_type(block))
+    ]
+    cover = vc.front_cover_picture(artwork)
+    if first_picture is None:
+        kept.append(cover)
+    else:
+        position = sum(
+            1
+            for block in blocks[:first_picture]
+            if not (int(block.code) == _BLOCK_PICTURE and vc.is_front_cover_type(block))
+        )
+        kept.insert(position, cover)
+    audio.metadata_blocks[:] = kept
+    if audio.tags is not None:
+        vc.remove_front_cover_comments(audio.tags)
+
+
+def verify_front_cover(audio: Any, artwork: EmbeddedArtwork) -> None:
+    pictures = list(audio.pictures)
+    fronts = [picture for picture in pictures if vc.is_front_cover_type(picture)]
+    if (
+        len(fronts) != 1
+        or pictures[0] is not fronts[0]
+        or not vc.is_exact_front_cover(pictures[0], artwork)
+        or vc.comment_front_cover_count(audio.tags)
+    ):
+        raise ID3WriteError("The staged FLAC copy failed embedded-artwork verification.")
+
+
 def replace_flac_artwork_in_staged_copy(staged: Path, artwork: EmbeddedArtwork) -> Path:
     """Make one front-cover picture block the only front cover of a staged FLAC copy.
 
@@ -250,42 +288,11 @@ def replace_flac_artwork_in_staged_copy(staged: Path, artwork: EmbeddedArtwork) 
             staged, ".flac", tag_preservation.cover_scope()
         )
         audio = _load(staged)
-        blocks = list(audio.metadata_blocks)
-        first_picture = next(
-            (index for index, block in enumerate(blocks) if int(block.code) == _BLOCK_PICTURE),
-            None,
-        )
-        kept = [
-            block
-            for block in blocks
-            if not (int(block.code) == _BLOCK_PICTURE and vc.is_front_cover_type(block))
-        ]
-        cover = vc.front_cover_picture(artwork)
-        if first_picture is None:
-            kept.append(cover)
-        else:
-            position = sum(
-                1
-                for block in blocks[:first_picture]
-                if not (int(block.code) == _BLOCK_PICTURE and vc.is_front_cover_type(block))
-            )
-            kept.insert(position, cover)
-        audio.metadata_blocks[:] = kept
-        if audio.tags is not None:
-            vc.remove_front_cover_comments(audio.tags)
+        apply_front_cover(audio, artwork)
         audio.save(deleteid3=False)
         if flac_audio_payload_digest(staged) != before:
             raise ID3WriteError("The staged FLAC artwork copy changed the audio frames.")
-        written = _load(staged)
-        pictures = list(written.pictures)
-        fronts = [picture for picture in pictures if vc.is_front_cover_type(picture)]
-        if (
-            len(fronts) != 1
-            or pictures[0] is not fronts[0]
-            or not vc.is_exact_front_cover(pictures[0], artwork)
-            or vc.comment_front_cover_count(written.tags)
-        ):
-            raise ID3WriteError("The staged FLAC copy failed embedded-artwork verification.")
+        verify_front_cover(_load(staged), artwork)
         preservation.finish(staged, _LABEL)
     except Exception as exc:
         if isinstance(exc, ID3WriteError):

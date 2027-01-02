@@ -137,6 +137,7 @@ _RULES: Final = Template(
     QFrame#helpPanel QWidget#helpSearchFilters, QFrame#helpPanel QWidget#helpValueGrid,
     QFrame#helpPanel QWidget[helpFold="true"], QFrame#helpPanel QWidget#helpSearchKeys,
     QLabel#helpCrumbPlace, QLabel#helpCrumbRest, QLabel#helpFullGuidePlace, QLabel#helpCaption,
+    QLabel#helpDirection,
     QLabel#helpTopicAnswer, QLabel#helpTopicPoint, QLabel#helpPointGlyph, QLabel#helpBody,
     QLabel#helpTile, QLabel#helpCardTitle, QLabel#helpCardText, QLabel#helpRowName,
     QLabel#helpRowValue, QLabel#helpChoiceName, QLabel#helpChoiceTag, QLabel#helpChoiceEffect,

@@ -50,11 +50,19 @@ def test_contents_chapters_and_current_subheading(qtbot: Any) -> None:
     tree = guide.contents
     assert isinstance(tree, QTreeWidget)
     assert [tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount())] == [
-        "Getting started",
-        "Your library",
-        "Deciding and writing",
+        "Home",
+        "Library",
+        "Review",
+        "Duplicates",
         "Tools",
+        "Covers, names and genres",
+        "Files and sound",
+        "Songs and albums",
+        "Plex and players",
+        "Activity",
+        "Analytics",
         "Settings",
+        "Documentation",
         "Reference",
     ]
     chapters = [tree.topLevelItem(i) for i in range(tree.topLevelItemCount())]
@@ -63,9 +71,9 @@ def test_contents_chapters_and_current_subheading(qtbot: Any) -> None:
     ]
     assert len(sections) == len(SECTION_IDS)
     assert set(sections) == SECTION_IDS
-    chapter = _chapter(tree, "Deciding and writing")
+    chapter = _chapter(tree, "Review")
     review = _section(chapter, "review")
-    fingerprinting = _section(chapter, "fingerprinting")
+    fingerprinting = _section(_chapter(tree, "Library"), "fingerprinting")
     deciding = _section(review, "review/deciding")
     assert chapter.isExpanded()
     assert review.isExpanded()
@@ -96,8 +104,8 @@ def test_contents_arrows_focus_and_enter_navigates(qtbot: Any) -> None:
     qtbot.waitUntil(lambda: guide.is_built("overview"))
     tree = guide.contents
     assert isinstance(tree, QTreeWidget)
-    chapter = _chapter(tree, "Deciding and writing")
-    overview = _section(_chapter(tree, "Getting started"), "overview")
+    chapter = _chapter(tree, "Review")
+    overview = _section(_chapter(tree, "Home"), "overview")
     review = _section(chapter, "review")
     tree.setFocus()
     tree.setCurrentItem(chapter)
@@ -128,8 +136,8 @@ def test_contents_filter_reveals_heading_and_restores_expansion(qtbot: Any) -> N
     search = guide.findChild(QLineEdit, "documentationContentsSearch")
     assert search is not None
     assert isinstance(tree, QTreeWidget)
-    starting = _chapter(tree, "Getting started")
-    chapter = _chapter(tree, "Deciding and writing")
+    starting = _chapter(tree, "Home")
+    chapter = _chapter(tree, "Review")
     review = _section(chapter, "review")
     heading = _section(review, "review/covers")
     assert starting.isExpanded()
@@ -167,7 +175,7 @@ def test_chapter_clicks_and_find_shortcut(qtbot: Any) -> None:
     guide.activateWindow()
     qtbot.waitUntil(lambda: guide.is_built("overview"))
     tree = guide.contents
-    chapter = _chapter(tree, "Getting started")
+    chapter = _chapter(tree, "Home")
     assert chapter.isExpanded()
 
     row = tree.visualItemRect(chapter)
@@ -195,7 +203,7 @@ def test_scrolling_marks_the_visible_heading(qtbot: Any) -> None:
     guide.open_section("review/deciding")
     QApplication.processEvents()
     tree = guide.contents
-    review = _section(_chapter(tree, "Deciding and writing"), "review")
+    review = _section(_chapter(tree, "Review"), "review")
     deciding = _section(review, "review/deciding")
     covers = _section(review, "review/covers")
     assert _reading(deciding)

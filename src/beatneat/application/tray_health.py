@@ -33,6 +33,8 @@ class HealthFacts:
     backup_required: int | None = None
     recovery_free: int | None = None
     recovery_total: int | None = None
+    # 1 when a recovery folder is chosen. Without one there is no drive to report.
+    recovery_chosen: int = 0
     # Local role numbers only. A shared volume uses the first matching role.
     recovery_drive: int = 2
     music_drive: int = 3
@@ -98,6 +100,7 @@ def decode_facts(raw: object, *, folders: bool) -> HealthFacts:
         or facts.minimum_percent is None
         or not 0 <= facts.minimum_percent <= 50
         or facts.invalid_acoustid_application not in (0, 1)
+        or facts.recovery_chosen not in (0, 1)
         or facts.recovery_drive not in (1, 2)
         or facts.music_drive not in (1, 2, 3)
         or (facts.recovery_drive == 1 and (facts.data_free is None or facts.recovery_free is None))

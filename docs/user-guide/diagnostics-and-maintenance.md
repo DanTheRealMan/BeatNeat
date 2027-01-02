@@ -83,17 +83,24 @@ the server writes. A backup also remains available if start-up recovery failed a
 can still be read. Wait for any running start-up recovery to finish before creating it. To
 schedule a restore from Settings, take over writing first.
 
-- **Create Database Backup…** checks space before copying and warns when the destination shares
+Find **Database backup** in **Settings > Updates and diagnostics > Diagnostics and maintenance**.
+It saves BeatNeat’s records. For copies of music files, follow the link to **Backups and recovery**.
+
+- **Back up…** checks space before copying and warns when the destination shares
   the database disk. Activity shows the destination, the amount copied and the estimated time
   left. Each backup reads one committed SQLite snapshot, even when the writer commits more
   changes during the copy. SQLite retains the WAL pages needed by the snapshot until copying
   finishes. **Checking the copy** reports when the integrity check can delay Cancel. Cancel
   discards the partial copy. If BeatNeat cannot save a backup, check the folder and reason
   shown in Settings. Choose a folder you can write to with enough free space for the copy.
+- **Database backup failed** stays beside the button with the reason. **View details** opens
+  the message for copying. **Try again** lets you choose a destination and confirm a new attempt.
+  **Last verified backup** describes a separate successful copy. **Settings saved just now**
+  confirms only your settings.
 - Home shows the backup in progress and updates its backup record when the verified copy is
   available. A verified backup made here counts wherever you saved it.
 
-- **Schedule Database Restore…** checks free space for the staged copy and for the rescue backup
+- **Restore…** checks free space for the staged copy and for the rescue backup
   it will need at the next launch. Activity shows bytes and the estimated time left during
   checksum and copy work. Cancel removes the partial staging copy. A replacement plan supersedes
   its old staging copy only after the new copy has been verified and the plan saved.
@@ -105,7 +112,8 @@ schedule a restore from Settings, take over writing first.
 - At the next launch, the app revalidates the staged backup. The current state is saved as
   `inventory-before-restore-<UTC>.sqlite3` before the replacement. If another program has the
   database open, or changes it while that copy is made, the current database stays complete and
-  the restore stays scheduled for the next launch.
+  the restore stays scheduled for the next launch. BeatNeat keeps that copy. You can remove it in
+  [Database size](activity-undo-and-recovery.md#the-copies-beatneat-made-of-its-database).
 - A scheduled restore is applied by the desktop at its start, by the automation API or MCP server
   when it starts (before it opens the database), and by `beatneat automation restore-apply` with
   nothing running. Each applies it only while no other BeatNeat process holds the writer lease;
@@ -150,7 +158,7 @@ BeatNeat checks GitHub for a newer release on its own, as
 | **Daily** (default) | At start when the last check is older than 24 hours, then every 24 hours while it runs. |
 | **Weekly** | The same with seven days. |
 | **At each start** | Once at each start. |
-| **Only when I check** | Only when you press **Check for Verified Updates** or run `beatneat update-check`. |
+| **Only when I check** | Only when you press **Check now** in **BeatNeat updates** or run `beatneat update-check`. |
 
 - The desktop and the automation API server both schedule checks and share one record of the last
   check (in the application's data folder), so a restart does not check again.
@@ -159,7 +167,7 @@ BeatNeat checks GitHub for a newer release on its own, as
   minutes.
 - A failed check only changes the status line under the update buttons (no dialog) and is retried
   after 15 minutes, then 30, 60 and so on, at most six hours apart.
-- Safe Mode runs no scheduled check. **Check for Verified Updates** and `beatneat update-check`
+- Safe Mode runs no scheduled check. **Check now** in **BeatNeat updates** and `beatneat update-check`
   always check at once.
 
 **Releases to check** (`update_check_releases`) decides what a check reports:
@@ -169,7 +177,7 @@ BeatNeat checks GitHub for a newer release on its own, as
 - **Final releases only** reports only final releases.
 
 When a check finds a newer release, a notice appears in the activity strip at the bottom of the
-window (select it to open the update controls), and **Open Release Page** opens the verified GitHub
+window (select it to open the update controls), and **Release page** opens the verified GitHub
 page. To install it, follow [Upgrading BeatNeat](../beatneat-upgrade.md).
 
 > [!IMPORTANT]
@@ -210,7 +218,7 @@ How the token is kept and used:
 - It is kept in Windows Credential Manager. The setting (`github_credential_ref`, machine-local)
   holds only the reference `keyring:beatneat/github`. The token is never shown, exported in a
   settings profile or logged.
-- Every update check (scheduled or **Check for Verified Updates**, the API server's and
+- Every update check (scheduled or **Check now** in **BeatNeat updates**, the API server's and
   `beatneat update-check`) sends it to `api.github.com` only.
 - A scripted setup saves a reference of the form `keyring:<service>/<name>`. A value such as
   `keyring:beatneat` is refused because it lacks the name. Enter the token in **Change…**.
@@ -239,7 +247,7 @@ On **Settings > Updates and diagnostics > Updates**:
 - **SQLite updates** (`sqlite_auto_update`): *Check and update automatically* (default) checks
   SQLite's releases and installs a verified newer bundled SQLite for the next start; or notify only;
   or never.
-- The Maintenance area shows the running SQLite and **Check SQLite Now**, and the Activity strip
+- The Maintenance area shows the running SQLite and **Check now** in the **SQLite** row, and the Activity strip
   shows a SQLite notice when an update is ready or available.
 
 **See also:** [Privacy](../privacy.md) · [The application database](../data-safety.md#the-application-database) · [Testing, CI and release](../testing-ci-release.md)

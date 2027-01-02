@@ -355,7 +355,7 @@ def test_rename_recovery_leaves_the_file_that_arrived_after_verification(tmp_pat
 
     monkeypatch.setattr(recovery, "_verified", save)
     with pytest.raises((OSError, mutation.MetadataMutationError, recovery.FilenameRenameError)):
-        recovery._return_file(move, "moved", "1" * 32)
+        recovery._return_file(move, "moved", "1" * 32, recovery.MoveFolders([tmp_path]))
     assert source.read_bytes() == b"new save"
     assert not target.exists()
 

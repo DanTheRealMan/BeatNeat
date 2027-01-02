@@ -24,6 +24,7 @@ class ResponsiveChoice(QWidget):
     ) -> None:
         super().__init__(parent)
         self.lines = lines
+        self.prefer_menu = False
         self.buttons: dict[str, QPushButton] = {}
         self.reset_label = ""
         column = QVBoxLayout(self)
@@ -87,7 +88,7 @@ class ResponsiveChoice(QWidget):
                 lines += 1
                 used = 0
             used += width + (self.row_layout.spacing() if used else 0)
-        short = bool(self.lines and (lines > self.lines or used > self.width()))
+        short = self.prefer_menu or bool(self.lines and (lines > self.lines or used > self.width()))
         focused = QApplication.focusWidget()
         selected = next((key for key, b in offered if b.isChecked()), "all")
         if short:

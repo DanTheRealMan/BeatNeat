@@ -7,7 +7,7 @@
 | Builds | Wheel and sdist; a pinned PyInstaller 6.22.3 one-directory build and a non-elevating Inno Setup per-user installer with icon, migrations, assets, third-party notices and upstream license files |
 | Guided installer | `install.ps1`, `install.cmd`, `install.sh` and `src/beatneat/installer`: side-by-side versions behind a pointer file, a journaled transaction with undo per step, a validation checklist, verified GitHub, folder, archive or git sources ([Testing, CI and release](../testing-ci-release.md#the-guided-installer)) |
 | Supply chain | SHA-256 checksums, a CycloneDX 1.6 SBOM and in-toto/SLSA provenance; public-repository CI uses a commit-pinned attestation action |
-| CI | Four lanes with 15 public or 12 private test groups on GitHub-hosted Ubuntu 22.04 or a configured private pool, with branch coverage gates and checked-in duration balancing |
+| CI | Four lanes with 19 public or 12 private test groups on GitHub-hosted Ubuntu 22.04 or a configured private pool, with branch coverage gates and checked-in duration balancing |
 | Release tooling | `scripts/release_labels.py`, `scripts/operation_reference.py`, `scripts/settings_details.py`, `scripts/check_sqlite_package.py`, the release-artifact verifier and Graphify verification |
 
 <details>
@@ -19,14 +19,15 @@
 - **Setup candidates.** The [manual GitHub workflow](../testing-ci-release.md#building-setup-files-on-github)
   builds an unsigned installer and source archive for review. Its first hosted run is pending.
   See the draft [code signing policy](../code-signing-policy.md).
-- **CI lanes.** Three unit parts collect disjoint files, followed by the stateful shards.
-  The automation part runs as two case shards.
-  Integration runs alongside eight desktop groups on public runs and five on private runs.
-  Private pools normally run one job per matrix at a time. Unit and
-  integration use xdist. Checked-in JUnit durations (`.github/ci-test-durations.json`) balance
+- **CI lanes.** Three unit parts collect disjoint files. Public runs split automation into
+  three groups and desktop tests into eleven. Stateful groups can start immediately.
+  Private pools keep two automation and five desktop groups, normally run one job per
+  matrix at a time and finish unit tests before starting stateful tests. Unit and
+  integration use xdist. Separate public and private JUnit timings balance
   serial stateful, Qt and automation cases. Every test has a timeout and a timing record. All branch
   coverage files combine before the three coverage gates. A private pool runs one workflow at
-  a time. Hosted runs cancel superseded same-branch runs. The Qt image includes `ffmpeg` for
+  a time. Hosted runs cancel superseded same-branch runs. Dependabot runs on pull requests
+  only and uses at most two public test runners at once. The Qt image includes `ffmpeg` for
   synthetic native fixtures.
 - **Linux specifics.** ffmpeg 4.4.2: the audio-quality decode runs ebur128 on its own output; tests
   skip fsync (libeatmydata, and `PRAGMA synchronous=OFF` for test databases only); a failing Qt test

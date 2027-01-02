@@ -84,7 +84,7 @@ während der Arbeit auf 0, ist er grau und bleibt an seinem Platz, bis Sie „Pr
   **Beschädigte Dateien** (alle zur manuellen Prüfung zurückgestellten
   beschädigten Quellen mit oder ohne Vorschlag, ausgeblendet, solange es keine gibt, siehe [Beschädigte Quellen](#damaged-sources-manual-review)),
   **Ihre Entscheidungen** (siehe [Ihre Entscheidungen](#reviewer-decisions-0771))
-  und **Musikeingang**. Mit **← Vorschläge**
+  und **Eingang**. Mit **← Vorschläge**
   kehren Sie zurück.
 
 **Die Liste.**

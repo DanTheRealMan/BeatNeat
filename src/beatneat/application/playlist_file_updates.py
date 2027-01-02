@@ -1213,9 +1213,14 @@ def bind_review_playlist_updates(
 
 
 def require_playlist_folders(
-    edits: tuple[PlaylistEdit, ...], factory: SessionFactory, *, away: bool = False
+    edits: tuple[PlaylistEdit, ...],
+    factory: SessionFactory,
+    *,
+    away: bool = False,
+    inbox: Path | None = None,
 ) -> None:
-    """Each playlist is in a saved library folder that is there (``away``: or is away now)."""
+    """Each playlist is in a saved library folder that is there (``away``: or is away now).
+    ``inbox``: or beside the songs of this Inbox folder, which a move of its songs names."""
 
     kodi_folders: set[str] = set()
     with factory() as session:
@@ -1243,6 +1248,12 @@ def require_playlist_folders(
                     "A reviewed Kodi playlist is no longer in a Kodi: Playlist folder. Set "
                     "the folder again in Settings to go on."
                 )
+        elif (
+            inbox is not None
+            and _normalized(edit.library_root) == _normalized(inbox)
+            and edit.path.is_relative_to(inbox)
+        ):
+            continue
         elif edit.library_root not in allowed or (
             not allowed[edit.library_root] and edit.path.parent != edit.library_root
         ):
@@ -1257,10 +1268,11 @@ def require_playlist_roots(
     *,
     require_resolved_removals: bool = False,
     exclude_conversion_id: str = "",
+    inbox: Path | None = None,
 ) -> None:
     if not edits:
         return
-    require_playlist_folders(edits, factory)
+    require_playlist_folders(edits, factory, inbox=inbox)
     for edit in edits:
         _assert_no_reparse_components(edit.path)
         try:

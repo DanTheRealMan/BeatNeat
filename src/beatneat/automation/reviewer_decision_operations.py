@@ -279,11 +279,15 @@ class ReviewerDecisionOperations:
             )
         return {**preview, "scope_id": scope_id, "note": note, "cover": cover}
 
-    def record_batch(self, request: StandingBatchRecord) -> dict[str, Any]:
+    def record_batch(
+        self, request: StandingBatchRecord, *, _session: Session | None = None
+    ) -> dict[str, Any]:
         """Record the reviewed standing decisions and any exact approvals together."""
         results: list[dict[str, Any]] = []
-        with self._sessions.begin() as session:
-            if active_rehearsal() is None:
+        # Album decisions can include songs without proposals. Their caller owns the
+        # same immediate transaction so a changed song rolls back the whole selection.
+        with self._sessions.begin() if _session is None else nullcontext(_session) as session:
+            if _session is None and active_rehearsal() is None:
                 session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             targets, preview = self._standing_batch_scope(session, request)
             scope_id, clean_note, cover = self._standing_authorization(

@@ -50,6 +50,26 @@ from beatneat.ui.settings_row_traits import (
 )
 
 
+def test_inbox_has_its_own_settings_after_library() -> None:
+    assert [group.key for group in SETTINGS_GROUPS][:2] == ["library", "inbox"]
+    assert {key for key, place in PLACEMENTS.items() if place.group == "inbox"} == {
+        "intake_folders",
+        "intake_playlist",
+        "intake_playlist_programs",
+        "intake_playlist_folder",
+        "intake_check_schedule",
+        "intake_check_time",
+        "intake_full_auto",
+        "intake_run_songs",
+        "intake_daily_limit",
+        "intake_settle_minutes",
+        "intake_source_retry_days",
+        "intake_playlist_wait_hours",
+        "intake_remove_empty",
+        "intake_pause_full_screen",
+    }
+
+
 def test_every_setting_has_exactly_one_line() -> None:
     placed = {item.key for item in setting_placements()}
     fields = set(UserSettings.model_fields)

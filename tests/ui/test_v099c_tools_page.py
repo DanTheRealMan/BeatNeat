@@ -27,6 +27,7 @@ from beatneat.ui.tools_search import find_tools
 from beatneat.ui.tools_workspace import NO_HISTORY_STATE, ToolsCallbacks, ToolsWorkspace
 
 NOW = datetime(2026, 12, 23, 12, tzinfo=UTC)
+LISTED = {tool.key for group in TOOL_GROUPS for tool in group.tools}
 NEVER = ToolState("not_started", "Never run")
 
 
@@ -95,37 +96,40 @@ def hub(qtbot: Any, tmp_path: Path) -> Iterator[_Hub]:
     made.engine.dispose()
 
 
-def test_the_first_group_with_something_to_do_opens(hub: _Hub) -> None:
-    hub.show(credits=_audit(12))
+def test_all_groups_open_and_a_folded_group_reports_its_findings(hub: _Hub) -> None:
+    hub.show(genres=_audit(12))
     groups = hub.tools.groups
-    assert [key for key, group in groups.items() if group.open] == ["tags"]
-    assert "credits" in hub.shown() and "plex_sync" not in hub.shown()
-    # The heading keeps one badge for its tools: the only finding, by name in its row.
-    assert groups["tags"].badge is not None and groups["tags"].badge.text() == "Need attention · 1"
-    # What the person folds stays folded when the states are read again.
-    groups["tags"].header.click()
-    hub.show(credits=_audit(9))
-    assert not groups["tags"].open and not hub.shown()
+    assert all(group.open for group in groups.values())
+    assert {"genres", "plex_sync"} <= set(hub.shown())
+    assert groups["covers"].badge is None
+    groups["covers"].header.click()
+    hub.show(genres=_audit(9))
+    assert not groups["covers"].open and "genres" not in hub.shown()
+    assert "plex_sync" in hub.shown()
+    assert groups["covers"].badge is not None
+    assert groups["covers"].badge.text() == "Need attention · 1"
 
 
-def test_the_first_group_opens_when_nothing_needs_the_person(hub: _Hub) -> None:
+def test_all_groups_open_when_nothing_needs_the_person(hub: _Hub) -> None:
     hub.show()
-    assert [key for key, group in hub.tools.groups.items() if group.open] == [TOOL_GROUPS[0].key]
+    assert all(group.open for group in hub.tools.groups.values())
 
 
 def test_the_groups_hold_the_catalog_and_the_duplicates_workspace(hub: _Hub) -> None:
     hub.show()
     assert [group.key for group in TOOL_GROUPS] == [
         "covers",
-        "tags",
-        "review",
-        "health",
         "audio",
+        "review",
         "plex",
     ]
-    assert set(hub.tools.rows) == set(TOOLS_BY_KEY)
-    # One tool with a tab for each server.
-    assert "6 tools" in hub.tools.groups["plex"].note.text()
+    assert set(hub.tools.rows) == LISTED
+    assert [group.note.text() for group in hub.tools.groups.values()] == [
+        "3 tools",
+        "4 tools",
+        "3 tools",
+        "4 tools",
+    ]
     row = hub.page.duplicates_row
     assert row is not None and row.badge is None
     hub.tools.show_duplicate_checkup_counts(3, 0)
@@ -136,9 +140,12 @@ def test_the_groups_hold_the_catalog_and_the_duplicates_workspace(hub: _Hub) -> 
 
 def test_a_row_says_what_it_touches_and_is_the_button(hub: _Hub) -> None:
     hub.show(credits=_audit(12))
-    row = hub.tools.rows["credits"]
+    hub.page.finder.setText("Credits")
+    row = hub.page.results.rows[0]
     assert [chip.text() for chip in row.chips] == ["File tags"]
-    assert row.accessibleName().startswith("Credits, File tags, ")
+    assert row.accessibleName().startswith(
+        "Activity · Repair earlier changes (was Credits), File tags, "
+    )
     assert row.accessibleName().endswith("12 to fix")
     assert row.accessibleDescription() == TOOLS_BY_KEY["credits"].what
     row.click()
@@ -219,22 +226,21 @@ def test_names_in_a_sentence_follow_its_language_not_the_computers(
 
 
 def test_the_filters_show_their_tools_and_count_them(hub: _Hub) -> None:
-    hub.show(credits=_audit(12), integrity=ToolState("blocked", "1 damaged"))
+    hub.show(genres=_audit(12), integrity=ToolState("blocked", "1 damaged"))
     chips = hub.page.chips
-    # Duplicates is one more.
-    assert chips.count("all") == len(TOOLS_BY_KEY) + 1
+    assert chips.count("all") == 14
     assert chips.count("attention") == 2
     chips.buttons["attention"].click()
-    assert set(hub.shown()) == {"credits", "integrity"}
+    assert set(hub.shown()) == {"genres", "integrity"}
     assert not hub.tools.groups["plex"].isVisibleTo(hub.tools)
     chips.buttons["all"].click()
     hub.page.impact.setCurrentIndex(hub.page.impact.findData("reads"))
-    assert "research" in hub.shown() and "credits" not in hub.shown()
+    assert "research" in hub.shown() and "genres" not in hub.shown()
     hub.tools.groups["review"].header.click()
     assert "research" not in hub.shown() and "integrity" in hub.shown()
     # Back at All, the groups are as they were.
     hub.page.clear_filters.click()
-    assert "credits" in hub.shown() and "integrity" not in hub.shown()
+    assert {"genres", "integrity"} <= set(hub.shown())
 
 
 def test_a_filter_without_a_tool_says_so(hub: _Hub) -> None:
@@ -253,7 +259,7 @@ def test_one_button_folds_and_unfolds_every_group(hub: _Hub) -> None:
     assert button.text() == "Expand all groups" and not hub.shown()
     button.click()
     assert all(group.open for group in hub.tools.groups.values())
-    assert set(hub.shown()) == {*TOOLS_BY_KEY, DUPLICATES}
+    assert set(hub.shown()) == {*LISTED, DUPLICATES}
 
 
 def test_the_arrows_go_through_the_list_and_enter_opens(qtbot: Any, hub: _Hub) -> None:
@@ -261,7 +267,7 @@ def test_the_arrows_go_through_the_list_and_enter_opens(qtbot: Any, hub: _Hub) -
     headings = [group.header for group in hub.tools.groups.values()]
     headings[0].setFocus()
     qtbot.keyClick(headings[0], Qt.Key.Key_Down)
-    first = hub.tools.rows["cover_facts"]
+    first = hub.tools.rows["folder_art"]
     assert hub.page.focusWidget() is first
     qtbot.keyClick(first, Qt.Key.Key_Up)
     assert hub.page.focusWidget() is headings[0]
@@ -278,7 +284,11 @@ def test_the_search_opens_a_tool_from_the_keyboard(qtbot: Any, hub: _Hub) -> Non
     qtbot.keyClicks(finder, "frames")
     assert results.rows and hub.page.everything.isVisibleTo(hub.tools)
     names = [match.name for match in results.matches]
-    assert "Copied comments" in names and len(names) > 1 and results.current == 0
+    assert (
+        "Activity · Repair earlier changes (was Copied comments)" in names
+        and len(names) > 1
+        and results.current == 0
+    )
     qtbot.keyClick(finder, Qt.Key.Key_Up)
     assert results.current == len(names) - 1
     qtbot.keyClick(finder, Qt.Key.Key_Down)
@@ -305,7 +315,7 @@ def test_a_search_without_a_match_offers_the_closest_and_help(hub: _Hub) -> None
     hub.tools._finder.setText("credts")
     results = hub.page.results
     assert not results.matches and "credts" in results.no_match.text()
-    assert results.closest[0].text() == "Credits"
+    assert results.closest[0].text() == "Activity · Repair earlier changes (was Credits)"
     results.help_button.click()
     assert hub.asked == [("search help", "credts")]
     results.closest[0].click()
@@ -317,13 +327,12 @@ def test_without_plex_its_group_says_what_needs_it(hub: _Hub) -> None:
     hub.plex = False
     hub.show()
     group = hub.tools.groups["plex"]
-    group.header.click()
-    assert group.open and "3 tools" in group.note.text()
+    assert group.open and "2 tools" in group.note.text()
     note = hub.page.plex_note
     assert note.isVisibleTo(hub.tools)
     words = note.findChild(QLabel, "toolsPlexSetupText")
     assert words is not None and "Sync to Plex" in words.text()
-    assert {"playlists", "plex_sidecars"} <= set(hub.shown())
+    assert {"playlists", "media_servers"} <= set(hub.shown())
     assert "plex_sync" not in hub.shown()
     # Playlists then changes files, not Plex.
     assert hub.tools.rows["playlists"].touches == ("files",)
@@ -346,7 +355,7 @@ def test_an_empty_library_says_what_comes_first(hub: _Hub) -> None:
     known["cover_facts"] = ToolState("not_started", "Never run", scope_tracks=0)
     hub.tools._apply_states(known, CheckupRunOverview(0))
     panel = hub.page.checkup_panel
-    assert panel.title.text() == "Scan your music first"
+    assert panel.heading.text() == "Scan your music first"
     assert not panel.check_button.isVisibleTo(hub.tools)
     panel.folder_button.click()
     assert hub.asked == [("add folder",)]
@@ -383,7 +392,8 @@ def test_a_tool_asked_for_while_another_runs_waits_on_the_list(
     hub.tools.show_list()
     busy = [True]
     monkeypatch.setattr(type(page), "busy", property(lambda _self: busy[0]))
-    hub.tools.rows["release_ids"].click()
+    hub.page.finder.setText("Release IDs")
+    hub.page.results.rows[0].click()
     # The list stays open and says what waits; nothing about the running tool is lost.
     assert hub.tools.pages.currentWidget() is hub.page
     assert hub.tools.pending_tool == "release_ids"
@@ -393,7 +403,7 @@ def test_a_tool_asked_for_while_another_runs_waits_on_the_list(
     hub.tools.show_list()
     assert hub.tools.pending_tool == "release_ids"
     busy[0] = False
-    hub.tools._on_run_busy_changed(False)
+    hub.tools._on_run_busy_changed(False, page)
     qtbot.waitUntil(lambda: hub.tools.pages.currentWidget() is page)
     assert page.adapter is not None and page.adapter.key == "release_ids"
     assert hub.tools.pending_tool is None
@@ -404,7 +414,8 @@ def test_dont_wait_drops_the_waiting_tool(hub: _Hub, monkeypatch: pytest.MonkeyP
     hub.tools.open_tool("credits")
     hub.tools.show_list()
     monkeypatch.setattr(type(hub.tools.run_page), "busy", property(lambda _self: True))
-    hub.tools.rows["release_ids"].click()
+    hub.page.finder.setText("Release IDs")
+    hub.page.results.rows[0].click()
     hub.page.dont_wait_button.click()
     assert hub.tools.pending_tool is None
     assert hub.page.running_banner.text.startswith("Credits is running")
@@ -412,7 +423,7 @@ def test_dont_wait_drops_the_waiting_tool(hub: _Hub, monkeypatch: pytest.MonkeyP
 
 def test_back_from_a_finding_returns_to_the_check_up(qtbot: Any, hub: _Hub) -> None:
     hub.show(credits=_audit(12))
-    hub.page.checkup_panel.review_button.click()
+    hub.page.checkup_panel.menu.actions()[-1].trigger()
     checkup = hub.tools._checkup
     assert hub.tools.pages.currentWidget() is checkup
     checkup._visible_rows()[0].button.click()
@@ -446,18 +457,22 @@ def test_the_tools_used_last_are_remembered(hub: _Hub) -> None:
             return RecentToolsRepository(session).load()
 
     hub.tools.refresh_states()
-    hub.tools.rows["credits"].click()
+    hub.page.finder.setText("Credits")
+    hub.page.results.rows[0].click()
     hub.tools.show_list()
-    hub.tools.rows["release_ids"].click()
+    hub.page.finder.setText("Release IDs")
+    hub.page.results.rows[0].click()
     hub.tools.show_list()
     assert saved() == ("release_ids", "credits")
+    hub.page.finder.clear()
     hub.page.chips.buttons["recent"].click()
     assert set(hub.shown()) == {"release_ids", "credits"}
     # A window that does not write remembers it until it closes.
     hub.writes = False
     hub.tools.open_tool("comment_frames")
     hub.tools.show_list()
-    assert hub.page.chips.count("recent") == 3
+    assert hub.page.chips.count("recent") == 1
+    assert set(hub.shown()) == {"release_ids", "credits", "comment_frames"}
     assert saved() == ("release_ids", "credits")
 
 
@@ -487,7 +502,8 @@ def test_nothing_is_cut_at_any_width(hub: _Hub, width: int) -> None:
         QApplication.processEvents()
     area = hub.page.scroll_area
     assert area.widget().width() <= area.viewport().width()
-    for row in hub.page._rows.values():
+    for row in (*hub.tools.rows.values(), hub.page.duplicates_row):
+        assert row is not None
         name = row.findChild(QLabel, "toolRowName")
         assert name is not None
         for label in (*row.chips, *([row.badge] if row.badge is not None else [])):
@@ -515,10 +531,9 @@ def test_the_lost_approvals_tool_stays_after_undo(
 
     monkeypatch.setattr(RolledBackApprovalOperations, "notice", notice)
     hub.show(credits=_audit(12))
-    hub.tools.groups["review"].header.click()
     note = hub.tools.groups["review"].note
-    listed = 4
-    assert "rolled_back_approvals" in hub.shown() and f"{listed} tools" in note.text()
+    listed = 3
+    assert "rolled_back_approvals" not in hub.shown() and f"{listed} tools" in note.text()
     # The search finds it all the same, and what the person used last stays in "Recently used".
     hub.page.finder.setText("Lost approvals")
     assert [match.key for match in hub.page.results.matches] == ["rolled_back_approvals"]
@@ -530,8 +545,9 @@ def test_the_lost_approvals_tool_stays_after_undo(
     # Some wait: the row says how many and asks for attention.
     waiting[0] = 3
     hub.tools.refresh_states()  # as after every Apply, and when Tools opens again
-    row = hub.tools.rows["rolled_back_approvals"]
-    assert "rolled_back_approvals" in hub.shown() and f"{listed} tools" in note.text()
+    hub.page.finder.setText("Lost approvals")
+    row = hub.page.results.rows[0]
+    assert APPROVALS in hub.shown() and "1 tool" in note.text()
     assert row.badge is not None and row.badge.text() == "3 to fix" and row.facts.attention
     waiting[0] = 0
     hub.tools.refresh_states()
@@ -573,7 +589,7 @@ def test_the_lost_approvals_are_counted_in_the_background_in_the_desktop(
     qtbot.addWidget(tools)
     try:
         tools.refresh_states()
-        qtbot.waitUntil(lambda: tools.rows[APPROVALS].facts.attention, timeout=10_000)
+        qtbot.waitUntil(lambda: tools.list_page._row_facts(APPROVALS).attention, timeout=10_000)
         assert len(threads) == 1 and get_ident() not in threads
     finally:
         tools.shutdown()
@@ -641,7 +657,7 @@ def test_the_lost_approvals_show_when_the_states_cannot_be_read(
     monkeypatch.setattr(workspace, "_read_hub_state", broken)
     hub.tools._defer_reads = lambda: True
     hub.tools.refresh_states()
-    qtbot.waitUntil(lambda: hub.tools.rows[APPROVALS].facts.attention, timeout=10_000)
+    qtbot.waitUntil(lambda: hub.page._row_facts(APPROVALS).attention, timeout=10_000)
 
 
 def test_the_newer_of_the_check_and_the_live_state_is_the_news() -> None:
@@ -747,7 +763,8 @@ def test_enter_opens_the_only_tool_close_to_a_typing_slip(qtbot: Any, hub: _Hub)
     hub.show()
     finder, results = hub.page.finder, hub.page.results
     finder.setText("credts")
-    assert not results.matches and [button.text() for button in results.closest] == ["Credits"]
+    assert not results.matches and len(results.closest) == 1
+    assert results.closest[0].text().endswith("(was Credits)")
     qtbot.keyClick(finder, Qt.Key.Key_Return)
     adapter = hub.tools.run_page.adapter
     assert adapter is not None and adapter.key == "credits"
@@ -809,7 +826,7 @@ def test_tab_from_an_expanded_group_reaches_its_first_tool(hub: _Hub, qtbot: Any
 
     hub.show(credits=_audit(12))
     hub.tools.activateWindow()
-    group = hub.tools.groups["tags"]
+    group = hub.tools.groups["covers"]
     group.header.setFocus()
     qtbot.waitUntil(group.header.hasFocus)
     qtbot.keyClick(group.header, Qt.Key.Key_Tab)
@@ -819,13 +836,13 @@ def test_tab_from_an_expanded_group_reaches_its_first_tool(hub: _Hub, qtbot: Any
 def test_directory_intersection_and_destinations(hub: _Hub) -> None:
     hub.show(credits=_audit(3))
     page = hub.page
-    assert [len(page._entries(g)) for g in TOOL_GROUPS] == [3, 5, 4, 7, 7, 6]
-    assert page.destination_count() == 32
+    assert [len(page._entries(g)) for g in TOOL_GROUPS] == [4, 9, 4, 5]
+    assert page.destination_count() == 14
     # Moving a registration in the directory preserves its internal family.
     assert TOOLS_BY_KEY["cover_facts"].group == "tags"
     assert TOOLS_BY_KEY["changed_files"].group == "audio"
     assert TOOLS_BY_KEY["media_servers"].group == "servers"
-    assert page.impact_count("reads") == 6
+    assert page.impact_count("reads") == 3
     page.impact.setCurrentIndex(page.impact.findData("tags"))
     page.chips.buttons["attention"].click()
     page.finder.setText("repair")
@@ -841,7 +858,8 @@ def test_directory_intersection_and_destinations(hub: _Hub) -> None:
     hub.plex = False
     page.refresh()
     assert not page.results.matches
-    assert page.destination_count() == len(page._eligible()) == 29
+    assert len(page._eligible()) == 19
+    assert page.destination_count() == 12
     assert page.impact.findData("plex") == -1
     page.finder.setText("Build or update")
     assert page.results.matches[0].opens == "plex_playlists"
@@ -871,9 +889,21 @@ def test_no_change_is_not_a_first_run_and_live_results_can_age(hub: _Hub) -> Non
     assert "plex_sync" not in hub.shown()
 
 
-def test_return_preserves_filtered_directory_focus_and_scroll(qtbot: Any, hub: _Hub) -> None:
-    hub.show()
+def test_return_preserves_filtered_directory_focus_and_scroll(
+    qtbot: Any, hub: _Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Back reads the saved checks again. Keep the same library and enough rows to scroll.
+    saved = {key: NEVER for key in TOOLS_BY_KEY}
+    saved.update(
+        integrity=_audit(3), genres=_audit(4), artist_names=_audit(8), folder_art=_audit(12)
+    )
+    monkeypatch.setattr(
+        "beatneat.ui.tools_workspace._read_hub_state",
+        lambda _factory: (saved, CheckupRunOverview(1200)),
+    )
+    hub.tools.refresh_states()
     page = hub.page
+    page.checkup_panel.toggle.click()
     page.impact.setCurrentIndex(page.impact.findData("tags"))
     page.chips.buttons["never"].click()
     page.descriptions.click()

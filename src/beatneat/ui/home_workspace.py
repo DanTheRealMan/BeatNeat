@@ -122,6 +122,10 @@ class RunningJob:
     done: int | None = None
     total: int | None = None
     key: str = ""
+    # 0.9.13: the share done (0 to 1) when the job knows its scope, for the ring in the main
+    # menu; and whether it runs (a paused job that can continue keeps its line in the strip).
+    share: float | None = None
+    running: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -587,7 +591,7 @@ class HomeWorkspace(QWidget):
         self._fit_header(width - 2 * margin)
         # 0.8.59: Running and next stacks its lanes and goes dense by Home's own width.
         self._running_panel.set_available_width(width - 2 * margin)
-        self._figures.arrange(6 if width >= 1040 else 3 if width >= 550 else 2)
+        self._figures.arrange(4 if width >= 720 else 2)
         if self._health_panel is not None:
             self._health_panel.set_compact_header(width < 570)
         columns = self._preferred_columns()
@@ -858,6 +862,13 @@ class HomeWorkspace(QWidget):
         if (decisions := self.decisions_panel) is not None:
             decisions.set_queue(key, count)
             self._activity_fit.start()
+
+    def set_inbox_waits(self, count: int) -> None:
+        if count != self._decision_queues.get("intake"):
+            self._set_decision_queue("intake", count)
+            if self._overview is not None:
+                self._overview = replace(self._overview, intake_count=count)
+                self._show_status_counts(self._overview)
 
     def set_measured_suggestions(self, count: int | None) -> None:
         """0.8.64: Your decisions' "N BPM and key suggestions ready to review" (the overnight

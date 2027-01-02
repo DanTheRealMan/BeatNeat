@@ -23,8 +23,8 @@ def test_main_window_opens_comment_frames_from_library(qtbot: Any, tmp_path: Pat
     # and no window.
     from beatneat.ui.navigation_map import Workspace
 
-    assert window.navigation.currentRow() == Workspace.TOOLS
-    run_page = window.tools_workspace.run_page
+    assert window.navigation.currentRow() == Workspace.ACTIVITY
+    run_page = window.tools_workspace.current_moved_page()
     assert run_page.adapter is not None and run_page.adapter.key == "comment_frames"
     assert run_page.full_tool_button.isHidden()
 

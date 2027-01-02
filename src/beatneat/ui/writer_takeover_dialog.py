@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui import messages_writer_dialogs as msg
 from beatneat.ui.notices import show_notice
 from beatneat.ui.writer_takeover import (
     DrainAccess,
@@ -35,14 +36,14 @@ from beatneat.ui.writer_takeover import (
     idle_choice_text,
 )
 
-WAIT_TEXT: Final = "Wait until idle, then take over"
-DRAIN_NOW_TEXT: Final = "Drain now"
+WAIT_TEXT: Final = msg.WRITER_DIALOGS_WAIT.text
+DRAIN_NOW_TEXT: Final = msg.WRITER_DIALOGS_DRAIN.text
 TakeoverChoice = Literal["wait", "now"]
-_STAGE_TITLES: Final[dict[str, str]] = {
-    "checking": "Reading what the background server is doing…",
-    "waiting_for_idle": "Waiting until the background server is idle…",
-    "draining": "The background server is draining…",
-    "taking_lease": "Taking the database writer lease…",
+_STAGE_TITLES: Final = {
+    "checking": msg.WRITER_DIALOGS_CHECKING,
+    "waiting_for_idle": msg.WRITER_DIALOGS_IDLE,
+    "draining": msg.WRITER_DIALOGS_DRAINING,
+    "taking_lease": msg.WRITER_DIALOGS_TAKING,
 }
 
 
@@ -51,9 +52,7 @@ def confirmation_message(route: TakeoverRoute, check: ServerCheck, access: Drain
 
     activity = check.activity
     now = check.observed_at
-    heading = (
-        "The server is in use:" if activity.recent(now) else "The server looks idle right now:"
-    )
+    heading = msg.WRITER_DIALOGS_ACTIVE() if activity.recent(now) else msg.WRITER_DIALOGS_QUIET()
     lines = "\n".join(f"• {line}" for line in activity.lines(now))
     return f"{route.message}\n\n{heading}\n{lines}\n\n{idle_choice_text(access)}"
 
@@ -72,7 +71,7 @@ def switch_details(
     names (``wait``, ``now``)."""
 
     activity = check.activity
-    heading = "The server has work in flight:" if waits else "The server has no work in flight:"
+    heading = msg.WRITER_DIALOGS_WORK() if waits else msg.WRITER_DIALOGS_NO_WORK()
     lines = "\n".join(f"• {line}" for line in activity.lines(check.observed_at))
     text = f"{route.message}\n\n{heading}\n{lines}"
     if not waits:
@@ -96,9 +95,9 @@ class WriterTakeoverDialog:
             parent=parent,
         )
         box.setObjectName("writerTakeoverConfirmation")
-        wait = box.addButton(WAIT_TEXT, QMessageBox.ButtonRole.AcceptRole)
+        wait = box.addButton(msg.WRITER_DIALOGS_WAIT(), QMessageBox.ButtonRole.AcceptRole)
         wait.setObjectName("writerTakeoverWaitButton")
-        now = box.addButton(DRAIN_NOW_TEXT, QMessageBox.ButtonRole.DestructiveRole)
+        now = box.addButton(msg.WRITER_DIALOGS_DRAIN(), QMessageBox.ButtonRole.DestructiveRole)
         now.setObjectName("writerTakeoverDrainNowButton")
         cancel = box.addButton(QMessageBox.StandardButton.Cancel)
         box.setDefaultButton(cancel)
@@ -134,12 +133,13 @@ class WriterTakeoverProgressDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("writerTakeoverProgress")
-        self.setWindowTitle("Taking over writing")
+        self.setWindowTitle(msg.WRITER_DIALOGS_TITLE())
         self.setModal(False)
         self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
         self._finished = False
         layout = QVBoxLayout(self)
         self.stage_label = QLabel("")
+        self.stage_label.setWordWrap(True)
         self.stage_label.setObjectName("writerTakeoverStage")
         self.detail_label = QLabel("")
         self.detail_label.setObjectName("writerTakeoverDetail")
@@ -155,18 +155,13 @@ class WriterTakeoverProgressDialog(QDialog):
         layout.addWidget(self.then_label)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        self.drain_now_button = QPushButton(DRAIN_NOW_TEXT)
+        self.drain_now_button = QPushButton(msg.WRITER_DIALOGS_DRAIN())
         self.drain_now_button.setObjectName("writerTakeoverProgressDrainNow")
-        self.drain_now_button.setToolTip(
-            "Ask the server to drain at once, without waiting for it to be idle."
-        )
+        self.drain_now_button.setToolTip(msg.WRITER_DIALOGS_DRAIN_TIP())
         self.drain_now_button.clicked.connect(self._drain_now)
-        self.stop_button = QPushButton("Stop")
+        self.stop_button = QPushButton(msg.WRITER_DIALOGS_STOP())
         self.stop_button.setObjectName("writerTakeoverProgressStop")
-        self.stop_button.setToolTip(
-            "Stop the take-over: before the drain request nothing is asked of the server; after "
-            "it, the server keeps draining."
-        )
+        self.stop_button.setToolTip(msg.WRITER_DIALOGS_STOP_TIP())
         self.stop_button.clicked.connect(self._stop)
         buttons.addWidget(self.drain_now_button)
         buttons.addWidget(self.stop_button)
@@ -175,7 +170,7 @@ class WriterTakeoverProgressDialog(QDialog):
         self.set_progress("checking", "")
 
     def set_progress(self, stage: TakeoverStage, text: str) -> None:
-        self.stage_label.setText(_STAGE_TITLES.get(stage, stage))
+        self.stage_label.setText(_STAGE_TITLES[stage]() if stage in _STAGE_TITLES else stage)
         self.detail_label.setText(text[:1].upper() + text[1:] if text else "")
         self.drain_now_button.setVisible(stage == "waiting_for_idle" and self._drain_now_offered)
 
@@ -199,7 +194,7 @@ class WriterTakeoverProgressDialog(QDialog):
     def _stop(self) -> None:
         self._drain_now_offered = False
         self.stop_button.setEnabled(False)
-        self.stop_button.setText("Stopping…")
+        self.stop_button.setText(msg.WRITER_DIALOGS_STOPPING())
         self.drain_now_button.hide()
         self.stop_requested.emit()
 

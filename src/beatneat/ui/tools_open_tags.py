@@ -194,6 +194,7 @@ def _musicbrainz_recheck_page(wiring: ToolsWiring) -> MusicBrainzRecheckPage:
         OperationCall(wiring, factory, writes=False),
         save_age=save_age,
     )
+    page.lookup_requested.connect(wiring.switch_research_part)
     page.proposals_changed.connect(wiring._musicbrainz_proposals)
     page.open_review.connect(lambda paths: _open_in_review(wiring, paths))
     page.research_requested.connect(

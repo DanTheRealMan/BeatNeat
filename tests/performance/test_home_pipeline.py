@@ -79,7 +79,9 @@ def test_current_counts_after_each_change(qtbot, tmp_path, size):
             )
         )
         for key, n in zip(("fingerprinted", "identified"), expected[1:], strict=True):
-            assert home._figures._cards[key].detail.text() == f"{n:,} of {summary.total:,}"
+            card = home._figures._cards[key]
+            left = f"of {summary.total:,} · {summary.total - n:,} left to "
+            assert card.figure.text() == f"{n:,}" and card.detail.text().startswith(left)
         elapsed = perf_counter() - start
         print(f"{step} {size}: {elapsed:.3f}s")
         assert elapsed < 2

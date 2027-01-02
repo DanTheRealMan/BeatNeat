@@ -1704,6 +1704,19 @@ def stage_matroska_metadata_copy(source: Path, destination: Path, values: Manage
     return destination
 
 
+def verify_front_cover(written: MatroskaFile, artwork: EmbeddedArtwork, label: str) -> None:
+    fronts = [item for item in written.attachments if item.front_cover]
+    if (
+        len(fronts) != 1
+        or not written.attachments
+        or written.attachments[0] is not fronts[0]
+        or fronts[0].data != artwork.data
+        or fronts[0].mime != artwork.mime_type
+        or fronts[0].name != _COVER_NAME[artwork.mime_type]
+    ):
+        raise ID3WriteError(f"The staged {label} copy failed embedded-artwork verification.")
+
+
 def replace_matroska_artwork_in_staged_copy(staged: Path, artwork: EmbeddedArtwork) -> Path:
     """Make one ``cover.jpg``/``cover.png`` attachment the front cover of a staged copy."""
 
@@ -1731,16 +1744,7 @@ def replace_matroska_artwork_in_staged_copy(staged: Path, artwork: EmbeddedArtwo
         )
         _verify(staged, before, label)
         written = read_file(staged)
-        fronts = [item for item in written.attachments if item.front_cover]
-        if (
-            len(fronts) != 1
-            or not written.attachments
-            or written.attachments[0] is not fronts[0]
-            or fronts[0].data != artwork.data
-            or fronts[0].mime != artwork.mime_type
-            or fronts[0].name != _COVER_NAME[artwork.mime_type]
-        ):
-            raise ID3WriteError(f"The staged {label} copy failed embedded-artwork verification.")
+        verify_front_cover(written, artwork, label)
         preservation.finish(staged, label)
     except Exception as exc:
         if isinstance(exc, ID3WriteError):

@@ -156,11 +156,13 @@ def test_dedicated_fields_are_read_only_and_keep_their_own_workflow(qtbot) -> No
     dialog.show()
     assert not dialog.reference_data.isVisible()
     assert dialog.field.findData("replaygain_track_gain") == -1
+    qtbot.waitUntil(dialog.references_button.isEnabled)
     dialog.references_button.click()
     qtbot.waitUntil(lambda: "-3 dB" in dialog.reference_data.toPlainText())
     assert dialog.reference_data.isReadOnly()
     link = dialog.findChild(QPushButton, "tagEditorLoudnessLink")
     assert link is not None
+    qtbot.waitUntil(link.isEnabled)  # the page opens it again one turn after the answer
     link.click()
     qtbot.waitUntil(lambda: len(opened) == 1)
     assert opened == ["audio leveling"]

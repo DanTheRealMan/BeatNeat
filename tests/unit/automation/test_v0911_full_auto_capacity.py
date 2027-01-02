@@ -7,7 +7,11 @@ from tests.naming_fixtures import named_library
 from tests.unit.automation.test_v0910_full_auto_run import researched
 from tests.unit.automation.test_v0950_full_auto_names import _prepare, _songs
 
-from beatneat.application.settings_profile import V0911_PROFILE_FIELDS, SettingsProfileService
+from beatneat.application.settings_profile import (
+    V0911_PROFILE_FIELDS,
+    V0913_PROFILE_FIELDS,
+    SettingsProfileService,
+)
 from beatneat.automation import full_auto_recovery, full_auto_selection
 from beatneat.config import UserSettings
 
@@ -22,7 +26,7 @@ def test_recovery_response_is_portable_but_its_folder_stays_here(tmp_path):
     assert new.full_auto_recovery_response == "cleanup"
     assert new.secondary_recovery_directory == str(tmp_path)
     doc["schema"] = "mp3-cleaner-settings-profile-v117"
-    for key in V0911_PROFILE_FIELDS:
+    for key in V0911_PROFILE_FIELDS | V0913_PROFILE_FIELDS:
         del doc["settings"][key]
     assert profiles.preview_document(doc, new).settings == new
 

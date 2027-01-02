@@ -10,6 +10,7 @@ import time
 import weakref
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
+from functools import lru_cache
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -438,6 +439,23 @@ def create_database(database_path: Path | str, *, foreign_key_check: bool = Fals
                 ).fetchall()
                 if refused := newer_library(rows):
                     raise refused
+                # Two unreleased builds used the same stamp. Never accept the earlier
+                # layout as current or change its journal mode on the way out.
+                if (
+                    rows == [("0213_duplicate_entries",)]
+                    and dbapi_connection.execute(
+                        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN "
+                        "('music_folder_moves','music_folder_move_songs','inbox_folders',"
+                        "'standing_permissions','inbox_arrivals','playlist_additions',"
+                        "'playlist_addition_targets','playlist_addition_songs',"
+                        "'playlist_addition_results')"
+                    ).fetchone()[0]
+                    != 9
+                ):
+                    raise RuntimeError(
+                        "This library is incomplete or from an unreleased version. "
+                        "Open a copy from the last release."
+                    )
 
         @event.listens_for(engine, "connect")
         def _set_sqlite_pragmas(dbapi_connection: Any, _connection_record: object) -> None:
@@ -533,7 +551,20 @@ def database_path_of(session_factory: SessionFactory) -> Path | None:
     database = getattr(url, "database", None)
     if not isinstance(database, str) or database in {"", ":memory:"}:
         return None
-    return Path(database).resolve()
+    return resolved_database_path(Path(database))
+
+
+def resolved_database_path(path: Path) -> Path:
+    """``path`` resolved. Nearly every request asks for it, and Python keeps the interpreter while
+    Windows closes the file it looked at: right after a change of 300,000 songs that took 0.1 s
+    each time, and the window stood still (0.9.13). So a full path is looked up once."""
+
+    return _resolved(path) if path.is_absolute() else path.resolve()
+
+
+@lru_cache(maxsize=64)
+def _resolved(path: Path) -> Path:
+    return path.resolve()
 
 
 def sqlite_journal_mode(engine: Engine) -> str:

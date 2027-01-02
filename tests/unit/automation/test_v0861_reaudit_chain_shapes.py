@@ -1,7 +1,7 @@
 """0.8.61 (T0964): the kept-copy chain on the shapes the production journal has.
 
 An in-memory database holds only the tables the chain reads (inventory, path history and the
-filename, Apply and cover journals), as the reviewer's probe did:
+filename, Apply and cover journals, moved folders), as the reviewer's probe did:
 
 * a rename then a removal of the renamed copy leads to the copy that removal kept;
 * a scan that reuses the renamed copy's record for another file never moves the chain past the
@@ -65,6 +65,14 @@ def _factory() -> sessionmaker[sa.orm.Session]:
         ArtworkTransactionEventModel.__table__,
     ):
         table.create(engine)  # type: ignore[attr-defined]
+    with engine.begin() as connection:
+        # 0.9.13: the chain reads moved music folders too. Nothing moved here.
+        connection.exec_driver_sql("CREATE TABLE music_folder_moves (id, move_id, state)")
+        connection.exec_driver_sql(
+            "CREATE TABLE music_folder_move_songs (move, inventory_record_id, old_path, old_key,"
+            " old_size, old_time, new_path, new_key, new_size, new_time, sha256, outcome, proof,"
+            " taken)"
+        )
     return sessionmaker(engine)
 
 

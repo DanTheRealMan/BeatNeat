@@ -385,7 +385,8 @@ class IdentificationController(JobController):
                 only_new=kind == NEW,
                 leave_out=personal_recording_reasons(window._user_settings),
             )
-        if not window._defer_startup_work:
+        # A synchronous embedder can also have a library larger than the first page.
+        if not window._defer_startup_work and window.inventory_model.total_rows <= 500:
             self._research_scope_ready(_SCOPE, (kind, read()))
             return
 

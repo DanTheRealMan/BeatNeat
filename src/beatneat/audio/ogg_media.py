@@ -254,6 +254,34 @@ def stage_ogg_metadata_copy(
     return destination
 
 
+def apply_front_cover(audio: Any, artwork: EmbeddedArtwork) -> None:
+    tags = audio.tags
+    # 0.7.54: only front-cover pictures are replaced; the new cover goes before the kept
+    # pictures (or at the end of the comments when none is left).
+    vc.remove_front_cover_comments(tags)
+    encoded = base64.b64encode(vc.front_cover_picture(artwork).write()).decode("ascii")
+    entries = list(tags)
+    insert_at = next(
+        (index for index, (key, _value) in enumerate(entries) if str(key).upper() == vc.PICTURE),
+        len(entries),
+    )
+    tags.insert(insert_at, (vc.PICTURE, encoded))
+
+
+def verify_front_cover(audio: Any, artwork: EmbeddedArtwork, label: str = "Ogg") -> None:
+    written = audio.tags
+    pictures = vc.comment_pictures(written)
+    fronts = [picture for picture in pictures if vc.is_front_cover_type(picture)]
+    if (
+        len(fronts) != 1
+        or vc.comment_front_cover_count(written) != 1
+        or not pictures
+        or not vc.is_front_cover_type(pictures[0])
+        or not vc.is_exact_front_cover(pictures[0], artwork)
+    ):
+        raise ID3WriteError(f"The staged {label} cover failed verification.")
+
+
 def replace_ogg_artwork_in_staged_copy(
     staged: Path, artwork: EmbeddedArtwork, *, codec: _OggCodec = _VORBIS
 ) -> Path:
@@ -268,35 +296,11 @@ def replace_ogg_artwork_in_staged_copy(
             staged, codec.suffix, tag_preservation.cover_scope()
         )
         audio = _load(staged, codec)
-        tags = audio.tags
-        # 0.7.54: only front-cover pictures are replaced; the new cover goes before the kept
-        # pictures (or at the end of the comments when none is left).
-        vc.remove_front_cover_comments(tags)
-        encoded = base64.b64encode(vc.front_cover_picture(artwork).write()).decode("ascii")
-        entries = list(tags)
-        insert_at = next(
-            (
-                index
-                for index, (key, _value) in enumerate(entries)
-                if str(key).upper() == vc.PICTURE
-            ),
-            len(entries),
-        )
-        tags.insert(insert_at, (vc.PICTURE, encoded))
+        apply_front_cover(audio, artwork)
         audio.save()
         if ogg_audio_payload_digest(staged, codec=codec) != before:
             raise ID3WriteError(f"The staged {codec.label} artwork copy changed the audio packets.")
-        written = _load(staged, codec).tags
-        pictures = vc.comment_pictures(written)
-        fronts = [picture for picture in pictures if vc.is_front_cover_type(picture)]
-        if (
-            len(fronts) != 1
-            or vc.comment_front_cover_count(written) != 1
-            or not pictures
-            or not vc.is_front_cover_type(pictures[0])
-            or not vc.is_exact_front_cover(pictures[0], artwork)
-        ):
-            raise ID3WriteError(f"The staged {codec.label} cover failed verification.")
+        verify_front_cover(_load(staged, codec), artwork, codec.label)
         preservation.finish(staged, codec.label)
     except Exception as exc:
         if isinstance(exc, ID3WriteError):

@@ -190,7 +190,8 @@ def test_read_only_desktop_syncs_checks_and_applies_and_undoes_through_http(
             workspace = window.tools_wiring.build_tools_page()
             assert isinstance(workspace, ToolsWorkspace)
             workspace.open_tool("comment_frames")
-            page = workspace.run_page
+            page = workspace.current_moved_page()  # 0.9.13: it opens in Activity
+            assert page is not None
             ask, page._confirm = page._confirm, lambda _window, _spec: True
             assert _frame(target) is not None
             before = target.read_bytes()

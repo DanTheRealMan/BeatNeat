@@ -25,10 +25,78 @@ _SETTINGS: Final = Template(
     QWidget#settingsSideColumn, QWidget#settingsProfileRow, QWidget#settingsShowAdvancedRow {
         background: transparent;
     }
-    QFrame#settingsProfileCard {
-        background: $surface;
+    QFrame#maintenanceTask {
+        background: transparent;
+        border: none;
+    }
+    QFrame#maintenanceTask[divided="true"] {
+        border-top: 1px solid $line;
+    }
+    QLabel#maintenanceTaskName {
+        font-weight: 600;
+        background: transparent;
+    }
+    QLabel[taskNote="true"], QLabel#safeModeStatus {
+        color: $muted;
+        font-size: $font_label;
+        background: transparent;
+    }
+    QFrame#databaseBackupFailure {
+        background: $danger_bg;
+        border: 1px solid $danger;
+        border-radius: $control_radius;
+    }
+    QFrame#databaseBackupFailure QLabel {
+        background: transparent;
+    }
+    QFrame#databaseBackupFailure QLabel#backupFailureMark {
+        background: $danger;
+        color: $surface;
+        border-radius: 5px;
+        font-weight: 700;
+    }
+    QLabel[categoryLink="true"] {
+        color: $accent;
+        background: transparent;
+    }
+    QLabel#lastVerifiedDatabaseBackup {
+        font-weight: 600;
+        padding: 6px 0;
+    }
+    QWidget#capacityDivider {
+        background: $line;
+    }
+    QLabel[capacityLeft="true"] {
+        color: $text2;
+    }
+    QProgressBar#capacityBar {
         border: 1px solid $line;
+        border-radius: 4px;
+        background: $surface;
+    }
+    QProgressBar#capacityBar::chunk {
+        background: $accent;
+        border-radius: 3px;
+    }
+    QFrame#settingsProfileCard {
+        background: transparent;
+        border: none;
+    }
+    QComboBox#settingsStartingProfileComboBox {
+        background: $surface;
+    }
+    QMenu#settingsProfileMenu {
+        background: $surface;
         border-radius: $panel_radius;
+        padding: 6px;
+    }
+    QMenu#settingsProfileMenu::item:checked, QMenu#settingsProfileMenu::item:selected {
+        background: $accent_bg;
+        color: $text;
+    }
+    QLabel#activityStripJobs[failed="true"] {
+        color: $danger;
+        font-weight: 600;
     }
     QFrame#settingsProfileCard QLabel {
         background: transparent;

@@ -5,7 +5,7 @@ weder nach einem Zeitplan noch beim Speichern der Einstellungen.
 
 Mit **Wiederherstellungsspeicher freigeben…** entfernen Sie die
 Sicherungen älterer Änderungen seitenweise. Sie finden die Funktion unter Einstellungen >
-Sicherungen und Wiederherstellung unterhalb von **Aktuelle Speicherbelegung durch Sicherungen**.
+Sicherungen und Wiederherstellung oberhalb von **Backups for Undo**.
 
 1. Wählen Sie die Altersgrenze unter **Änderungen älter als**.
    Anfangs gilt die eingestellte Aufbewahrungsfrist. Wählen Sie dann, was entfernt
