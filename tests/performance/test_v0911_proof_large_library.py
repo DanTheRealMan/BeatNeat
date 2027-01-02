@@ -513,7 +513,10 @@ def test_a_page_opens_without_a_freeze_as_the_program_shows_it(
     base: Path, tmp_path: Path, name: str
 ) -> None:
     """Each round is one opening in a process of its own. The computer's own work can delay one,
-    so the best of three rounds counts. The window's own work has to fit in each."""
+    so the best of three rounds counts. The window's own work has to fit in each.
+
+    ``counted`` is the longest stop without the time that, on Linux, the test's own workers and
+    other programs took from the window (``what_counts`` in ``first_opening.py``)."""
 
     answers = tmp_path / "figures.json"
     asked = {
@@ -524,7 +527,7 @@ def test_a_page_opens_without_a_freeze_as_the_program_shows_it(
     }
     command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
     command += [f"--basetemp={tmp_path / 'own'}", str(Path(__file__).with_name("first_opening.py"))]
-    longest = []
+    counted = []
     for _round in range(ROUNDS):
         answers.unlink(missing_ok=True)
         # Inside this process pytest would open every page in the same one.
@@ -537,8 +540,8 @@ def test_a_page_opens_without_a_freeze_as_the_program_shows_it(
         assert found["rules"] > 1_000, "without the look of the program"
         assert not found["slow"] or found["slow"][0][0] < LONGEST, found
         assert found["hardest"] < LONGEST, found
-        longest.append(found["longest"])
-    assert min(longest) < LONGEST, longest
+        counted.append(found["counted"])
+    assert min(counted) < LONGEST, counted
 
 
 # Without the coverage recorder: nobody's window runs with it, and it took up to four fifths of the

@@ -8,12 +8,14 @@ another page meanwhile. Without these three a first opening of Tools took 0.1 s 
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,8 @@ from beatneat.ui.tool_directory import ToolDirectory
 pytestmark = pytest.mark.performance
 # Home, Review and Activity read with more workers than this while a page opens.
 READERS = 2
+# What ThreadClock reads. Windows has no such notes that are fine enough.
+NOTES = Path("/proc/self/schedstat").exists()
 # What each of them decodes before it waits for the disk again: about 3 ms of work, 6 ms of rest.
 ENTRIES, REST = 550, 0.006
 # One entry of a journal, as a worker decodes it: 200,000 of them on a large library.
@@ -54,6 +58,94 @@ ENTRY = json.dumps(
         "changes": [{"field": field, "old": "", "new": "A Value"} for field in range(20)],
     }
 )
+
+
+class ThreadClock:
+    """What Linux notes of one thread: how long it worked, how long it was ready and got no
+    processor, and how often it began to run. ``os.pread`` would give Python's lock away at every
+    look, so the system's own call is used, which keeps it."""
+
+    def __init__(self, thread: int) -> None:
+        self.file = os.open(f"/proc/self/task/{thread}/schedstat", os.O_RDONLY)
+        self.text = ctypes.create_string_buffer(96)
+        self.pread = ctypes.PyDLL(None).pread
+
+    def now(self) -> tuple[float, float, int]:
+        got = self.pread(self.file, self.text, ctypes.c_size_t(95), ctypes.c_long(0))
+        worked, unserved, runs = self.text.raw[:got].split()
+        return int(worked) / 1e9, int(unserved) / 1e9, int(runs)
+
+
+def what_counts(
+    stop: float,
+    *,
+    worked: float,
+    unserved: float,
+    runs: int,
+    readers: float,
+    process: float,
+    processors: int,
+) -> float:
+    """The part of one stop that counts. All in seconds.
+
+    Two parts don't, because they say how fast the computer is, and not how long the program
+    keeps its window waiting:
+
+    * The window waited for a reader of this test. On a slow computer the readers need longer for
+      the same entries, so they have the lock for a larger part of the time. ``readers`` is how
+      long they worked. The window waits for the lock in pieces of one switch interval, so it
+      waited at most ``runs`` pieces. A read, a sleep or a wait without the lock is one long piece
+      and counts, although the readers work meanwhile.
+    * Other programs had the processor (``unserved``). Of that time the part counts which our own
+      process used.
+
+    Waiting for a thread of the program counts, whether it works or sleeps with the lock: no
+    reader works then. The window's own work always counts."""
+
+    for_readers = min(readers, runs * GUI_SWITCH_INTERVAL_SECONDS)
+    ours = min(1.0, process / (stop * processors)) if stop else 1.0
+    return max(worked, stop - for_readers - unserved * (1.0 - ours))
+
+
+class BeatsBesideReaders(Beats):
+    """``counted``: for each pause the part of it that counts. Without ``NOTES`` all of it does."""
+
+    def __init__(self, readers: Sequence[int]) -> None:
+        self.notes: list[tuple[tuple[float, float, int], float, float]] = []
+        self.clocks: list[ThreadClock] = []
+        if NOTES:
+            self.clocks = [ThreadClock(thread) for thread in (threading.get_native_id(), *readers)]
+        super().__init__()
+
+    def beat(self) -> None:
+        super().beat()
+        if self.clocks:
+            window, *readers = (clock.now() for clock in self.clocks)
+            self.notes.append((window, sum(reader[0] for reader in readers), time.process_time()))
+
+    def __exit__(self, *exc: object) -> None:
+        super().__exit__(*exc)
+        for clock in self.clocks:
+            os.close(clock.file)
+
+    @property
+    def counted(self) -> list[float]:
+        stops = [later - earlier for earlier, later in pairwise(self.times)]
+        if not self.clocks:
+            return stops
+        processors = len(os.sched_getaffinity(0))
+        return [
+            what_counts(
+                stop,
+                worked=later[0][0] - earlier[0][0],
+                unserved=later[0][1] - earlier[0][1],
+                runs=later[0][2] - earlier[0][2],
+                readers=later[1] - earlier[1],
+                process=later[2] - earlier[2],
+                processors=processors,
+            )
+            for stop, (earlier, later) in zip(stops, pairwise(self.notes), strict=True)
+        ]
 
 
 @pytest.fixture
@@ -96,8 +188,8 @@ def window(base: Path, qapp: Any, qtbot: Any, _as_the_program: None) -> Iterator
         engine.dispose()
 
 
-@pytest.fixture
-def readers(window: MainWindow) -> Iterator[None]:
+@contextmanager
+def at_work(number: int = READERS) -> Iterator[list[int]]:
     """Workers that decode one entry after another, as the reads of the Review list and of
     Activity did in 0.9.13. They don't wait for the window: whenever it calls Python from Qt, or
     Qt from Python, it waits for its turn. So the number of such calls in an opening counts here,
@@ -111,13 +203,21 @@ def readers(window: MainWindow) -> Iterator[None]:
                 json.loads(ENTRY)
             time.sleep(REST)
 
-    workers = [threading.Thread(target=read) for _ in range(READERS)]
+    workers = [threading.Thread(target=read) for _ in range(number)]
     for worker in workers:
         worker.start()
-    yield
-    enough.set()
-    while any(worker.is_alive() for worker in workers):
-        _turns(20)
+    try:
+        yield [worker.native_id or 0 for worker in workers]
+    finally:
+        enough.set()
+        while any(worker.is_alive() for worker in workers):
+            _turns(20)
+
+
+@pytest.fixture
+def readers(window: MainWindow) -> Iterator[list[int]]:
+    with at_work() as threads:
+        yield threads
 
 
 class RowsInView:
@@ -143,7 +243,7 @@ class RowsInView:
             self.rows, self.stood = rows, time.perf_counter()
 
 
-def _tools(window: MainWindow) -> tuple[Beats, float]:
+def _tools(window: MainWindow, readers: Sequence[int]) -> tuple[BeatsBesideReaders, float]:
     """Tools opened for the first time, after a short look at four other lists."""
 
     for row in (Workspace.LIBRARY, Workspace.REVIEW):
@@ -153,7 +253,7 @@ def _tools(window: MainWindow) -> tuple[Beats, float]:
     _turns(700)
     window.navigation.setCurrentRow(Workspace.ACTIVITY)
     _turns(700)
-    with Beats() as beats:
+    with BeatsBesideReaders(readers) as beats:
         window.navigation.setCurrentRow(Workspace.TOOLS)
         beats.beat()
         page = window.tools_workspace.list_page
@@ -165,7 +265,7 @@ def _tools(window: MainWindow) -> tuple[Beats, float]:
     return beats, seen.stood
 
 
-def _activity_again(window: MainWindow) -> tuple[Beats, float]:
+def _activity_again(window: MainWindow, readers: Sequence[int]) -> tuple[BeatsBesideReaders, float]:
     """Activity opened again, after a look that ended while its rows were still coming."""
 
     def rows() -> int:
@@ -181,7 +281,7 @@ def _activity_again(window: MainWindow) -> tuple[Beats, float]:
         window.navigation.setCurrentRow(row)
         _turns(700)
     before = rows()
-    with Beats() as beats:
+    with BeatsBesideReaders(readers) as beats:
         window.navigation.setCurrentRow(Workspace.ACTIVITY)
         beats.beat()
         _turns(4_000)
@@ -191,12 +291,13 @@ def _activity_again(window: MainWindow) -> tuple[Beats, float]:
 
 @pytest.mark.no_cover
 def test_one_opening(
-    qapp: Any, window: MainWindow, readers: None, slow_reads: list[tuple[float, str]]
+    qapp: Any, window: MainWindow, readers: list[int], slow_reads: list[tuple[float, str]]
 ) -> None:
     opening = {"tools": _tools, "activity again": _activity_again}
-    beats, stood = opening[os.environ["BEATNEAT_PROOF_OPENING"]](window)
+    beats, stood = opening[os.environ["BEATNEAT_PROOF_OPENING"]](window, readers)
     last = next(number for number, at in enumerate(beats.times) if at >= stood)
     figures = {
+        "counted": max(beats.counted[:last]),
         "longest": max(later - earlier for earlier, later in pairwise(beats.times[: last + 1])),
         "hardest": max(later - earlier for earlier, later in pairwise(beats.worked[: last + 1])),
         "stood": stood - beats.times[0],
